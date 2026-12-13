@@ -29,7 +29,8 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 - **Practice / checkpoints:** Save positions and teleport back to practice difficult cuts. Development builds also include work on custom checkpoint management.
 - **Fly mode:** Toggle Fly with **`F7`**. Development builds introduce adjustable speed, mouse-wheel control, and camera-independent vertical movement (**`Space`** up / **`Ctrl`** down).
 - **Free camera and visuals:** Additional exploration and diagnostic tools, configurable from the mod menu.
-- **Race mode (experimental):** Early lobby and Steam networking work, plus a solo timer prototype. Chain detachment, authoritative competitive starts and multiplayer race results are **not yet fully implemented**.
+- **Native Race Mode unlock (experimental):** The stock game keeps the lobby Start button greyed out in a Race lobby until four players have joined. Enable **Settings → Native race unlock**, then lobbies with 1–3 players can start natively — solo time trials and 1v1 races use the game's own scoring, countdown and end screen.
+- The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
 

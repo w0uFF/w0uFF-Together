@@ -12,6 +12,7 @@ on:
       - 'scripts/polish_hud_console_v047.py'
       - 'scripts/integrate_duel_lobby_v048.py'
       - 'scripts/improve_fly_teleport_v049.py'
+      - 'scripts/unlock_native_race_v050.py'
       - 'scripts/update_release_readme.py'
       - 'duel/**'
       - 'patches/**'
@@ -53,6 +54,7 @@ jobs:
           python3 scripts/polish_hud_console_v047.py
           python3 scripts/integrate_duel_lobby_v048.py
           python3 scripts/improve_fly_teleport_v049.py
+          python3 scripts/unlock_native_race_v050.py
           test -f w0uFF-Together/NOTICE.md
       - name: Configure and build portable tests
         run: |
@@ -108,6 +110,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Console/HUD patch failed' }
           python scripts/integrate_duel_lobby_v048.py
           python scripts/improve_fly_teleport_v049.py
+          python scripts/unlock_native_race_v050.py
           if ($LASTEXITCODE -ne 0) { throw 'Duel lobby integration patch failed' }
       - name: Initialize MSVC x64 toolchain
         uses: ilammy/msvc-dev-cmd@v1
