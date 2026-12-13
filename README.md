@@ -4,8 +4,7 @@
 
 w0uFF Together includes a **Practice Studio** for practicing cuts, moving around the map and exploring experimental Race features.
 
-**Platform:** Windows x64 · DirectX 12 · Chained Together 1.11.2
-
+**Platform:** Windows x64 · DirectX 12 
 > [!IMPORTANT]
 > This mod is in active development. Some features, especially multiplayer Race mode, are experimental and are not yet fully playable.
 
