@@ -71,3 +71,13 @@ log every forced-enable so regressions are visible in Settings → Runtime diagn
 
 Until gates 1–2 pass in-game, this remains **experimental** per project convention.
 
+## v0.5.1 follow-up (scan hardening)
+First in-game test on a live solo race lobby reported `Race lobby widget: not found` with zero fault
+counters while the reference probe showed ~210k objects — the scan's sanity cap was 200,000,
+so `total = -1` and the walk loop never executed. v0.5.1 (`scripts/harden_native_race_unlock_v051.py`):
+
+- raises the object-count cap to 3M (probe sanity bound is 4M),
+- resolves/caches `UW_Lobby_C::StaticClass()` once and reports whether resolution succeeded,
+- stores the last walk's scanned-object count, surfaced as a new diagnostics line:
+  `Race unlock internals: last walk scanned N objects | UW_Lobby_C class resolved: YES/NO`.
+
