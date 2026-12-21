@@ -4,7 +4,7 @@
 
 w0uFF Together includes a **Practice Studio** for practicing cuts, moving around the map and exploring experimental Race features.
 
-**Platform:** Windows x64 · DirectX 12 [NOT UPDATED FOR LATEST PATCH WITH THE NEW MAP. I WILL NOT UPDATE IT YET TO AVOID PEOPLE CHEATING FOR NOW SINCE NEW MAP]
+**Platform:** Windows x64 · DirectX 12 [NOT UPDATED FOR LATEST PATCH WITH THE NEW MAP. I want to finish map with my friends first]
 > [!IMPORTANT]
 > This mod is in active development. Some features, especially multiplayer Race mode, are experimental and are not yet fully playable.
 
