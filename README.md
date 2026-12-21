@@ -2,7 +2,7 @@
 
 **An updated and expanded version of [UnchainedTogether](https://github.com/xiaoxiao921/UnchainedTogether) by [xiaoxiao921](https://github.com/xiaoxiao921), with new features and improvements for Chained Together.**
 
-w0uFF Together includes a **Practice Studio** for practicing cuts, moving around the map and exploring experimental Race features.
+w0uFF Together includes a **Practice Studio** for practicing cuts, moving around the map and exploring experimental 1v1 Race features.
 
 **Platform:** Windows x64 · DirectX 12 [NOT UPDATED FOR LATEST PATCH WITH THE NEW MAP. I want to finish map with my friends first]
 > [!IMPORTANT]
