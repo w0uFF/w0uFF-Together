@@ -1933,6 +1933,54 @@ static void snapshot_body()
         }catch(...){return {};}
     }
 
+    // Inspect the installed PAK files once when the profile menu opens. A selected
+    // combobox value is not proof of an installed or mounted profile.
+    struct installed_bhop_t { int known=-1; std::string label="Not checked"; };
+    static installed_bhop_t inspect_installed_bhop() {
+        try {
+            wchar_t executable[4096]{};
+            const auto count=::GetModuleFileNameW(nullptr,executable,4096);
+            if(!count||count>=4096)return {-1,"Game path unavailable"};
+            const auto paks=std::filesystem::path(executable).parent_path().parent_path().parent_path()/L"Content"/L"Paks";
+            std::error_code ec;
+            if(!std::filesystem::is_directory(paks,ec)||ec)return {-1,"PAK folder unavailable"};
+            int gpt=0,claude=0;bool unknown=false;
+            for(const auto& entry:std::filesystem::directory_iterator(paks)){
+                const auto path=entry.path();
+                const auto name=path.filename().wstring();
+                if(_wcsicmp(path.extension().c_str(),L".pak")!=0)continue;
+                if(!entry.is_regular_file(ec)||ec){ec.clear();continue;}
+                const auto size=entry.file_size(ec);
+                if(ec){ec.clear();continue;}
+                const bool named=_wcsicmp(name.c_str(),L"Wouff_gpt_P.pak")==0||
+                    _wcsicmp(name.c_str(),L"Wouff_jnkprod_P.pak")==0||
+                    _wcsicmp(name.c_str(),L"ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak")==0||
+                    _wcsicmp(name.c_str(),L"JnkProd-BHop_P.pak")==0;
+                // Known owner-supplied profiles are small. Also recognize renamed
+                // copies by exact size and hash, never hash the huge stock PAK.
+                if(!named&&size!=665377&&size!=666126)continue;
+                const auto hash=loaded_dll_hash(path);
+                if(hash=="519db5c0eae456cf19394952fdce19d7b55a28163bcb8dfa8c9073a283428cd8")++gpt;
+                else if(hash=="159ab82369962dbcb379bc5e7e2d83b407d473d1efbf32102ecc9bd4bc04767a")++claude;
+                else if(named)unknown=true;
+            }
+            if(unknown||gpt+claude>1)return {-1,"Conflicting or unrecognized B-Hop PAKs"};
+            if(gpt)return {1,"GPT - Strict Revert (verified installed PAK)"};
+            if(claude)return {2,"JnkProd (Claude) (verified installed PAK)"};
+            return {0,"No known B-Hop PAK installed (Vanilla / other)"};
+        }catch(...){return {-1,"Could not inspect installed PAKs"};}
+    }
+    static void draw_installed_bhop() {
+        static const auto profile=inspect_installed_bhop();
+        static bool initialized=false;
+        if(!initialized){
+            initialized=true;
+            if(profile.known>=0){g_requested_normal_bhop.store(profile.known);g_requested_race_bhop.store(profile.known);}
+        }
+        ImGui::TextWrapped("Installed at menu startup: %s",profile.label.c_str());
+        ImGui::TextDisabled("The selection below is for the next launch, not a live profile switch.");
+    }
+
     static std::string build_support_report(const game_snapshot_t& snapshot,bool available){
         std::string text=std::string("Wouff Together ")+wouff_build_id+"\n";
         try{
@@ -3107,6 +3155,7 @@ static void snapshot_body()
                         bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
                         if(ImGui::Checkbox("Race 1-4",&race))
                             wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
+                        draw_installed_bhop();
                         int profile=g_requested_race_bhop.load();
                         const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
                         if(ImGui::Combo("Race B-Hop profile",&profile,profiles,3)) g_requested_race_bhop.store(profile);
@@ -3142,6 +3191,7 @@ static void snapshot_body()
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"B-HOP — NORMAL PRACTICE");
                         ImGui::TextWrapped("Independent preference for normal solo or private practice. Race uses its own host settings.");
+                        draw_installed_bhop();
                         int profile=g_requested_normal_bhop.load();
                         const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
                         if(ImGui::Combo("Normal B-Hop profile",&profile,profiles,3)) g_requested_normal_bhop.store(profile);
