@@ -42,11 +42,26 @@ class CalibrationDiagnosticsTests(unittest.TestCase):
         for row in capture:row["sphere_mass_kg"]="nan"
         self.assertEqual(inspect_capture(capture)["detailed_rows"],0)
 
+    def test_short_capture_retains_detail_evidence(self):
+        r=inspect_capture(rows()[:10])
+        self.assertIsNone(r["wall_clock_fit"])
+        self.assertFalse(r["wall_clock_fit_available"])
+        self.assertEqual(r["sphere_mass_kg_median"],300)
+        self.assertEqual(r["status"],"detailed_but_insufficient_world_time")
+
+    def test_fly_rows_excluded_from_detail_statistics(self):
+        capture=rows()[:20]
+        for row in capture:row["fly"]="1"
+        r=inspect_capture(capture)
+        self.assertEqual(r["detailed_rows"],0)
+        self.assertIsNone(r["wall_clock_fit"])
+
     def test_nonconsecutive_ticks_never_used_for_world_fit(self):
         capture=rows()
         for i,row in enumerate(capture):row["tick"]=str(i*2)
         r=inspect_capture(capture)
         self.assertEqual(r["world_time_windows"],0)
+        self.assertIsNone(r["wall_clock_fit"])
         self.assertEqual(r["status"],"detailed_but_insufficient_world_time")
 
 

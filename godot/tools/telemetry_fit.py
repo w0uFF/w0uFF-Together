@@ -27,6 +27,7 @@ class Sample:
     world: int
     pawn: int
     airborne: bool
+    tick: int | None = None
 
 
 @dataclass(frozen=True)
@@ -54,8 +55,10 @@ def samples_from_rows(rows: Iterable[Mapping[str, str]]) -> list[Sample]:
             raise ValueError("nonfinite telemetry velocity")
         airborne = (row["valid"] == "1" and row["grounded"] == "0"
                     and row["fly"] == "0" and row.get("wings", "0") == "0")
+        tick=int(row["tick"]) if row.get("tick") not in (None,"") else None
+        if tick is not None and tick<0:raise ValueError("invalid telemetry tick")
         result.append(Sample(t, sphere, capsule, int(row["world_index"]),
-                             int(row["pawn_index"]), airborne))
+                             int(row["pawn_index"]), airborne,tick))
     return result
 
 
@@ -78,7 +81,9 @@ def airborne_windows(samples: list[Sample]) -> list[tuple[float, float]]:
                or abs(x.sphere_cm_s - x.capsule_cm_s) >= 50 for x in group):
             continue
         if any(abs(a.sphere_cm_s - b.sphere_cm_s) > 100 or
-               not 1000 <= b.elapsed_us - a.elapsed_us <= 20_000
+               not 1000 <= b.elapsed_us - a.elapsed_us <= 20_000 or
+               ((a.tick is None)!=(b.tick is None)) or
+               (a.tick is not None and b.tick is not None and b.tick-a.tick!=1)
                for a, b in zip(group, group[1:])):
             continue
         times = [(x.elapsed_us - group[0].elapsed_us) / 1e6 for x in group]

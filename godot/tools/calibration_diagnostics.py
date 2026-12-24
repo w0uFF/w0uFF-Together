@@ -24,12 +24,15 @@ def detail_number(row: Mapping[str,str], key: str) -> float | None:
 
 def inspect_capture(rows: Sequence[Mapping[str,str]]) -> dict:
     samples=samples_from_rows(rows)
-    wall=fit_samples(samples)
-    report={"wall_clock_fit":asdict(wall),"native_substeps_verified":False,
+    try:
+        wall=asdict(fit_samples(samples))
+    except ValueError:
+        wall=None
+    report={"wall_clock_fit":wall,"wall_clock_fit_available":wall is not None,"native_substeps_verified":False,
             "detailed_rows":0,"world_time_windows":0}
     details=[]
     for i,(row,s) in enumerate(zip(rows,samples)):
-        if row.get("physics_details_valid")!="1" or row["valid"]!="1":continue
+        if row.get("physics_details_valid")!="1" or row["valid"]!="1" or row["fly"]!="0" or row.get("wings","0")!="0":continue
         keys=("world_dt_s","sphere_mass_kg","capsule_mass_kg","gravity_force","gravity_error_scale","floor_normal_z")
         v=[detail_number(row,k) for k in keys]
         if any(a is None for a in v):continue
@@ -38,7 +41,7 @@ def inspect_capture(rows: Sequence[Mapping[str,str]]) -> dict:
         details.append((i,dt,ms,mc,force,scale,normal_z))
     report["detailed_rows"]=len(details)
     if not details:
-        report["status"]="historical_wall_clock_only";return report
+        report["status"]="historical_wall_clock_only" if wall is not None else "insufficient_wall_clock_windows";return report
     report["sphere_mass_kg_median"]=statistics.median(d[2] for d in details)
     report["capsule_mass_kg_median"]=statistics.median(d[3] for d in details)
     report["sphere_mass_kg_range"]=[min(d[2] for d in details),max(d[2] for d in details)]
