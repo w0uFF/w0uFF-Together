@@ -188,7 +188,7 @@ namespace big
 	static hotkey g_wouff_save_current_position("wouff_save_current_position", 0x5A); // Z
 	static hotkey g_wouff_tp_to_latest_saved_position("wouff_tp_to_latest_saved_position", 0x51); // Q
 	static std::atomic_bool g_wouff_fly_mode_state{false};
-	static hotkey g_wouff_fly_mode("wouff_fly_mode", VK_F7);
+	static hotkey g_wouff_fly_mode("wouff_fly_mode", 'N');
     // UI/input values are published atomically; only the game thread writes UE movement.
     static std::atomic<float> g_fly_speed{600.f};
     static std::atomic<bool> g_fly_scroll_adjust{true};
@@ -1413,7 +1413,7 @@ static void snapshot_body()
                     if (ImGui::Selectable("07  Experimental", selected_tab==6)) selected_tab=6;
                     ImGui::Separator();
                     ImGui::TextColored(ImVec4(.72f,.53f,.94f,1.f), "INSERT  /  Menu");
-                    ImGui::TextDisabled("F7  /  Fly toggle");
+                    ImGui::TextDisabled("N  /  Default Fly toggle");
                     ImGui::TextDisabled("F8  /  Repeat cut");
                     ImGui::Spacing();
                     ImGui::TextDisabled("ALL MODULES START OFF");
@@ -1596,22 +1596,20 @@ static void snapshot_body()
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "FLIGHT / FREE CAMERA");
                         ImGui::TextDisabled("Fly is optional; current compatibility build enables it in standalone practice only.");
-                        if (!wouff::feature_registry::enabled(wouff::feature_id::fly_mode))
-                            ImGui::TextWrapped("Enable the Fly module in Settings to use F7.");
-                        else
-                        {
-                            bool fly_enabled = g_wouff_fly_mode_state.load();
-                            if (ImGui::Checkbox("Fly enabled", &fly_enabled)) g_wouff_fly_mode_state.store(fly_enabled);
-                            ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
-                            float speed = g_fly_speed.load(std::memory_order_relaxed);
-                            if (ImGui::SliderFloat("Fly speed (cm/s)", &speed, 100.f, 3000.f, "%.0f"))
-                                g_fly_speed.store(speed, std::memory_order_relaxed);
-                            bool scroll = g_fly_scroll_adjust.load(std::memory_order_relaxed);
-                            if (ImGui::Checkbox("Mouse wheel changes Fly speed", &scroll))
-                                g_fly_scroll_adjust.store(scroll, std::memory_order_relaxed);
-                            ImGui::TextDisabled("Space = world up | Ctrl = world down | F7 = toggle Fly");
-                            ImGui::TextDisabled("Mouse wheel adjusts speed during Fly with the menu closed.");
+                        bool fly_enabled = wouff::feature_registry::enabled(wouff::feature_id::fly_mode) && g_wouff_fly_mode_state.load();
+                        if (ImGui::Checkbox("Fly enabled", &fly_enabled)) {
+                            wouff::feature_registry::set(wouff::feature_id::fly_mode, fly_enabled);
+                            g_wouff_fly_mode_state.store(fly_enabled);
                         }
+                        ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
+                        float speed = g_fly_speed.load(std::memory_order_relaxed);
+                        if (ImGui::SliderFloat("Fly speed (cm/s)", &speed, 100.f, 3000.f, "%.0f"))
+                            g_fly_speed.store(speed, std::memory_order_relaxed);
+                        bool scroll = g_fly_scroll_adjust.load(std::memory_order_relaxed);
+                        if (ImGui::Checkbox("Mouse wheel changes Fly speed", &scroll))
+                            g_fly_scroll_adjust.store(scroll, std::memory_order_relaxed);
+                        ImGui::TextDisabled("Space = world up | Ctrl = world down | N = default Fly toggle");
+                        ImGui::TextDisabled("Mouse wheel adjusts speed during Fly with the menu closed.");
                         if (wouff::feature_registry::enabled(wouff::feature_id::free_camera))
                             ImGui::Hotkey("Free camera hotkey", g_wouff_freecam_hotkey);
                         if (!tick_calls) ImGui::TextDisabled("Unreal tick not detected. Check Settings / Runtime diagnostics.");
@@ -2046,10 +2044,12 @@ static void snapshot_body()
                 std::memory_order_relaxed);
             return;
         }
-		if (wouff::feature_registry::enabled(wouff::feature_id::fly_mode) && msg == WM_KEYUP && wparam == g_wouff_fly_mode.get_vk_value())
+		if (msg == WM_KEYUP && wparam == g_wouff_fly_mode.get_vk_value())
 		{
 			// 只切状态；真正应用由每帧逻辑在角色就绪时完成（按键瞬间不在关卡里也不丢键）
-			g_wouff_fly_mode_state = !g_wouff_fly_mode_state;
+			const bool desired = !(wouff::feature_registry::enabled(wouff::feature_id::fly_mode) && g_wouff_fly_mode_state.load());
+            wouff::feature_registry::set(wouff::feature_id::fly_mode, desired);
+            g_wouff_fly_mode_state.store(desired);
 		}
 
 
