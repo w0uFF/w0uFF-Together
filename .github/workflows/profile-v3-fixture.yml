@@ -4,6 +4,7 @@ on:
     branches:
       - dev/current-sdk-race-controls
     paths:
+      - '.gitattributes'
       - 'next/overlay/profile/v3/**'
       - 'next/overlay/src/gui/gui.cpp'
       - 'tests/profile_v3_fixture.ps1'
