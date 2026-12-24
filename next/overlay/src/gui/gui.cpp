@@ -83,6 +83,7 @@ namespace big
         bool hosting_online_session      = false;
         int gi_players_in_session       = 0;
         int gamestate_player_states     = 0;
+        int active_player_states        = -1;
         bool race_lobby_widget_found    = false;
         bool race_mode_active           = false;
         unsigned long play_button_forced_frames = 0;
@@ -111,7 +112,8 @@ namespace big
 	static game_snapshot_t g_snap{};
     static std::mutex g_snapshot_mutex;
     static wouff::character_telemetry g_character_telemetry;
-    static std::atomic_int g_requested_bhop{0}; // 0=vanilla, 1=GPT strict, 2=JnkProd
+    static std::atomic_int g_requested_race_bhop{0}; // 0=vanilla, 1=GPT strict, 2=JnkProd
+    static std::atomic_int g_requested_normal_bhop{0}; // independent practice preference; cooked PAK changes require restart
     static std::atomic_int g_requested_race_seconds{0}; // 0 = vanilla duration
     static std::atomic_int g_race_timer_status{0};
     static std::atomic_int g_current_race_seconds{1800};
@@ -854,6 +856,7 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
     g_snap.hosting_online_session = false;
     g_snap.gi_players_in_session = 0;
     g_snap.gamestate_player_states = 0;
+    g_snap.active_player_states = -1;
     __try
     {
         g_snap.standalone_verified = world && SDK::UKismetSystemLibrary::IsStandalone(world);
@@ -874,8 +877,19 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
         if (game_state && game_state->IsA(SDK::AGameStateBase::StaticClass()))
         {
             const int replicated_players = game_state->PlayerArray.Num();
-            if (replicated_players >= 0 && replicated_players <= 16)
+            if (replicated_players >= 0 && replicated_players <= 16) {
                 g_snap.gamestate_player_states = replicated_players;
+                SDK::APlayerState* seen[16]{};
+                int count=0;
+                for(int i=0;i<replicated_players;++i){
+                    auto* ps=game_state->PlayerArray[i];
+                    if(!ps || ps->bIsInactive || ps->bIsSpectator || ps->bOnlySpectator || ps->bIsABot)continue;
+                    bool duplicate=false;
+                    for(int j=0;j<count;++j)if(seen[j]==ps)duplicate=true;
+                    if(!duplicate)seen[count++]=ps;
+                }
+                g_snap.active_player_states=count;
+            }
         }
     }
     __except(EXCEPTION_EXECUTE_HANDLER)
@@ -1022,7 +1036,7 @@ static void snapshot_body()
         g_snap.race_lobby_widget_found = false;
         g_snap.race_mode_active = (g_snap.selected_game_mode == 5);
         if (wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock) &&
-            g_requested_bhop.load() == 0 &&
+            g_requested_race_bhop.load() == 0 &&
             g_snap.race_mode_active && (g_snap.standalone_verified || (g_snap.session_gi_valid && g_snap.hosting_online_session)))
         {
             static SDK::UObject* race_lobby_cached = nullptr;
@@ -1120,7 +1134,8 @@ static void snapshot_body()
                 // remains separately controllable by Space / Ctrl.
                 const bool menu_open=g_gui && g_gui->is_open();
                 double f=menu_open?0.0:static_cast<double>(g_pawn->SelectMoveForwardAxis());
-                double r=menu_open?0.0:static_cast<double>(g_pawn->SelectMoveRightAxis());
+                // The native horizontal axis has the opposite sign to our camera-right basis.
+                double r=menu_open?0.0:-static_cast<double>(g_pawn->SelectMoveRightAxis());
                 if(!std::isfinite(f)||!std::isfinite(r)){f=0;r=0;}
                 f=std::clamp(f,-1.0,1.0);r=std::clamp(r,-1.0,1.0);
                 const double norm=std::sqrt(f*f+r*r);
@@ -1447,7 +1462,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-5  |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-6  |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -1455,9 +1470,10 @@ static void snapshot_body()
                     if (ImGui::Selectable("02  Flight", selected_tab==1)) selected_tab=1;
                     if (ImGui::Selectable("03  Visuals", selected_tab==2)) selected_tab=2;
                     if (ImGui::Selectable("04  Settings", selected_tab==3)) selected_tab=3;
-                    if (ImGui::Selectable("05  Race & B-Hop", selected_tab==5)) selected_tab=5;
-                    if (ImGui::Selectable("06  Character logs", selected_tab==4)) selected_tab=4;
-                    if (ImGui::Selectable("07  Experimental", selected_tab==6)) selected_tab=6;
+                    if (ImGui::Selectable("05  Race", selected_tab==5)) selected_tab=5;
+                    if (ImGui::Selectable("06  B-Hop", selected_tab==7)) selected_tab=7;
+                    if (ImGui::Selectable("07  Character logs", selected_tab==4)) selected_tab=4;
+                    if (ImGui::Selectable("08  Experimental", selected_tab==6)) selected_tab=6;
                     ImGui::Separator();
                     ImGui::TextColored(ImVec4(.72f,.53f,.94f,1.f), "INSERT  /  Menu");
                     ImGui::TextDisabled("N  /  Default Fly toggle");
@@ -1472,12 +1488,14 @@ static void snapshot_body()
                     const auto tick_calls = g_tick_calls.load(std::memory_order_relaxed);
                     if (selected_tab==5)
                     {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE / B-HOP");
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE — HOST SETTINGS");
                         const bool edit_host_rules=s_snap_valid && s_snap.session_gi_valid &&
                             (s_snap.hosting_online_session || s_snap.standalone_verified);
                         if (!edit_host_rules) {
                             ImGui::TextDisabled("Race rules are controlled by the lobby host.");
-                            ImGui::Text("Players present: %d",s_snap.gamestate_player_states);
+                            if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
+                            else ImGui::TextDisabled("Active player count unavailable.");
+                            ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
                             ImGui::TextDisabled("Host B-Hop profile synchronization is not yet available.");
                         } else {
                         ImGui::TextDisabled("HOST RULES");
@@ -1539,10 +1557,10 @@ static void snapshot_body()
                         bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
                         if(ImGui::Checkbox("Race 1-4 (vanilla B-Hop)",&race))
                             wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
-                        int profile=g_requested_bhop.load();
+                        int profile=g_requested_race_bhop.load();
                         const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
-                        if(ImGui::Combo("B-Hop profile",&profile,profiles,3)) g_requested_bhop.store(profile);
-                        ImGui::TextWrapped("A cooked Blueprint PAK cannot be safely hot-swapped. Profile selection is pending until restart; use the profile launcher.");
+                        if(ImGui::Combo("Race B-Hop profile",&profile,profiles,3)) g_requested_race_bhop.store(profile);
+                        ImGui::TextWrapped("Race profile is separate from the normal practice preference. A cooked Blueprint PAK is global until restart; live mode switching and peer synchronization are not implemented yet.");
                         if(profile!=0) ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Modified Race locked: peer capability transport not yet verified.");
                         static std::string profile_save_status;
                         if(ImGui::Button("Save profile for restart")) {
@@ -1557,11 +1575,34 @@ static void snapshot_body()
                         }
                         ImGui::TextWrapped("%s",profile_save_status.c_str());
 
-                        ImGui::Text("Players present: %d",s_snap.gamestate_player_states);
+                        if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
+                            else ImGui::TextDisabled("Active player count unavailable.");
+                            ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
                         ImGui::TextDisabled("All players must have the same verified B-Hop rules before modified Race can be enabled.");
 
 
                         }
+                    }
+                    else if(selected_tab==7)
+                    {
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"B-HOP — NORMAL PRACTICE");
+                        ImGui::TextWrapped("Independent preference for normal solo or private practice. Race uses its own host settings.");
+                        int profile=g_requested_normal_bhop.load();
+                        const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
+                        if(ImGui::Combo("Normal B-Hop profile",&profile,profiles,3)) g_requested_normal_bhop.store(profile);
+                        ImGui::TextWrapped("The current cooked PAK cannot be switched at runtime. Restart requests affect the entire game: restore vanilla before Race until live mode switching and verification are available.");
+                        static std::string normal_profile_status;
+                        if(ImGui::Button("Save normal profile for restart")) {
+                            try {
+                                wchar_t exe[4096]{};auto len=::GetModuleFileNameW(nullptr,exe,4096);
+                                if(!len||len>=4096)throw std::runtime_error("Game path unavailable");
+                                auto request=std::filesystem::path(exe).parent_path()/"WouffNextProfile.txt";
+                                std::ofstream out(request,std::ios::trunc);
+                                out<<0<<" "<<profile<<" "<<(g_unchained_requested.load()?1:0)<<"\n";
+                                out.flush();normal_profile_status=out.good()?"Saved: close the game and run the profile launcher.":"Could not save profile";
+                            } catch (...) { normal_profile_status="Could not save profile"; }
+                        }
+                        ImGui::TextWrapped("%s",normal_profile_status.c_str());
                     }
                     else if(selected_tab==6)
                     {
@@ -1647,8 +1688,8 @@ static void snapshot_body()
                         ImGui::Text("Session GI / hosting online session: %s / %s",
                             s_snap.session_gi_valid ? "YES" : "NO",
                             s_snap.hosting_online_session ? "YES" : "NO");
-                        ImGui::Text("Players in session (GI): %d, GameState PlayerStates: %d",
-                            s_snap.gi_players_in_session, s_snap.gamestate_player_states);
+                        ImGui::Text("Players in session (GI): %d, GameState PlayerStates: %d, active: %d",
+                            s_snap.gi_players_in_session, s_snap.gamestate_player_states, s_snap.active_player_states);
                         ImGui::Text("Race lobby widget: %s | race mode active: %s | Start forced frames: %lu",
                             s_snap.race_lobby_widget_found ? "FOUND" : "not found",
                             s_snap.race_mode_active ? "YES" : "no",
