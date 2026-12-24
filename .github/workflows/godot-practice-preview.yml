@@ -64,13 +64,22 @@ jobs:
           }
           if ($hashes.Count -ne 4 -or @($hashes | Select-Object -Unique).Count -ne 1) { throw 'Replay digests differed.' }
           "REPLAY_HASH=$($hashes[0])" | Out-File $env:GITHUB_ENV -Append
+      - name: Test collision preview with synthetic original convex fixture
+        shell: pwsh
+        run: |
+          $root=Join-Path $PWD 'godot/project'
+          $fixture=Join-Path $env:RUNNER_TEMP 'collision-fixture.json'
+          '{"format_version":1,"map":"Synthetic","height_origin_cm":0,"convex_candidates":[{"profile":"Custom","vertices_cm":[[0,0,0],[100,0,0],[0,100,0],[0,0,100]],"indices":[0,1,2,0,3,1,0,2,3,1,3,2]}]}' | Set-Content -Encoding utf8 $fixture
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://CollisionPreview.tscn -- "--catalogue=$fixture" --smoke-collision
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'COLLISION_PREVIEW_SMOKE real_data=true shapes=1 triangles=4'){throw 'Collision preview geometry smoke failed.'}
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','CollisionPreview.tscn','collision_preview.gd')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{
