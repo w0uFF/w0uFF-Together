@@ -1,0 +1,62 @@
+name: Publish Godot Practice Lab dev 18
+on:
+  push:
+    branches: ['release/godot-lab-dev-18']
+    paths: ['.github/workflows/publish-godot-lab-dev-18.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51544861090
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo 'e8b8d5d3f96cbe0ffe75f34dd24d2644353c2fab02075c2b7585a2b0e5038a65  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find . -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-18 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — dev 18 / paired run comparison
+
+          [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51544861090) passed 93 Python tests, actual Godot paired recording, unchanged reference/ghost replay, exact sampled-position CSV, incompatible/legacy archive handling, and reference indicator bounds at the low-resolution test.
+
+          - New recordings share an explicit local run ID for exact input history and sampled poses. Older input/ghost archives remain readable and are not guessed to be paired. If a pair cannot be proven, a comparison leaves unavailable personal poses blank.
+          - In Input History, Compare selected to TAS CSV outputs side-by-side inputs at equal executed tick indices in the compatible model, plus only actual recorded position samples. It never substitutes interpolated locations, and equal ticks do not imply equal spatial progress.
+          - J toggles a second reference input indicator while racing the TAS ghost or viewing a personal replay. Ghost mode follows the displayed reference clock; personal replay mode compares equal executed ticks. Stale inputs are cleared once the reference finishes.
+          - The exact 712-tick synthetic reference is unchanged. Existing personal ghost library, minimap, input indicator and single permanent BAT remain. Graphical interaction and native game physics still await owner validation.
+
+          EOF
+          gh release create godot-lab-dev-18 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target af526f815658a47bc51d08dfd90c6698e2bbaf78 --title 'Godot Practice Lab — dev 18' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-18/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-18'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
