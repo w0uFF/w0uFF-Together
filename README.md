@@ -6,14 +6,14 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Platform:** Windows x64 · DirectX 12
 
-**Latest development build:** [dev-36-12](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-12), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
+**Latest development build:** [dev-36-13](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-13), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
 > This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
 1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
-   **Direct download (dev-36-12):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-12/d3d12.dll) · [Previous dev-36-11 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-11)
+   **Direct download (dev-36-13):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-13/d3d12.dll) · [Previous dev-36-12 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-12)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -36,7 +36,9 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
 
-## dev-36-12 development update
+## dev-36-13 development update
+
+- **Personal Ghost Practice:** open Training or Race, arm a local run (and compatible personal ghosts), close the menu and move. Stop & save stores a bounded local pose archive; return to the same start (within 2 m) to compare up to ten recent compatible runs. Map and SDK identity are checked, but PAK physics may differ. Projected visual markers and a separate ghost comparison HUD, plus smaller dots on the Race height minimap, do not create actors, collide, simulate inputs, affect network players or alter scores. Fly, teleport and context changes cancel active recording. The native session / archive and mutation tests and Windows build passed; real game recording, archive reload, rendering and multiplayer roster still need testing. Ghost markers are not animated character models yet.
 
 - **Local Input Overlay:** enable it in Visuals to display physical WASD, jump, Shift/Ctrl and mouse button states alongside observed native movement axes, jump, sprint, ground state, speed and camera orientation. The overlay collects no key states when disabled/unfocused and stores nothing. It never simulates input. The Windows build and portable checks passed; rendering, focus changes and native readings still need in-game testing.
 
@@ -58,7 +60,7 @@ Features may vary by development release. Check the release notes and verify new
 
 All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
 
-[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-12) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51519514066) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
+[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-13) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51521464112) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
 
 ## Controls
 
@@ -75,7 +77,7 @@ All releases remain development builds. Use a private, consenting lobby or local
 | `Shift` | Temporary Fly speed boost (1.5×) |
 | Mouse wheel | Adjust Fly base speed across 100–100,000 cm/s |
 
-Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, or **B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-12). Existing custom keybindings may override defaults.
+Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, or **B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-13). Existing custom keybindings may override defaults.
 
 ## Builds and downloads
 
