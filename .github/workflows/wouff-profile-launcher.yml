@@ -17,13 +17,13 @@ jobs:
           $path=Join-Path $PWD 'next/overlay/profile/Test-Wouff-Profile.ps1'
           $result=& powershell.exe -NoLogo -NoProfile -File $path
           $result|Write-Host
-          if($LASTEXITCODE -ne 0 -or ($result -join "`n") -notmatch 'PROFILE_LAUNCHER_TESTS_OK checks=20'){throw 'Windows PowerShell profile fixture gate failed.'}
+          if($LASTEXITCODE -ne 0 -or ($result -join "`n") -notmatch 'PROFILE_LAUNCHER_TESTS_OK checks=26'){throw 'Windows PowerShell profile fixture gate failed.'}
       - name: PowerShell 7 fixture tests
         shell: pwsh
         run: |
           $result=& ./next/overlay/profile/Test-Wouff-Profile.ps1 6>&1
           $result|Write-Host
-          if(($result -join "`n") -notmatch 'PROFILE_LAUNCHER_TESTS_OK checks=20'){throw 'PowerShell 7 profile fixture gate failed.'}
+          if(($result -join "`n") -notmatch 'PROFILE_LAUNCHER_TESTS_OK checks=26'){throw 'PowerShell 7 profile fixture gate failed.'}
       - name: Archive launcher source only
         uses: actions/upload-artifact@v4
         with:
