@@ -82,6 +82,8 @@ namespace big
     };
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_bool g_checkpoint_scan_requested{false};
+    static std::atomic_uint64_t g_rescue_preview_request{0}; // world index and actor index, not UE pointers
+    static std::atomic_int g_rescue_preview_status{0}; // idle/queued/arrived/blocked/stale/no floor/no room/native failed
 	struct game_snapshot_t
 	{
 		bool pawn_valid              = false;
@@ -919,6 +921,54 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
     }
 }
 
+// Resolve the requested native rescue again in the current world, never trust
+// the render snapshot's location as a capsule destination. Use the character's
+// own base-to-capsule calculation and clearance trace, then the existing
+// host-practice teleport path. No speculative teleport into an empty space.
+static int try_rescue_preview(SDK::UWorld* world, SDK::ABP_Character_C* pawn, uint64_t request, bool authorized) noexcept
+{
+    __try{
+        if(!authorized || !wouff::feature_registry::enabled(wouff::feature_id::teleport))return 3;
+        if(!world || !pawn || !pawn->HasAuthority() || !pawn->Capsule || !pawn->Sphere || pawn->FlyMode)return 3;
+        const int request_world=static_cast<int>(request>>32);
+        const int request_actor=static_cast<int>(request&0xffffffffull)-1;
+        if(request_actor<0 || world->Index!=request_world || world->Levels.Num()<1 || world->Levels.Num()>128)return 4;
+        auto* rescue_class=SDK::ABP_RescuePoint_C::StaticClass();
+        if(!rescue_class)return 4;
+        SDK::ABP_RescuePoint_C* rescue=nullptr;
+        for(int l=0;l<world->Levels.Num() && !rescue;++l){
+            auto* level=world->Levels[l];if(!level || level->Actors.Num()<0 || level->Actors.Num()>250000)continue;
+            for(int i=0;i<level->Actors.Num();++i){
+                auto* actor=level->Actors[i];
+                if(actor && actor->Index==request_actor && actor->Class==rescue_class && !actor->bActorIsBeingDestroyed){
+                    rescue=reinterpret_cast<SDK::ABP_RescuePoint_C*>(actor);break;
+                }
+            }
+        }
+        if(!rescue || !rescue->Arrow || !rescue->Sphere1)return 4;
+        const auto sphere=rescue->Sphere1->K2_GetComponentLocation();
+        const auto arrow=rescue->Arrow->K2_GetComponentLocation();
+        if(!std::isfinite(sphere.X)||!std::isfinite(sphere.Y)||!std::isfinite(arrow.Z))return 4;
+        const SDK::FVector base{sphere.X,sphere.Y,arrow.Z+20.0};
+        const double half=pawn->Capsule->GetScaledCapsuleHalfHeight();
+        if(!std::isfinite(half)||half<10||half>300)return 4;
+        SDK::FVector target=pawn->GetCapsuleLocationFromBase(base,0.0);
+        if(!std::isfinite(target.X)||!std::isfinite(target.Y)||!std::isfinite(target.Z))return 4;
+        // Refuse to trust unexpected native return values.
+        if(std::abs(target.X-base.X)>1 || std::abs(target.Y-base.Y)>1 || std::abs(target.Z-base.Z-half)>2)return 4;
+        SDK::TArray<SDK::AActor*> ignore{};
+        SDK::FHitResult floor{};
+        SDK::FVector floor_end{target.X,target.Y,target.Z-half-150.0};
+        const bool hit=SDK::UKismetSystemLibrary::LineTraceSingle(pawn,target,floor_end,SDK::ETraceTypeQuery::TraceTypeQuery1,false,ignore,SDK::EDrawDebugTrace::None,&floor,true,SDK::FLinearColor{},SDK::FLinearColor{},0.0f);
+        if(!hit || !floor.bBlockingHit || floor.bInitialOverlap || !std::isfinite(floor.ImpactNormal.Z) || floor.ImpactNormal.Z<=0.7)return 5;
+        bool room=false;
+        pawn->CapsuleHasRoomCheck(pawn->Capsule,target,0.0,0.0,SDK::EDrawDebugTrace::None,ignore,&room);
+        if(!room)return 6;
+        SetPlayerPosition(pawn,target);
+        return g_tp_runtime_status.load()==1?2:7;
+    } __except(EXCEPTION_EXECUTE_HANDLER){return 7;}
+}
+
 // On-demand read-only enumeration of loaded level actors. A POD-only
 // game-thread routine; never retain UE pointers across a world change.
 static void scan_checkpoint_previews(SDK::UWorld* world) noexcept
@@ -1152,6 +1202,9 @@ static void snapshot_body()
             const bool practice_mode = active_mode>=0 && active_mode<5;
             // Keep checkpoint teleport restricted to verified host practice outside Race.
             const bool authorized_practice = host_authority && practice_mode;
+            if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request){
+                g_rescue_preview_status.store(try_rescue_preview(World,g_pawn,rescue_request,authorized_practice));
+            }
             if (const auto pending = g_teleports.consume(); pending)
             {
                 if (!authorized_practice || !wouff::feature_registry::enabled(wouff::feature_id::teleport))
@@ -1547,7 +1600,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-8  |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-9  |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -2224,14 +2277,14 @@ static void snapshot_body()
             ImGui::SetNextWindowSize(ImVec2(880,690),ImGuiCond_FirstUseEver);
             if(ImGui::Begin("Checkpoint Browser | Experimental",&checkpoint_browser_open)){
                 ImGui::TextUnformatted("LOADED WORLD / NATIVE CHECKPOINTS");
-                ImGui::TextWrapped("Read-only research preview. Points are discovered from the current world, not a hardcoded map. Native rescue destinations are not verified capsule positions yet.");
+                ImGui::TextWrapped("Experimental local host practice. Points are discovered from the loaded world. Rescue teleport checks the native capsule destination, ground and clearance before moving your character; game testing is still required.");
                 if(ImGui::Button("Refresh loaded checkpoints"))g_checkpoint_scan_requested.store(true);
                 ImGui::SameLine();ImGui::TextDisabled("%d loaded landmarks",s_snap.checkpoint_count);
                 if(s_snap.checkpoint_scan_status==0)ImGui::TextDisabled("Waiting for world scan.");
                 if(s_snap.checkpoint_scan_status<0)ImGui::TextColored(ImVec4(1,.6f,.4f,1),"Scan unavailable; refresh in the loaded map.");
                 if(s_snap.checkpoint_scan_status==2)ImGui::TextDisabled("Partial scan: loaded points only.");
                 static int selected=-1, selected_world=-1, filter=0;
-                if(selected_world!=s_snap.checkpoint_world_index){selected_world=s_snap.checkpoint_world_index;selected=-1;}
+                if(selected_world!=s_snap.checkpoint_world_index){selected_world=s_snap.checkpoint_world_index;selected=-1;g_rescue_preview_status.store(0);}
                 const char* filters[]={"All","Rescue points","Visible checkpoints"};ImGui::Combo("Filter",&filter,filters,3);
                 static std::string query;ImGui::InputText("Filter altitude / ID",&query);
                 const int count=std::clamp(s_snap.checkpoint_count,0,kMaxCheckpointPreviews);
@@ -2268,9 +2321,25 @@ static void snapshot_body()
                 ImGui::EndChild();
                 for(int i=0;i<count;++i){const auto& p=s_snap.checkpoint_previews[i];if(p.actor_index!=selected)continue;
                     ImGui::Text("Actor centre: %.1f, %.1f, %.1f",p.center.X,p.center.Y,p.center.Z);
-                    if(p.native_candidate_valid){ImGui::Text("Native rescue input candidate: %.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);if(ImGui::Button("Copy candidate coordinates")){char coords[120];snprintf(coords,sizeof(coords),"%.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);ImGui::SetClipboardText(coords);}}
+                    if(p.native_candidate_valid){
+                        ImGui::Text("Native rescue base: %.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);
+                        if(ImGui::Button("Copy candidate coordinates")){char coords[120];snprintf(coords,sizeof(coords),"%.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);ImGui::SetClipboardText(coords);}
+                        ImGui::SameLine();
+                        const bool can_test=wouff::feature_registry::enabled(wouff::feature_id::teleport)&&g_fly_host_authority.load()&&g_fly_observed_mode.load()>=0&&g_fly_observed_mode.load()<5&&s_snap.checkpoint_world_index>=0&&p.actor_index>=0;
+                        if(!can_test)ImGui::BeginDisabled();
+                        if(ImGui::Button("Check & teleport (experimental)")){
+                            const uint64_t encoded=(static_cast<uint64_t>(static_cast<uint32_t>(s_snap.checkpoint_world_index))<<32)|(static_cast<uint32_t>(p.actor_index)+1ull);
+                            g_rescue_preview_status.store(1);
+                            g_rescue_preview_request.store(encoded);
+                        }
+                        if(!can_test)ImGui::EndDisabled();
+                        ImGui::TextDisabled("Enable checkpoints; host practice outside Race, Fly off.");
+                    }else ImGui::TextDisabled("This visible landmark has no native rescue destination; pick a nearby rescue point.");
                     break;
                 }
+                const char* rescue_status[]={"Idle","Checking native destination...","Arrived at checked capsule target (experimental)","Blocked: host practice / Fly / checkpoint setting","Stale or invalid native destination","No walkable floor detected","Capsule clearance test failed","Native movement did not confirm arrival"};
+                const int rs=g_rescue_preview_status.load();
+                ImGui::Text("Rescue teleport: %s",rescue_status[rs>=0&&rs<=7?rs:7]);
             }
             ImGui::End();
         }
