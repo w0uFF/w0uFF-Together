@@ -1,3 +1,6 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 // Reproduce the overlay PCH's missing COM interface macro.
 #undef interface
