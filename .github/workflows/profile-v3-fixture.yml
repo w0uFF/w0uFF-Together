@@ -1,0 +1,21 @@
+name: Profile v3 Windows fixture
+on:
+  push:
+    branches:
+      - dev/current-sdk-race-controls
+    paths:
+      - 'next/overlay/profile/v3/**'
+      - 'next/overlay/src/gui/gui.cpp'
+      - 'tests/profile_v3_fixture.ps1'
+      - '.github/workflows/profile-v3-fixture.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify install, selection and rollback using synthetic PAK fixtures
+        shell: powershell
+        run: ./tests/profile_v3_fixture.ps1
