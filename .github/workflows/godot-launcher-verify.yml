@@ -26,3 +26,5 @@ jobs:
         with:
           name: verified-godot-test-bat
           path: godot/Wouff-Godot-Test.bat
+
+# Retry after switching hash/zip operations to .NET APIs (Windows PowerShell module-independent).
