@@ -6,14 +6,14 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Platform:** Windows x64 · DirectX 12
 
-**Latest development build:** [dev-36-1](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-1), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
+**Latest development build:** [dev-36-2](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-2), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
 > This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
 1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
-   **Direct download (dev-36-1):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-1/d3d12.dll) · [Previous dev-35-1 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-35-1)
+   **Direct download (dev-36-2):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-2/d3d12.dll) · [Previous dev-36-1 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-1)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -29,36 +29,38 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 ## Features
 
 - **Practice / checkpoints:** Save positions and teleport back to practice difficult cuts. Development builds also include work on custom checkpoint management.
-- **Fly mode:** Toggle Fly with **`F7`**. Development builds introduce adjustable speed, mouse-wheel control, and camera-independent vertical movement (**`Space`** up / **`Ctrl`** down).
+- **Fly mode:** Direct Flight tab activation, default **`N`** hotkey, adjustable speed and vertical movement (**`Space`** up / **`Ctrl`** down). **Known issue:** Fly was reported not working in dev-36-1; the underlying runtime repair is pending.
 - **Free camera and visuals:** Additional exploration and diagnostic tools, configurable from the mod menu.
-- **Native Race Mode unlock:** The stock game keeps the lobby Start button greyed out in a Race lobby until four players have joined. Enable **Settings → Native race unlock**, then lobbies with 1–3 players can start natively — solo time trials and 1v1 races use the game's own scoring, countdown and end screen.
+- **Native Race Mode unlock:** The stock game keeps the lobby Start button greyed out in a Race lobby until four players have joined. The detected host can enable **Race & B-Hop → Private practice with consenting players** and **Race 1–4 (vanilla B-Hop)**; lobbies with 1–4 players can then start natively — solo time trials and 1v1 races use the game's own scoring, countdown and end screen.
 - The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
 
-## dev-36-1 development update
+## dev-36-2 development update
 
-- Current SDK compatibility: Windows x64 binary compiles; in-game Fly and other runtime paths require verification.
-- Race 1–4: private lobby host readiness for real selected players. Solo Race, 1v1 Race and the custom countdown have been confirmed working in-game by w0uFF. The standalone B-Hop/Race PAK combination is reported to work; the integrated DLL peer compatibility checks are still under development. Three- and four-player combinations need additional verification.
+- Current SDK compatibility: Windows x64 binary compiles. Fly control accessibility improved; the runtime Fly issue remains open.
+- Race 1–4: private lobby host readiness for real selected players. Solo Race, 1v1 Race and the custom countdown have been confirmed working in-game by w0uFF. The standalone B-Hop/Race PAK combination is confirmed working in solo Race; the integrated DLL peer compatibility checks are still under development. Three- and four-player combinations need additional verification.
 - B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Profile installation and authenticated peer compatibility are still being integrated; modified Race launches remain locked.
 - Character CSV telemetry: opt-in, bounded capture of local position, velocity, acceleration, jump, wing, and ground-contact observations. Inferred events are not a full engine trace.
-- Race countdown (1–120 minutes in dev-36-1): confirmed working in-game by w0uFF; the next development build moves it into Race & B-Hop, keeps the quick slider, and adds typed duration and a maximum-duration button (up to 2,147,483,647 seconds, subject to runtime validation).
+- Race countdown: confirmed working in-game by w0uFF at two hours. Now in Race & B-Hop, with a quick slider, typed minutes and a maximum-duration button (up to 2,147,483,647 seconds, subject to runtime validation). Race settings can be edited only by the detected host.
 - **Experimental:** Unchained, pending runtime verification.
 
 All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
 
-[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-1) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51476400811) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
+[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-2) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51482232610) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
 
 ## Controls
 
 | Key | Action |
 | --- | --- |
 | `INSERT` | Open or close the mod menu |
-| `F7` | Toggle Fly (when the module is enabled) |
+| `N` | Toggle Fly (default binding; runtime fix pending) |
+| `Z` | Save current position (when Teleport is enabled) |
+| `Q` | Recall last saved position (when Teleport is enabled) |
 | `F8` | Repeat the selected calibrated cut (when Teleport is enabled) |
 | `Space` / `Ctrl` | Fly up / down in builds that include the updated Fly controls |
 
-Modules can be enabled or disabled under **`INSERT → Settings`**.
+Fly controls are available directly in **Flight**. Other module controls remain under **Settings** in this build. Existing custom keybindings may override defaults.
 
 ## Builds and downloads
 
