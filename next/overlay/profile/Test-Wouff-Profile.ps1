@@ -1,0 +1,61 @@
+$ErrorActionPreference='Stop'
+$root=Join-Path ([IO.Path]::GetTempPath()) ('WouffProfileTest-'+[guid]::NewGuid().ToString('N'))
+$game=Join-Path $root 'game'
+$win=Join-Path $game 'ChainedTogether/Binaries/Win64'
+$paks=Join-Path $game 'ChainedTogether/Content/Paks'
+$script=Join-Path $root 'profile'
+$store=Join-Path $script 'PakProfiles'
+New-Item -ItemType Directory -Force $win,$paks,$store|Out-Null
+New-Item -ItemType File -Path (Join-Path $win 'ChainedTogether-Win64-Shipping.exe')|Out-Null
+Copy-Item (Join-Path $PSScriptRoot 'Start-Wouff-Profile.ps1') (Join-Path $script 'Start-Wouff-Profile.ps1')
+$apply=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1')
+$fixtures=@{
+ 'ChainedTogether-Race-1to4-GPT_P.pak'='db6d7a2294ecd401c8eae050cb82ef7773ff2db93d7b014a6397e93aa2776aee'
+ 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak'='519db5c0eae456cf19394952fdce19d7b55a28163bcb8dfa8c9073a283428cd8'
+ 'JnkProd-BHop_P.pak'='159ab82369962dbcb379bc5e7e2d83b407d473d1efbf32102ecc9bd4bc04767a'
+ 'ChainedTogether-Unchained-Private-Practice_P.pak'='4257bacebf9bb3e6a7b4869476c122901d038b472bbb2bf20e6f1083497eb113'
+}
+# Only test fixture manifest hashes are replaced in an isolated copy. No real PAKs or game files.
+foreach($name in $fixtures.Keys){
+  $file=Join-Path $store $name
+  [IO.File]::WriteAllText($file,"synthetic fixture $name")
+  $digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+  $apply=$apply.Replace($fixtures[$name],$digest)
+}
+[IO.File]::WriteAllText((Join-Path $script 'Apply-Wouff-Profile.ps1'),$apply)
+$start=Join-Path $script 'Start-Wouff-Profile.ps1'
+$req=Join-Path $win 'WouffNextProfile.txt'
+$settings=Join-Path $win 'WouffLauncherSettings.json'
+$managed=Join-Path $win 'WouffManagedPaks.json'
+$checks=0
+function Check([bool]$Condition,[string]$Label){if(-not $Condition){throw "FAIL $Label"};$script:checks++;Write-Host "PASS $Label"}
+try{
+  & $start -GameRoot $game -StageOnly -Selection '0 0 0' -RememberChoice
+  Check ((Get-Content -Raw -LiteralPath $settings|ConvertFrom-Json).remember -eq $true) 'Vanilla choice remembered'
+  & $start -GameRoot $game -StageOnly
+  Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'Unchanged remembered choice reused'
+  & $start -GameRoot $game -StageOnly -Selection '0 1 0' -RememberChoice
+  Check (Test-Path -LiteralPath (Join-Path $paks 'Wouff_gpt_P.pak')) 'GPT stage selected exact hash'
+  Check (-not(Test-Path -LiteralPath (Join-Path $paks 'Wouff_jnkprod_P.pak'))) 'No other B-Hop profile active'
+  & $start -GameRoot $game -StageOnly -Selection '0 2 0' -RememberChoice
+  Check ((Test-Path -LiteralPath (Join-Path $paks 'Wouff_jnkprod_P.pak')) -and -not(Test-Path -LiteralPath (Join-Path $paks 'Wouff_gpt_P.pak'))) 'Profile switch retains one active PAK'
+  $manual=Join-Path $paks 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak'
+  Copy-Item -LiteralPath (Join-Path $store ([IO.Path]::GetFileName($manual))) -Destination $manual
+  & $start -GameRoot $game -StageOnly -Selection '0 0 0' -RememberChoice
+  Check (-not(Test-Path -LiteralPath $manual)) 'Known manually installed PAK moved out of active folder'
+  Check ((Get-ChildItem -LiteralPath $win -Filter ([IO.Path]::GetFileName($manual)) -Recurse -File).Count -ge 1) 'Known manual PAK preserved in backup'
+  $bad=Join-Path $paks 'unknown-bhop_P.pak';[IO.File]::WriteAllText($bad,'unrecognized fixture')
+  $failed=$false;try{& $start -GameRoot $game -StageOnly -Selection '0 1 0'}catch{$failed=$true}
+  Check $failed 'Unrecognized conflicting PAK rejected'
+  Check ((Get-Content -Raw -LiteralPath $bad) -eq 'unrecognized fixture') 'Unknown PAK untouched'
+  Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'Profile request rolled back after failure'
+  Remove-Item -LiteralPath $bad
+  $failed=$false;try{& $start -GameRoot $game -StageOnly -Selection '1 1 0'}catch{$failed=$true}
+  Check $failed 'Modified Race remains locked'
+  $gpt=Join-Path $store 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak'
+  [IO.File]::WriteAllText($gpt,'corrupted fixture')
+  $failed=$false;try{& $start -GameRoot $game -StageOnly -Selection '0 1 0'}catch{$failed=$true}
+  Check $failed 'Incorrect source PAK hash rejected'
+  Check ((Get-Content -Raw -LiteralPath $managed).Trim() -eq '[]') 'Managed profile stays Vanilla'
+  Write-Host "PROFILE_LAUNCHER_TESTS_OK checks=$checks"
+}finally{Remove-Item -LiteralPath $root -Recurse -Force}
