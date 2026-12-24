@@ -958,7 +958,8 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
             if(!gs || !gs->IsA(SDK::AGS_Game_C::StaticClass())) return;
             auto* game=static_cast<SDK::AGS_Game_C*>(gs);
             g_current_race_seconds.store(game->InitialCountdown);
-            if(!g_private_practice_confirmed.load() || !game->HasAuthority() || g_snap.selected_game_mode!=5) return;
+            if(!game->HasAuthority() || g_snap.selected_game_mode!=5 ||
+               !(g_snap.standalone_verified || (g_snap.session_gi_valid && g_snap.hosting_online_session))) return;
             if(game->GameBegun || game->CharactersAreAttached){g_race_timer_status.store(2);return;}
             int duration=g_requested_race_seconds.load();
             if(!duration)return; // opt-in only
@@ -1016,12 +1017,12 @@ static void snapshot_body()
         snapshot_session_state(World);
 
         // A modified Race requires a verified roster handshake (not active in this compatibility build).
-        // Vanilla Race can be requested by the explicitly confirmed private host alone.
+        // Vanilla Race can be requested by the detected host alone.
         g_snap.race_lobby_widget_found = false;
         g_snap.race_mode_active = (g_snap.selected_game_mode == 5);
         if (wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock) &&
-            g_requested_bhop.load() == 0 && g_private_practice_confirmed.load() &&
-            g_snap.race_mode_active && (g_snap.standalone_verified || g_snap.hosting_online_session))
+            g_requested_bhop.load() == 0 &&
+            g_snap.race_mode_active && (g_snap.standalone_verified || (g_snap.session_gi_valid && g_snap.hosting_online_session)))
         {
             static SDK::UObject* race_lobby_cached = nullptr;
             static int race_rescan_in=0;
@@ -1437,7 +1438,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-4  |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-5  |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -1523,11 +1524,9 @@ static void snapshot_body()
                         if(status==1) ImGui::TextDisabled("Applied on host before starting.");
                         else if(status==2) ImGui::TextDisabled("Already started; changes apply to the next lobby.");
                         else if(status<0) ImGui::TextDisabled("GameState read failed; not applied.");
-                        else ImGui::TextDisabled("Not applied. Host Race lobby and private practice confirmation required.");
+                        else ImGui::TextDisabled("Not applied. Host Race lobby required.");
                         ImGui::SeparatorText("Race settings");
-                        bool private_match=g_private_practice_confirmed.load();
-                        if(ImGui::Checkbox("Private practice with consenting players", &private_match))
-                            g_private_practice_confirmed.store(private_match);
+                        ImGui::TextDisabled("Host-only Race controls. Use in private lobbies.");
                         bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
                         if(ImGui::Checkbox("Race 1-4 (vanilla B-Hop)",&race))
                             wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
