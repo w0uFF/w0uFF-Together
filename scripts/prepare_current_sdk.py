@@ -38,10 +38,7 @@ with tempfile.TemporaryDirectory() as temp:
     old_name='Temp_real_Variable_1'
     new_name='Temp_real_Variable_1__sdk_06C8'
     assert new_name not in parameters and new_name not in assertions
-    declaration=r'(?m)^([^\n]*\bdouble\s+)Temp_real_Variable_1(;[^\n]*// 0x06C8\(0x0008\)[^\n]*)
-shutil.copytree('next/overlay',root,dirs_exist_ok=True)
-print('Current SDK reconstructed and verified; runtime overlay applied.')
-
+    declaration=r'(?m)^([^\n]*\bdouble\s+)Temp_real_Variable_1(;[^\n]*// 0x06C8\(0x0008\)[^\n]*)$'
     parameters,n=re.subn(declaration,lambda m:m.group(1)+new_name+m.group(2),parameters)
     assert n==1,'Unexpected PC_Game duplicate declaration'
     old_assertion="static_assert(offsetof(PC_Game_C_ExecuteUbergraph_PC_Game, Temp_real_Variable_1) == 0x0006C8, \"Member 'PC_Game_C_ExecuteUbergraph_PC_Game::Temp_real_Variable_1' has a wrong offset!\");"
