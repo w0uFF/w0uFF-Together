@@ -1,0 +1,51 @@
+name: Retire paused Godot preview releases
+on:
+  push:
+    branches: ['maintenance/retire-godot-releases']
+    paths: ['.github/workflows/retire-godot-releases.yml']
+permissions:
+  contents: write
+jobs:
+  retire:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm exact authorized release set and remove release records only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > selected.txt <<'EOF'
+          godot-lab-dev-9 495729205
+          godot-lab-dev-8 495718108
+          godot-lab-dev-7 495711905
+          godot-lab-dev-6 495699264
+          godot-lab-dev-5 495679158
+          godot-lab-dev-4 495660064
+          godot-lab-dev-3 495650023
+          godot-lab-dev-2 495642251
+          godot-lab-dev-18 495825458
+          godot-lab-dev-17 495797853
+          godot-lab-dev-16 495783300
+          godot-lab-dev-15 495778812
+          godot-lab-dev-14 495768922
+          godot-lab-dev-13 495752157
+          godot-lab-dev-12 495749907
+          godot-lab-dev-11 495747297
+          godot-lab-dev-10 495742358
+          godot-lab-dev-1 495637238
+          EOF
+          # First validate every release; never delete a tag or unrelated release.
+          while read -r tag id; do
+            [[ "$tag" =~ ^godot-lab-dev-([1-9]|1[0-8])$ ]]
+            actual="$(gh api "repos/$GH_REPO/releases/$id" --jq .tag_name)"
+            test "$actual" = "$tag"
+          done < selected.txt
+          while read -r tag id; do
+            gh api --method DELETE "repos/$GH_REPO/releases/$id"
+            echo "Retired release $tag (git tag retained)"
+          done < selected.txt
+          found="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name | startswith("godot-lab-dev-")) | .tag_name')"
+          test -z "$found"
+          echo "All 18 approved Godot preview releases retired."
