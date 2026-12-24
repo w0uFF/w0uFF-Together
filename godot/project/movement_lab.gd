@@ -3,6 +3,7 @@ extends Node3D
 ## Distances in metres. Only gravity/jump/pad timing come from decoded vanilla data.
 const GhostArchive = preload("res://ghost_archive.gd")
 const AirControl = preload("res://air_control.gd")
+const PrivateAudio = preload("res://private_audio.gd")
 const TICK_HZ := 240
 const GRAVITY := 26.0
 const JUMP_DELTA_V := 12.75
@@ -71,6 +72,12 @@ var air_projection := 0.0
 var air_limit := 0.0
 var ghost_smoke := false
 var ghost_test_directory := ""
+var jump_audio: Array[AudioStreamWAV]=[]
+var foot_audio: Array[AudioStreamWAV]=[]
+var effect_player: AudioStreamPlayer3D
+var foot_player: AudioStreamPlayer3D
+var foot_distance := 0.0
+var local_audio_enabled := true
 
 
 func _ready() -> void:
@@ -85,7 +92,12 @@ func _ready() -> void:
 	if ghost_smoke:
 		ghost_test_directory="user://ghost_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
 	build_scene()
-	if not smoke: refresh_ghosts()
+	if not smoke:
+		refresh_ghosts()
+		jump_audio=PrivateAudio.load_clips(PrivateAudio.JUMPS)
+		foot_audio=PrivateAudio.load_clips(PrivateAudio.FOOTSTEPS)
+		effect_player=AudioStreamPlayer3D.new();effect_player.volume_db=-10;add_child(effect_player)
+		foot_player=AudioStreamPlayer3D.new();foot_player.volume_db=-15;add_child(foot_player)
 	reset_run()
 	if smoke:
 		mode="SCRIPTED SMOKE"
@@ -153,7 +165,7 @@ func build_scene() -> void:
 	mode_label=Label.new();mode_label.add_theme_font_size_override("font_size",22);content.add_child(mode_label)
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser\nResearch approximation — not an official TAS run";content.add_child(help)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  M mute local effects\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -170,7 +182,7 @@ func reset_run() -> void:
 		player.queue_free()
 	create_player()
 	player.global_position=START;player.velocity=Vector3.ZERO
-	tick=0;observed_jumps=0;observed_launch_v=0;observed_start_y=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
+	tick=0;foot_distance=0;observed_jumps=0;observed_launch_v=0;observed_start_y=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
 
 func _unhandled_input(event: InputEvent) -> void:
 	if smoke:return
@@ -198,6 +210,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				if mode!="MANUAL":ghost_status="Reset or save before changing the research model.";return
 				movement_model="legacy" if movement_model=="projection_air" else "projection_air"
 				refresh_ghosts();reset_run();ghost_status="Air model changed; compatible ghost histories only."
+			KEY_M:
+				local_audio_enabled=not local_audio_enabled
+				if not local_audio_enabled:
+					effect_player.stop();foot_player.stop()
 			KEY_F12:
 				if mode!="MANUAL":ghost_status="Reset or save before changing the research model.";return
 				movement_model="legacy" if movement_model=="observed_vertical" else "observed_vertical"
@@ -332,6 +348,16 @@ func _physics_process(delta: float) -> void:
 		else:player.velocity.y=maxf(-MAX_FALL,player.velocity.y-GRAVITY*delta)
 	if observed_smoke and observed_jumps==1 and observed_launch_v==0:observed_launch_v=player.velocity.y
 	player.move_and_slide();max_altitude=maxf(max_altitude,player.global_position.y)
+	if not smoke and local_audio_enabled:
+		if event_name.contains(" jump") and not jump_audio.is_empty():
+			effect_player.position=player.position;effect_player.stream=jump_audio[tick%jump_audio.size()];effect_player.play()
+		if grounded and player.is_on_floor() and not foot_audio.is_empty():
+			var d:=player.position-pos
+			foot_distance+=Vector2(d.x,d.z).length()
+			if foot_distance>=0.8:
+				foot_distance=fmod(foot_distance,0.8);foot_player.position=player.position
+				foot_player.stream=foot_audio[tick%foot_audio.size()];foot_player.play()
+		elif not grounded:foot_distance=0.0
 	if smoke or mode=="REPLAY":digest_rows.append("%d|%.6f|%.6f|%.6f|%.6f|%.6f|%.6f|%s"%[tick,player.position.x,player.position.y,player.position.z,player.velocity.x,player.velocity.y,player.velocity.z,event_name])
 	if air_smoke:
 		air_quantized_rows.append("%d|%d|%d|%d|%d|%d|%d|%s" %[tick,roundi(player.position.x*1000),roundi(player.position.y*1000),roundi(player.position.z*1000),roundi(player.velocity.x*1000),roundi(player.velocity.y*1000),roundi(player.velocity.z*1000),event_name])
@@ -349,6 +375,7 @@ func _physics_process(delta: float) -> void:
 	camera.position=player.position-look*6+Vector3(0,3.0,0);camera.look_at(player.position+look*2+Vector3(0,1.0+pitch*3,0))
 	mode_label.text="WOUFF  /  MOVEMENT LAB    —    "+mode
 	hud.text="Tick %d  •  %d Hz\nW:%d  A:%d  S:%d  D:%d  SPACE:%d\nMouse Δ %.1f / %.1f   yaw %.1f°\nHeight %.2f m  •  speed %.2f m/s  •  vertical %.2f\nGround %s  •  pad contact %d  impulse %d  %s"%[tick,TICK_HZ,int(movement.y>0),int(movement.x<0),int(movement.y<0),int(movement.x>0),int(bool(row.jump)),float(row.mouse_x),float(row.mouse_y),rad_to_deg(yaw),player.position.y,player.velocity.length(),player.velocity.y,"yes" if grounded else "no",pad_contacts,pad_impulses,event_name]
+	hud.text+="\nLocal effects: "+("mute" if not local_audio_enabled else "private WAV" if not jump_audio.is_empty() else "none loaded")
 	hud.text+="\nModel: "+("projected air research" if movement_model=="projection_air" else "historical vertical fit" if movement_model=="observed_vertical" else "legacy approximation")
 	if movement_model=="observed_vertical":hud.text+="\nObserved-session gravity %.2f m/s²; pad still synthetic." % OBSERVED_GRAVITY
 	if movement_model=="projection_air":hud.text+="\nProjection %.2f / limit %.2f m/s" %[air_projection,air_limit]
