@@ -1,0 +1,32 @@
+#include "features/practice_splits.hpp"
+#include <cassert>
+#include <sstream>
+using namespace wouff;
+int main(){
+ practice_timer t;
+ split_context c{5,17,0,0,"Map",true,{0,0,0}};
+ assert(t.add_segment("Map",{"Rise",split_gate::altitude,{0,0,100},500}));
+ assert(t.add_segment("Map",{"Finish",split_gate::sphere,{300,0,150},100}));
+ assert(t.arm(c));t.observe(c,1000,false,false);assert(t.view().state==split_state::armed);
+ t.observe(c,1100,true,false);assert(t.view().state==split_state::running);
+ c.position.z=110;c.observed_igt_s=1;t.observe(c,1550,true,false);
+ assert(t.view().current==std::vector<int64_t>{450});
+ c.position={300,0,150};t.observe(c,1900,true,false);
+ auto v=t.view();assert(v.state==split_state::complete&&v.current==std::vector<int64_t>({450,800})&&v.plan.segments[1].pb_ms==800&&v.plan.segments[1].best_ms==350);
+ assert(v.observed_igt_s==1);
+ std::stringstream file;assert(write_split_plan(file,v.plan));auto roundtrip=read_split_plan(file);assert(roundtrip&&roundtrip->segments[1].pb_ms==800);
+ std::stringstream xml;assert(export_practice_lss(xml,*roundtrip));assert(xml.str().find("<RealTime>00:00:00.800</RealTime>")!=std::string::npos);
+ assert(xml_escape_split("<&\"")=="&lt;&amp;&quot;");
+ assert(valid_split_name("Départ")&&!valid_split_name(std::string("Bad\xff")));
+ assert(split_time_text(3723456)=="01:02:03.456");
+ t.reset();c.position={0,0,0};t.observe(c,3000,false,true);c.position.z=120;t.observe(c,3500,true,false);
+ c.position={300,0,150};t.observe(c,3900,true,false);v=t.view();assert(v.plan.segments[1].pb_ms==800);
+ t.reset();c.position={0,0,0};t.observe(c,4000,false,true);c.position.z=110;t.observe(c,4100,true,false,true);assert(t.view().state==split_state::cancelled&&t.view().plan.segments[1].pb_ms==800);
+ auto preset=classic_reference_plan();assert(valid_split_plan(preset)&&preset.segments.size()==14);
+ assert(!entering_split_gate({"Z",split_gate::altitude,{0,0,100},500},{0,0,120},{0,0,130}));
+ assert(!entering_split_gate({"S",split_gate::sphere_above,{0,0,100},100},{0,0,0},{0,0,50}));
+ auto bad=*roundtrip;bad.segments[0].pb_ms=-1;assert(!valid_split_plan(bad));
+ std::stringstream oversized("WOUFF_SPLIT_PLAN_V1\nMap 0 999999999\n");assert(!read_split_plan(oversized));
+ t.reset();c.map="Wrong";assert(!t.arm(c));
+ assert(t.add_segment("Map",{"Manual Finish",split_gate::manual,{0,0,0},500}));assert(t.view().plan.segments[0].pb_ms==-1);
+}
