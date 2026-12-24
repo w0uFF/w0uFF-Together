@@ -10,6 +10,7 @@
 #include "features/practice_splits.hpp"
 #include "features/livesplit_import.hpp"
 #include "features/hud_placement.hpp"
+#include "features/settings_profiles.hpp"
 
 //Include just the files needed for faster compilation
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_structs.hpp"
@@ -69,7 +70,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-23";
+    static constexpr char wouff_build_id[]="DEV-36-24";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -417,7 +418,156 @@ namespace big
             g_split_action_hotkey.get_vk_value()==g_split_reset_hotkey.get_vk_value();
     }
 
-	struct shouldDrawActorInfo
+	
+    // Named settings profiles are separate from launcher/PAK selection.
+    // Only configuration is saved; Fly activation, teleport requests, recording
+    // sessions, elapsed run time and actual game objects are never restored.
+    static wouff::settings_profiles g_mod_profiles;
+    static bool g_mod_profiles_loaded=false,g_mod_profiles_writable=true;
+    static std::string g_mod_profile_selected="Default",g_mod_profile_applied="Default",g_mod_profile_status;
+    static std::filesystem::path mod_profile_file(){
+        return g_file_manager.get_project_file("./settings_profiles.txt").get_path();
+    }
+    static std::array<hotkey*,7> mod_profile_keys(){
+        return {{&g_wouff_fly_mode,&g_wouff_freecam_hotkey,&g_wouff_save_current_position,
+            &g_wouff_tp_to_latest_saved_position,&g_repeat_checkpoint_hotkey,&g_split_action_hotkey,&g_split_reset_hotkey}};
+    }
+    static wouff::mod_settings capture_mod_settings(){
+        static_assert(wouff::features.size()==6,"Profile feature schema must be versioned");
+        wouff::mod_settings s;
+        for(const auto& f:wouff::features)if(wouff::feature_registry::enabled(f.id))
+            s.feature_mask|=1u<<static_cast<unsigned>(f.id);
+        s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
+        s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();
+        s.fly_speed=g_fly_speed.load();s.fly_scroll=g_fly_scroll_adjust.load();s.fly_pitch=g_fly_camera_pitch.load();s.fly_hold=g_fly_hold_mode.load();
+        s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();
+        const auto keys=mod_profile_keys();
+        for(size_t i=0;i<keys.size();++i)s.action_keys[i]=keys[i]->get_vk_value();
+        s.hud=g_hud_layout;s.foot=g_draw_g_pawn_foot_pos;s.hitbox=g_draw_g_pawn_hitbox;s.nearby=g_draw_hitbox_proximity_based;
+        s.radius=std::clamp(g_draw_g_pawn_sphere_radius_hitbox,1.f,5000.f);s.segments=std::clamp<int>(g_draw_g_pawn_sphere_segment_count,1,100);
+        s.color={{g_draw_pawn_sphere_hitbox_color_edit.x,g_draw_pawn_sphere_hitbox_color_edit.y,g_draw_pawn_sphere_hitbox_color_edit.z,g_draw_pawn_sphere_hitbox_color_edit.w}};
+        return s;
+    }
+    static bool mod_profile_hotkeys_ready(){
+        if(hotkey::m_file_path.empty())return false;
+        static constexpr const char* names[]={"wouff_fly_mode","wouff_freecam","wouff_save_current_position",
+            "wouff_tp_to_latest_saved_position","wouff_repeat_checkpoint","wouff_practice_split","wouff_practice_reset"};
+        for(auto name:names){auto* node=hotkey::m_table.get(name);if(!node||!node->is_string())return false;}
+        return true;
+    }
+    static bool apply_mod_settings(const wouff::mod_settings& s){
+        if(!wouff::valid_mod_settings(s)||!mod_profile_hotkeys_ready())return false;
+        g_wouff_fly_mode_state.store(false);
+        for(const auto& f:wouff::features)wouff::feature_registry::set(f.id,(s.feature_mask&(1u<<static_cast<unsigned>(f.id)))!=0);
+        g_input_overlay_requested.store(s.input);g_race_height_enabled.store(s.minimap);
+        g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);
+        g_fly_speed.store(s.fly_speed);g_fly_scroll_adjust.store(s.fly_scroll);g_fly_camera_pitch.store(s.fly_pitch);g_fly_hold_mode.store(s.fly_hold);
+        g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);
+        const auto keys=mod_profile_keys();
+        for(size_t i=0;i<keys.size();++i)keys[i]->set_vk_value(static_cast<uint8_t>(s.action_keys[i]));
+        g_hud_layout=s.hud;mark_hud_layout_dirty();
+        g_draw_g_pawn_foot_pos=s.foot;g_draw_g_pawn_hitbox=s.hitbox;g_draw_hitbox_proximity_based=s.nearby;
+        g_draw_g_pawn_sphere_radius_hitbox=s.radius;g_draw_g_pawn_sphere_segment_count=s.segments;
+        g_draw_pawn_sphere_hitbox_color_edit={s.color[0],s.color[1],s.color[2],s.color[3]};
+        g_draw_pawn_sphere_hitbox_color_final=ImGui::ColorConvertFloat4ToU32(g_draw_pawn_sphere_hitbox_color_edit);
+        return true;
+    }
+    static bool persist_mod_profiles(const wouff::settings_profiles& candidate){
+        if(!g_mod_profiles_writable){g_mod_profile_status="Saved profile file is unreadable. It has not been overwritten.";return false;}
+        try{
+            const auto target=mod_profile_file();
+            const auto attrs=::GetFileAttributesW(target.c_str());
+            const bool exists=attrs!=INVALID_FILE_ATTRIBUTES;
+            if(exists&&!hud_regular_file(target)){g_mod_profile_status="Profile file is not a regular file.";return false;}
+            if(!exists&&::GetLastError()!=ERROR_FILE_NOT_FOUND&&::GetLastError()!=ERROR_PATH_NOT_FOUND){g_mod_profile_status="Profile file unavailable.";return false;}
+            static unsigned seq=0;
+            const auto suffix=L"."+std::to_wstring(::GetCurrentProcessId())+L"."+std::to_wstring(::GetTickCount64())+L"."+std::to_wstring(++seq);
+            const auto tmp=std::filesystem::path(target.wstring()+suffix+L".tmp");
+            const auto backup=std::filesystem::path(target.wstring()+suffix+L".bak");
+            if(std::filesystem::exists(tmp)||std::filesystem::exists(backup))return false;
+            bool ok=false;
+            {std::ofstream out(tmp,std::ios::binary);if(out&&wouff::write_settings_profiles(out,candidate)){out.flush();ok=out.good();out.close();ok=ok&&out.good();}}
+            if(ok){std::ifstream in(tmp,std::ios::binary);auto check=wouff::read_settings_profiles(in);ok=check&&*check==candidate;}
+            if(ok)ok=exists?::ReplaceFileW(target.c_str(),tmp.c_str(),backup.c_str(),0,nullptr,nullptr)!=FALSE:
+                ::MoveFileExW(tmp.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
+            if(!ok){::DeleteFileW(tmp.c_str());g_mod_profile_status="Could not save profiles; previous file retained.";return false;}
+            g_mod_profiles=candidate;g_mod_profile_status="Profile settings saved.";return true;
+        }catch(...){g_mod_profile_status="Could not save profiles.";return false;}
+    }
+    static void ensure_mod_profiles_loaded(){
+        if(g_mod_profiles_loaded||!mod_profile_hotkeys_ready())return;
+        g_mod_profiles_loaded=true;
+        try{
+            const auto path=mod_profile_file();const auto attr=::GetFileAttributesW(path.c_str());
+            if(attr==INVALID_FILE_ATTRIBUTES){
+                const auto error=::GetLastError();
+                if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND)g_mod_profiles_writable=false;
+                return;
+            }
+            if(!hud_regular_file(path)||std::filesystem::file_size(path)>2*1024*1024){g_mod_profiles_writable=false;return;}
+            std::ifstream in(path,std::ios::binary);auto data=wouff::read_settings_profiles(in);
+            if(!data){g_mod_profiles_writable=false;g_mod_profile_status="Invalid profiles file preserved. Default features are OFF.";return;}
+            g_mod_profiles=*data;g_mod_profile_selected=data->startup;
+            // Keep the existing global HUD/key preferences for an ordinary default launch.
+            // A named startup profile expressly opts into restoring its full settings.
+            if(wouff::profile_key(data->startup)!="default"&&apply_mod_settings(data->choose(data->startup)))
+                g_mod_profile_applied=data->startup;
+        }catch(...){g_mod_profiles_writable=false;g_mod_profile_status="Could not load profiles; defaults retained.";}
+    }
+    static void draw_mod_profiles(){
+        ensure_mod_profiles_loaded();
+        ImGui::SeparatorText("Settings profiles");
+        ImGui::Text("Loaded: %s    |    Startup: %s",g_mod_profile_applied.c_str(),g_mod_profiles.startup.c_str());
+        if(!g_mod_profiles_loaded){ImGui::TextDisabled("Waiting for input configuration.");return;}
+        if(ImGui::BeginCombo("Profile",g_mod_profile_selected.c_str())){
+            const auto add=[](const char* name){if(ImGui::Selectable(name,g_mod_profile_selected==name))g_mod_profile_selected=name;};
+            add("Default");add("Speedrun Training");
+            for(size_t i=0;i<g_mod_profiles.entries.size();++i){ImGui::PushID(static_cast<int>(i));add(g_mod_profiles.entries[i].name.c_str());ImGui::PopID();}
+            ImGui::EndCombo();
+        }
+        if(ImGui::Button("Load profile")){
+            if(apply_mod_settings(g_mod_profiles.choose(g_mod_profile_selected))){
+                g_mod_profile_applied=g_mod_profile_selected;g_mod_profile_status="Profile loaded. No movement or recording was started.";
+            }else g_mod_profile_status="Profile unavailable; current settings retained.";
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("Use at next launch")){
+            auto next=g_mod_profiles;next.startup=g_mod_profile_selected;
+            if(persist_mod_profiles(next))g_mod_profile_status="Selected profile will load at next startup.";
+        }
+        static std::string new_name;
+        ImGui::InputText("New profile name",&new_name);
+        if(ImGui::Button("Save as new profile")){
+            auto next=g_mod_profiles;
+            if(next.upsert(new_name,capture_mod_settings(),false)){
+                if(persist_mod_profiles(next)){g_mod_profile_selected=new_name;g_mod_profile_applied=new_name;new_name.clear();}
+            }else g_mod_profile_status="Choose a unique, non-empty name; built-in profiles cannot be overwritten.";
+        }
+        if(!g_mod_profiles.builtin(g_mod_profile_selected)){
+            ImGui::SameLine();
+            if(ImGui::Button("Save changes")){
+                auto next=g_mod_profiles;
+                if(next.upsert(g_mod_profile_selected,capture_mod_settings(),true)&&persist_mod_profiles(next))g_mod_profile_applied=g_mod_profile_selected;
+            }
+            ImGui::SameLine();if(ImGui::Button("Delete profile"))ImGui::OpenPopup("Delete settings profile?");
+            if(ImGui::BeginPopupModal("Delete settings profile?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+                ImGui::TextWrapped("Delete %s? Current settings will remain as they are.",g_mod_profile_selected.c_str());
+                if(ImGui::Button("Delete")){
+                    auto next=g_mod_profiles;if(next.remove(g_mod_profile_selected)&&persist_mod_profiles(next)){
+                        if(g_mod_profile_applied==g_mod_profile_selected)g_mod_profile_applied="Custom (unsaved)";
+                        g_mod_profile_selected="Default";
+                    }
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+            }
+        }
+        ImGui::TextDisabled("Default is all modules OFF; Speedrun Training is a built-in starting point.");
+        ImGui::TextDisabled("Profiles include HUD layout, timer, Fly and practice keys. Launcher B-Hop and saved run data stay separate.");
+        if(!g_mod_profile_status.empty())ImGui::TextWrapped("%s",g_mod_profile_status.c_str());
+    }
+
+    struct shouldDrawActorInfo
 	{
 		size_t index;
 		bool shouldDraw;
@@ -1566,6 +1716,33 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     }
 
 
+    // Select the native map's plan without requiring the Speedrun tab to be
+    // open. Preserve drafts in memory when switching maps, prefer saved plans
+    // over the built-in reference, and never apply Classic gates elsewhere.
+    static void ensure_automatic_split_plan(const std::string& map){
+        static std::unordered_map<std::string,wouff::split_plan> drafts;
+        static std::string last_map;
+        auto current=g_practice_timer.view();
+        if(current.plan.map==map&&!current.plan.segments.empty()){last_map=map;return;}
+        if(map==last_map)return;
+        last_map=map;
+        if(!current.plan.segments.empty()&&wouff::valid_split_plan(current.plan))drafts[current.plan.map]=current.plan;
+        g_practice_timer.reset();
+        if(auto it=drafts.find(map);it!=drafts.end()){g_practice_timer.replace_plan(it->second);return;}
+        try{
+            const auto directory=g_file_manager.get_project_file("./practice_splits").get_path();
+            const auto path=directory/(map+".txt");
+            if(hud_regular_file(path)&&std::filesystem::file_size(path)<=128*1024){
+                std::ifstream in(path,std::ios::binary);
+                auto plan=wouff::read_split_plan(in);
+                if(plan&&plan->map==map&&g_practice_timer.replace_plan(std::move(*plan)))return;
+                // A corrupt saved plan is not silently replaced or overwritten.
+                return;
+            }
+        }catch(...){return;}
+        if(map=="L_Game02")g_practice_timer.replace_plan(wouff::classic_reference_plan());
+    }
+
     // Practice RTA is a local stopwatch; report observed in-game seconds separately.
     // No GameState timer, Race score, player data or input is ever changed.
     static void snapshot_practice_timer(SDK::UWorld* world,SDK::AGS_Game_C* game,
@@ -1585,13 +1762,13 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const int countdown_s=has_game&&race?game->Timer:-1;
             const bool finished=has_game&&race&&game->IsRaceScoreFinalised;
             const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished);
+            const auto now=::GetTickCount64();
             const bool started=g_basic_timer.observe(enabled,has_game?world->Index:-1,native_running,
-                finished,native_s,::GetTickCount64(),splits&&action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running?0:action,countdown_s);
+                finished,native_s,now,splits&&action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running?0:action,countdown_s);
             g_snap.basic_timer=g_basic_timer.view();
             if(!enabled&&!menu_open){g_practice_timer.cancel();return;}
             wouff::split_context ctx;
-            if(world&&game&&pawn&&controller&&game->HasAuthority()&&pawn->HasAuthority()&&pawn->IsLocallyControlled()&&
-               native_running&&!finished&&!pawn->FlyMode){
+            if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()&&!pawn->FlyMode){
                 static SDK::UWorld* world_cache=nullptr;
                 static int world_index=-1;
                 static std::string map;
@@ -1605,10 +1782,18 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_split_map(map)&&wouff::valid_split_point(ctx.position);
                 if(ctx.allowed){g_snap.split_eligible=true;std::snprintf(g_snap.split_map,sizeof(g_snap.split_map),"%s",map.c_str());}
             }
-            if(!enabled||!splits){g_practice_timer.cancel();return;}
-            if(action==3||action==2){g_practice_timer.reset();return;}
-            if(started&&!discontinuity){g_practice_timer.reset();g_practice_timer.arm(ctx);}
-            g_practice_timer.observe(ctx,::GetTickCount64(),started,action==1&&!started,discontinuity);
+            static bool pending_start=false;
+            if(!enabled||!splits){pending_start=false;g_practice_timer.cancel();return;}
+            if(ctx.allowed)ensure_automatic_split_plan(ctx.map);
+            if(action==3||action==2){pending_start=false;g_practice_timer.reset();return;}
+            if(started&&!discontinuity){g_practice_timer.reset();pending_start=true;}
+            if(discontinuity||!native_running||finished)pending_start=false;
+            if(pending_start&&ctx.allowed){
+                if(g_practice_timer.start_from_native(ctx,now,g_snap.basic_timer.elapsed_ms))pending_start=false;
+            }
+            if(!native_running||finished){g_practice_timer.cancel();return;}
+            if(action==1&&!started)pending_start=false;
+            g_practice_timer.observe(ctx,now,false,action==1&&!started,discontinuity);
         }catch(...){g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';}
     }
 
@@ -2805,7 +2990,7 @@ static void snapshot_body()
         if(!g_speedrun_enabled.load())return;
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<390||display.y<400)return;
-        const bool show_splits=g_speedrun_splits_enabled.load()&&snapshot.split_eligible&&view.plan.map==snapshot.split_map;
+        const bool show_splits=g_speedrun_splits_enabled.load()&&((snapshot.split_eligible&&view.plan.map==snapshot.split_map)||(!snapshot.split_map[0]&&snapshot.basic_timer.phase==wouff::basic_timer_phase::stopped&&!view.current.empty()));
         const size_t first=show_splits&&view.current.size()>2?view.current.size()-2:0;
         const size_t last=show_splits?std::min(first+5,view.plan.segments.size()):0;
         const float h=82.f+23.f*static_cast<float>(last-first);
@@ -3057,7 +3242,7 @@ static void snapshot_body()
 			s_snap_valid = true;
 		}
 
-        ensure_hud_layout_loaded();flush_hud_layout();
+        ensure_hud_layout_loaded();ensure_mod_profiles_loaded();flush_hud_layout();
         if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);}
         draw_speedrun_hud(s_snap);
 
@@ -3347,7 +3532,7 @@ static void snapshot_body()
                     else if (selected_tab==3)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "MODULE SETTINGS");
-                        ImGui::TextWrapped("Modules are OFF at every launch. Enable only the functions you intend to use.");
+                        draw_mod_profiles();
                         ImGui::SeparatorText("Modules");
                         for (const auto& feature : wouff::features)
                         {

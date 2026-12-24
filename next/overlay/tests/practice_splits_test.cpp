@@ -1,4 +1,5 @@
 #include "features/practice_splits.hpp"
+#include "features/settings_profiles.hpp"
 #include <cassert>
 #include <sstream>
 using namespace wouff;
@@ -33,6 +34,27 @@ int main(){
  assert(t.move_segment(2,-1)&&t.view().plan.segments[1].name=="Manual Finish");
  assert(t.edit_segment(1,{"Updated",split_gate::altitude,{0,0,1000},500}));
  assert(t.remove_segment(1)&&t.view().plan.segments.size()==2);assert(!t.move_segment(0,-1));
+    practice_timer automatic;
+    c={5,17,5,-1,"Map",true,{0,0,0}};
+    assert(automatic.add_segment("Map",{"Rise",split_gate::altitude,{0,0,100},500}));
+    assert(automatic.start_from_native(c,1000,250));
+    c.position.z=110;
+    automatic.observe(c,1100,false,false);
+    assert(automatic.view().state==split_state::complete&&automatic.view().current[0]==350);
+    settings_profiles profiles;
+    assert(profiles.choose("Default").feature_mask==0&&!profiles.choose("Default").timer);
+    assert(profiles.choose("Speedrun Training").input&&profiles.choose("Speedrun Training").timer);
+    mod_settings settings=training_settings();settings.fly_speed=1299.5f;settings.hud.input={true,91,92};
+    settings.action_keys[0]='F';settings.race_seconds=1800;
+    assert(profiles.upsert("Race test",settings,false));assert(!profiles.upsert("RACE TEST",settings,false));
+    assert(!profiles.upsert("Default",settings,true));assert(!profiles.remove("Speedrun Training"));
+    assert(profiles.upsert("Practice \"Two\"",settings,false));
+    profiles.startup="Race test";
+    std::stringstream config;assert(write_settings_profiles(config,profiles));
+    auto restored=read_settings_profiles(config);assert(restored&&*restored==profiles);
+    assert(restored->choose("race TEST")==settings);assert(restored->remove("Race test")&&restored->startup=="Default");
+    settings.fly_speed=0;assert(!profiles.upsert("bad",settings,false));
+    std::stringstream invalid_config("WOUFF_SETTINGS_V1 \"missing\" 0");assert(!read_settings_profiles(invalid_config));
     wouff::basic_practice_timer basic;
     assert(!basic.observe(true,-1,false,false,-1,100));
     assert(!basic.observe(true,5,false,false,0,200));

@@ -222,6 +222,12 @@ public:
         std::lock_guard lock(mutex_);if(active()||!valid(ctx)||!valid_split_plan(plan_)||plan_.map!=ctx.map)return false;
         identity_=ctx;state_=split_state::armed;elapsed_=0;current_.clear();return true;
     }
+    // A native stopwatch start is authoritative even if the pawn appears one
+    // snapshot later. Match its monotonic origin, without inventing passed gates.
+    bool start_from_native(const split_context& ctx,uint64_t now,uint64_t elapsed){
+        std::lock_guard lock(mutex_);if(!valid(ctx)||!valid_split_plan(plan_)||plan_.map!=ctx.map||elapsed>now||elapsed>static_cast<uint64_t>(split_max_ms))return false;
+        identity_=ctx;start_now(now-elapsed,ctx.position);last_=now;elapsed_=static_cast<int64_t>(elapsed);return true;
+    }
     void reset(){std::lock_guard lock(mutex_);state_=split_state::idle;elapsed_=0;current_.clear();}
     void cancel(){std::lock_guard lock(mutex_);if(active())state_=split_state::cancelled;observed_igt_=-1;}
     // manual_action begins an armed/idle practice attempt or marks the next split.
@@ -280,7 +286,7 @@ public:
         }
         state_.observed_igt_s=native_s;
         state_.observed_countdown_s=countdown_s;
-        if(!begun){seen_wait_=true;if(state_.phase==basic_timer_phase::running)state_.phase=basic_timer_phase::stopped;}
+        if(!begun){seen_wait_=true;if(state_.phase==basic_timer_phase::running){if(now>=start_)state_.elapsed_ms=now-start_;state_.phase=basic_timer_phase::stopped;}}
         if(action==2||action==3){state_.phase=basic_timer_phase::waiting;state_.elapsed_ms=0;state_.matched_native_start=false;previous_begun_=begun;return false;}
         const bool start_edge=begun&&!previous_begun_&&seen_wait_&&!finished;
         previous_begun_=begun;
