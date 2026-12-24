@@ -1129,7 +1129,9 @@ static void snapshot_body()
                 const auto rotation=fly_pc->GetControlRotation();
                 const double yaw=rotation.Yaw*radians;
                 const double pitch=g_fly_camera_pitch.load()?rotation.Pitch*radians:0.0;
-                const double speed=static_cast<double>(g_fly_speed.load(std::memory_order_relaxed));
+                const double base_speed=static_cast<double>(g_fly_speed.load(std::memory_order_relaxed));
+                const bool boost=!menu_open && (::GetAsyncKeyState(VK_SHIFT)&0x8000)!=0;
+                const double speed=base_speed*(boost?1.5:1.0);
                 if(std::isfinite(yaw)&&std::isfinite(pitch)){
                     SDK::FVector v{speed*(f*std::cos(pitch)*std::cos(yaw)-r*std::sin(yaw)),
                                    speed*(f*std::cos(pitch)*std::sin(yaw)+r*std::cos(yaw)),
@@ -1714,7 +1716,7 @@ static void snapshot_body()
                             g_fly_scroll_adjust.store(scroll, std::memory_order_relaxed);
                         bool use_pitch=g_fly_camera_pitch.load();
                         if(ImGui::Checkbox("Follow camera pitch when flying forward",&use_pitch))g_fly_camera_pitch.store(use_pitch);
-                        ImGui::TextDisabled("W/A/S/D = camera-relative | Space/Ctrl = altitude | N = Fly");
+                        ImGui::TextDisabled("W/A/S/D = camera-relative | Space/Ctrl = altitude | Shift = 1.5x boost | N = Fly");
                         ImGui::TextDisabled("Mouse wheel adjusts speed during Fly with the menu closed.");
                         ImGui::SeparatorText("FREE CAMERA");
                         ImGui::TextDisabled("Camera only; does not move your character. F7 by default.");
