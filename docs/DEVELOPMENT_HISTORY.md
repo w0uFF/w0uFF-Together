@@ -1,0 +1,59 @@
+# Development history
+
+Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
+
+## dev-36-19 development update
+
+- **Local chain state (read-only):** Settings → Runtime diagnostics optionally shows bounded initial, replicated and connected reference counts, null/repeated/self references, local/game authority and observed attachment flags. The same observations are included when the owner explicitly copies loaded-build diagnostics. No raw object addresses or player identities are copied; no chain actors are spawned, destroyed or mutated. These observations will support reversible Unchained lifecycle research and are not proof of actual physical constraints.
+- Previous native features remain unchanged. [Windows and ten portable build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51540070533) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51540070516) · [Exact release/source/checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-19). Native runtime validation still requires the owner's test.
+
+## dev-36-18 development update
+
+- **Persistent HUD layout:** optional normalized positions of the input overlay, Race minimap, ghost HUD and Speedrun timer are saved locally and restored on restart. The four independent feature enable switches remain independent; malformed configuration is preserved before replacement. Reset controls remain available.
+- **Personal ghost archive selection:** scan up to 128 recent local archives by map, SDK and start proximity before loading compatible full recordings. Choose specific archives (up to ten), refresh or use automatic selection. Failed validation preserves the prior idle bank; archives are never deleted or rewritten. Ghosts remain local, collisionless HUD projections, not network participants.
+- [Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-18) · [Windows and portable build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51535103320) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51535103202). Native runtime, including persistence across actual game launches, requires owner testing.
+
+## dev-36-17 development update
+
+- **Session HUD positioning:** optional normalized placement controls live in the relevant tabs (Visuals input overlay, Race height minimap, Training/Race personal ghosts, Speedrun timer). Default placement is preserved when it fits; custom positions are clamped to the display and each HUD can reset. Positions are session-only.
+- **Loaded build diagnostics:** Settings → Runtime diagnostics → Copy loaded build diagnostics copies the exact module path resolved by the DLL's own address, its on-disk SHA-256 if readable, and local resolver/player-count observations. Nothing is sent automatically. This helps diagnose wrong Win64 folder or old DLC/DLL installs.
+- [Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-17) · [Windows and portable build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51532373342) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51532373507). Native HUD interaction and prior feature runtime verification remain pending.
+
+## dev-36-16 development update
+
+- **LiveSplit import and split editing:** import bounded local .lss files, with optional explicitly selected Classic legacy reference-name mapping. The importer validates format and RealTime comparisons while refusing DTD. Failed or cancelled imports leave the draft unchanged. Edit selected split name, trigger and coordinates, reorder or remove splits. Changes reset comparisons explicitly; no-op edits are disabled and the saved plan remains on disk until saved.
+- **Detailed character calibration:** the optional Start calibration capture records local body mass, position, angular velocity and game delta with availability flags, plus native jump, axes, Bouncing, floor and gravity parameters. Raw Space is sampled only while the game is foreground. Existing CSV columns retain their order and details are appended. Copy latest CSV path from the same tab.
+- The scoped Windows COM header fixes passed complete Windows compilation. Dev-36-15 was not published. Native runtime and actual LiveSplit GUI validation remain pending; calibration samples are observational, not exact Chaos substep instrumentation.
+- [Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-16) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51528054821) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51528054798).
+
+## dev-36-14 development update
+
+- **Speedrun practice timer:** a separate Speedrun tab with optional F9 start/split and F10 reset, rebindable shortcuts, start on movement, manual or height/sphere position splits, local plans and personal-best/segment comparisons. Export LiveSplit-compatible `.lss` with practice RealTime only; native game IGT remains a distinct observed value. The optional Classic gates are a [legacy reference](https://gist.github.com/wRadion/6a015c7373e54c6dcd48f978a3ab6378), not verified for this SDK build. LSS import and direct segment editing are not yet in this release. Native game and LiveSplit GUI testing remain pending.
+- [Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-14) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51522416715).
+
+## dev-36-13 development update
+
+- **Personal Ghost Practice:** open Training or Race, arm a local run (and compatible personal ghosts), close the menu and move. Stop & save stores a bounded local pose archive; return to the same start (within 2 m) to compare up to ten recent compatible runs. Map and SDK identity are checked, but PAK physics may differ. Projected visual markers and a separate ghost comparison HUD, plus smaller dots on the Race height minimap, do not create actors, collide, simulate inputs, affect network players or alter scores. Fly, teleport and context changes cancel active recording. The native session / archive and mutation tests and Windows build passed; real game recording, archive reload, rendering and multiplayer roster still need testing. Ghost markers are not animated character models yet.
+
+- **Local Input Overlay:** enable it in Visuals to display physical WASD, jump, Shift/Ctrl and mouse button states alongside observed native movement axes, jump, sprint, ground state, speed and camera orientation. The overlay collects no key states when disabled/unfocused and stores nothing. It never simulates input. The Windows build and portable checks passed; rendering, focus changes and native readings still need in-game testing.
+
+- **Race height minimap:** opt in during an active, authoritative host Race in local or private consenting practice. The HUD shows up to four active character-pawn markers and relative altitude in metres. Only existing replicated positions are read, no extra actors or network writes are used, and the toggle clears when the running world changes. Altitude gaps are not official score or race placement. The portable layout checks and Windows build passed; test actual roster visibility and rendering in-game.
+
+- **Restart with Launcher:** available in Race, B-Hop and Experimental after registering the private v2 startup kit by launching its BAT once. The DLL verifies the exact registered scripts and waits for a readiness acknowledgement before requesting a normal game close. The launcher waits for the game to exit before applying a choice. Remember My Choice still works; explicit restart opens the chooser. [52 Windows PowerShell fixture checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51517749618) passed; game/Steam UI lifecycle still requires manual testing. The normal Steam Play button is not configured automatically.
+
+- **Experimental Checkpoint Browser:** open it from Training to scan the current loaded levels on the game thread. Search and filter native rescue points/visible checkpoints, inspect their altitude and the vertical X/Z view. Select a native rescue point and use **Check & Teleport** in local, non-Race host practice with checkpoints enabled and Fly off. Before a relocation, the game thread re-resolves the actor, checks its native capsule location, walkable floor and capsule clearance. Visible checkpoints without a resolved rescue destination are not eligible. The precise result and rejection reason are displayed; runtime behavior and loaded-world coverage still require in-game testing. Existing saved-position TP remains unchanged.
+
+- **Fly speed:** quick slider plus numeric input up to 100,000 cm/s, with proportional wheel steps at high speed. Start with moderate speeds; high-speed movement still needs in-game validation.
+
+- Current SDK compatibility: Windows x64 binary compiled and verified. Native Fly host activation and vertical movement are user-confirmed; dev-36-5 checks actual game mode and local host authority, and keeps Fly local to the host-owned character. dev-36-6 corrects the reversed lateral movement axis reported by w0uFF. Camera-relative movement, stop controls, current-mode eligibility and capsule-coordinate teleport still require in-game verification.
+- Race 1–4: private lobby host readiness for real selected players. Solo Race, 1v1 Race and the custom countdown have been confirmed working in-game by w0uFF. The standalone B-Hop/Race PAK combination is confirmed working in solo Race; the integrated DLL peer compatibility checks are still under development. Three- and four-player combinations need additional verification.
+- B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Race host profile and normal B-Hop preferences have separate tabs and requested state. The cooked PAK is still global until restart with the profile launcher. Direct Steam Play integration, live mode-specific application and authenticated peer compatibility remain pending; modified Race launches remain locked.
+- Character CSV telemetry: opt-in, bounded capture of local position, velocity, acceleration, jump, wing, and ground-contact observations. Inferred events are not a full engine trace.
+- Race countdown: confirmed working in-game by w0uFF at two hours. Now first in the Race host settings, with a quick slider, typed minutes and a maximum-duration button. Input saturates at 60–2,147,483,647 seconds; huge numeric input cannot wrap to the minimum. Race settings can be edited only by the detected host. Active player records exclude inactive, spectator, bot and repeated pointer entries; raw records remain visible. Exact real-player count still requires in-game verification.
+- Checkpoints: direct Enable checkpoints in Training, native capsule/sphere placement and velocity reset. Existing saved locations may require recalibration; the status reports observed arrival.
+- **Experimental:** Unchained, pending runtime verification.
+
+All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
+
+[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-13) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51521464112) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/dev/current-sdk-race-controls/next/STATUS.md).
+
