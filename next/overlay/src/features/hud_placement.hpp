@@ -1,12 +1,20 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <array>
+#include <istream>
+#include <ostream>
+#include <optional>
+#include <sstream>
+#include <locale>
+#include <string>
 
 namespace wouff {
 struct hud_position {float x=0.f,y=0.f;};
 struct hud_placement {
     bool custom=false;
     int horizontal=0,vertical=0;
+    bool operator==(const hud_placement&) const = default;
 
     static hud_position locate(float screen_w,float screen_h,float width,float height,
                                hud_position preferred,const hud_placement& choice,float margin=8.f) noexcept {
@@ -27,4 +35,44 @@ struct hud_placement {
         return {std::clamp(preferred.x,safe_x,max_x),std::clamp(preferred.y,safe_y,max_y)};
     }
 };
+
+struct hud_layout_settings {
+    hud_placement input{false,0,100},race{false,100,10},ghost{false,100,100},timer{false,0,25};
+    bool operator==(const hud_layout_settings&) const = default;
+};
+inline bool valid_hud_layout(const hud_layout_settings& s) noexcept {
+    const auto valid=[](const hud_placement& p){return p.horizontal>=0&&p.horizontal<=100&&p.vertical>=0&&p.vertical<=100;};
+    return valid(s.input)&&valid(s.race)&&valid(s.ghost)&&valid(s.timer);
+}
+inline bool write_hud_layout(std::ostream& out,const hud_layout_settings& s){
+    if(!valid_hud_layout(s))return false;
+    out.imbue(std::locale::classic());
+    out<<"WOUFF_HUD_LAYOUT_V1\n";
+    const auto line=[&](const char* key,const hud_placement& p){
+        out<<key<<' '<<(p.custom?1:0)<<' '<<p.horizontal<<' '<<p.vertical<<'\n';
+    };
+    line("input",s.input);line("race",s.race);line("ghost",s.ghost);line("timer",s.timer);
+    return out.good();
+}
+inline std::optional<hud_layout_settings> read_hud_layout(std::istream& in){
+    std::string text;char ch{};
+    while(in.get(ch)){
+        if(text.size()>=512)return {};
+        text.push_back(ch);
+    }
+    if(!in.eof())return {};
+    std::istringstream parser(text);parser.imbue(std::locale::classic());
+    std::string header;
+    if(!(parser>>header)||header!="WOUFF_HUD_LAYOUT_V1")return {};
+    hud_layout_settings result;
+    const auto parse=[&](const char* expected,hud_placement& p){
+        std::string key;int custom=-1;
+        if(!(parser>>key>>custom>>p.horizontal>>p.vertical)||key!=expected||(custom!=0&&custom!=1))return false;
+        p.custom=custom==1;return true;
+    };
+    if(!parse("input",result.input)||!parse("race",result.race)||!parse("ghost",result.ghost)||!parse("timer",result.timer)||
+        !valid_hud_layout(result))return {};
+    std::string extra;if(parser>>extra)return {};
+    return result;
+}
 }
