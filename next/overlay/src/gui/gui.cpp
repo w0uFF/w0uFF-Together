@@ -1452,13 +1452,9 @@ static void snapshot_body()
 
                         ImGui::Text("Players present: %d",s_snap.gamestate_player_states);
                         ImGui::TextDisabled("All players must have the same verified B-Hop rules before modified Race can be enabled.");
-                    }
-                    else if(selected_tab==6)
-                    {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"EXPERIMENTAL / PRIVATE PRACTICE");
-                        bool unchained=g_unchained_requested.load();
-                        if(ImGui::Checkbox("Unchained (next launch)",&unchained))g_unchained_requested.store(unchained);
-                        ImGui::TextWrapped("Unchained requires the GameState-only PAK selected in the profile launcher; restart before joining.");
+
+                        ImGui::Separator();
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE COUNTDOWN");
                         int duration=g_requested_race_seconds.load();
                         bool custom=duration!=0;
                         if(ImGui::Checkbox("Custom Race countdown",&custom))g_requested_race_seconds.store(custom?1800:0);
@@ -1470,6 +1466,14 @@ static void snapshot_body()
                         else if(status==2) ImGui::TextDisabled("Already started; changes apply to the next lobby.");
                         else if(status<0) ImGui::TextDisabled("GameState read failed; not applied.");
                         else ImGui::TextDisabled("Not applied. Host Race lobby and private practice confirmation required.");
+                    }
+                    else if(selected_tab==6)
+                    {
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"EXPERIMENTAL / PRIVATE PRACTICE");
+                        bool unchained=g_unchained_requested.load();
+                        if(ImGui::Checkbox("Unchained (next launch)",&unchained))g_unchained_requested.store(unchained);
+                        ImGui::TextWrapped("Unchained requires the GameState-only PAK selected in the profile launcher; restart before joining.");
+
                     }
                     else if (selected_tab==4)
                     {
