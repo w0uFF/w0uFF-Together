@@ -68,7 +68,7 @@ int main(){
     settings_profiles profiles;
     assert(profiles.choose("Default").feature_mask==0&&!profiles.choose("Default").timer);
     assert(profiles.choose("Speedrun Training").input&&profiles.choose("Speedrun Training").timer);
-    mod_settings settings=training_settings();settings.fly_speed=1299.5f;settings.hud.input={true,91,92};
+    mod_settings settings=training_settings();settings.fly_speed=1299.5f;settings.hud.input={true,91,92};settings.hud.coordinates={true,21,32};
     settings.action_keys[0]='F';settings.race_seconds=1800;
     assert(profiles.upsert("Race test",settings,false));assert(!profiles.upsert("RACE TEST",settings,false));
     assert(!profiles.upsert("Default",settings,true));assert(!profiles.remove("Speedrun Training"));
@@ -76,6 +76,11 @@ int main(){
     profiles.startup="Race test";
     std::stringstream config;assert(write_settings_profiles(config,profiles));
     auto restored=read_settings_profiles(config);assert(restored&&*restored==profiles);
+    auto legacy_text=config.str();legacy_text.replace(legacy_text.find("WOUFF_SETTINGS_V2"),17,"WOUFF_SETTINGS_V1");
+    for(std::size_t pos=0;(pos=legacy_text.find(" 1 21 32",pos))!=std::string::npos;)legacy_text.erase(pos,8);
+    std::stringstream legacy_profile(legacy_text);
+    auto migrated=read_settings_profiles(legacy_profile);
+    assert(migrated&&migrated->choose("Race test").hud.input==settings.hud.input&&!migrated->choose("Race test").hud.coordinates.custom);
     assert(restored->choose("race TEST")==settings);assert(restored->remove("Race test")&&restored->startup=="Default");
     settings.fly_speed=0;assert(!profiles.upsert("bad",settings,false));
     std::stringstream invalid_config("WOUFF_SETTINGS_V1 \"missing\" 0");assert(!read_settings_profiles(invalid_config));

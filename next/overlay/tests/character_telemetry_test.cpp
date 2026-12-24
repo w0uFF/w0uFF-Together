@@ -12,13 +12,14 @@ std::vector<std::string> csv(const std::string& line){
 int main(){
     wouff::character_telemetry r;
     assert(r.start());assert(!r.start());
-    wouff::character_sample s{};s.valid=true;s.pawn_index=2;s.world_index=4;s.tick=1;s.grounded=true;r.push(s);
-    ++s.tick;s.grounded=false;s.jumping=true;s.velocity.z=300;r.push(s);
+    auto push=[&](wouff::character_sample row){auto n=r.size();while(r.size()==n){r.push(row);if(r.size()==n)std::this_thread::sleep_for(std::chrono::milliseconds(1));assert(!r.failed());}};
+    wouff::character_sample s{};s.valid=true;s.pawn_index=2;s.world_index=4;s.tick=1;s.grounded=true;push(s);
+    ++s.tick;s.grounded=false;s.jumping=true;s.velocity.z=300;push(s);
     // Append calibration columns without changing the existing CSV column order.
     ++s.tick;s.native_jump_valid=true;s.native_jump_down=false;s.physics_details_valid=true;
     s.sphere_mass_kg=300;s.capsule_mass_kg=76;s.world_dt_s=.006944;s.sphere_location={1,2,3};s.capsule_location={1,2,67};
-    s.gravity_force=2600;s.gravity_error_scale=1.;s.floor_normal.z=1.;r.push(s);
-    ++s.tick;s.bouncing=true;s.native_jump_down=true;s.sphere_mass_kg=std::numeric_limits<double>::quiet_NaN();r.push(s);
+    s.gravity_force=2600;s.gravity_error_scale=1.;s.floor_normal.z=1.;push(s);
+    ++s.tick;s.bouncing=true;s.native_jump_down=true;s.sphere_mass_kg=std::numeric_limits<double>::quiet_NaN();push(s);
     assert(r.size()==4);assert(!r.write_csv("test.csv"));r.stop();
     auto f=std::filesystem::temp_directory_path()/"wouff_telemetry_test.csv";
     assert(r.write_csv(f));std::ifstream in(f);std::string h,l1,l2,l3,l4;
@@ -35,5 +36,24 @@ int main(){
     assert(d.at(index.at("event_flags"))=="384"&&d.at(index.at("physics_details_valid"))=="0");
     assert(d.at(index.at("native_jump_down"))=="1");
     std::filesystem::remove(f);
-    r.start();assert(r.size()==0);r.stop();
+    r.start();assert(r.size()==0);r.stop_and_wait();
+    // Exercise beyond the former hard cap, without an unbounded allocation.
+    const auto long_path=std::filesystem::temp_directory_path()/"wouff_long_capture_fixture.csv";
+    std::filesystem::remove(long_path);
+    assert(r.start(long_path));
+    for(std::uint64_t i=0;i<120123;++i){
+        s.tick=i;
+        const auto before=r.size();
+        while(r.size()==before){
+            r.push(s);
+            if(r.size()==before)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            assert(!r.failed());
+        }
+        if(i%128==0)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    r.stop_and_wait();
+    assert(r.size()==120123&&!r.failed()&&r.completed_path()==long_path);
+    std::ifstream long_csv(long_path);std::string row;std::size_t lines=0;
+    while(std::getline(long_csv,row))++lines;
+    assert(lines==120124);long_csv.close();std::filesystem::remove(long_path);
 }

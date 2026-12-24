@@ -76,7 +76,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-29";
+    static constexpr char wouff_build_id[]="DEV-36-30";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -179,6 +179,7 @@ namespace big
         const auto flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoSavedSettings|
             ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoMove;
         if(ImGui::Begin(id,nullptr,flags)){
+            if(ImGui::IsWindowAppearing())ImGui::SetWindowFocus();
             if(canvas)*canvas=ImGui::GetWindowDrawList();
             ImGui::InvisibleButton("drag",ImVec2(width,28.f));
             if(ImGui::IsItemActivated()){
@@ -191,6 +192,7 @@ namespace big
                 const auto next=wouff::hud_placement::from_position(display.x,display.y,width,height,{mouse.x-offset.x,mouse.y-offset.y});
                 if(next.custom&&!(next==choice)){choice=next;mark_hud_layout_dirty();}
                 origin=placed_hud(display,width,height,preferred,choice);
+                ImGui::SetWindowPos(origin);
             }
         }
         ImGui::End();ImGui::PopStyleVar();
@@ -328,6 +330,8 @@ namespace big
     static std::mutex g_snapshot_mutex;
     static wouff::character_telemetry g_character_telemetry;
     static std::atomic_bool g_character_calibration_enabled{false};
+    // 0 manual, 1 wait for an idle native run, 2 armed, 3 capturing a run.
+    static std::atomic_int g_character_capture_state{0};
     static std::atomic_int g_requested_race_bhop{0}; // 0=vanilla, 1=GPT strict, 2=JnkProd
     static std::atomic_int g_requested_normal_bhop{0}; // independent practice preference; cooked PAK changes require restart
     static std::atomic_int g_requested_race_seconds{0}; // 0 = vanilla duration
@@ -660,6 +664,7 @@ namespace big
 
 	gui::~gui()
 	{
+        g_character_telemetry.stop_and_wait();
 		g_gui = nullptr;
 	}
 
@@ -1906,6 +1911,8 @@ static void snapshot_body()
 	{
 		g_pawn              = nullptr;
 		g_player_controller = nullptr;
+        bool capture_native_live=false;
+        int capture_world=-1;
 
         if ((g_tick_calls.load(std::memory_order_relaxed) % 180) == 1) probe_reference_objects();
         SDK::UWorld* World = resolve_reference_world();
@@ -1960,6 +1967,11 @@ static void snapshot_body()
             auto* active_gs = World->GameState;
             auto* active_game = active_gs && active_gs->IsA(SDK::AGS_Game_C::StaticClass()) ? static_cast<SDK::AGS_Game_C*>(active_gs) : nullptr;
             const int active_mode = active_game ? static_cast<int>(active_game->Selected_Game_Mode) : -1;
+            if(g_character_telemetry.running()&&g_character_capture_state.load()!=0&&active_game){
+                capture_world=World->Index;
+                capture_native_live=wouff::practice_native_running(active_mode,active_game->GameBegun,
+                    active_game->CharactersAreAttached,active_game->Timer,active_mode==5&&active_game->IsRaceScoreFinalised);
+            }
             bool ghost_discontinuity=false;
             snapshot_chain_probe(active_game,g_pawn);
             snapshot_race_height(World,active_game,g_pawn);
@@ -2175,7 +2187,17 @@ static void snapshot_body()
 			g_snap.actor_count             = 0;
 		}
 
-        if (g_character_telemetry.running()) { wouff::character_sample row{}; collect_character_sample(World,&row); g_character_telemetry.push(row); }
+        if(g_character_telemetry.running()){
+            static int recording_world=-1;
+            int mode=g_character_capture_state.load();
+            if(mode==1&&!capture_native_live){g_character_capture_state.store(2);mode=2;}
+            if(mode==2&&capture_native_live){g_character_capture_state.store(3);mode=3;recording_world=capture_world;}
+            if(mode==3&&(!capture_native_live||capture_world!=recording_world)){
+                g_character_telemetry.stop();g_character_capture_state.store(0);
+            }else if(mode==0||mode==3){
+                wouff::character_sample row{};collect_character_sample(World,&row);g_character_telemetry.push(row);
+            }
+        }
 
 	}
 
@@ -3380,9 +3402,7 @@ static void snapshot_body()
             m_table.insert_or_assign("timer_hotkeys_paged_v2",true);save_pref();g_timer_keys_migration_pending=false;
         }
         ensure_mod_profiles_loaded();flush_hud_layout();
-        draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);
-        if(s_snap_valid){draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);}
-        draw_speedrun_hud(s_snap);
+        if(s_snap_valid)save_completed_ghost(s_snap.ghost_status.completion);
 
         // Named cut presets: reliable only after the player captures coordinates.
         // This initialization runs even when the ImGui window is closed.
@@ -3454,17 +3474,6 @@ static void snapshot_body()
 
 
 		// New w0uFF Together module: no SDK object dereferences on the render thread.
-        if(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)&&((s_snap_valid&&s_snap.pawn_valid)||m_is_open)){
-            const auto display=ImGui::GetIO().DisplaySize;
-            ImDrawList* draw=nullptr;
-            const auto origin=draggable_hud("##coordinates_hud_drag",display,330.f,56.f,{16.f,48.f},coordinates_hud_placement,&draw);
-            draw->AddRectFilled(origin,{origin.x+330.f,origin.y+56.f},IM_COL32(13,20,30,200),7.f);
-            draw->AddText({origin.x+10.f,origin.y+6.f},IM_COL32(226,235,247,255),"COORDINATES");
-            char coords[128]{};
-            if(s_snap_valid&&s_snap.pawn_valid)std::snprintf(coords,sizeof(coords),"X: %.1f  Y: %.1f  Z: %.1f",s_snap.pawn_translation.X,s_snap.pawn_translation.Y,s_snap.pawn_translation.Z);
-            else std::snprintf(coords,sizeof(coords),"Waiting for local character");
-            draw->AddText({origin.x+10.f,origin.y+28.f},IM_COL32(170,187,209,255),coords);
-        }
 
 		if (m_is_open)
 		{
@@ -3604,34 +3613,44 @@ static void snapshot_body()
                     else if (selected_tab==4)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CHARACTER TELEMETRY");
-                        ImGui::TextWrapped("Read-only local character sampling on each game-thread tick. Start before a jump or pad interaction; stop and export afterwards.");
+                        ImGui::TextWrapped("Record local physics directly to CSV in the background. Arm before a run or start a manual calibration capture.");
                         static std::string csv_status;
                         static std::string last_csv_path;
                         static std::filesystem::path last_csv_file;
                         static bool detailed_capture=true;
-                        if (!g_character_telemetry.running()) {
+                        const auto completed=g_character_telemetry.completed_path();
+                        if(!completed.empty()&&completed!=last_csv_file){
+                            const auto utf8=completed.u8string();
+                            last_csv_path=std::string(utf8.begin(),utf8.end());last_csv_file=completed;
+                            csv_status="Saved: "+last_csv_path;
+                        }
+                        if(!g_character_telemetry.running()&&!g_character_telemetry.finalizing()){
                             ImGui::Checkbox("Detailed physics (recommended)",&detailed_capture);
-                            if (ImGui::Button("Start recording")) {
-                                try {g_character_calibration_enabled.store(detailed_capture);g_character_telemetry.start();csv_status=detailed_capture?"Recording detailed local physics.":"Recording basic physics.";}
-                                catch (...) {csv_status="Recording allocation failed";}
-                            }
-                        } else {
-                            if(ImGui::Button("Stop recording")){g_character_telemetry.stop();csv_status="Stopped";}
-                            ImGui::SameLine();ImGui::TextDisabled(g_character_calibration_enabled.load()?"Detailed calibration capture":"Basic capture");
-                        }
-                        ImGui::Text("Samples: %zu / 120000",g_character_telemetry.size());
+                            const auto begin_capture=[&](bool next_run){
+                                try{
+                                    auto fname=std::format("./character_telemetry_{}.csv",std::chrono::system_clock::now().time_since_epoch().count());
+                                    auto path=g_file_manager.get_project_file(fname.c_str()).get_path();
+                                    g_character_calibration_enabled.store(detailed_capture);
+                                    g_character_capture_state.store(next_run?1:0);
+                                    if(g_character_telemetry.start(path))csv_status=next_run?"Armed for next native run.":"Recording local physics.";
+                                    else csv_status="Capture could not start.";
+                                }catch(...){csv_status="Capture setup failed.";}
+                            };
+                            if(ImGui::Button("Start recording"))begin_capture(false);
+                            ImGui::SameLine();
+                            if(ImGui::Button("Record next run"))begin_capture(true);
+                        }else if(g_character_telemetry.running()){
+                            if(ImGui::Button("Stop recording")){g_character_telemetry.stop();csv_status="Finalizing CSV...";}
+                            ImGui::SameLine();
+                            const auto mode=g_character_capture_state.load();
+                            ImGui::TextDisabled(mode==1?"Waiting for idle game":mode==2?"Armed - waiting for native start":
+                                g_character_calibration_enabled.load()?"Detailed recording":"Basic recording");
+                        }else ImGui::TextDisabled("Finalizing CSV in background...");
+                        ImGui::Text("Samples: %zu",g_character_telemetry.size());
                         ImGui::Text("Dropped: %llu",static_cast<unsigned long long>(g_character_telemetry.dropped()));
-                        if (!g_character_telemetry.running() && g_character_telemetry.size() && ImGui::Button("Export CSV")) {
-                            try {
-                                auto fname=std::format("./character_telemetry_{}.csv",std::chrono::system_clock::now().time_since_epoch().count());
-                                auto path=g_file_manager.get_project_file(fname.c_str()).get_path();
-                                if(g_character_telemetry.write_csv(path)){
-                                    const auto utf8=path.u8string();
-                                    last_csv_path=std::string(utf8.begin(),utf8.end());last_csv_file=path;
-                                    csv_status="Saved: "+last_csv_path;
-                                }else csv_status="CSV write failed";
-                            } catch (...) { csv_status="CSV export failed"; }
-                        }
+                        if(g_character_telemetry.failed())ImGui::TextColored(ImVec4(1,.5f,.4f,1),"Disk write failed; capture incomplete. A partial CSV may remain.");
+                        if(g_character_telemetry.dropped())ImGui::TextColored(ImVec4(1,.7f,.4f,1),"Some samples were missed; gaps are reported, not reconstructed.");
+                        ImGui::TextDisabled("Automatically exported when stopped. No fixed 120,000-sample limit.");
                         if(!last_csv_path.empty()){
                             if(ImGui::Button("Show CSV in Explorer")){
                                 try{
@@ -4308,6 +4327,23 @@ static void snapshot_body()
             }
             ImGui::End();
         }
+        // HUD windows are submitted after the studio menu so placement
+        // previews are available as independent, focusable windows.
+        draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);
+        if(s_snap_valid)draw_practice_ghosts(s_snap);
+        draw_speedrun_hud(s_snap);
+        if(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)&&((s_snap_valid&&s_snap.pawn_valid)||m_is_open)){
+            const auto display=ImGui::GetIO().DisplaySize;
+            ImDrawList* draw=nullptr;
+            const auto origin=draggable_hud("##coordinates_hud_drag",display,330.f,56.f,{16.f,48.f},coordinates_hud_placement,&draw);
+            draw->AddRectFilled(origin,{origin.x+330.f,origin.y+56.f},IM_COL32(13,20,30,200),7.f);
+            draw->AddText({origin.x+10.f,origin.y+6.f},IM_COL32(226,235,247,255),"COORDINATES");
+            char coords[128]{};
+            if(s_snap_valid&&s_snap.pawn_valid)std::snprintf(coords,sizeof(coords),"X: %.1f  Y: %.1f  Z: %.1f",s_snap.pawn_translation.X,s_snap.pawn_translation.Y,s_snap.pawn_translation.Z);
+            else std::snprintf(coords,sizeof(coords),"Waiting for local character");
+            draw->AddText({origin.x+10.f,origin.y+28.f},IM_COL32(170,187,209,255),coords);
+        }
+
 		pop_theme_colors();
 	}
 

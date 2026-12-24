@@ -29,9 +29,11 @@ int main(){
     assert(!invalid_drag.custom);
     wouff::hud_layout_settings settings;
     assert(settings.input.horizontal==97&&settings.input.vertical==86);
-    settings.input={true,14,83};settings.ghost={true,99,0};
+    settings.input={true,14,83};settings.ghost={true,99,0};settings.coordinates={true,21,32};
     std::stringstream saved;assert(wouff::write_hud_layout(saved,settings));
     auto loaded=wouff::read_hud_layout(saved);assert(loaded&&*loaded==settings);
+    std::stringstream legacy("WOUFF_HUD_LAYOUT_V1\ninput 1 14 83\nrace 0 0 0\nghost 1 99 0\ntimer 0 0 0\n");
+    auto migrated=wouff::read_hud_layout(legacy);assert(migrated&&migrated->input==settings.input&&!migrated->coordinates.custom);
     auto invalid=settings;invalid.timer.horizontal=101;
     std::stringstream output;assert(!wouff::write_hud_layout(output,invalid));
     std::stringstream bad("WOUFF_HUD_LAYOUT_V1\ninput 1 101 0\nrace 0 0 0\nghost 0 0 0\ntimer 0 0 0\n");
