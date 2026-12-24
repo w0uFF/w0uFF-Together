@@ -4,8 +4,14 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+// The overlay precompiled header removes or repurposes the Windows COM
+// interface macro. Restore the SDK spelling only within these includes.
+#pragma push_macro("interface")
+#undef interface
+#define interface struct
 #include <xmllite.h>
 #include <shlwapi.h>
+#pragma pop_macro("interface")
 #include <memory>
 #include <string>
 #include <vector>
