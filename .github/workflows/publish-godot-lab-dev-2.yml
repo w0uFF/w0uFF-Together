@@ -41,7 +41,7 @@ jobs:
           cat > notes.md <<'EOF'
           ## Godot Practice Lab — verified launcher preview
 
-Supersedes dev 1's launcher, which failed the final download verification gate. This build reuses the exact validated dev 1 project ZIP and replaces only the launcher with a Windows-tested correction. [End-to-end download and cache test](https://github.com/w0uFF/w0uFF-Together/actions/runs/51512985675) passed twice.
+          Supersedes dev 1's launcher, which failed the final download verification gate. This build reuses the exact validated dev 1 project ZIP and replaces only the launcher with a Windows-tested correction. [End-to-end download and cache test](https://github.com/w0uFF/w0uFF-Together/actions/runs/51512985675) passed twice.
 
           Separate from the Chained Together DLL. [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51512424688) passed nine Python tests, BAT bootstrap, Godot 4.8 headless browser smoke, and four identical scripted trajectory hashes across two Windows processes.
 
