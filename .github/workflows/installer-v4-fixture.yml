@@ -22,14 +22,16 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $src='next/overlay/installer/v4'
+          $src=(Resolve-Path 'next/overlay/installer/v4').Path
+          $vdf=Join-Path $src 'SteamVdf.cs';$vdfTest=Join-Path $src 'VdfTests.cs';$setup=Join-Path $src 'Setup.cs'
           $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
           New-Item -ItemType Directory -Force dist|Out-Null
-          & $csc /nologo /target:exe /out:dist/VdfTests.exe "$src/SteamVdf.cs" "$src/VdfTests.cs"
+          $dist=(Resolve-Path dist).Path
+          & $csc /nologo /target:exe ("/out:"+(Join-Path $dist 'VdfTests.exe')) $vdf $vdfTest
           if($LASTEXITCODE){throw 'VDF fixture compile failed'}
           & ./dist/VdfTests.exe
           if($LASTEXITCODE){throw 'VDF fixture failed'}
-          & $csc /nologo /target:winexe /out:dist/WouffSetupStub.exe /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "$src/SteamVdf.cs" "$src/Setup.cs"
+          & $csc /nologo /target:winexe ("/out:"+(Join-Path $dist 'WouffSetupStub.exe')) /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll $vdf $setup
           if($LASTEXITCODE){throw 'Setup stub compile failed'}
           Get-FileHash dist/WouffSetupStub.exe -Algorithm SHA256|Format-List
       - name: Test actual installer archive with synthetic local payload
