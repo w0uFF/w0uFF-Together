@@ -1,4 +1,4 @@
-param([string]$GameRoot = "", [string]$Repak = "", [string]$OutputRoot = "", [string]$PathsFile = "")
+param([string]$GameRoot = "", [string]$Repak = "", [string]$OutputRoot = "", [string]$PathsFile = "", [string]$ExtraPathsFile = "")
 $ErrorActionPreference = 'Stop'
 if (-not $Repak) { $Repak = Join-Path $PSScriptRoot 'repak.exe' }
 if (-not (Test-Path -LiteralPath $Repak -PathType Leaf)) { throw "repak.exe missing. Extract the entire ZIP first." }
@@ -52,6 +52,12 @@ Write-Host "Reading original PAKs only: $paks"
 if(-not $PathsFile){$PathsFile=Join-Path $PSScriptRoot 'CarRace-397m-mesh-paths.txt'}
 $requested=@([IO.File]::ReadAllLines([IO.Path]::GetFullPath($PathsFile)))
 if($requested.Count -ne 18 -or @($requested|Select-Object -Unique).Count -ne 18 -or @($requested|Where-Object {$_ -notmatch '^(ChainedTogether|Engine)/Content/[A-Za-z0-9_ /.-]+$' -or $_ -match '(^|/)\.\.(/|$)'}).Count -ne 0){throw 'Expected 18 unique selected local mesh packages. No game files changed.'}
+if(-not $ExtraPathsFile){$ExtraPathsFile=Join-Path $PSScriptRoot 'CarRace-extra-blueprints.txt'}
+if(Test-Path -LiteralPath $ExtraPathsFile -PathType Leaf){
+  $extra=@([IO.File]::ReadAllLines([IO.Path]::GetFullPath($ExtraPathsFile)))
+  if($extra.Count -lt 1 -or $extra.Count -gt 3 -or @($extra|Select-Object -Unique).Count -ne $extra.Count -or @($extra|Where-Object {$_ -notmatch '^ChainedTogether/Content/Blueprint/[A-Za-z0-9_ /.-]+$' -or $_ -match '(^|/)\.\.(/|$)' -or $requested -contains $_}).Count -ne 0){throw 'Invalid additional Blueprint selection.'}
+  $requested+=$extra
+}
 $stage=Join-Path ([IO.Path]::GetTempPath()) ('CT-Wouff-Region-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage|Out-Null
 $found=@();$inventory=@();$missing=@($requested)
@@ -87,5 +93,5 @@ $out=Join-Path $OutputRoot ('CT-CarRace-397m-Geometry-'+(Get-Date -Format 'yyyyM
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $out
 if(-not(Test-Path -LiteralPath $out -PathType Leaf)){throw "Export did not create an archive; temporary files remain at $stage"}
 Remove-Item -LiteralPath $stage -Recurse -Force
-Write-Host "Done: $($found.Count)/18 selected packages. Upload this ZIP privately: $out"
+Write-Host "Done: $($found.Count)/$($requested.Count) selected packages. Upload this ZIP privately: $out"
 Write-Host 'No game or mod files changed.'
