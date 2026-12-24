@@ -5,6 +5,7 @@
 #include "features/custom_cut_panel.hpp"
 #include "features/character_telemetry.hpp"
 #include "features/race_rules.hpp"
+#include "features/ghost_session.hpp"
 
 //Include just the files needed for faster compilation
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_structs.hpp"
@@ -85,6 +86,10 @@ namespace big
     };
     struct race_height_player_t { int key=-1; double z=0; bool local=false; char name[96]{}; };
     static std::atomic_bool g_input_overlay_requested{false};
+    static wouff::ghost_session g_ghost_session;
+    static std::atomic_int g_ghost_command{0};
+    static std::atomic_int g_ghost_limit{10};
+    struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double gap_cm=0; SDK::FVector2D centre{},top{},bottom{}; bool body=false; };
     static std::atomic_int g_race_height_world{-1}; // Explicit opt-in for this running host Race only.
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_bool g_checkpoint_scan_requested{false};
@@ -111,6 +116,10 @@ namespace big
         bool input_overlay_valid=false, input_native_jump=false,input_sprinting=false,input_grounded=false;
         unsigned input_keys=0;
         double input_forward=0,input_right=0,input_yaw=0,input_pitch=0,input_speed=0;
+        bool ghost_eligible=false;
+        int ghost_projection_count=0;
+        wouff::ghost_frame ghost_status{};
+        ghost_projection_t ghost_projections[wouff::ghost_max_active]{};
         int checkpoint_world_index=-1;
         int checkpoint_count=0;
         int checkpoint_scan_status=0; // 0 not scanned, 1 complete, 2 truncated, -1 invalid
@@ -1256,6 +1265,80 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         } __except(EXCEPTION_EXECUTE_HANDLER) { s->valid=false; }
     }
 
+
+    // Practice ghosts are recorded poses only: never create an Unreal pawn,
+    // modify collision, replay inputs, add a network participant or alter scores.
+    // The game-thread snapshot owns all UObject reads and projection calls.
+    static void snapshot_practice_ghosts(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* pawn,
+                                         SDK::APlayerController* controller,bool discontinuity) {
+        try {
+            const int command=g_ghost_command.exchange(0);
+            g_snap.ghost_eligible=false;
+            g_snap.ghost_projection_count=0;
+            using G=wouff::ghost_state;
+            const auto prior=g_snap.ghost_status.state;
+            const bool active=prior==G::armed_record||prior==G::armed_play||prior==G::running_record||prior==G::running_play;
+            // Do not sample additional game data while this feature is idle and the menu is closed.
+            if(!command&&!active&&!(g_gui&&g_gui->is_open()))return;
+            wouff::ghost_context ctx;
+            wouff::ghost_pose pose;
+            if(world&&game&&pawn&&controller&&game->HasAuthority()&&pawn->HasAuthority()&&
+               pawn->IsLocallyControlled()&&game->GameBegun&&!game->IsRaceScoreFinalised&&!pawn->FlyMode){
+                static SDK::UWorld* cached_world=nullptr;
+                static int cached_index=-1;
+                static std::string map;
+                if(world!=cached_world||world->Index!=cached_index){
+                    cached_world=world;cached_index=world->Index;map=world->GetName();
+                }
+                ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);
+                ctx.map=map;ctx.build="SDK_27499314";
+                const auto where=g_snap.pawn_location;
+                const double yaw=(command||active)?pawn->K2_GetActorRotation().Yaw:0.;
+                pose={0,where.X,where.Y,where.Z,std::remainder(yaw,360.)};
+                ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_ghost_token(ctx.map)&&wouff::valid_ghost_pose(pose);
+                g_snap.ghost_eligible=ctx.allowed;
+            }
+            if(!ctx.allowed||discontinuity){
+                g_ghost_session.cancel();
+                g_snap.ghost_status=g_ghost_session.status();
+                return;
+            }
+            if(command==4)g_ghost_session.cancel();
+            if(command==3)g_ghost_session.stop();
+            if(command==1||command==2){
+                const auto wall=std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                static unsigned serial=0;
+                const std::string label="Run_"+std::to_string(wall)+"_"+std::to_string(++serial);
+                g_ghost_session.arm(ctx,command==1,label);
+            }
+            const bool menu_open=g_gui&&g_gui->is_open();
+            const bool jump=controller->IsA(SDK::APC_Game_C::StaticClass())&&
+                static_cast<SDK::APC_Game_C*>(controller)->IsPressingJump;
+            const bool begin=!menu_open&&(std::abs(pawn->MoveForwardAxis)>.05||std::abs(pawn->MoveRightAxis)>.05||jump);
+            g_snap.ghost_status=g_ghost_session.step(ctx,pose,::GetTickCount64(),begin,false,
+                static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,10)));
+            const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
+            for(size_t i=0;i<g_snap.ghost_status.visible;++i){
+                const auto& m=g_snap.ghost_status.ghosts[i];
+                auto& p=g_snap.ghost_projections[g_snap.ghost_projection_count++];
+                p={};p.slot=m.slot;p.scripted=m.scripted;p.gap_cm=m.pose.z-pose.z;
+                const SDK::FVector point{m.pose.x,m.pose.y,m.pose.z};
+                p.visible=controller->ProjectWorldLocationToScreen(point,&p.centre,true)&&
+                    std::isfinite(p.centre.X)&&std::isfinite(p.centre.Y)&&std::abs(p.centre.X)<1e6&&std::abs(p.centre.Y)<1e6;
+                if(p.visible){
+                    p.body=controller->ProjectWorldLocationToScreen(SDK::FVector{point.X,point.Y,point.Z+half_height},&p.top,true)&&
+                           controller->ProjectWorldLocationToScreen(SDK::FVector{point.X,point.Y,point.Z-half_height},&p.bottom,true)&&
+                           std::isfinite(p.top.X)&&std::isfinite(p.top.Y)&&std::isfinite(p.bottom.X)&&std::isfinite(p.bottom.Y)&&
+                           std::abs(p.top.Y)<1e6&&std::abs(p.bottom.Y)<1e6;
+                }
+            }
+        } catch(...) {
+            g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
+            g_snap.ghost_projection_count=0;g_snap.ghost_eligible=false;
+        }
+    }
+
 static void snapshot_body()
 	{
 		g_pawn              = nullptr;
@@ -1270,6 +1353,8 @@ static void snapshot_body()
         g_snap.race_height_visible=false;
         g_snap.input_overlay_valid=false;
         g_snap.input_keys=0;
+        g_snap.ghost_eligible=false;
+        g_snap.ghost_projection_count=0;
         if(!World || (g_race_height_world.load()>=0 && g_race_height_world.load()!=World->Index)){g_race_height_world.store(-1);g_snap.race_height_count=0;}
         g_snap.world_valid = World != nullptr;
         g_snap.level_valid = Level != nullptr;
@@ -1311,6 +1396,7 @@ static void snapshot_body()
             auto* active_gs = World->GameState;
             auto* active_game = active_gs && active_gs->IsA(SDK::AGS_Game_C::StaticClass()) ? static_cast<SDK::AGS_Game_C*>(active_gs) : nullptr;
             const int active_mode = active_game ? static_cast<int>(active_game->Selected_Game_Mode) : -1;
+            bool ghost_discontinuity=false;
             snapshot_race_height(World,active_game,g_pawn);
             snapshot_input_overlay(g_pawn,playerController);
             const bool host_authority=active_game && active_game->HasAuthority();
@@ -1320,10 +1406,12 @@ static void snapshot_body()
             // Keep checkpoint teleport restricted to verified host practice outside Race.
             const bool authorized_practice = host_authority && practice_mode;
             if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request){
+                ghost_discontinuity=true;
                 g_rescue_preview_status.store(try_rescue_preview(World,g_pawn,rescue_request,authorized_practice));
             }
             if (const auto pending = g_teleports.consume(); pending)
             {
+                ghost_discontinuity=true;
                 if (!authorized_practice || !wouff::feature_registry::enabled(wouff::feature_id::teleport))
                     g_tp_runtime_status.store(2);
                 else if (!g_pawn || !g_pawn->HasAuthority() || !g_pawn->Capsule || !g_pawn->Sphere)
@@ -1421,6 +1509,8 @@ static void snapshot_body()
 				g_snap.pawn_location    = g_pawn->K2_GetActorLocation();
 			}
 
+            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_discontinuity);
+
 			// ---- 快照：脚底投影 ----
 			g_snap.foot_on_screen = false;
 			if (g_pawn && playerController && wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug) && g_draw_g_pawn_foot_pos)
@@ -1506,6 +1596,7 @@ static void snapshot_body()
 		else
 		{
 			// 主菜单/换关卡：清空快照有效位
+            g_ghost_command.store(0);g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
 			g_snap.pawn_valid              = false;
 			g_snap.player_controller_valid = false;
             g_snap.controller_source = 0;
@@ -1531,6 +1622,9 @@ static void snapshot_body()
 		__except (EXCEPTION_EXECUTE_HANDLER)
 		{
             g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
+            g_snap.race_height_visible=false;g_snap.input_overlay_valid=false;
+            g_snap.ghost_eligible=false;g_snap.ghost_projection_count=0;
+            g_ghost_command.store(0);g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
 			g_pawn              = nullptr;
 			g_player_controller = nullptr;
 			g_snap.pawn_valid              = false;
@@ -1702,6 +1796,173 @@ static void snapshot_body()
     }
 
 
+
+    static constexpr ImU32 ghost_palette[]={IM_COL32(254,182,76,230),IM_COL32(91,212,237,230),IM_COL32(189,146,255,230),
+        IM_COL32(111,224,162,230),IM_COL32(255,118,145,230),IM_COL32(165,189,255,230),IM_COL32(238,231,141,230),
+        IM_COL32(73,201,190,230),IM_COL32(240,149,225,230),IM_COL32(191,223,116,230)};
+    static std::filesystem::path ghost_directory(){
+        return g_file_manager.get_project_file("./ghost_archive").get_path();
+    }
+    static bool ghost_file_plain(const std::filesystem::path& path) {
+        const auto attributes=::GetFileAttributesW(path.c_str());
+        return attributes!=INVALID_FILE_ATTRIBUTES&&!(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
+    }
+    static std::string g_ghost_archive_status;
+    static uint64_t g_ghost_attempted=0;
+    static bool g_ghost_loaded=false;
+    static bool g_ghost_save_failed=false;
+
+    // File operations run only on the UI side; all paths are local app-owned
+    // names, and existing archives or unrelated files are never overwritten.
+    static void load_recent_ghosts(){
+        g_ghost_loaded=true;
+        try{
+            const auto directory=ghost_directory();
+            std::error_code ec;
+            if(!std::filesystem::exists(directory,ec)){g_ghost_archive_status="No saved ghosts yet.";return;}
+            const auto attr=::GetFileAttributesW(directory.c_str());
+            if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT)){
+                g_ghost_archive_status="Archive folder is not a regular directory.";return;
+            }
+            struct candidate {std::filesystem::path path;std::filesystem::file_time_type time;};
+            std::vector<candidate> files;
+            size_t examined=0;
+            for(const auto& item:std::filesystem::directory_iterator(directory)){
+                if(++examined>4096)break;
+                if(item.path().extension()!=L".wghost"||!ghost_file_plain(item.path()))continue;
+                const auto bytes=item.file_size();
+                if(!bytes||bytes>32ull*1024*1024)continue;
+                files.push_back({item.path(),item.last_write_time()});
+            }
+            std::sort(files.begin(),files.end(),[](const auto& a,const auto& b){if(a.time!=b.time)return a.time>b.time;return a.path>b.path;});
+            std::vector<wouff::ghost_run> runs;
+            for(const auto& file:files){
+                if(runs.size()>=wouff::ghost_max_active)break;
+                std::ifstream in(file.path);
+                if(!in)continue;
+                auto run=wouff::read_ghost_archive(in);
+                if(run)runs.push_back(std::move(*run));
+            }
+            size_t loaded=0;
+            for(auto it=runs.rbegin();it!=runs.rend();++it)if(g_ghost_session.import_run(std::move(*it)))++loaded;
+            g_ghost_archive_status="Loaded "+std::to_string(loaded)+" recent validated local archives.";
+        }catch(...){g_ghost_archive_status="Could not read all local ghost archives.";}
+    }
+
+    static void save_completed_ghost(uint64_t completion,bool retry=false){
+        if(!completion||(!retry&&completion==g_ghost_attempted))return;
+        g_ghost_attempted=completion;
+        g_ghost_save_failed=true;
+        auto run=g_ghost_session.completed();
+        if(!run||!wouff::valid_ghost_token(run->label))return;
+        try{
+            const auto directory=ghost_directory();
+            std::filesystem::create_directories(directory);
+            const auto attr=::GetFileAttributesW(directory.c_str());
+            if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT)){
+                g_ghost_archive_status="Invalid local archive folder; run retained in memory.";return;
+            }
+            const auto final=directory/(run->label+".wghost");
+            const auto temporary=directory/(run->label+".tmp");
+            if(std::filesystem::exists(final)||std::filesystem::exists(temporary)){
+                g_ghost_archive_status="Archive name already exists; no file overwritten.";return;
+            }
+            bool ok=false;
+            {
+                std::ofstream out(temporary,std::ios::binary|std::ios::trunc);
+                if(out&&wouff::write_ghost_archive(out,*run)){out.flush();ok=out.good();out.close();ok=ok&&out.good();}
+            }
+            if(!ok){std::error_code ec;std::filesystem::remove(temporary,ec);g_ghost_archive_status="Could not write complete archive; run retained in memory.";return;}
+            std::error_code ec;std::filesystem::rename(temporary,final,ec);
+            if(ec){std::filesystem::remove(temporary,ec);g_ghost_archive_status="Could not publish archive; run retained in memory.";return;}
+            g_ghost_save_failed=false;
+            g_ghost_archive_status="Saved "+run->label+" ("+std::to_string(run->poses.size())+" samples).";
+        }catch(...){g_ghost_archive_status="Could not save local ghost; run retained in memory.";}
+    }
+    static const char* ghost_state_name(wouff::ghost_state state){
+        using S=wouff::ghost_state;
+        switch(state){
+            case S::armed_record:return "Armed: close menu and begin moving to record + race ghosts";
+            case S::armed_play:return "Armed: close menu and begin moving to play ghosts";
+            case S::running_record:return "Recording local practice run";
+            case S::running_play:return "Playing compatible practice ghosts";
+            case S::saved:return "Run finished and archived";
+            case S::stopped:return "Stopped";
+            case S::cancelled:return "Cancelled: context changed, Fly/teleport, or recording gap";
+            case S::incompatible:return "No compatible archive within 2 m of this start";
+            case S::invalid:return "Invalid context";
+            default:return "Idle";
+        }
+    }
+    static void draw_ghost_controls(const game_snapshot_t& snapshot){
+        if(!ImGui::CollapsingHeader("Personal Ghost Practice"))return;
+        if(!g_ghost_loaded)load_recent_ghosts();
+        const auto state=snapshot.ghost_status.state;
+        using S=wouff::ghost_state;
+        const bool active=state==S::armed_record||state==S::armed_play||state==S::running_record||state==S::running_play;
+        ImGui::TextWrapped("Local visual-only recordings. Starts on the first observed movement after closing this menu; not an official Race timer.");
+        ImGui::TextWrapped("%s",ghost_state_name(state));
+        ImGui::Text("Recent: %zu / 10 | Selected: %zu | Samples: %zu",g_ghost_session.status().archived,snapshot.ghost_status.selected,snapshot.ghost_status.recorded);
+        int limit=g_ghost_limit.load();
+        if(ImGui::SliderInt("Max ghosts",&limit,1,10))g_ghost_limit.store(limit);
+        if(!snapshot.ghost_eligible||active)ImGui::BeginDisabled();
+        if(ImGui::Button("Arm new run + ghosts"))g_ghost_command.store(1);
+        ImGui::SameLine();
+        if(ImGui::Button("Arm ghosts only"))g_ghost_command.store(2);
+        if(!snapshot.ghost_eligible||active)ImGui::EndDisabled();
+        if(active){
+            if(ImGui::Button("Stop & save run"))g_ghost_command.store(3);
+            ImGui::SameLine();if(ImGui::Button("Cancel ghost session"))g_ghost_command.store(4);
+        }
+        if(!snapshot.ghost_eligible)ImGui::TextDisabled("Available in active local/host practice, Fly off.");
+        ImGui::TextDisabled("Map / SDK / start position must match; PAK physics may differ.");
+        if(!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
+        if(!active&&g_ghost_save_failed&&snapshot.ghost_status.completion>0&&ImGui::Button("Retry save last run"))save_completed_ghost(snapshot.ghost_status.completion,true);
+    }
+
+    static void draw_practice_ghosts(const game_snapshot_t& snapshot){
+        if(snapshot.ghost_projection_count<1&&snapshot.ghost_status.state!=wouff::ghost_state::running_record)return;
+        const auto display=ImGui::GetIO().DisplaySize;
+        if(display.x<400||display.y<370)return;
+        auto* draw=ImGui::GetBackgroundDrawList();
+        const auto count=std::clamp(snapshot.ghost_projection_count,0,static_cast<int>(wouff::ghost_max_active));
+        for(int i=0;i<count;++i){
+            const auto& ghost=snapshot.ghost_projections[i];
+            if(!ghost.visible||ghost.slot<0||ghost.slot>=10)continue;
+            const auto colour=ghost_palette[ghost.slot];
+            const ImVec2 centre{static_cast<float>(ghost.centre.X),static_cast<float>(ghost.centre.Y)};
+            if(centre.x<0||centre.x>display.x||centre.y<0||centre.y>display.y)continue;
+            if(ghost.body){
+                const float y1=std::min(static_cast<float>(ghost.top.Y),static_cast<float>(ghost.bottom.Y));
+                const float y2=std::max(static_cast<float>(ghost.top.Y),static_cast<float>(ghost.bottom.Y));
+                const float half=std::clamp((y2-y1)*.22f,3.f,40.f);
+                if(y2-y1>4.f&&y2-y1<display.y){
+                    draw->AddRectFilled(ImVec2{centre.x-half,y1},ImVec2{centre.x+half,y2},(colour&0x00ffffffu)|0x30000000u,half);
+                    draw->AddRect(ImVec2{centre.x-half,y1},ImVec2{centre.x+half,y2},colour,half,0,1.5f);
+                }
+            }
+            draw->AddCircleFilled(centre,4.f,colour,12);
+            char label[32]{};
+            std::snprintf(label,sizeof(label),"%s %d",ghost.scripted?"TAS ghost":"Ghost",ghost.slot+1);
+            draw->AddText(ImVec2{centre.x+7.f,centre.y-10.f},colour,label);
+        }
+        // Separate comparison HUD, not the native player roster.
+        const float h=49.f+15.f*count;
+        const ImVec2 origin{display.x-267.f,display.y-h-30.f};
+        draw->AddRectFilled(origin,ImVec2{origin.x+247.f,origin.y+h},IM_COL32(13,20,30,215),7.f);
+        draw->AddText(ImVec2{origin.x+10,origin.y+7},IM_COL32(226,235,247,255),"GHOST PRACTICE / LOCAL");
+        char label[80]{};
+        std::snprintf(label,sizeof(label),"%.2f s  |  %s",snapshot.ghost_status.elapsed_ms/1000.,
+            snapshot.ghost_status.state==wouff::ghost_state::running_record?"REC":"PLAY");
+        draw->AddText(ImVec2{origin.x+10,origin.y+25},IM_COL32(170,187,209,255),label);
+        for(int i=0;i<count;++i){
+            const auto& ghost=snapshot.ghost_projections[i];
+            if(ghost.slot<0||ghost.slot>=10)continue;
+            std::snprintf(label,sizeof(label),"%s %d  %+0.1f m",ghost.scripted?"TAS":"Ghost",ghost.slot+1,ghost.gap_cm/100.);
+            draw->AddText(ImVec2{origin.x+10,origin.y+42.f+15.f*i},ghost_palette[ghost.slot],label);
+        }
+    }
+
     static void draw_race_height_hud(const game_snapshot_t& snapshot) {
         if(!snapshot.race_height_visible||snapshot.race_hud_world<0||g_race_height_world.load()!=snapshot.race_hud_world||
            snapshot.race_height_count<1||snapshot.race_height_count>4)return;
@@ -1714,9 +1975,15 @@ static void snapshot_body()
         if(!view.valid)return;
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<400||display.y<370)return;
-        const float width=270.f, map_height=150.f, row_height=23.f;
+        const int ghosts=std::clamp(snapshot.ghost_projection_count,0,static_cast<int>(wouff::ghost_max_active));
+        double low=view.low_cm,high=view.high_cm;
+        for(int i=0;i<ghosts;++i){
+            const auto gap=snapshot.ghost_projections[i].gap_cm;
+            if(std::isfinite(gap)){low=std::min(low,gap-500.);high=std::max(high,gap+500.);}
+        }
+        const float width=300.f, map_height=150.f, row_height=23.f;
         const ImVec2 origin{display.x-width-20.f,100.f};
-        const ImVec2 bottom{origin.x+width,origin.y+206.f+row_height*static_cast<float>(view.points.size())};
+        const ImVec2 bottom{origin.x+width,origin.y+206.f+row_height*static_cast<float>(view.points.size())+(ghosts?18.f:0.f)};
         auto* draw=ImGui::GetBackgroundDrawList();
         constexpr ImU32 colours[]={IM_COL32(91,212,237,255),IM_COL32(255,176,77,255),IM_COL32(189,146,255,255),IM_COL32(111,224,162,255)};
         draw->AddRectFilled(origin,bottom,IM_COL32(14,19,29,220),9.f);
@@ -1725,20 +1992,20 @@ static void snapshot_body()
         draw->AddText(ImVec2(origin.x+14,origin.y+10),IM_COL32(230,235,245,255),"RACE  /  HEIGHT GAP");
         draw->AddText(ImVec2(origin.x+14,origin.y+29),IM_COL32(160,175,195,255),"Private host practice");
         const float top=origin.y+50, base=top+map_height;
-        const float left=origin.x+20,right=origin.x+155;
+        const float left=origin.x+20,right=origin.x+180;
         draw->AddRectFilled(ImVec2(left,top),ImVec2(right,base),IM_COL32(24,33,49,245),5.f);
-        const float zero_y=base-static_cast<float>((0-view.low_cm)/(view.high_cm-view.low_cm))*map_height;
+        const float zero_y=base-static_cast<float>((0-low)/(high-low))*map_height;
         draw->AddLine(ImVec2(left,zero_y),ImVec2(right,zero_y),IM_COL32(95,130,165,200),1.f);
         char range[48]{};
-        std::snprintf(range,sizeof(range),"%+.0f m",view.high_cm/100.);
+        std::snprintf(range,sizeof(range),"%+.0f m",high/100.);
         draw->AddText(ImVec2(right+8,top),IM_COL32(180,190,205,255),range);
         draw->AddText(ImVec2(right+8,zero_y-7.f),IM_COL32(180,190,205,255),"YOU");
-        std::snprintf(range,sizeof(range),"%+.0f m",view.low_cm/100.);
+        std::snprintf(range,sizeof(range),"%+.0f m",low/100.);
         draw->AddText(ImVec2(right+8,base-14.f),IM_COL32(180,190,205,255),range);
         for(size_t i=0;i<view.points.size();++i){
             const auto& point=view.points[i];
-            const float x=left+22.f+29.f*static_cast<float>(i);
-            const float y=base-static_cast<float>(point.fraction)*map_height;
+            const float x=left+15.f+25.f*static_cast<float>(i);
+            const float y=base-static_cast<float>((point.gap_cm-low)/(high-low))*map_height;
             draw->AddLine(ImVec2(x,zero_y),ImVec2(x,y),colours[i],1.3f);
             draw->AddCircleFilled(ImVec2(x,y),5.5f,colours[i],16);
             const char* name="Racer";
@@ -1749,6 +2016,14 @@ static void snapshot_body()
             draw->AddCircleFilled(ImVec2(origin.x+19,yrow+7.f),4.f,colours[i],12);
             draw->AddText(ImVec2(origin.x+32,yrow),colours[i],label);
         }
+        for(int i=0;i<ghosts;++i){
+            const auto& ghost=snapshot.ghost_projections[i];
+            if(ghost.slot<0||ghost.slot>=10||!std::isfinite(ghost.gap_cm))continue;
+            const float x=left+108.f+5.f*ghost.slot;
+            const float y=base-static_cast<float>((ghost.gap_cm-low)/(high-low))*map_height;
+            draw->AddCircleFilled(ImVec2(x,y),3.0f,ghost_palette[ghost.slot],10);
+        }
+        if(ghosts)draw->AddText(ImVec2(origin.x+14,bottom.y-18.f),IM_COL32(172,187,209,255),"Small dots: personal ghosts");
         draw->PopClipRect();
     }
 
@@ -1857,7 +2132,7 @@ static void snapshot_body()
 			s_snap_valid = true;
 		}
 
-        if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);}
+        if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);}
 
         // Named cut presets: reliable only after the player captures coordinates.
         // This initialization runs even when the ImGui window is closed.
@@ -1962,7 +2237,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-12 |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-13 |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -2059,6 +2334,7 @@ static void snapshot_body()
                         if(ImGui::Checkbox("Height minimap (private host Race)",&height_hud))g_race_height_world.store(height_hud?s_snap.race_hud_world:-1);
                         if(s_snap.race_hud_world<0){ImGui::EndDisabled();ImGui::TextDisabled("Available during an active host Race.");}
                         else ImGui::TextDisabled("Only enable with consenting players; height gaps are not official ranks.");
+                        draw_ghost_controls(s_snap);
                         bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
                         if(ImGui::Checkbox("Race 1-4 (vanilla B-Hop)",&race))
                             wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
@@ -2289,6 +2565,7 @@ static void snapshot_body()
                     else if (selected_tab==0)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CUT PRACTICE / CHECKPOINTS");
+                        draw_ghost_controls(s_snap);
                         if(ImGui::Button("Open Checkpoint Browser")){
                             checkpoint_browser_open=true;
                             g_checkpoint_scan_requested.store(true);
