@@ -197,7 +197,7 @@ namespace big
     static std::atomic<bool> g_fly_scroll_adjust{true};
 	// w0uFF: automatic-jump hotkeys and synthetic input removed; native jump only.
 
-	static hotkey g_wouff_freecam_hotkey("wouff_freecam", 0);
+	static hotkey g_wouff_freecam_hotkey("wouff_freecam", VK_F6);
 
 	struct shouldDrawActorInfo
 	{
@@ -1544,6 +1544,13 @@ static void snapshot_body()
                         ImGui::SeparatorText("Modules");
                         for (const auto& feature : wouff::features)
                         {
+                            // Dedicated tabs own their module activation; do not duplicate controls here.
+                            if(feature.id==wouff::feature_id::fly_mode ||
+                               feature.id==wouff::feature_id::free_camera ||
+                               feature.id==wouff::feature_id::teleport ||
+                               feature.id==wouff::feature_id::hitbox_debug ||
+                               feature.id==wouff::feature_id::coordinates_hud ||
+                               feature.id==wouff::feature_id::native_race_unlock) continue;
                             ImGui::PushID(feature.key);
                             bool active = wouff::feature_registry::enabled(feature.id);
                             if (ImGui::Checkbox(feature.title, &active))
@@ -1645,8 +1652,17 @@ static void snapshot_body()
                             g_fly_scroll_adjust.store(scroll, std::memory_order_relaxed);
                         ImGui::TextDisabled("Space = world up | Ctrl = world down | N = default Fly toggle");
                         ImGui::TextDisabled("Mouse wheel adjusts speed during Fly with the menu closed.");
-                        if (wouff::feature_registry::enabled(wouff::feature_id::free_camera))
-                            ImGui::Hotkey("Free camera hotkey", g_wouff_freecam_hotkey);
+                        ImGui::SeparatorText("FREE CAMERA");
+                        ImGui::TextDisabled("Camera only; does not move your character. F6 by default.");
+                        bool freecam_enabled=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
+                        if(ImGui::Checkbox("Enable Free Camera",&freecam_enabled))
+                            wouff::feature_registry::set(wouff::feature_id::free_camera,freecam_enabled);
+                        ImGui::Hotkey("Free Camera hotkey",g_wouff_freecam_hotkey);
+                        if(freecam_enabled){
+                            if(ImGui::Button("Toggle Free Camera"))g_freecam_request.store(true);
+                            if(g_wouff_freecam_hotkey.get_vk_value()==g_wouff_fly_mode.get_vk_value())
+                                ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict: choose a different Free Camera key.");
+                        }
                         if (!tick_calls) ImGui::TextDisabled("Unreal tick not detected. Check Settings / Runtime diagnostics.");
                     }
                     else if (selected_tab==0)
@@ -1673,9 +1689,12 @@ static void snapshot_body()
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "VISUALS / DEBUG");
                         ImGui::TextDisabled("Optional overlays; nothing enabled automatically.");
                         ImGui::TextDisabled("With INSERT open, drag a HUD widget by its title bar to reposition it.");
-                        if (!wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug) &&
-                            !wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud))
-                            ImGui::TextWrapped("Enable a visual module in Settings.");
+                        bool hitboxes=wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug);
+                        if(ImGui::Checkbox("Enable Hitbox Debug",&hitboxes))
+                            wouff::feature_registry::set(wouff::feature_id::hitbox_debug,hitboxes);
+                        bool coords=wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud);
+                        if(ImGui::Checkbox("Enable Coordinates HUD",&coords))
+                            wouff::feature_registry::set(wouff::feature_id::coordinates_hud,coords);
                     }
                     if ((selected_tab==0 || selected_tab==2) && (!s_snap_valid || !s_snap.pawn_valid))
                         ImGui::TextColored(ImVec4(1.f,.60f,.37f,1.f), "No active local character detected. See Settings > Runtime diagnostics.");
@@ -2095,7 +2114,7 @@ static void snapshot_body()
 
 
 		// 自由视角：只发请求，由游戏主线程执行（CheatManager 创建 + ToggleDebugCamera）
-		if (wouff::feature_registry::enabled(wouff::feature_id::free_camera) && msg == WM_KEYUP && wparam == g_wouff_freecam_hotkey.get_vk_value())
+		if (wouff::feature_registry::enabled(wouff::feature_id::free_camera) && msg == WM_KEYUP && wparam == g_wouff_freecam_hotkey.get_vk_value() && wparam != g_wouff_fly_mode.get_vk_value())
 		{
 			g_freecam_request = true;
 		}
