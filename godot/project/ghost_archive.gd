@@ -5,6 +5,9 @@ const STRIDE := 8
 const MAX_SAMPLES := 36000 # 20 minutes at 30 Hz
 const MAX_GHOSTS := 10
 const MAX_FILE_BYTES := 4000000
+const MAX_SCANNED := 128
+const MAX_SCAN_BYTES := 64*1024*1024
+const MAX_PREVIEWS := 40
 const DIRECTORY := "user://movement_lab_ghosts"
 const MODELS := ["legacy","projection_air","observed_vertical"]
 const COLOURS := ["ffb454","58dfba","9cb9ff","ef87b7","cae765","b394ff","65d7eb","ff8a75","f0de98","ccd5e2"]
@@ -70,26 +73,69 @@ static func save(frames: Array, directory: String = DIRECTORY, model: String = "
 		return ""
 	return path
 
-static func load_recent(directory: String = DIRECTORY, limit: int = MAX_GHOSTS, model: String = "legacy") -> Array[Dictionary]:
-	var runs: Array[Dictionary] = []
-	var dir := DirAccess.open(directory)
-	if not dir:
-		return runs
-	var files := dir.get_files()
-	files.sort()
-	files.reverse()
+static func valid_name(name: String) -> bool:
+	# A chosen archive must be a basename in the local ghost directory.
+	return name.begins_with("run_") and name.ends_with(".json") and name.get_file()==name and not name.contains("\\") and not name.contains(":") and name.length()<=128
+
+static func read_named(directory: String, filename: String) -> Dictionary:
+	if not valid_name(filename):return {}
+	var dir:=DirAccess.open(directory)
+	if not dir or dir.is_link(filename):return {}
+	var file:=FileAccess.open(directory.path_join(filename),FileAccess.READ)
+	if not file or file.get_length()>MAX_FILE_BYTES:return {}
+	var data:=decode(file.get_as_text())
+	file.close()
+	if not data.is_empty():data["name"]=filename
+	return data
+
+static func scan(directory: String, limit: int, model: String, previews_only: bool) -> Array[Dictionary]:
+	var runs: Array[Dictionary]=[]
+	var dir:=DirAccess.open(directory)
+	if not dir or model not in MODELS:return runs
+	var files:=dir.get_files();files.sort();files.reverse()
+	var count:=0
+	var bytes:=0
 	for filename in files:
-		if runs.size() >= clampi(limit,0,MAX_GHOSTS):
-			break
-		if not filename.begins_with("run_") or not filename.ends_with(".json"):
-			continue
-		var file := FileAccess.open(directory.path_join(filename),FileAccess.READ)
-		if not file or file.get_length() > MAX_FILE_BYTES:
-			continue
-		var data := decode(file.get_as_text())
-		file.close()
-		if data.is_empty() or data.model!=model:
-			continue
-		data["name"] = filename
+		if runs.size()>=limit or count>=MAX_SCANNED:break
+		if not valid_name(filename) or dir.is_link(filename):continue
+		count+=1
+		var file:=FileAccess.open(directory.path_join(filename),FileAccess.READ)
+		if not file or file.get_length()>MAX_FILE_BYTES:continue
+		var size:=file.get_length()
+		if bytes+size>MAX_SCAN_BYTES:break
+		bytes+=size
+		var data:=decode(file.get_as_text());file.close()
+		if data.is_empty() or data.model!=model:continue
+		if previews_only:
+			runs.append({"name":filename,"model":model,"seconds":float(data.frames[-1][0])/TICK_HZ})
+		else:
+			data["name"]=filename;runs.append(data)
+	return runs
+
+static func list_previews(directory: String=DIRECTORY,model: String="legacy") -> Array[Dictionary]:
+	return scan(directory,MAX_PREVIEWS,model,true)
+
+static func load_recent(directory: String=DIRECTORY,limit: int=MAX_GHOSTS,model: String="legacy") -> Array[Dictionary]:
+	return scan(directory,clampi(limit,0,MAX_GHOSTS),model,false)
+
+static func load_selected(directory: String,names: PackedStringArray,model: String) -> Array[Dictionary]:
+	var runs: Array[Dictionary]=[]
+	if names.is_empty() or names.size()>MAX_GHOSTS or model not in MODELS:return runs
+	var seen: Dictionary={}
+	for name in names:
+		if seen.has(name):return []
+		seen[name]=true
+		var data:=read_named(directory,name)
+		if data.is_empty() or data.model!=model:return []
 		runs.append(data)
 	return runs
+
+static func label_for_preview(preview: Dictionary) -> String:
+	# New archive filenames begin with a fixed-width UNIX microsecond timestamp.
+	var parts:=str(preview.name).split("_")
+	var when:=parts[1] if parts.size()>2 else str(preview.name)
+	if when.is_valid_int():
+		var unix_seconds:=int(when)/1000000
+		if unix_seconds>0 and unix_seconds<4102444800:
+			when=Time.get_datetime_string_from_unix_time(unix_seconds,true)+" UTC"
+	return "%s   •   %.2f s" % [when,float(preview.seconds)]

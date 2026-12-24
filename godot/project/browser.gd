@@ -2,6 +2,8 @@ extends Control
 const PrivateAudio=preload("res://private_audio.gd")
 const CatalogueData=preload("res://catalogue_data.gd")
 const ReplayArchive=preload("res://replay_archive.gd")
+const GhostArchive=preload("res://ghost_archive.gd")
+const GhostLibrary=preload("res://ghost_library.gd")
 ## Private catalogue inspector. This does not yet simulate or certify collisions.
 const BG := Color("0e1520")
 const PANEL := Color("182333")
@@ -117,6 +119,8 @@ func _ready() -> void:
 		ok=ok and not selected.is_empty() and CatalogueData.identity(selected)==CatalogueData.identity(rows[0]) and float(selected.altitude_m)>=span_low
 		print("BROWSER_NAV_SMOKE ", "PASS" if ok else "FAIL", " stable_projection=true selection_restore=true")
 		get_tree().quit(0 if ok else 6);return
+	if "--smoke-ghost-library" in OS.get_cmdline_user_args():
+		run_ghost_library_smoke();return
 	if "--smoke-replay-history" in OS.get_cmdline_user_args():
 		run_replay_history_smoke();return
 	if "--smoke-private-audio" in OS.get_cmdline_user_args():
@@ -197,6 +201,12 @@ func build_ui() -> void:
 	var tools_row:=HBoxContainer.new();tools_row.add_theme_constant_override("separation",10);outer.add_child(tools_row)
 	tools_row.add_child(label("PRACTICE TOOLS",14,MUTED))
 	var lab:=Button.new();lab.text="Movement Lab";lab.pressed.connect(func():save_view();get_tree().change_scene_to_file("res://Lab.tscn"));tools_row.add_child(lab)
+	var library:=Button.new();library.text="Race saved ghosts";tools_row.add_child(library)
+	var ghost_picker:=GhostLibrary.new();add_child(ghost_picker)
+	library.pressed.connect(func():ghost_picker.open_library())
+	ghost_picker.race_requested.connect(func(names: PackedStringArray,model: String):
+		save_view();get_tree().set_meta("selected_ghost_names",names);get_tree().set_meta("selected_ghost_model",model)
+		get_tree().change_scene_to_file("res://Lab.tscn"))
 	geometry_button=Button.new();geometry_button.text="Inspect nearby 3D";geometry_button.disabled=true;geometry_button.pressed.connect(func():
 		if not selected.is_empty():
 			var p: Array=selected.actor_origin_cm
@@ -255,6 +265,46 @@ func begin_replay_export(data: Dictionary,source: String) -> void:
 	pending_export=data;pending_export_source=source
 	replay_export.current_file="synthetic_tas_inputs.csv" if source=="synthetic_tas" else "practice_inputs.csv"
 	replay_export.popup_centered_ratio(0.75)
+
+func run_ghost_library_smoke() -> void:
+	var dir:="user://ghost_library_fixture_%d_%d" % [Time.get_ticks_usec(),randi()]
+	var frames=[[0,0.0,1.0,0.0],[8,0.0,2.0,1.0]]
+	var files:=PackedStringArray()
+	for i in 11:
+		var p:=GhostArchive.save(frames,dir,"legacy")
+		if p.is_empty():get_tree().quit(48);return
+		files.append(p)
+	var other:=GhostArchive.save(frames,dir,"observed_vertical")
+	var picker:=GhostLibrary.new();add_child(picker);picker.archive_directory=dir;picker.refresh()
+	var ok:=picker.previews.size()==11 and picker.get_ok_button().disabled
+	for i in 11:picker.rows.select(i,false)
+	picker.update_selection()
+	ok=ok and picker.get_ok_button().disabled
+	picker.rows.deselect(10);picker.update_selection()
+	var names:=picker.selected_names()
+	ok=ok and names.size()==10 and not picker.get_ok_button().disabled
+	ok=ok and GhostArchive.load_selected(dir,names,"legacy").size()==10
+	var duplicate:=PackedStringArray([names[0],names[0]])
+	ok=ok and GhostArchive.load_selected(dir,duplicate,"legacy").is_empty()
+	ok=ok and GhostArchive.load_selected(dir,PackedStringArray([other.get_file()]),"legacy").is_empty()
+	ok=ok and GhostArchive.read_named(dir,"../run_x.json").is_empty()
+	var erased:=dir.path_join(names[0]);DirAccess.remove_absolute(erased)
+	ok=ok and GhostArchive.load_selected(dir,names,"legacy").is_empty()
+	picker.model_choice.select(2);picker.refresh()
+	ok=ok and picker.previews.size()==1 and picker.get_ok_button().disabled
+	picker.rows.select(0);picker.update_selection()
+	ok=ok and not picker.get_ok_button().disabled
+	var expected:=picker.selected_names()
+	picker.race_requested.connect(func(picked: PackedStringArray,model: String):
+		var matched:=picked==expected and model=="observed_vertical"
+		get_tree().set_meta("ghost_library_fixture_dispatched",matched))
+	picker.dispatch()
+	ok=ok and get_tree().get_meta("ghost_library_fixture_dispatched",false)
+	for p in files:
+		if FileAccess.file_exists(p):DirAccess.remove_absolute(p)
+	DirAccess.remove_absolute(other);DirAccess.remove_absolute(dir)
+	print("GHOST_LIBRARY_SMOKE ","PASS" if ok else "FAIL"," model_filter=true max_ten=true stale_selection_rejected=true")
+	get_tree().quit(0 if ok else 48)
 
 func run_replay_history_smoke() -> void:
 	var dir:="user://replay_test_%d_%d" % [Time.get_ticks_usec(),randi()]

@@ -79,7 +79,7 @@ jobs:
           $root=Join-Path $PWD 'godot/project'
           $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-ghosts
           $out|Write-Host
-          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'GHOST_LAB_SMOKE runs=2 samples=113 collisionless=true validation=passed'){throw 'Ghost history smoke failed.'}
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -match 'SCRIPT ERROR' -or ($out -join "`n") -notmatch 'GHOST_SELECTED_LAB_SMOKE PASS exact_archive=true incompatible_hidden=true automatic_restored=true' -or ($out -join "`n") -notmatch 'GHOST_LAB_SMOKE runs=2 samples=113 collisionless=true validation=passed'){throw 'Ghost history smoke failed.'}
           $hashes=@([regex]::Matches(($out -join "`n"),'replay_sha256=([0-9a-f]{64})') | ForEach-Object {$_.Groups[1].Value})
           if($hashes.Count -ne 2 -or @($hashes|Where-Object {$_ -ne $env:REPLAY_HASH}).Count -ne 0){throw 'Ghost recording altered deterministic trajectory.'}
       - name: Verify synthetic pad timing sweep and best scripted sequence
@@ -164,6 +164,13 @@ jobs:
             $out|Write-Host
             if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch "REPLAY_CLOCK_SMOKE PASS mode=$mode exact_digest=true"){throw 'Fixed-input playback timing changed.'}
           }
+      - name: Verify ghost library selection and stale archive handling
+        shell: pwsh
+        run: |
+          $root=(Resolve-Path godot/project).Path
+          $out=& $env:GODOT_CONSOLE --headless --path $root -- --smoke-ghost-library
+          $out | Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -match 'SCRIPT ERROR' -or ($out -join "`n") -notmatch 'GHOST_LIBRARY_SMOKE PASS model_filter=true max_ten=true stale_selection_rejected=true'){throw 'Ghost library selection failed.'}
       - name: Verify preserved replay history, CSV export and exact saved-input playback
         shell: pwsh
         run: |
@@ -180,7 +187,7 @@ jobs:
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd','replay_clock.gd','replay_archive.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd','replay_clock.gd','replay_archive.gd','ghost_library.gd')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{

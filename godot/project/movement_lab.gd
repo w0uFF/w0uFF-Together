@@ -110,6 +110,8 @@ var route_player_elapsed := 0
 var route_player_finish := -1
 var route_gap_observation: Dictionary={}
 var replay_clock:=ReplayClock.new()
+var chosen_ghost_names:=PackedStringArray()
+var chosen_ghost_model: String=""
 var playback_status: Label
 var slow_reference_smoke:=false
 var personal_replay_smoke:=false
@@ -144,6 +146,11 @@ func _ready() -> void:
 	route_reference=RouteReference.load_reference()
 	if (route_reference_smoke or route_ghost_smoke or route_comparison_smoke) and route_reference.is_empty():print("ROUTE_REFERENCE_MISSING");get_tree().quit(29);return
 	if not smoke:
+		var candidate:Variant=get_tree().get_meta("selected_ghost_names",PackedStringArray())
+		var candidate_model:=str(get_tree().get_meta("selected_ghost_model",""))
+		get_tree().remove_meta("selected_ghost_names");get_tree().remove_meta("selected_ghost_model")
+		if candidate is PackedStringArray and not candidate.is_empty() and candidate_model in GhostArchive.MODELS:
+			chosen_ghost_names=candidate;chosen_ghost_model=candidate_model;movement_model=candidate_model
 		refresh_ghosts()
 		jump_audio=PrivateAudio.load_clips(PrivateAudio.JUMPS)
 		foot_audio=PrivateAudio.load_clips(PrivateAudio.FOOTSTEPS)
@@ -285,7 +292,7 @@ func build_scene() -> void:
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
 	playback_status=Label.new();playback_status.add_theme_font_size_override("font_size",14);content.add_child(playback_status)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects\nScripted playback: [ / ] speed  •  P pause  •  . single tick\nResearch approximation — not an official TAS run";content.add_child(help)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 automatic ghosts (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects\nScripted playback: [ / ] speed  •  P pause  •  . single tick\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -319,6 +326,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				ghost_status="Ghosts on." if ghost_enabled else "Ghosts off."
 			KEY_F8:
 				var counts := [1,3,5,10]
+				chosen_ghost_names.clear();chosen_ghost_model=""
 				ghost_limit=counts[(counts.find(ghost_limit)+1)%counts.size()]
 				ghost_status="Show up to %d ghosts." % ghost_limit
 				refresh_ghosts()
@@ -468,6 +476,14 @@ func _physics_process(delta: float) -> void:
 					update_ghosts()
 					if ghost_nodes[0].visible:get_tree().quit(12);return
 					print("GHOST_LAB_SMOKE runs=",runs.size()," samples=",points.size()," collisionless=",ghost_nodes[0] is MeshInstance3D," validation=passed")
+					chosen_ghost_names=PackedStringArray([str(runs[1].name)])
+					chosen_ghost_model="legacy";ghost_enabled=true;refresh_ghosts(ghost_test_directory);update_ghosts()
+					if ghost_nodes.size()!=1 or ghost_runs[0].name!=runs[1].name or not ghost_nodes[0].visible:get_tree().quit(49);return
+					movement_model="projection_air";refresh_ghosts(ghost_test_directory)
+					if not ghost_nodes.is_empty():get_tree().quit(50);return
+					movement_model="legacy";chosen_ghost_names.clear();refresh_ghosts(ghost_test_directory)
+					if ghost_nodes.size()!=2:get_tree().quit(51);return
+					print("GHOST_SELECTED_LAB_SMOKE PASS exact_archive=true incompatible_hidden=true automatic_restored=true")
 				get_tree().quit(0 if smoke_first_hash==digest else 3);return
 			mode="MANUAL";return
 		row=replay[replay_index];replay_index+=1
@@ -667,7 +683,12 @@ func refresh_ghosts(directory: String = GhostArchive.DIRECTORY) -> void:
 		remove_child(node)
 		node.queue_free()
 	ghost_nodes.clear()
-	ghost_runs=GhostArchive.load_recent(directory,ghost_limit,movement_model)
+	if not chosen_ghost_names.is_empty():
+		if movement_model==chosen_ghost_model:ghost_runs=GhostArchive.load_selected(directory,chosen_ghost_names,movement_model)
+		else:ghost_runs.clear()
+		ghost_status="Selected ghosts: %d. F8 returns to automatic." % ghost_runs.size() if not ghost_runs.is_empty() else "Selected ghosts unavailable or incompatible. F8 for automatic."
+	else:
+		ghost_runs=GhostArchive.load_recent(directory,ghost_limit,movement_model)
 	for i in ghost_runs.size():
 		var ghost:=MeshInstance3D.new()
 		var mesh:=CapsuleMesh.new()
