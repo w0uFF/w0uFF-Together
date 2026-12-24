@@ -73,13 +73,22 @@ jobs:
           $out=& $env:GODOT_CONSOLE --headless --path $root res://CollisionPreview.tscn -- "--catalogue=$fixture" --smoke-collision
           $out|Write-Host
           if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'COLLISION_PREVIEW_SMOKE real_data=true shapes=1 triangles=4'){throw 'Collision preview geometry smoke failed.'}
+      - name: Record, reload and render two collisionless ghost runs
+        shell: pwsh
+        run: |
+          $root=Join-Path $PWD 'godot/project'
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-ghosts
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'GHOST_LAB_SMOKE runs=2 samples=113 collisionless=true validation=passed'){throw 'Ghost history smoke failed.'}
+          $hashes=@([regex]::Matches(($out -join "`n"),'replay_sha256=([0-9a-f]{64})') | ForEach-Object {$_.Groups[1].Value})
+          if($hashes.Count -ne 2 -or @($hashes|Where-Object {$_ -ne $env:REPLAY_HASH}).Count -ne 0){throw 'Ghost recording altered deterministic trajectory.'}
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','CollisionPreview.tscn','collision_preview.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','CollisionPreview.tscn','collision_preview.gd')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{
