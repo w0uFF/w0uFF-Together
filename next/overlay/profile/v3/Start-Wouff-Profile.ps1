@@ -6,6 +6,7 @@ param(
   [string]$ReadyFile='',
   [switch]$RegisterForRestart,
   [switch]$InstallOnly,
+  [switch]$PrepareLaunch,
   [ValidatePattern('^[01] [012] [01]$')][string]$Selection,
   [switch]$RememberChoice,
   [string]$SteamWrappedExe='',
@@ -195,11 +196,13 @@ if(Test-Path -LiteralPath $settingsPath){try{$candidate=Get-Content -Raw -Litera
 $requested='0 0 0'
 if(Test-Path -LiteralPath $reqPath){try{$r=(Get-Content -Raw -LiteralPath $reqPath).Trim();Assert-Profile $r;$requested=$r}catch{Write-Warning 'Pending request is invalid; safe default is Vanilla.'}}
 elseif($saved){$requested=$saved.request}
+$chooserRequest=Join-Path $Win64 'WouffShowProfileChooser.txt'
+$showNext=Test-Path -LiteralPath $chooserRequest -PathType Leaf
 $choice=$null
 if($Selection){Assert-Profile $Selection;$choice=@{request=$Selection;remember=[bool]$RememberChoice}}
-elseif($saved -and $saved.remember -and -not $ForceChooser -and $requested -eq $saved.request){$choice=@{request=$saved.request;remember=$true}}
+elseif($saved -and $saved.remember -and -not $ForceChooser -and -not $showNext -and $requested -eq $saved.request){$choice=@{request=$saved.request;remember=$true}}
 elseif($StageOnly){throw 'StageOnly requires explicit selection or an unchanged remembered choice.'}
-else{$choice=Show-Chooser $requested ([bool]($saved -and $saved.remember));if($null -eq $choice){return}}
+else{$choice=Show-Chooser $requested ([bool]($saved -and $saved.remember));if($null -eq $choice){if($PrepareLaunch){exit 3};return}}
 Assert-Profile $choice.request
 if($RegisterForRestart){Register-Launcher $Win64}
 $previousRequest=$null
@@ -214,7 +217,8 @@ try{
 }
 Write-AtomicText $settingsPath (@{version=1;request=$choice.request;remember=[bool]$choice.remember}|ConvertTo-Json)
 Write-Host "PROFILE_LAUNCHER_STAGED $($choice.request) remember=$($choice.remember)"
-if($StageOnly){return}
+if($showNext -and -not $Selection){Remove-Item -LiteralPath $chooserRequest -Force}
+if($StageOnly -or $PrepareLaunch){return}
 if($exeFull){
   # Explicit wrapper mode is not automatically installed in Steam.
   Start-Process -FilePath $exeFull -ArgumentList $SteamWrappedArguments -WorkingDirectory (Split-Path -Parent $exeFull) -Wait

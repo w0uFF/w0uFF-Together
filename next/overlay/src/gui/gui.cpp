@@ -2114,7 +2114,7 @@ static void snapshot_body()
             const auto launcher=win64/L"WouffProfileLauncher"/L"v3";
             const auto start=launcher/L"Start-Wouff-Profile.ps1";
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
-            if(!profile_script_matches(start,"e66d4222de3faacde092d1434b013adad24d147837707e35adff55e566e3eb31") ||
+            if(!profile_script_matches(start,"68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4") ||
                !profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157"))
                 return "Profile support is not installed or has changed. Install the private profile support pack once; the game remains open.";
             wchar_t system[4096]{};
@@ -2163,6 +2163,15 @@ static void snapshot_body()
             ImGui::SameLine();
             if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
+        }
+        if(ImGui::Button("Show Launcher on Next Launch")){
+            try {
+                wchar_t exe[4096]{};auto len=::GetModuleFileNameW(nullptr,exe,4096);
+                if(!len||len>=4096)throw std::runtime_error("Game path unavailable");
+                auto flag=std::filesystem::path(exe).parent_path()/"WouffShowProfileChooser.txt";
+                std::ofstream out(flag,std::ios::trunc);out<<"1\n";out.flush();
+                g_profile_restart_status=out.good()?"Launcher scheduled for next launcher-enabled start.":"Could not schedule launcher.";
+            }catch(...){g_profile_restart_status="Could not schedule launcher.";}
         }
         if(!g_profile_restart_status.empty())ImGui::TextWrapped("%s",g_profile_restart_status.c_str());
     }

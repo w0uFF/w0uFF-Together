@@ -61,5 +61,32 @@ try {
     Check $failed 'corrupt requested profile refuses apply'
     Check ((@(Get-ChildItem $paks -File|ForEach-Object Name|Sort-Object) -join '|') -ceq ($before -join '|')) 'failed apply preserves installed PAKs'
     Check ((Get-Content -Raw (Join-Path $win 'WouffNextProfile.txt')).Trim() -ceq '0 1 1') 'failed apply preserves the previous request'
+    # Restore the known fixture, then exercise the actual start wrapper and
+    # remembered choice with a fake game executable (never the installed game).
+    Copy-Item (Join-Path $profiles 'JnkProd-BHop_P.pak') $asset -Force
+    $flag=Join-Path $win 'WouffShowProfileChooser.txt'
+    [IO.File]::WriteAllText($flag,'1')
+    & $registered -GameRoot $game -StageOnly -Selection '0 1 1' -RememberChoice
+    Check (Test-Path $flag) 'explicit restart preserves requested next-launch chooser'
+    Remove-Item -LiteralPath $flag
+    $wrapperSource=Join-Path $source 'SteamProfileLauncher.cs'
+    $wrapper=Join-Path $win 'WouffProfileLauncher/v3/WouffSteamLauncher.exe'
+    Add-Type -Path $wrapperSource -OutputAssembly $wrapper -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll'
+    Check (Test-Path $wrapper -PathType Leaf) 'Steam wrapper compiles'
+    $fakeSource=@'
+using System;
+using System.IO;
+public static class FakeChainedTogether {
+ public static int Main(string[] args) {
+   File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"fixture-argv.txt"),String.Join("|",args));
+   return 0;
+ }
+}
+'@
+    $fake=Join-Path $game 'ChainedTogether.exe'
+    Add-Type -TypeDefinition $fakeSource -OutputAssembly $fake -OutputType ConsoleApplication
+    $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 "argument with spaces"') -Wait -PassThru
+    Check ($p.ExitCode -eq 0) 'remembered start wrapper returns successful game exit'
+    Check ((Get-Content -Raw (Join-Path $game 'fixture-argv.txt')) -ceq '-dx12|argument with spaces') 'wrapper forwards original game arguments'
     Write-Host "PROFILE_V3_FIXTURE_PASS $checks checks"
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}
