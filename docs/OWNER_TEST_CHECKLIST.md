@@ -9,7 +9,8 @@ Use the [main README](https://github.com/w0uFF/w0uFF-Together/blob/main/README.m
 3. Training: browser search and one nearby known rescue point. Check & Teleport only when the live safety checks succeed. Personal Ghost Practice: save one short attempt, reset to the same start, compare its visual ghost. Optionally select that saved archive explicitly. Do not treat the HUD as official race ranking.
 4. Speedrun: enable practice timer, create a manual split, F9 start/split, F10 reset, then export and re-import a practice .lss. Check name/trigger editing and that cancelled imports leave the draft unchanged.
 5. The most useful calibration sample: with a vanilla practice profile and no Fly or teleport, **Character Logs → Start calibration capture**. Record 15–30 seconds of normal movement, a regular jump and a pad contact (an attempted boost is helpful but not required). Stop, Export CSV, then Copy latest CSV path. Send the one CSV privately. Do not record an entire map.
-6. Optionally move one HUD widget, restart, and confirm its position was restored. Race/B-Hop, remembered launcher choice and actual private multiplayer behavior can be verified afterwards. No public/ranked testing; do not claim native runtime acceptance from compilation alone.
+6. Optional chain lifecycle observation: in a normal private chained session, use Settings → Runtime diagnostics → Copy loaded build diagnostics (the Local chain state tree is read-only). If comparing with an existing unchained profile, capture it separately after normal restart; do not mutate a running session. This is diagnostic only and does not enable live Unchained.
+7. Optionally move one HUD widget, restart, and confirm its position was restored. Race/B-Hop, remembered launcher choice and actual private multiplayer behavior can be verified afterwards. No public/ranked testing; do not claim native runtime acceptance from compilation alone.
 
 ## Godot and TAS research
 
