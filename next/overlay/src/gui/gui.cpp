@@ -118,6 +118,8 @@ namespace big
     static std::atomic_int g_current_race_seconds{1800};
     static std::atomic_bool g_unchained_requested{false};
     static std::atomic_int g_fly_runtime_status{0}; // 0 off, 1 active, 2 blocked, 3 no pawn/controller, 4 request not reflected
+    static std::atomic_int g_fly_observed_mode{-1};
+    static std::atomic_bool g_fly_host_authority{false};
     static std::atomic_int g_tp_runtime_status{0}; // 0 idle, 1 arrived, 2 blocked, 3 no components, 4 location not reached
 
 
@@ -1047,8 +1049,12 @@ static void snapshot_body()
             auto* active_gs = World->GameState;
             auto* active_game = active_gs && active_gs->IsA(SDK::AGS_Game_C::StaticClass()) ? static_cast<SDK::AGS_Game_C*>(active_gs) : nullptr;
             const int active_mode = active_game ? static_cast<int>(active_game->Selected_Game_Mode) : -1;
-            const bool practice_mode = active_mode>=0 && active_mode<5 && g_snap.selected_game_mode!=5;
-            const bool authorized_practice = active_game && active_game->HasAuthority() && practice_mode &&
+            const bool host_authority=active_game && active_game->HasAuthority();
+            g_fly_observed_mode.store(active_mode);
+            g_fly_host_authority.store(host_authority);
+            const bool practice_mode = active_mode>=0 && active_mode<5;
+            // Keep checkpoint teleport restricted to verified host practice outside Race.
+            const bool authorized_practice = host_authority && practice_mode &&
                 (g_snap.standalone_verified || (g_snap.session_gi_valid && g_snap.hosting_online_session &&
                     (g_snap.gamestate_player_states==1 || g_private_practice_confirmed.load())));
             if (const auto pending = g_teleports.consume(); pending)
@@ -1079,8 +1085,8 @@ static void snapshot_body()
 
 			}
 
-            // PC_Game::SetFlyMode uses the game's own BPI_Character broadcast.
             // BP_Character::SetFlyMode is authority-only and replicates the FlyMode flag.
+            // Only the host-owned local pawn is changed for individual practice.
             static SDK::UWorld* fly_world=nullptr;
             static SDK::ABP_Character_C* fly_pawn=nullptr;
             static bool fly_applied=false;
@@ -1091,18 +1097,19 @@ static void snapshot_body()
             auto* fly_pc=playerController && playerController->IsA(SDK::APC_Game_C::StaticClass()) &&
                 playerController->IsLocalPlayerController() && playerController->HasAuthority()
                 ? static_cast<SDK::APC_Game_C*>(playerController) : nullptr;
-            const bool effective_fly=requested && authorized_practice && fly_pc && g_pawn && g_pawn->HasAuthority();
+            // Only the local authoritative host pawn is affected; no controller-wide broadcast.
+            const bool effective_fly=requested && host_authority && active_mode>=0 && active_mode<=5 && fly_pc && g_pawn && g_pawn->HasAuthority();
             if(effective_fly && (!fly_applied || fly_pawn!=g_pawn)){
-                fly_pc->SetFlyMode(true);
+                g_pawn->SetFlyMode(true);
                 fly_applied=true;fly_pawn=g_pawn;stop_retry=0;
             } else if(!effective_fly && fly_applied && fly_pc){
                 // Stop must be confirmed by the native flag, not just the UI checkbox.
-                if(stop_retry<=0){fly_pc->SetFlyMode(false);stop_retry=15;}
+                if(stop_retry<=0 && g_pawn && g_pawn==fly_pawn && g_pawn->HasAuthority()){g_pawn->SetFlyMode(false);stop_retry=15;}
                 else --stop_retry;
                 if(g_pawn && !g_pawn->FlyMode){fly_applied=false;fly_pawn=nullptr;stop_retry=0;}
             }
             if(!requested)g_fly_runtime_status.store(fly_applied?5:0);
-            else if(!authorized_practice)g_fly_runtime_status.store(2);
+            else if(!host_authority || active_mode<0 || active_mode>5)g_fly_runtime_status.store(2);
             else if(!fly_pc||!g_pawn||!g_pawn->Capsule||!g_pawn->Sphere)g_fly_runtime_status.store(3);
             else if(!g_pawn->FlyMode)g_fly_runtime_status.store(4);
             else g_fly_runtime_status.store(1);
@@ -1674,13 +1681,11 @@ static void snapshot_body()
                     else if (selected_tab==1)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "FLIGHT / FREE CAMERA");
-                        ImGui::TextDisabled("Fly: host/local practice only; disabled in Race.");
-                        if (s_snap.hosting_online_session && s_snap.gamestate_player_states>1) {
-                            bool consent=g_private_practice_confirmed.load();
-                            if(ImGui::Checkbox("Private co-op: all players consent to practice tools",&consent))
-                                g_private_practice_confirmed.store(consent);
-                        }
-                        const char* fly_states[]={"Off","Active (native flag verified)","Blocked: Race or non-authoritative session","Player/controller not ready","Native Fly request not reflected","Stopping: awaiting native confirmation"};
+                        ImGui::TextDisabled("Fly: local host only, for private practice (including Race practice).");
+                        ImGui::Text("Game mode: %d | Host authority: %s",g_fly_observed_mode.load(),g_fly_host_authority.load()?"Yes":"No");
+                        if(g_fly_runtime_status.load()==1)
+                            ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"FLY ACTIVE — PRACTICE ONLY");
+                        const char* fly_states[]={"Off","Active (native flag verified)","Blocked: host authority/game mode not verified","Player/controller not ready","Native Fly request not reflected","Stopping: awaiting native confirmation"};
                         const auto fly_status=g_fly_runtime_status.load();
                         ImGui::Text("Fly status: %s",fly_states[fly_status>=0&&fly_status<=5?fly_status:3]);
                         bool fly_armed=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
