@@ -1,0 +1,124 @@
+#pragma once
+#include "ghost_archive.hpp"
+#include <array>
+#include <memory>
+#include <mutex>
+#include <utility>
+namespace wouff {
+enum class ghost_state { idle, armed_record, armed_play, running_record, running_play, saved, stopped, cancelled, incompatible, invalid };
+struct ghost_context {
+    int world=-1,pawn=-1,mode=-1;
+    std::string map,build;
+    bool allowed=false;
+};
+struct ghost_marker { ghost_pose pose{}; int slot=0; bool scripted=false; };
+struct ghost_frame {
+    ghost_state state=ghost_state::idle;
+    std::size_t archived=0,recorded=0,selected=0,visible=0;
+    std::uint64_t elapsed_ms=0,completion=0;
+    std::array<ghost_marker,ghost_max_active> ghosts{};
+};
+class ghost_session {
+    mutable std::mutex mutex_;
+    std::vector<std::shared_ptr<const ghost_run>> bank_,playing_;
+    std::shared_ptr<const ghost_run> completed_;
+    std::optional<ghost_run> current_;
+    ghost_context identity_;
+    ghost_state state_=ghost_state::idle;
+    std::uint64_t start_ms_=0,completion_=0,last_elapsed_=0;
+    std::string label_;
+    static bool valid(const ghost_context& c) {
+        return c.allowed&&c.world>=0&&c.pawn>=0&&c.mode>=0&&c.mode<=5&&valid_ghost_token(c.map)&&valid_ghost_token(c.build);
+    }
+    static bool same(const ghost_context& a,const ghost_context& b) {
+        return valid(a)&&valid(b)&&a.world==b.world&&a.pawn==b.pawn&&a.mode==b.mode&&a.map==b.map&&a.build==b.build;
+    }
+    static bool active(ghost_state s) {
+        return s==ghost_state::armed_record||s==ghost_state::armed_play||s==ghost_state::running_record||s==ghost_state::running_play;
+    }
+    void clear_active(ghost_state next){current_.reset();playing_.clear();state_=next;last_elapsed_=0;}
+    bool remember(std::shared_ptr<const ghost_run> run) {
+        if(!run||!valid_ghost_run(*run))return false;
+        for(const auto& item:bank_)if(item->label==run->label&&item->map_key==run->map_key&&item->build_key==run->build_key)return false;
+        if(bank_.size()==ghost_max_active)bank_.erase(bank_.begin());
+        bank_.push_back(std::move(run));return true;
+    }
+    ghost_frame frame() const {
+        ghost_frame f;f.state=state_;f.archived=bank_.size();f.recorded=current_?current_->poses.size():0;
+        f.selected=playing_.size();f.elapsed_ms=last_elapsed_;f.completion=completion_;
+        if(state_==ghost_state::running_play||state_==ghost_state::running_record){
+            for(std::size_t i=0;i<playing_.size();++i){
+                auto p=ghost_sample(*playing_[i],last_elapsed_);
+                if(p)f.ghosts[f.visible++]={*p,static_cast<int>(i),playing_[i]->scripted_tas};
+            }
+        }
+        return f;
+    }
+public:
+    bool import_run(ghost_run run) {
+        std::lock_guard lock(mutex_);
+        if(active(state_))return false;
+        return remember(std::make_shared<const ghost_run>(std::move(run)));
+    }
+    bool arm(const ghost_context& identity,bool record,std::string label) {
+        std::lock_guard lock(mutex_);
+        if(active(state_)||!valid(identity)||!valid_ghost_token(label))return false;
+        identity_=identity;label_=std::move(label);
+        clear_active(record?ghost_state::armed_record:ghost_state::armed_play);return true;
+    }
+    void cancel(){
+        std::lock_guard lock(mutex_);
+        if(active(state_))clear_active(ghost_state::cancelled);
+    }
+    void stop(){
+        std::lock_guard lock(mutex_);
+        if(state_==ghost_state::running_record&&current_&&current_->poses.size()>=2){
+            auto run=std::make_shared<const ghost_run>(std::move(*current_));
+            if(remember(run)){completed_=run;++completion_;clear_active(ghost_state::saved);return;}
+        }
+        if(active(state_))clear_active(ghost_state::stopped);
+    }
+    ghost_frame step(const ghost_context& observed,ghost_pose pose,std::uint64_t now_ms,bool begin,bool discontinuity=false,std::size_t max_ghosts=ghost_max_active) {
+        std::lock_guard lock(mutex_);
+        if(!active(state_))return frame();
+        if(discontinuity||!same(observed,identity_)||!valid_ghost_pose(pose)){clear_active(ghost_state::cancelled);return frame();}
+        if(state_==ghost_state::armed_record||state_==ghost_state::armed_play){
+            if(!begin)return frame();
+            pose.elapsed_ms=0;
+            const auto count=std::min(max_ghosts,ghost_max_active);
+            for(auto it=bank_.rbegin();it!=bank_.rend()&&playing_.size()<count;++it)
+                if(ghost_compatible(**it,identity_.map,identity_.build,pose))playing_.push_back(*it);
+            const bool record=state_==ghost_state::armed_record;
+            if(!record&&playing_.empty()){clear_active(ghost_state::incompatible);return frame();}
+            start_ms_=now_ms;last_elapsed_=0;
+            state_=record?ghost_state::running_record:ghost_state::running_play;
+            if(record){
+                current_=ghost_run{identity_.map,identity_.build,label_,false,{}};
+                current_->poses.push_back(pose);
+            }
+            return frame();
+        }
+        if(now_ms<start_ms_||now_ms-start_ms_>ghost_max_duration_ms||now_ms-start_ms_<last_elapsed_){clear_active(ghost_state::cancelled);return frame();}
+        last_elapsed_=now_ms-start_ms_;
+        if(current_){
+            const auto& last=current_->poses.back();
+            const auto delta=last_elapsed_-last.elapsed_ms;
+            if(delta>=50){
+                // Discard runs with large gaps or implausible movement, rather than save a jump-cut ghost.
+                const double distance=std::hypot(pose.x-last.x,pose.y-last.y,pose.z-last.z);
+                if(delta>500||distance>std::max(500.0,15000.0*double(delta)/1000.)||current_->poses.size()>=ghost_max_poses){
+                    clear_active(ghost_state::cancelled);return frame();
+                }
+                pose.elapsed_ms=last_elapsed_;
+                current_->poses.push_back(pose);
+            }
+        }
+        if(state_==ghost_state::running_play&&!playing_.empty()&&
+           std::all_of(playing_.begin(),playing_.end(),[&](const auto& r){return r->poses.back().elapsed_ms<last_elapsed_;}))
+            clear_active(ghost_state::stopped);
+        return frame();
+    }
+    ghost_frame status() const {std::lock_guard lock(mutex_);return frame();}
+    std::shared_ptr<const ghost_run> completed() const {std::lock_guard lock(mutex_);return completed_;}
+};
+}
