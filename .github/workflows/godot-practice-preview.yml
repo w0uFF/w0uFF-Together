@@ -155,13 +155,22 @@ jobs:
           $out=& $env:GODOT_CONSOLE --headless --path $root res://CollisionPreview.tscn -- "--catalogue=$fixture" --smoke-collision-nav
           $out|Write-Host
           if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'COLLISION_NAV_SMOKE PASS first_markers=1 refocus_markers=1 projection_pick=true'){throw '3D landmark navigation failed.'}
+      - name: Verify slowed and single-tick playback preserve the exact route
+        shell: pwsh
+        run: |
+          $root=Join-Path $PWD 'godot/project'
+          foreach($mode in @('slow','step')){
+            $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- "--smoke-$mode-reference"
+            $out|Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch "REPLAY_CLOCK_SMOKE PASS mode=$mode exact_digest=true"){throw 'Fixed-input playback timing changed.'}
+          }
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd','replay_clock.gd')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{
