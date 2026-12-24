@@ -8,7 +8,7 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Latest development build:** [dev-36-1](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-1), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
-> This mod is in active development. Some features, especially multiplayer Race mode, are experimental and are not yet fully playable.
+> This mod is in active development. Native Race mode is playable, including the user-tested 1v1 and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
@@ -31,7 +31,7 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 - **Practice / checkpoints:** Save positions and teleport back to practice difficult cuts. Development builds also include work on custom checkpoint management.
 - **Fly mode:** Toggle Fly with **`F7`**. Development builds introduce adjustable speed, mouse-wheel control, and camera-independent vertical movement (**`Space`** up / **`Ctrl`** down).
 - **Free camera and visuals:** Additional exploration and diagnostic tools, configurable from the mod menu.
-- **Native Race Mode unlock (experimental):** The stock game keeps the lobby Start button greyed out in a Race lobby until four players have joined. Enable **Settings → Native race unlock**, then lobbies with 1–3 players can start natively — solo time trials and 1v1 races use the game's own scoring, countdown and end screen.
+- **Native Race Mode unlock:** The stock game keeps the lobby Start button greyed out in a Race lobby until four players have joined. Enable **Settings → Native race unlock**, then lobbies with 1–3 players can start natively — solo time trials and 1v1 races use the game's own scoring, countdown and end screen.
 - The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
@@ -39,7 +39,7 @@ Features may vary by development release. Check the release notes and verify new
 ## dev-36-1 development update
 
 - Current SDK compatibility: Windows x64 binary compiles; in-game Fly and other runtime paths require verification.
-- Race 1–4: private lobby host readiness for real selected players. Standalone Race PAK was tested in 1v1; the DLL integration is not yet verified in-game.
+- Race 1–4: private lobby host readiness for real selected players. Race mode and the custom countdown have been confirmed working in-game by w0uFF; additional group sizes and modified profiles still need verification.
 - B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Profile installation and authenticated peer compatibility are still being integrated; modified Race launches remain locked.
 - Character CSV telemetry: opt-in, bounded capture of local position, velocity, acceleration, jump, wing, and ground-contact observations. Inferred events are not a full engine trace.
 - Race countdown (1–120 minutes in dev-36-1): confirmed working in-game by w0uFF; the next development build moves it into Race & B-Hop, keeps the quick slider, and adds typed duration and a maximum-duration button (up to 2,147,483,647 seconds, subject to runtime validation).
