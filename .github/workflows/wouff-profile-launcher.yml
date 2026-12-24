@@ -21,7 +21,7 @@ jobs:
       - name: PowerShell 7 fixture tests
         shell: pwsh
         run: |
-          $result=& ./next/overlay/profile/Test-Wouff-Profile.ps1
+          $result=& ./next/overlay/profile/Test-Wouff-Profile.ps1 6>&1
           $result|Write-Host
           if(($result -join "`n") -notmatch 'PROFILE_LAUNCHER_TESTS_OK checks=13'){throw 'PowerShell 7 profile fixture gate failed.'}
       - name: Archive launcher source only
