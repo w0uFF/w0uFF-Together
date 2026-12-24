@@ -84,6 +84,7 @@ namespace big
         bool native_candidate_valid=false;
     };
     struct race_height_player_t { int key=-1; double z=0; bool local=false; char name[96]{}; };
+    static std::atomic_bool g_input_overlay_requested{false};
     static std::atomic_int g_race_height_world{-1}; // Explicit opt-in for this running host Race only.
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_bool g_checkpoint_scan_requested{false};
@@ -107,6 +108,9 @@ namespace big
         int race_height_count=0;
         bool race_height_visible=false;
         race_height_player_t race_height_players[4]{};
+        bool input_overlay_valid=false, input_native_jump=false,input_sprinting=false,input_grounded=false;
+        unsigned input_keys=0;
+        double input_forward=0,input_right=0,input_yaw=0,input_pitch=0,input_speed=0;
         int checkpoint_world_index=-1;
         int checkpoint_count=0;
         int checkpoint_scan_status=0; // 0 not scanned, 1 complete, 2 truncated, -1 invalid
@@ -931,6 +935,33 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
 }
 
 
+
+    // Immediate local overlay, never a keyboard logger. Collect nothing when
+    // disabled, unfocused or the local pawn/controller cannot be resolved.
+    static void snapshot_input_overlay(SDK::ABP_Character_C* pawn,SDK::APlayerController* controller) noexcept {
+        __try {
+            if(!g_input_overlay_requested.load()||!pawn||!controller||!pawn->IsLocallyControlled())return;
+            DWORD foreground_pid=0;
+            const auto focused=::GetForegroundWindow();
+            if(!focused||!::GetWindowThreadProcessId(focused,&foreground_pid)||foreground_pid!=::GetCurrentProcessId())return;
+            const double forward=pawn->MoveForwardAxis,right=pawn->MoveRightAxis,speed=pawn->Speed;
+            const auto rotation=controller->GetControlRotation();
+            if(!std::isfinite(forward)||!std::isfinite(right)||!std::isfinite(speed)||
+               !std::isfinite(rotation.Yaw)||!std::isfinite(rotation.Pitch)||
+               std::abs(forward)>2||std::abs(right)>2||std::abs(speed)>1e8)return;
+            constexpr int keys[]={'W','A','S','D',VK_SPACE,VK_SHIFT,VK_CONTROL,VK_LBUTTON,VK_RBUTTON};
+            unsigned mask=0;
+            for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);++i)if((::GetAsyncKeyState(keys[i])&0x8000)!=0)mask|=(1u<<i);
+            g_snap.input_keys=mask;
+            g_snap.input_forward=forward;g_snap.input_right=right;g_snap.input_speed=speed;
+            g_snap.input_yaw=rotation.Yaw;g_snap.input_pitch=rotation.Pitch;
+            g_snap.input_grounded=pawn->Grounded;g_snap.input_sprinting=pawn->Sprinting;
+            g_snap.input_native_jump=controller->IsA(SDK::APC_Game_C::StaticClass())?
+                static_cast<SDK::APC_Game_C*>(controller)->IsPressingJump:false;
+            g_snap.input_overlay_valid=true;
+        }__except(EXCEPTION_EXECUTE_HANDLER){g_snap.input_overlay_valid=false;}
+    }
+
     // Read only already-replicated, active player pawns. A PlayerState alone
     // is not a racer. Names and coordinates are copied as bounded POD values.
     static void snapshot_race_height(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* local) noexcept {
@@ -1237,6 +1268,8 @@ static void snapshot_body()
 
         g_snap.race_hud_world=-1;
         g_snap.race_height_visible=false;
+        g_snap.input_overlay_valid=false;
+        g_snap.input_keys=0;
         if(!World || (g_race_height_world.load()>=0 && g_race_height_world.load()!=World->Index)){g_race_height_world.store(-1);g_snap.race_height_count=0;}
         g_snap.world_valid = World != nullptr;
         g_snap.level_valid = Level != nullptr;
@@ -1279,6 +1312,7 @@ static void snapshot_body()
             auto* active_game = active_gs && active_gs->IsA(SDK::AGS_Game_C::StaticClass()) ? static_cast<SDK::AGS_Game_C*>(active_gs) : nullptr;
             const int active_mode = active_game ? static_cast<int>(active_game->Selected_Game_Mode) : -1;
             snapshot_race_height(World,active_game,g_pawn);
+            snapshot_input_overlay(g_pawn,playerController);
             const bool host_authority=active_game && active_game->HasAuthority();
             g_fly_observed_mode.store(active_mode);
             g_fly_host_authority.store(host_authority);
@@ -1718,6 +1752,43 @@ static void snapshot_body()
         draw->PopClipRect();
     }
 
+
+    static void draw_local_input_overlay(const game_snapshot_t& snapshot) {
+        if(!g_input_overlay_requested.load()||!snapshot.input_overlay_valid)return;
+        // A foreground check on the draw side also hides the last sampled
+        // key state immediately when the user switches applications.
+        DWORD pid=0;const auto focus=::GetForegroundWindow();
+        if(!focus||!::GetWindowThreadProcessId(focus,&pid)||pid!=::GetCurrentProcessId())return;
+        const auto display=ImGui::GetIO().DisplaySize;
+        if(display.x<400||display.y<300)return;
+        const ImVec2 origin{20.f,display.y-214.f},end{320.f,display.y-20.f};
+        auto* draw=ImGui::GetBackgroundDrawList();
+        draw->AddRectFilled(origin,end,IM_COL32(14,19,29,220),9.f);
+        draw->AddRect(origin,end,IM_COL32(90,112,147,180),9.f);
+        draw->AddText(ImVec2(origin.x+12,origin.y+10),IM_COL32(226,235,247,255),"INPUT / LOCAL PLAYER");
+        const auto key=[&](const char* label,unsigned bit,float x,float y,float width){
+            const bool down=(snapshot.input_keys&(1u<<bit))!=0;
+            const ImVec2 p{origin.x+x,origin.y+y},q{p.x+width,p.y+27};
+            draw->AddRectFilled(p,q,down?IM_COL32(68,192,217,240):IM_COL32(34,45,63,230),4.f);
+            draw->AddRect(p,q,down?IM_COL32(180,245,255,255):IM_COL32(76,92,115,180),4.f);
+            const auto size=ImGui::CalcTextSize(label);
+            draw->AddText(ImVec2(p.x+(width-size.x)/2,p.y+(27-size.y)/2),down?IM_COL32(14,19,29,255):IM_COL32(210,223,237,255),label);
+        };
+        key("W",0,46,32,31);
+        key("A",1,12,62,31);key("S",2,46,62,31);key("D",3,80,62,31);
+        key("SHIFT",5,117,32,69);key("CTRL",6,190,32,63);
+        key("SPACE",4,117,62,136);
+        key("LMB",7,12,92,49);key("RMB",8,65,92,49);
+        char text[128]{};
+        std::snprintf(text,sizeof(text),"Axis F %+.2f / R %+.2f",snapshot.input_forward,snapshot.input_right);
+        draw->AddText(ImVec2(origin.x+120,origin.y+96),IM_COL32(210,223,237,255),text);
+        std::snprintf(text,sizeof(text),"Native jump %s  |  Sprint %s  |  Ground %s",snapshot.input_native_jump?"on":"off",snapshot.input_sprinting?"on":"off",snapshot.input_grounded?"yes":"no");
+        draw->AddText(ImVec2(origin.x+12,origin.y+128),IM_COL32(196,210,226,255),text);
+        std::snprintf(text,sizeof(text),"Yaw %.1f  Pitch %.1f  |  %.2f m/s",snapshot.input_yaw,snapshot.input_pitch,snapshot.input_speed/100.);
+        draw->AddText(ImVec2(origin.x+12,origin.y+149),IM_COL32(196,210,226,255),text);
+        draw->AddText(ImVec2(origin.x+12,origin.y+170),IM_COL32(143,160,181,255),"WASD physical keys / native axes");
+    }
+
 	void gui::dx_on_tick()
 	{
         poll_profile_restart();
@@ -1786,7 +1857,7 @@ static void snapshot_body()
 			s_snap_valid = true;
 		}
 
-        if(s_snap_valid)draw_race_height_hud(s_snap);
+        if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);}
 
         // Named cut presets: reliable only after the player captures coordinates.
         // This initialization runs even when the ImGui window is closed.
@@ -1891,7 +1962,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-11 |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-12 |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -2241,6 +2312,9 @@ static void snapshot_body()
                     else
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "VISUALS / DEBUG");
+                        bool input_overlay=g_input_overlay_requested.load();
+                        if(ImGui::Checkbox("Enable local Input Overlay",&input_overlay))g_input_overlay_requested.store(input_overlay);
+                        ImGui::TextDisabled("Physical WASD / mouse buttons and native movement axes, only while the game is focused.");
                         ImGui::TextDisabled("Optional overlays; nothing enabled automatically.");
                         ImGui::TextDisabled("With INSERT open, drag a HUD widget by its title bar to reposition it.");
                         bool hitboxes=wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug);
