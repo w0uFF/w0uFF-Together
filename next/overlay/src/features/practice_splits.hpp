@@ -1,0 +1,232 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <istream>
+#include <locale>
+#include <mutex>
+#include <optional>
+#include <ostream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+namespace wouff {
+inline constexpr std::size_t split_max_segments=64;
+inline constexpr int64_t split_max_ms=24ll*60*60*1000;
+enum class split_gate { manual=0, altitude=1, sphere=2, sphere_above=3 };
+enum class split_state { idle, armed, running, complete, cancelled };
+struct split_point {double x{},y{},z{};};
+struct practice_segment {
+    std::string name;
+    split_gate gate=split_gate::manual;
+    split_point target{};
+    double radius=500.;
+    int64_t pb_ms=-1,best_ms=-1;
+};
+struct split_plan {std::string map;std::vector<practice_segment> segments;unsigned attempts=0;};
+struct split_context {
+    int world=-1,pawn=-1,mode=-1,observed_igt_s=-1;
+    std::string map;
+    bool allowed=false;
+    split_point position{};
+};
+struct split_view {
+    split_state state=split_state::idle;
+    split_plan plan;
+    std::vector<int64_t> current;
+    int64_t elapsed_ms=0;
+    int observed_igt_s=-1;
+    uint64_t revision=0;
+};
+inline bool valid_split_map(std::string_view s){
+    return !s.empty()&&s.size()<=96&&std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'||c=='-';});
+}
+inline bool valid_split_name(std::string_view s){
+    if(s.empty()||s.size()>96)return false;
+    for(size_t i=0;i<s.size();){
+        const unsigned char lead=static_cast<unsigned char>(s[i++]);
+        unsigned scalar=lead,count=0,minimum=0;
+        if(lead<0x80){if(lead<32||lead==127)return false;continue;}
+        if(lead>=0xc2&&lead<=0xdf){scalar=lead&31;count=1;minimum=0x80;}
+        else if(lead>=0xe0&&lead<=0xef){scalar=lead&15;count=2;minimum=0x800;}
+        else if(lead>=0xf0&&lead<=0xf4){scalar=lead&7;count=3;minimum=0x10000;}
+        else return false;
+        if(i+count>s.size())return false;
+        while(count--){const unsigned char byte=static_cast<unsigned char>(s[i++]);if((byte&0xc0)!=0x80)return false;scalar=(scalar<<6)|(byte&63);}
+        if(scalar<minimum||scalar>0x10ffff||(scalar>=0xd800&&scalar<=0xdfff)||(scalar&0xffff)==0xfffe||(scalar&0xffff)==0xffff)return false;
+    }
+    return true;
+}
+inline bool valid_split_point(const split_point& p){
+    return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&std::abs(p.x)<=1e8&&std::abs(p.y)<=1e8&&std::abs(p.z)<=1e8;
+}
+inline bool valid_segment(const practice_segment& s){
+    const int kind=static_cast<int>(s.gate);
+    return kind>=0&&kind<=3&&valid_split_name(s.name)&&valid_split_point(s.target)&&std::isfinite(s.radius)&&s.radius>=25&&s.radius<=10000&&
+        s.pb_ms>=-1&&s.pb_ms<=split_max_ms&&s.best_ms>=-1&&s.best_ms<=split_max_ms;
+}
+inline bool valid_split_plan(const split_plan& p){
+    if(!valid_split_map(p.map)||p.segments.empty()||p.segments.size()>split_max_segments||p.attempts>10000000)return false;
+    bool have_pb=p.segments.front().pb_ms>=0;
+    int64_t last=0;
+    for(const auto& s:p.segments){
+        if(!valid_segment(s)||(s.pb_ms>=0)!=have_pb)return false;
+        if(have_pb){if(s.pb_ms<last)return false;last=s.pb_ms;}
+    }
+    return true;
+}
+inline bool within_split_gate(const practice_segment& s,const split_point& p){
+    if(!valid_split_point(p))return false;
+    switch(s.gate){
+        case split_gate::altitude:return p.z>=s.target.z;
+        case split_gate::sphere:return std::hypot(p.x-s.target.x,p.y-s.target.y,p.z-s.target.z)<=s.radius;
+        case split_gate::sphere_above:return p.z>=s.target.z&&std::hypot(p.x-s.target.x,p.y-s.target.y,p.z-s.target.z)<=s.radius;
+        default:return false;
+    }
+}
+inline bool entering_split_gate(const practice_segment& s,const split_point& before,const split_point& after){
+    return s.gate!=split_gate::manual&&!within_split_gate(s,before)&&within_split_gate(s,after);
+}
+// Independently implemented practice preset using published legacy positional
+// timing references: wRadion/xiaoxiao921, Chained Together ASL v2.3 (1.8.6).
+// Never passed to the Godot TAS route planner; validate the triggers in current game.
+inline split_plan classic_reference_plan(){
+    using G=split_gate;
+    return {"L_Game02",{
+        {"Underworld",G::sphere,{48169.70,-6670.38,10415.32},1600},
+        {"Hell cliffs",G::sphere,{58518.04,-5896.68,22762.73},600},
+        {"Car race",G::sphere,{60736,-5806,34473},2000},
+        {"Whispering vault",G::altitude,{0,0,47380},500},
+        {"Subway station",G::sphere,{61164.22,-16430.15,66112.40},875},
+        {"City",G::altitude,{0,0,114310},500},
+        {"Over the buildings",G::altitude,{0,0,139850},500},
+        {"Warehouse",G::altitude,{0,0,155996},500},
+        {"Harbor",G::sphere_above,{58833.19,-10168.21,167476},4100},
+        {"Temple",G::altitude,{0,0,209230},500},
+        {"Asian shrine",G::altitude,{0,0,244140},500},
+        {"Deities",G::sphere,{40703.73,-1902.68,278480.62},2270},
+        {"Garden",G::sphere,{47610.46,-11083.54,334514.26},4200},
+        {"Sun",G::sphere,{89000,-4500,373000},8500}
+    },0};
+}
+inline bool split_read_line(std::istream& in,std::string& line,size_t max){
+    line.clear();char c{};
+    while(in.get(c)){if(c=='\n')return true;if(c=='\r')return in.get(c)&&c=='\n';if(line.size()>=max)return false;line.push_back(c);}
+    return !line.empty()&&in.eof();
+}
+inline bool write_split_plan(std::ostream& out,const split_plan& plan){
+    if(!valid_split_plan(plan))return false;
+    out.imbue(std::locale::classic());
+    out<<"WOUFF_SPLIT_PLAN_V1\n"<<plan.map<<' '<<plan.attempts<<' '<<plan.segments.size()<<'\n'<<std::setprecision(17);
+    for(const auto& s:plan.segments)out<<std::quoted(s.name)<<' '<<int(s.gate)<<' '<<s.target.x<<' '<<s.target.y<<' '<<s.target.z<<' '<<s.radius<<' '<<s.pb_ms<<' '<<s.best_ms<<'\n';
+    return out.good();
+}
+inline std::optional<split_plan> read_split_plan(std::istream& in){
+    split_plan p;std::string line,extra;size_t count=0;
+    if(!split_read_line(in,line,32)||line!="WOUFF_SPLIT_PLAN_V1"||!split_read_line(in,line,200))return {};
+    std::istringstream meta(line);meta.imbue(std::locale::classic());
+    if(!(meta>>p.map>>p.attempts>>count)||meta>>extra||!valid_split_map(p.map)||count==0||count>split_max_segments)return {};
+    for(size_t i=0;i<count;++i){
+        if(!split_read_line(in,line,512))return {};
+        std::istringstream row(line);row.imbue(std::locale::classic());practice_segment s;int kind=0;
+        if(!(row>>std::quoted(s.name)>>kind>>s.target.x>>s.target.y>>s.target.z>>s.radius>>s.pb_ms>>s.best_ms)||row>>extra||kind<0||kind>3)return {};
+        s.gate=static_cast<split_gate>(kind);if(!valid_segment(s))return {};p.segments.push_back(std::move(s));
+    }
+    if(in.peek()!=std::char_traits<char>::eof()||!valid_split_plan(p))return {};
+    return p;
+}
+inline std::string split_time_text(int64_t ms,bool xml=false){
+    if(ms<0)return "-";
+    const auto h=ms/3600000,m=(ms/60000)%60,sec=(ms/1000)%60,frac=ms%1000;
+    std::ostringstream out;out.imbue(std::locale::classic());out<<std::setfill('0');
+    if(xml||h)out<<std::setw(2)<<h<<':';
+    out<<std::setw(2)<<m<<':'<<std::setw(2)<<sec<<'.'<<std::setw(3)<<frac;
+    return out.str();
+}
+inline std::string xml_escape_split(std::string_view s){
+    std::string out;for(char c:s){switch(c){case '&':out+="&amp;";break;case '<':out+="&lt;";break;case '>':out+="&gt;";break;case '"':out+="&quot;";break;case '\'':out+="&apos;";break;default:out+=c;}}
+    return out;
+}
+// Standard LSS layout, real-time practice compared only. No invented IGT or leaderboard claims.
+inline bool export_practice_lss(std::ostream& out,const split_plan& plan){
+    if(!valid_split_plan(plan))return false;
+    out<<"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Run version=\"1.7.0\">\n"
+       <<"<GameIcon/><GameName>Chained Together</GameName><CategoryName>Wouff private practice (RTA)</CategoryName>"
+       <<"<Metadata><Run id=\"\"/><Platform usesEmulator=\"False\">PC</Platform><Region/><Variables/></Metadata>"
+       <<"<Offset>00:00:00</Offset><AttemptCount>"<<plan.attempts<<"</AttemptCount><AttemptHistory/><Segments>\n";
+    for(const auto& s:plan.segments){
+        out<<"<Segment><Name>"<<xml_escape_split(s.name)<<"</Name><Icon/><SplitTimes><SplitTime name=\"Personal Best\">";
+        if(s.pb_ms>=0)out<<"<RealTime>"<<split_time_text(s.pb_ms,true)<<"</RealTime>";
+        out<<"</SplitTime></SplitTimes><BestSegmentTime>";
+        if(s.best_ms>=0)out<<"<RealTime>"<<split_time_text(s.best_ms,true)<<"</RealTime>";
+        out<<"</BestSegmentTime><SegmentHistory/></Segment>\n";
+    }
+    out<<"</Segments><AutoSplitterSettings/></Run>\n";return out.good();
+}
+class practice_timer {
+    mutable std::mutex mutex_;
+    split_plan plan_;
+    split_state state_=split_state::idle;
+    split_context identity_;
+    split_point previous_{};
+    uint64_t start_=0,last_=0,revision_=0;
+    int64_t elapsed_=0;
+    int observed_igt_=-1;
+    std::vector<int64_t> current_;
+    static bool valid(const split_context& c){return c.allowed&&c.world>=0&&c.pawn>=0&&c.mode>=0&&c.mode<=5&&valid_split_map(c.map)&&valid_split_point(c.position);}
+    bool same(const split_context& c)const{return valid(c)&&c.world==identity_.world&&c.pawn==identity_.pawn&&c.mode==identity_.mode&&c.map==identity_.map;}
+    bool active()const{return state_==split_state::armed||state_==split_state::running;}
+    void clear_comparisons(){for(auto& s:plan_.segments){s.pb_ms=-1;s.best_ms=-1;}plan_.attempts=0;++revision_;}
+    void start_now(uint64_t now,const split_point& p){state_=split_state::running;start_=last_=now;elapsed_=0;current_.clear();previous_=p;if(plan_.attempts<10000000)++plan_.attempts;++revision_;}
+    void split_now(){
+        if(state_!=split_state::running||current_.size()>=plan_.segments.size())return;
+        auto& next=plan_.segments[current_.size()];
+        const auto duration=elapsed_-(current_.empty()?0:current_.back());
+        if(next.best_ms<0||duration<next.best_ms)next.best_ms=duration;
+        current_.push_back(elapsed_);++revision_;
+        if(current_.size()==plan_.segments.size()){
+            if(plan_.segments.back().pb_ms<0||elapsed_<plan_.segments.back().pb_ms)
+                for(size_t i=0;i<current_.size();++i)plan_.segments[i].pb_ms=current_[i];
+            state_=split_state::complete;
+        }
+    }
+public:
+    split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_};}
+    bool replace_plan(split_plan plan){std::lock_guard lock(mutex_);if(active()||!valid_split_plan(plan))return false;plan_=std::move(plan);state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;}
+    bool add_segment(std::string map,practice_segment item){
+        std::lock_guard lock(mutex_);if(active()||!valid_split_map(map)||!valid_segment(item)||plan_.segments.size()>=split_max_segments)return false;
+        if(!plan_.segments.empty()&&plan_.map!=map)return false;
+        plan_.map=std::move(map);plan_.segments.push_back(std::move(item));clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
+    }
+    bool clear_plan(){std::lock_guard lock(mutex_);if(active())return false;plan_={};state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;}
+    bool arm(const split_context& ctx){
+        std::lock_guard lock(mutex_);if(active()||!valid(ctx)||!valid_split_plan(plan_)||plan_.map!=ctx.map)return false;
+        identity_=ctx;state_=split_state::armed;elapsed_=0;current_.clear();return true;
+    }
+    void reset(){std::lock_guard lock(mutex_);state_=split_state::idle;elapsed_=0;current_.clear();}
+    void cancel(){std::lock_guard lock(mutex_);if(active())state_=split_state::cancelled;}
+    // manual_action begins an armed/idle practice attempt or marks the next split.
+    // Movement arms the timer without requiring the menu to be clicked mid-run.
+    void observe(const split_context& ctx,uint64_t now,bool movement,bool manual_action,bool discontinuity=false){
+        std::lock_guard lock(mutex_);
+        observed_igt_=ctx.allowed&&ctx.mode>=0&&ctx.mode<5&&ctx.observed_igt_s>=0?ctx.observed_igt_s:-1;
+        if(discontinuity||!valid(ctx)|| (active()&&!same(ctx))){
+            if(active())state_=split_state::cancelled;
+            return;
+        }
+        if(manual_action&&!active()){
+            if(valid_split_plan(plan_)&&plan_.map==ctx.map){identity_=ctx;start_now(now,ctx.position);}return;
+        }
+        if(state_==split_state::armed&&(movement||manual_action)){start_now(now,ctx.position);return;}
+        if(state_!=split_state::running)return;
+        if(now<last_||now-start_>static_cast<uint64_t>(split_max_ms)||now-last_>1000){state_=split_state::cancelled;return;}
+        const auto distance=std::hypot(ctx.position.x-previous_.x,ctx.position.y-previous_.y,ctx.position.z-previous_.z);
+        if(distance>std::max(500.,15000.*double(now-last_)/1000.)){state_=split_state::cancelled;return;}
+        elapsed_=static_cast<int64_t>(now-start_);last_=now;
+        if(current_.size()<plan_.segments.size()&&(manual_action||entering_split_gate(plan_.segments[current_.size()],previous_,ctx.position)))split_now();
+        previous_=ctx.position;
+    }
+};
+}
