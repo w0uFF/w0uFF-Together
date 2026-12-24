@@ -1,0 +1,63 @@
+name: Publish Godot Practice Lab dev 14
+on:
+  push:
+    branches: ['release/godot-lab-dev-14']
+    paths: ['.github/workflows/publish-godot-lab-dev-14.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51535597594
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '45df06b09592e31fe0e40e953b48aea4f27760c8b70b62acebf1d85179d630d3  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find . -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-14 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — dev 14 / input history and CSV export
+
+          [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51535597594) passed the engine regressions, archive/CSV fixture and exact personal-replay digest check.
+
+          - Each new local input recording is stored as a separate archive. Previous archives and the legacy single replay are preserved.
+          - Input History lets you choose a recording and replay it; F6 still opens the latest valid recording.
+          - Export selected inputs or the exact synthetic TAS inputs as CSV to a destination you choose. Existing files are never overwritten.
+          - Slowed and single-tick playback, prior ghosts and private checkpoint navigation remain. Same permanent BAT.
+          - The demonstrated TAS is a synthetic laboratory route, not a certified native Chained Together cut.
+
+          EOF
+          gh release create godot-lab-dev-14 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target 4b8f86f01705922728d60964c22f3243ce118ada --title 'Godot Practice Lab — dev 14' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-14/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-14'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
