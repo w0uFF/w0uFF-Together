@@ -6,14 +6,14 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Platform:** Windows x64 · DirectX 12
 
-**Latest development build:** [dev-36-10](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-10), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
+**Latest development build:** [dev-36-11](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-11), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
 > This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
 1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
-   **Direct download (dev-36-10):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-10/d3d12.dll) · [Previous dev-36-9 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-9)
+   **Direct download (dev-36-11):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-11/d3d12.dll) · [Previous dev-36-10 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-10)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -36,7 +36,9 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
 
-## dev-36-10 development update
+## dev-36-11 development update
+
+- **Race height minimap:** opt in during an active, authoritative host Race in local or private consenting practice. The HUD shows up to four active character-pawn markers and relative altitude in metres. Only existing replicated positions are read, no extra actors or network writes are used, and the toggle clears when the running world changes. Altitude gaps are not official score or race placement. The portable layout checks and Windows build passed; test actual roster visibility and rendering in-game.
 
 - **Restart with Launcher:** available in Race, B-Hop and Experimental after registering the private v2 startup kit by launching its BAT once. The DLL verifies the exact registered scripts and waits for a readiness acknowledgement before requesting a normal game close. The launcher waits for the game to exit before applying a choice. Remember My Choice still works; explicit restart opens the chooser. [52 Windows PowerShell fixture checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51517749618) passed; game/Steam UI lifecycle still requires manual testing. The normal Steam Play button is not configured automatically.
 
@@ -54,7 +56,7 @@ Features may vary by development release. Check the release notes and verify new
 
 All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
 
-[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-10) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51517623265) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
+[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-11) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51518922383) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
 
 ## Controls
 
@@ -71,7 +73,7 @@ All releases remain development builds. Use a private, consenting lobby or local
 | `Shift` | Temporary Fly speed boost (1.5×) |
 | Mouse wheel | Adjust Fly base speed across 100–100,000 cm/s |
 
-Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, or **B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-10). Existing custom keybindings may override defaults.
+Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, or **B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-11). Existing custom keybindings may override defaults.
 
 ## Builds and downloads
 
