@@ -10,6 +10,7 @@ if errorlevel 1 (
 exit /b 0
 # WOUFF_POWERSHELL
 $ErrorActionPreference='Stop'
+if($env:WOUFF_LAUNCHER_SELFTEST -eq '1'){Write-Host 'LAUNCHER_BOOTSTRAP_OK';return}
 $root=Join-Path $env:LOCALAPPDATA 'WouffPracticeLab'
 New-Item -ItemType Directory -Force $root | Out-Null
 $api='https://api.github.com/repos/w0uFF/w0uFF-Together/releases?per_page=100'
@@ -17,7 +18,7 @@ $headers=@{'User-Agent'='Wouff-Practice-Lab-Launcher';'Accept'='application/vnd.
 Write-Host 'Finding the latest verified Godot Practice Lab preview...'
 $releases=Invoke-RestMethod -Uri $api -Headers $headers
 $release=@($releases | Where-Object { -not $_.draft -and $_.prerelease -and $_.tag_name -match '^godot-lab-dev-[0-9]+(?:[.-][0-9]+)*$' -and @($_.assets|Where-Object name -eq 'Wouff-Godot-Project.zip').Count -eq 1 -and @($_.assets|Where-Object name -eq 'SHA256SUMS.txt').Count -eq 1 } | Sort-Object published_at -Descending | Select-Object -First 1)
-if($release.Count-ne 1){throw 'No verified Godot preview has been published yet.'}
+if($release.Count -ne 1){throw 'No verified Godot preview has been published yet.'}
 $release=$release[0]
 $tag=$release.tag_name
 $asset=($release.assets|Where-Object name -eq 'Wouff-Godot-Project.zip')
@@ -78,4 +79,5 @@ $project=Join-Path $projectRoot 'project'
 $argsList=@('--path',('"' + $project + '"'))
 if(Test-Path -LiteralPath $catalogue){$argsList+=@('--',('--catalogue="' + $catalogue + '"'))}
 Write-Host "Launching $tag. User recordings are preserved."
+if($env:WOUFF_LAUNCHER_VERIFY_ONLY -eq '1'){Write-Host 'LAUNCHER_DOWNLOADS_VERIFIED';return}
 Start-Process -FilePath $engine.FullName -ArgumentList $argsList -WorkingDirectory $project
