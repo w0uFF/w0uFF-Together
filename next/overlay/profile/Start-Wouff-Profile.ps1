@@ -149,44 +149,11 @@ function Register-Launcher([string]$Win64){
 # A native restart must prove this exact PowerShell script actually started before
 # the DLL closes the game. Only accept its empty Windows temporary-file ticket.
 if($ReadyFile){
-  if(-not $WaitForGameExit -or -not $ForceChooser -and -not $StageOnly){throw 'Invalid restart handoff.'}
+  if(-not $WaitForGameExit -or (-not $ForceChooser -and -not $StageOnly)){throw 'Invalid restart handoff.'}
   $ticket=[IO.Path]::GetFullPath($ReadyFile)
-  $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\\','/')
-  if((Split-Path -Parent $ticket).TrimEnd('\\','/') -ine $temp -or [IO.Path]::GetFileName($ticket) -notmatch '^WPF[0-9A-Fa-f]{4}\.tmp
-$settingsPath=Join-Path $Win64 'WouffLauncherSettings.json'
-$saved=$null
-if(Test-Path -LiteralPath $settingsPath){try{$candidate=Get-Content -Raw -LiteralPath $settingsPath|ConvertFrom-Json;if($candidate.version -eq 1 -and $candidate.remember -is [bool]){Assert-Profile $candidate.request;$saved=$candidate}}catch{Write-Warning 'Saved launcher preference is invalid; chooser will be displayed.'}}
-$requested='0 0 0'
-if(Test-Path -LiteralPath $reqPath){try{$r=(Get-Content -Raw -LiteralPath $reqPath).Trim();Assert-Profile $r;$requested=$r}catch{Write-Warning 'Pending request is invalid; safe default is Vanilla.'}}
-elseif($saved){$requested=$saved.request}
-$choice=$null
-if($Selection){Assert-Profile $Selection;$choice=@{request=$Selection;remember=[bool]$RememberChoice}}
-elseif($saved -and $saved.remember -and -not $ForceChooser -and $requested -eq $saved.request){$choice=@{request=$saved.request;remember=$true}}
-elseif($StageOnly){throw 'StageOnly requires explicit selection or an unchanged remembered choice.'}
-else{$choice=Show-Chooser $requested ([bool]($saved -and $saved.remember));if($null -eq $choice){return}}
-Assert-Profile $choice.request
-if($RegisterForRestart){Register-Launcher $Win64}
-$previousRequest=$null
-if(Test-Path -LiteralPath $reqPath){$previousRequest=Get-Content -Raw -LiteralPath $reqPath}
-try{
-  Write-AtomicText $reqPath ($choice.request+[Environment]::NewLine)
-  & (Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1') -GameRoot $GameRoot
-}catch{
-  if($null -ne $previousRequest){Write-AtomicText $reqPath $previousRequest}
-  elseif(Test-Path -LiteralPath $reqPath){Remove-Item -LiteralPath $reqPath -Force}
-  throw
-}
-Write-AtomicText $settingsPath (@{version=1;request=$choice.request;remember=[bool]$choice.remember}|ConvertTo-Json)
-Write-Host "PROFILE_LAUNCHER_STAGED $($choice.request) remember=$($choice.remember)"
-if($StageOnly){return}
-if($exeFull){
-  # Explicit wrapper mode is not automatically installed in Steam.
-  Start-Process -FilePath $exeFull -ArgumentList $SteamWrappedArguments -WorkingDirectory (Split-Path -Parent $exeFull) -Wait
-}else{
-  # Direct launcher shortcut uses the official Steam game entry.
-  Start-Process 'steam://run/2567870//-dx12'
-}
- -or -not(Test-Path -LiteralPath $ticket -PathType Leaf)){throw 'Invalid restart ticket.'}
+  $separators=[char[]]@([char]92,[char]47)
+  $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd($separators)
+  if((Split-Path -Parent $ticket).TrimEnd($separators) -ine $temp -or [IO.Path]::GetFileName($ticket) -notmatch '^WPF[0-9A-Fa-f]{4}\.tmp$' -or -not(Test-Path -LiteralPath $ticket -PathType Leaf)){throw 'Invalid restart ticket.'}
   $item=Get-Item -LiteralPath $ticket
   if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -ne 0){throw 'Restart ticket is not a new local file.'}
   [IO.File]::WriteAllText($ticket,"READY:$PID")
