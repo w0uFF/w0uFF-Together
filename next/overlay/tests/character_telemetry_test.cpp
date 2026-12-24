@@ -2,13 +2,38 @@
 #include <cassert>
 #include <sstream>
 #include <string>
+#include <unordered_map>
+#include <limits>
+std::vector<std::string> csv(const std::string& line){
+    std::vector<std::string> cells;std::stringstream in(line);std::string cell;
+    while(std::getline(in,cell,','))cells.push_back(cell);
+    return cells;
+}
 int main(){
     wouff::character_telemetry r;
     assert(r.start());assert(!r.start());
     wouff::character_sample s{};s.valid=true;s.pawn_index=2;s.world_index=4;s.tick=1;s.grounded=true;r.push(s);
     ++s.tick;s.grounded=false;s.jumping=true;s.velocity.z=300;r.push(s);
-    assert(r.size()==2);assert(!r.write_csv("test.csv"));r.stop();
+    // Append calibration columns without changing the existing CSV column order.
+    ++s.tick;s.native_jump_valid=true;s.native_jump_down=false;s.physics_details_valid=true;
+    s.sphere_mass_kg=300;s.capsule_mass_kg=76;s.world_dt_s=.006944;s.sphere_location={1,2,3};s.capsule_location={1,2,67};
+    s.gravity_force=2600;s.gravity_error_scale=1.;s.floor_normal.z=1.;r.push(s);
+    ++s.tick;s.bouncing=true;s.native_jump_down=true;s.sphere_mass_kg=std::numeric_limits<double>::quiet_NaN();r.push(s);
+    assert(r.size()==4);assert(!r.write_csv("test.csv"));r.stop();
     auto f=std::filesystem::temp_directory_path()/"wouff_telemetry_test.csv";
-    assert(r.write_csv(f));std::ifstream in(f);std::string h,l1,l2;std::getline(in,h);std::getline(in,l1);std::getline(in,l2);assert(h.find("capsule_velocity_z")!=std::string::npos);assert(l1.ends_with(",1,0"));assert(l2.ends_with(",44,0"));std::filesystem::remove(f);
+    assert(r.write_csv(f));std::ifstream in(f);std::string h,l1,l2,l3,l4;
+    std::getline(in,h);std::getline(in,l1);std::getline(in,l2);std::getline(in,l3);std::getline(in,l4);
+    auto names=csv(h);std::unordered_map<std::string,size_t> index;
+    for(size_t i=0;i<names.size();++i)assert(index.emplace(names[i],i).second);
+    auto a=csv(l1),b=csv(l2),c=csv(l3),d=csv(l4);
+    assert(a.size()==names.size()&&b.size()==names.size()&&c.size()==names.size()&&d.size()==names.size());
+    assert(index.at("event_flags")==45&&index.at("dropped_samples")==46);
+    assert(a.at(index.at("event_flags"))=="1"&&b.at(index.at("event_flags"))=="44");
+    assert(a.at(index.at("physics_details_valid"))=="0"&&c.at(index.at("physics_details_valid"))=="1");
+    assert(c.at(index.at("sphere_mass_kg"))=="300"&&c.at(index.at("capsule_mass_kg"))=="76");
+    assert(c.at(index.at("gravity_force"))=="2600"&&c.at(index.at("capsule_location_z"))=="67");
+    assert(d.at(index.at("event_flags"))=="384"&&d.at(index.at("physics_details_valid"))=="0");
+    assert(d.at(index.at("native_jump_down"))=="1");
+    std::filesystem::remove(f);
     r.start();assert(r.size()==0);r.stop();
 }
