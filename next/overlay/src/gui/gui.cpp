@@ -112,7 +112,6 @@ namespace big
     static std::mutex g_snapshot_mutex;
     static wouff::character_telemetry g_character_telemetry;
     static std::atomic_int g_requested_bhop{0}; // 0=vanilla, 1=GPT strict, 2=JnkProd
-    static std::atomic_bool g_private_practice_confirmed{false};
     static std::atomic_int g_requested_race_seconds{0}; // 0 = vanilla duration
     static std::atomic_int g_race_timer_status{0};
     static std::atomic_int g_current_race_seconds{1800};
@@ -1054,9 +1053,7 @@ static void snapshot_body()
             g_fly_host_authority.store(host_authority);
             const bool practice_mode = active_mode>=0 && active_mode<5;
             // Keep checkpoint teleport restricted to verified host practice outside Race.
-            const bool authorized_practice = host_authority && practice_mode &&
-                (g_snap.standalone_verified || (g_snap.session_gi_valid && g_snap.hosting_online_session &&
-                    (g_snap.gamestate_player_states==1 || g_private_practice_confirmed.load())));
+            const bool authorized_practice = host_authority && practice_mode;
             if (const auto pending = g_teleports.consume(); pending)
             {
                 if (!authorized_practice || !wouff::feature_registry::enabled(wouff::feature_id::teleport))
@@ -1103,10 +1100,13 @@ static void snapshot_body()
                 g_pawn->SetFlyMode(true);
                 fly_applied=true;fly_pawn=g_pawn;stop_retry=0;
             } else if(!effective_fly && fly_applied && fly_pc){
+                if(g_pawn!=fly_pawn){fly_applied=false;fly_pawn=nullptr;stop_retry=0;}
+                else {
                 // Stop must be confirmed by the native flag, not just the UI checkbox.
                 if(stop_retry<=0 && g_pawn && g_pawn==fly_pawn && g_pawn->HasAuthority()){g_pawn->SetFlyMode(false);stop_retry=15;}
                 else --stop_retry;
                 if(g_pawn && !g_pawn->FlyMode){fly_applied=false;fly_pawn=nullptr;stop_retry=0;}
+                }
             }
             if(!requested)g_fly_runtime_status.store(fly_applied?5:0);
             else if(!host_authority || active_mode<0 || active_mode>5)g_fly_runtime_status.store(2);
