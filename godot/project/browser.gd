@@ -1,4 +1,5 @@
 extends Control
+const PrivateAudio=preload("res://private_audio.gd")
 ## Private catalogue inspector. This does not yet simulate or certify collisions.
 const BG := Color("0e1520")
 const PANEL := Color("182333")
@@ -88,6 +89,10 @@ func _ready() -> void:
 		for i in range(18):
 			rows.append({"actor":"demo_%d"%i,"name":"Demo checkpoint %02d"%(i+1),"level":"Synthetic","type":"BP_RescuePoint_C" if i%4!=3 else "BP_Trampoline_C","actor_origin_cm":[sin(i)*4000,0,i*20000],"altitude_m":i*200.0,"validated":false})
 	build_ui(); refresh()
+	if "--smoke-private-audio" in OS.get_cmdline_user_args():
+		if PrivateAudio.load_clip("not_allowlisted.wav")!=null or PrivateAudio.import_pack("res://missing.zip")!="Not the supplied Audio.zip.":
+			get_tree().quit(4);return
+		print("PRIVATE_AUDIO_OPTIONAL_SMOKE_OK");get_tree().quit();return
 	if "--smoke" in OS.get_cmdline_user_args():
 		if rows.size()<1 or visible_rows.size()!=rows.size(): get_tree().quit(1);return
 		choose(rows[0]); query="no_such_landmark";refresh()
@@ -132,6 +137,13 @@ func build_ui() -> void:
 			get_tree().change_scene_to_file("res://CollisionPreview.tscn"))
 	tools_row.add_child(geometry)
 	var physics:=Button.new();physics.text="Rigid-body diagnostic";physics.pressed.connect(func():get_tree().change_scene_to_file("res://RigidLab.tscn"));tools_row.add_child(physics)
+	var audio:=Button.new();audio.text="Import private Audio.zip";tools_row.add_child(audio)
+	var audio_status:=label("Optional local jump/footstep effects. No audio bundled.",14,MUTED);outer.add_child(audio_status)
+	var picker:=FileDialog.new();picker.title="Select the supplied private Audio.zip";picker.file_mode=FileDialog.FILE_MODE_OPEN_FILE
+	picker.access=FileDialog.ACCESS_FILESYSTEM;picker.filters=PackedStringArray(["*.zip ; ZIP archives"]);add_child(picker)
+	audio.pressed.connect(func():picker.popup_centered_ratio(0.75))
+	picker.file_selected.connect(func(path):audio_status.text=PrivateAudio.import_pack(path))
+
 	var body:=HBoxContainer.new();body.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_theme_constant_override("separation",14);outer.add_child(body)
 	plot=MapPlot.new();plot.owner_browser=self;plot.size_flags_horizontal=Control.SIZE_EXPAND_FILL;plot.custom_minimum_size=Vector2(580,450);body.add_child(plot)
 	var right:=VBoxContainer.new();right.custom_minimum_size.x=420;right.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_child(right);right.add_child(label("LANDMARKS   /   INSPECT",16,MUTED))
