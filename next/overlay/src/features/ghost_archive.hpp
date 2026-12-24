@@ -128,6 +128,23 @@ inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
     if(in.peek()!=std::char_traits<char>::eof()||!valid_ghost_run(r))return {};
     return r;
 }
+// Transfer files remain inert pose data. Imported attempts get a unique label
+// to avoid collisions with personal runs; they are selectable explicitly.
+inline constexpr std::size_t ghost_transfer_max_bytes=32ull*1024*1024;
+inline bool imported_ghost_label(std::string_view label) noexcept {return label.starts_with("Imported_");}
+inline std::optional<std::string> make_imported_ghost_label(std::string_view label,std::string_view suffix){
+    if(!valid_ghost_token(label)||!valid_ghost_token(suffix,30))return {};
+    constexpr std::string_view prefix="Imported_";
+    const std::size_t available=96-prefix.size()-1-suffix.size();
+    return std::string(prefix)+std::string(label.substr(0,available))+"_"+std::string(suffix);
+}
+inline std::optional<ghost_run> parse_ghost_transfer(std::string_view bytes,std::string_view expected_build){
+    if(bytes.empty()||bytes.size()>ghost_transfer_max_bytes)return {};
+    std::istringstream input{std::string(bytes)};
+    auto run=read_ghost_archive(input);
+    if(!run||run->poses.size()<2||run->build_key!=expected_build)return {};
+    return run;
+}
 inline std::optional<ghost_pose> ghost_sample(const ghost_run& r,std::uint64_t elapsed_ms){
     if(r.poses.empty()||elapsed_ms<r.poses.front().elapsed_ms||elapsed_ms>r.poses.back().elapsed_ms)return {};
     const auto it=std::lower_bound(r.poses.begin(),r.poses.end(),elapsed_ms,[](const auto& p,auto t){return p.elapsed_ms<t;});

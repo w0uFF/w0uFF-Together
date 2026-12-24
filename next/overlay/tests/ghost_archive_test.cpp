@@ -57,4 +57,12 @@ int main(){
     auto slower=faster;slower.poses[1].z=200;
     assert(better_ghost(rank_ghost(higher),rank_ghost(faster)));
     assert(better_ghost(rank_ghost(faster),rank_ghost(slower)));
+    auto transfer_label=make_imported_ghost_label(std::string(96,'a'),"12345_1");
+    assert(transfer_label&&valid_ghost_token(*transfer_label)&&imported_ghost_label(*transfer_label));
+    assert(!make_imported_ghost_label("../evil","42"));assert(!make_imported_ghost_label("Good","../bad"));
+    std::stringstream transfer;assert(write_ghost_archive(transfer,r));
+    auto shared=parse_ghost_transfer(transfer.str(),r.build_key);assert(shared&&shared->poses.size()==r.poses.size());
+    assert(!parse_ghost_transfer(transfer.str(),"OtherSDK"));
+    assert(!parse_ghost_transfer(transfer.str()+"extra",r.build_key));
+    assert(!parse_ghost_transfer(std::string(ghost_transfer_max_bytes+1,'x'),r.build_key));
 }

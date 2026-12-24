@@ -76,7 +76,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-31";
+    static constexpr char wouff_build_id[]="DEV-36-32";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -2678,7 +2678,7 @@ static void snapshot_body()
                     return item.map_key==run->map_key&&item.build_key==run->build_key&&item.label==run->label;});
                 if(duplicate){if(g_ghost_manual_pick){g_ghost_archive_status="Selected archive identifiers are duplicated.";return false;}continue;}
                 if(!g_ghost_manual_pick){
-                    if(run->scripted_tas)continue; // automatic personal ghosts are your own attempts
+                    if(run->scripted_tas||wouff::imported_ghost_label(run->label))continue; // automatic personal ghosts are your own attempts
                     const auto score=wouff::rank_ghost(*run);
                     if(map_counts[run->map_key]>=per_map){
                         auto worst=selected.end();
@@ -2736,6 +2736,80 @@ static void snapshot_body()
             g_ghost_archive_status="Saved "+run->label+" ("+std::to_string(run->poses.size())+" samples).";
         }catch(...){g_ghost_archive_status="Could not save local ghost; run retained in memory.";}
     }
+    // File dialogs follow the existing LiveSplit workflow. The only imported
+    // content is validated pose data; no arbitrary code or game resources load.
+    static std::optional<std::filesystem::path> choose_ghost_file(HWND owner,bool save,const std::wstring& suggested={}){
+        std::vector<wchar_t> filename(32768,L'\0');
+        if(save&&suggested.size()<filename.size())std::copy(suggested.begin(),suggested.end(),filename.begin());
+        OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=owner;
+        dialog.lpstrFilter=L"Wouff Together ghost (*.wghost)\0*.wghost\0\0";
+        dialog.lpstrFile=filename.data();dialog.nMaxFile=static_cast<DWORD>(filename.size());dialog.lpstrDefExt=L"wghost";
+        dialog.lpstrTitle=save?L"Export a ghost to share":L"Import a ghost file";
+        dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY|OFN_DONTADDTORECENT;
+        if(!save)dialog.Flags|=OFN_FILEMUSTEXIST;
+        const BOOL accepted=save ? ::GetSaveFileNameW(&dialog) : ::GetOpenFileNameW(&dialog);
+        if(!accepted){if(::CommDlgExtendedError()!=0)g_ghost_archive_status="Could not open the ghost file picker.";return {};}
+        auto path=std::filesystem::path(filename.data());
+        if(_wcsicmp(path.extension().c_str(),L".wghost")!=0){g_ghost_archive_status="Choose a .wghost file.";return {};}
+        return path;
+    }
+    static std::optional<std::string> read_ghost_transfer_bytes(const std::filesystem::path& path){
+        if(!ghost_file_plain(path))return {};
+        std::ifstream in(path,std::ios::binary|std::ios::ate);if(!in)return {};
+        const std::streamoff n=in.tellg();if(n<=0||n>static_cast<std::streamoff>(wouff::ghost_transfer_max_bytes))return {};
+        std::string bytes(static_cast<size_t>(n),'\0');in.seekg(0);
+        if(!in.read(bytes.data(),static_cast<std::streamsize>(n))||in.peek()!=std::char_traits<char>::eof())return {};
+        return bytes;
+    }
+    static bool create_new_ghost_file(const std::filesystem::path& path,std::string_view bytes){
+        // Exclusive creation: never overwrite an existing archive or unrelated user file.
+        if(bytes.empty()||bytes.size()>wouff::ghost_transfer_max_bytes)return false;
+        if(::GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
+        auto temporary=path;temporary+=L".tmp-"+std::to_wstring(::GetCurrentProcessId())+L"-"+std::to_wstring(::GetTickCount64());
+        const auto file=::CreateFileW(temporary.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return false;
+        DWORD written=0;bool ok=::WriteFile(file,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)&&
+            written==bytes.size()&&::FlushFileBuffers(file);
+        ::CloseHandle(file);
+        if(ok)ok=::MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
+        if(!ok){::DeleteFileW(temporary.c_str());return false;}
+        return true;
+    }
+    static void import_shared_ghost(HWND owner){
+        try{
+            auto path=choose_ghost_file(owner,false);if(!path)return;
+            const auto bytes=read_ghost_transfer_bytes(*path);if(!bytes){g_ghost_archive_status="Ghost file is unreadable or larger than 32 MiB.";return;}
+            auto run=wouff::parse_ghost_transfer(*bytes,"SDK_27499314");
+            if(!run){g_ghost_archive_status="Invalid ghost data or different SDK. No file imported.";return;}
+            const auto directory=ghost_directory();std::filesystem::create_directories(directory);
+            const auto attr=::GetFileAttributesW(directory.c_str());
+            if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT)){
+                g_ghost_archive_status="Invalid local ghost folder.";return;
+            }
+            const auto when=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            static unsigned serial=0;
+            const auto label=wouff::make_imported_ghost_label(run->label,std::to_string(when)+"_"+std::to_string(++serial));
+            if(!label){g_ghost_archive_status="Invalid imported ghost label.";return;}run->label=*label;
+            std::ostringstream out;if(!wouff::write_ghost_archive(out,*run)){g_ghost_archive_status="Could not serialize imported ghost.";return;}
+            const auto dest=directory/(run->label+".wghost");
+            if(!create_new_ghost_file(dest,out.str())){g_ghost_archive_status="Could not save imported ghost. Existing files are unchanged.";return;}
+            const bool scanned=scan_ghost_candidates(false);g_ghost_manual_pick=true;
+            const auto count=std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& c){return c.selected;});
+            bool selected=false;
+            if(scanned&&count<static_cast<std::ptrdiff_t>(wouff::ghost_max_active))for(auto& c:g_ghost_candidates)if(c.path==dest){c.selected=true;selected=true;break;}
+            g_ghost_archive_status="Imported "+run->label+(selected?". Selected for next run; map and start checked at GO.":". Saved; choose it in the archive list when a playback slot is available.");
+        }catch(...){g_ghost_archive_status="Import failed. Existing archives are unchanged.";}
+    }
+    static void export_shared_ghost(HWND owner,const ghost_candidate_t& candidate){
+        try{
+            const auto bytes=read_ghost_transfer_bytes(candidate.path);if(!bytes){g_ghost_archive_status="Selected ghost archive is unreadable.";return;}
+            auto run=wouff::parse_ghost_transfer(*bytes,candidate.preview.build_key);
+            if(!run||run->label!=candidate.preview.label){g_ghost_archive_status="Selected ghost was changed or is incompatible.";return;}
+            auto dest=choose_ghost_file(owner,true,candidate.path.filename().wstring());if(!dest)return;
+            if(!create_new_ghost_file(*dest,*bytes)){g_ghost_archive_status="Export failed: choose a new writable filename. No existing file overwritten.";return;}
+            g_ghost_archive_status="Ghost exported. Share the .wghost file with a friend.";
+        }catch(...){g_ghost_archive_status="Ghost export failed.";}
+    }
     static const char* ghost_state_name(wouff::ghost_state state){
         using S=wouff::ghost_state;
         switch(state){
@@ -2770,8 +2844,23 @@ static void snapshot_body()
         ImGui::TextDisabled("Off by default. Armed recordings save automatically when the run ends or you leave.");
         draw_hud_placement_controls("Customize ghost HUD placement",ghost_hud_placement);
         if(active||pending)ImGui::BeginDisabled();
-        if(ImGui::Button("Refresh archive list"))scan_ghost_candidates();
-        ImGui::SameLine();ImGui::Checkbox("Choose specific archives",&g_ghost_manual_pick);
+        if(ImGui::Button("Import Ghost"))import_shared_ghost(g_renderer->m_window_handle);
+        ImGui::SameLine();if(ImGui::Button("Refresh archive list"))scan_ghost_candidates();
+        static int export_index=0;
+        if(!g_ghost_candidates.empty()){
+            export_index=std::clamp(export_index,0,static_cast<int>(g_ghost_candidates.size())-1);
+            const auto& item=g_ghost_candidates[static_cast<size_t>(export_index)];
+            if(ImGui::BeginCombo("Ghost to share",item.preview.label.c_str())){
+                for(size_t i=0;i<g_ghost_candidates.size();++i){
+                    const auto& c=g_ghost_candidates[i];ImGui::PushID(static_cast<int>(i));
+                    if(ImGui::Selectable(c.preview.label.c_str(),export_index==static_cast<int>(i)))export_index=static_cast<int>(i);
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+            if(ImGui::Button("Export Ghost"))export_shared_ghost(g_renderer->m_window_handle,g_ghost_candidates[static_cast<size_t>(export_index)]);
+        }
+        ImGui::Checkbox("Choose specific archives",&g_ghost_manual_pick);
         if(!g_ghost_manual_pick){
             int limit=g_ghost_limit.load();
             if(ImGui::SliderInt("Max automatic ghosts",&limit,1,10))g_ghost_limit.store(limit);
@@ -2796,7 +2885,7 @@ static void snapshot_body()
                     if(unavailable)ImGui::EndDisabled();
                     ImGui::SameLine();
                     ImGui::TextDisabled("%zu poses%s%s",candidate.preview.pose_count,
-                        candidate.preview.scripted_tas?" / TAS":"",matches?"":" / different SDK");
+                        candidate.preview.scripted_tas?" / TAS":(wouff::imported_ghost_label(candidate.preview.label)?" / imported":""),matches?"":" / different SDK");
                     ImGui::PopID();
                 }
             }
