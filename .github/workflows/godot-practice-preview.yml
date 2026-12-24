@@ -96,7 +96,8 @@ jobs:
           $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-air
           $out|Write-Host
           $hashes=@([regex]::Matches(($out -join "`n"),'AIR_RESEARCH_SMOKE round=\d+ accel_ticks=127 blocked_ticks=176 peak_m_s=7\.813[^\r\n]* hash=([0-9a-f]{64})') | ForEach-Object {$_.Groups[1].Value})
-          if($LASTEXITCODE -ne 0 -or $hashes.Count -ne 2 -or @($hashes|Where-Object {$_ -ne '5849323b56f5766c9e3d424ba5b0c931c85c3faffbfb34a216c808d771e3d530'}).Count -ne 0 -or ($out -join "`n") -notmatch 'AIR_MODEL_GHOST_ISOLATION_OK'){throw 'Projected air model or archive isolation changed.'}
+          $mm=@([regex]::Matches(($out -join "`n"),'mm_hash=([0-9a-f]{64})') | ForEach-Object {$_.Groups[1].Value})
+          if($LASTEXITCODE -ne 0 -or $hashes.Count -ne 2 -or @($hashes|Where-Object {$_ -ne 'e0e85aa4911c3ff17cdc4d03529fdb147e5680b3d4740f45b1f52e97720ccf12'}).Count -ne 0 -or $mm.Count -ne 2 -or @($mm|Select-Object -Unique).Count -ne 1 -or ($out -join "`n") -notmatch 'AIR_MODEL_GHOST_ISOLATION_OK'){throw 'Projected air model or archive isolation changed.'}
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
