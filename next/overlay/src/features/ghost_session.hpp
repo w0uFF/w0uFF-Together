@@ -72,6 +72,21 @@ public:
         if(active(state_))return false;
         return remember(std::make_shared<const ghost_run>(std::move(run)));
     }
+    // UI stages complete validated runs before swapping the idle playback bank.
+    // Failed or incompatible archive loads cannot erase the previous selection.
+    bool replace_bank(std::vector<ghost_run> runs) {
+        std::lock_guard lock(mutex_);
+        if(active(state_)||runs.size()>ghost_max_active)return false;
+        std::vector<std::shared_ptr<const ghost_run>> staged;
+        staged.reserve(runs.size());
+        for(auto& run:runs){
+            if(!valid_ghost_run(run))return false;
+            for(const auto& item:staged)
+                if(item->label==run.label&&item->map_key==run.map_key&&item->build_key==run.build_key)return false;
+            staged.push_back(std::make_shared<const ghost_run>(std::move(run)));
+        }
+        bank_.swap(staged);playing_.clear();return true;
+    }
     bool arm(const ghost_context& identity,bool record,std::string label) {
         std::lock_guard lock(mutex_);
         if(active(state_)||!valid(identity)||!valid_ghost_token(label))return false;
