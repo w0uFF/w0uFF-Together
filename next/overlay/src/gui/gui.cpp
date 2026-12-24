@@ -238,6 +238,8 @@ namespace big
     static std::atomic<int> g_mouse_raw_x{0},g_mouse_raw_y{0};
     static wouff::ghost_session g_ghost_session;
     static wouff::practice_timer g_practice_timer;
+    static wouff::basic_practice_timer g_basic_timer;
+    static std::atomic_bool g_speedrun_splits_enabled{false};
     static std::atomic_bool g_speedrun_enabled{false};
     static std::atomic_int g_speedrun_action{0};
     static std::atomic_int g_ghost_command{0};
@@ -271,6 +273,7 @@ namespace big
         unsigned input_keys=0;
         double input_forward=0,input_right=0,input_yaw=0,input_pitch=0,input_speed=0;
         bool split_eligible=false;
+        wouff::basic_timer_view basic_timer{};
         char split_map[97]{};
         bool ghost_eligible=false;
         char ghost_map[97]{};
@@ -1571,7 +1574,13 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const int action=g_speedrun_action.exchange(0);
             g_snap.split_eligible=false;g_snap.split_map[0]='\0';
             const bool enabled=g_speedrun_enabled.load();
+            const bool splits=g_speedrun_splits_enabled.load();
             const bool menu_open=g_gui&&g_gui->is_open();
+            const bool local=world&&game&&pawn&&controller&&pawn->IsLocallyControlled();
+            const int native_s=local&&static_cast<int>(game->Selected_Game_Mode)!=5?game->Timer:-1;
+            const bool started=g_basic_timer.observe(enabled,local?world->Index:-1,local&&game->GameBegun,
+                local&&game->IsRaceScoreFinalised,native_s,::GetTickCount64(),splits&&action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running?0:action);
+            g_snap.basic_timer=g_basic_timer.view();
             if(!enabled&&!menu_open){g_practice_timer.cancel();return;}
             wouff::split_context ctx;
             if(world&&game&&pawn&&controller&&game->HasAuthority()&&pawn->HasAuthority()&&pawn->IsLocallyControlled()&&
@@ -1589,12 +1598,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_split_map(map)&&wouff::valid_split_point(ctx.position);
                 if(ctx.allowed){g_snap.split_eligible=true;std::snprintf(g_snap.split_map,sizeof(g_snap.split_map),"%s",map.c_str());}
             }
-            if(!enabled){g_practice_timer.cancel();return;}
-            if(action==3){g_practice_timer.reset();return;}
-            if(action==2&&!discontinuity)g_practice_timer.arm(ctx);
-            const bool movement=ctx.allowed&&!menu_open&&(std::abs(pawn->MoveForwardAxis)>.05||std::abs(pawn->MoveRightAxis)>.05||
-                (controller->IsA(SDK::APC_Game_C::StaticClass())&&static_cast<SDK::APC_Game_C*>(controller)->IsPressingJump));
-            g_practice_timer.observe(ctx,::GetTickCount64(),movement,action==1,discontinuity);
+            if(!enabled||!splits){g_practice_timer.cancel();return;}
+            if(action==3||action==2){g_practice_timer.reset();return;}
+            if(started&&!discontinuity){g_practice_timer.reset();g_practice_timer.arm(ctx);}
+            g_practice_timer.observe(ctx,::GetTickCount64(),started,action==1&&!started,discontinuity);
         }catch(...){g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';}
     }
 
@@ -2682,8 +2689,10 @@ static void snapshot_body()
         bool enabled=g_speedrun_enabled.load();
         if(ImGui::Checkbox("Enable practice timer",&enabled))g_speedrun_enabled.store(enabled);
         draw_hud_placement_controls("Customize timer HUD placement",timer_hud_placement);
-        ImGui::TextWrapped("RTA practice stopwatch, independent of the game's Timer. Modified practice attempts are not official runs.");
-        ImGui::Hotkey("Start / next split",g_split_action_hotkey);ImGui::Hotkey("Reset attempt",g_split_reset_hotkey);
+        ImGui::TextWrapped("Independent real-time stopwatch. Enable before the game starts; the native start signal starts our clock.");
+        bool advanced=g_speedrun_splits_enabled.load();
+        if(ImGui::Checkbox("Show optional splits",&advanced))g_speedrun_splits_enabled.store(advanced);
+        ImGui::Hotkey(advanced?"Start / next split":"Start / stop timer",g_split_action_hotkey);ImGui::Hotkey("Reset attempt",g_split_reset_hotkey);
         if(split_key_conflicts(g_split_action_hotkey.get_vk_value(),menu_key)||split_key_conflicts(g_split_reset_hotkey.get_vk_value(),menu_key))
             ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict. Choose unused timer keys.");
         auto view=g_practice_timer.view();
@@ -2691,19 +2700,17 @@ static void snapshot_body()
         static std::string attempted_map;
         if(snapshot.split_eligible&&map!=attempted_map){
             attempted_map=map;
-            if(view.plan.segments.empty()){load_split_plan(map);view=g_practice_timer.view();}
+            if(view.plan.segments.empty()||view.plan.map!=map&&view.revision==g_split_saved_revision){load_split_plan(map);view=g_practice_timer.view();}
         }
         const bool active=split_running(view.state);
-        const bool ready=enabled&&snapshot.split_eligible&&view.plan.map==map&&!view.plan.segments.empty();
-        ImGui::Text("%s | %s",split_state_label(view.state),wouff::split_time_text(view.elapsed_ms).c_str());
-        if(view.observed_igt_s>=0)ImGui::Text("Observed native IGT: %d s",view.observed_igt_s);
-        if(!ready||active)ImGui::BeginDisabled();
-        if(ImGui::Button("Arm timer on movement"))g_speedrun_action.store(2);
-        if(!ready||active)ImGui::EndDisabled();
-        if(!ready)ImGui::BeginDisabled();
-        if(ImGui::Button("Start / Split now"))g_speedrun_action.store(1);
-        if(!ready)ImGui::EndDisabled();
+        const auto basic=snapshot.basic_timer;
+        ImGui::Text("%s | %s",basic.phase==wouff::basic_timer_phase::running?"RUNNING":basic.phase==wouff::basic_timer_phase::stopped?"STOPPED":"READY",wouff::split_time_text(static_cast<int64_t>(basic.elapsed_ms)).c_str());
+        if(basic.observed_igt_s>=0)ImGui::Text("Observed native IGT: %d s",basic.observed_igt_s);
+        if(ImGui::Button("Arm for next game start"))g_speedrun_action.store(2);
+        ImGui::SameLine();if(ImGui::Button(advanced?"Start / split now":"Start / stop now"))g_speedrun_action.store(1);
         ImGui::SameLine();if(ImGui::Button("Reset attempt"))g_speedrun_action.store(3);
+        if(!advanced)return;
+        if(!map.empty()&&!view.plan.map.empty()&&view.plan.map!=map)ImGui::TextDisabled("Previous map plan is hidden in the HUD; load or import a plan for the current map.");
         ImGui::SeparatorText("Split plan");
         ImGui::TextDisabled("Map: %s | Plan: %s",map.empty()?"not detected":map.c_str(),view.plan.map.empty()?"none":view.plan.map.c_str());
         if(active)ImGui::BeginDisabled();
@@ -2778,7 +2785,7 @@ static void snapshot_body()
         }
     }
 
-    static void draw_speedrun_hud(){
+    static void draw_speedrun_hud(const game_snapshot_t& snapshot){
         const auto view=g_practice_timer.view();
         if(view.completion_revision>g_split_saved_revision&&view.completion_revision!=g_split_attempted_revision){
             const auto complete=g_practice_timer.completed_plan();
@@ -2788,11 +2795,11 @@ static void snapshot_body()
             }
         }
         if(!g_speedrun_enabled.load())return;
-        if(view.plan.segments.empty())return;
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<390||display.y<400)return;
-        const size_t first=view.current.size()>2?view.current.size()-2:0;
-        const size_t last=std::min(first+5,view.plan.segments.size());
+        const bool show_splits=g_speedrun_splits_enabled.load()&&snapshot.split_eligible&&view.plan.map==snapshot.split_map;
+        const size_t first=show_splits&&view.current.size()>2?view.current.size()-2:0;
+        const size_t last=show_splits?std::min(first+5,view.plan.segments.size()):0;
         const float h=82.f+23.f*static_cast<float>(last-first);
         const ImVec2 origin=draggable_hud("##timer_hud_drag",display,310.f,h,{20.f,155.f},timer_hud_placement),bottom{origin.x+310.f,origin.y+h};
         auto* draw=ImGui::GetBackgroundDrawList();
@@ -2800,10 +2807,13 @@ static void snapshot_body()
         draw->AddRect(origin,bottom,IM_COL32(88,108,140,200),8.f);
         draw->PushClipRect(origin,bottom,true);
         draw->AddText(ImVec2{origin.x+12,origin.y+7},IM_COL32(211,224,242,255),"PRACTICE TIMER / RTA");
-        const auto current=wouff::split_time_text(view.elapsed_ms);
+        const auto current=wouff::split_time_text(static_cast<int64_t>(snapshot.basic_timer.elapsed_ms));
         draw->AddText(ImGui::GetFont(),26,ImVec2{origin.x+12,origin.y+27},IM_COL32(104,224,182,255),current.c_str());
-        char igt[64]{};if(view.observed_igt_s>=0)std::snprintf(igt,sizeof(igt),"Native IGT: %d s",view.observed_igt_s);
-        else std::snprintf(igt,sizeof(igt),"Native IGT: unavailable");
+        char igt[96]{};if(snapshot.basic_timer.observed_igt_s>=0&&snapshot.basic_timer.matched_native_start)
+            std::snprintf(igt,sizeof(igt),"IGT %d s  |  Delta %+.2f s",snapshot.basic_timer.observed_igt_s,snapshot.basic_timer.elapsed_ms/1000.-snapshot.basic_timer.observed_igt_s);
+        else if(snapshot.basic_timer.phase==wouff::basic_timer_phase::waiting)std::snprintf(igt,sizeof(igt),"Ready - auto start with game");
+        else if(snapshot.basic_timer.observed_igt_s>=0)std::snprintf(igt,sizeof(igt),"IGT %d s  |  manual start",snapshot.basic_timer.observed_igt_s);
+        else std::snprintf(igt,sizeof(igt),"RTA clock - IGT unavailable");
         draw->AddText(ImVec2{origin.x+12,origin.y+58},IM_COL32(157,175,196,255),igt);
         for(size_t i=first;i<last;++i){
             const auto& segment=view.plan.segments[i];const float y=origin.y+80.f+23.f*static_cast<float>(i-first);
@@ -3037,7 +3047,7 @@ static void snapshot_body()
 		}
 
         ensure_hud_layout_loaded();flush_hud_layout();
-        if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);draw_speedrun_hud();}
+        if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);draw_speedrun_hud(s_snap);}
 
         // Named cut presets: reliable only after the player captures coordinates.
         // This initialization runs even when the ImGui window is closed.

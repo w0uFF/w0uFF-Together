@@ -33,4 +33,22 @@ int main(){
  assert(t.move_segment(2,-1)&&t.view().plan.segments[1].name=="Manual Finish");
  assert(t.edit_segment(1,{"Updated",split_gate::altitude,{0,0,1000},500}));
  assert(t.remove_segment(1)&&t.view().plan.segments.size()==2);assert(!t.move_segment(0,-1));
+    wouff::basic_practice_timer basic;
+    assert(!basic.observe(true,-1,false,false,-1,100));
+    assert(!basic.observe(true,5,false,false,0,200));
+    assert(basic.observe(true,5,true,false,0,350));
+    assert(basic.view().matched_native_start&&basic.view().elapsed_ms==0);
+    basic.observe(true,5,true,false,1,1355);
+    assert(basic.view().elapsed_ms==1005&&basic.view().observed_igt_s==1);
+    basic.observe(true,5,true,true,2,2355);
+    assert(basic.view().phase==wouff::basic_timer_phase::stopped&&basic.view().elapsed_ms==2005);
+    basic.observe(true,5,false,false,0,3000);
+    assert(basic.observe(true,5,true,false,0,3100));
+    basic.observe(true,5,true,false,0,3200,3);
+    assert(!basic.observe(true,5,true,false,1,3300));
+    assert(basic.observe(true,5,true,false,1,3400,1)&&!basic.view().matched_native_start);
+    basic.observe(false,5,true,false,1,3500);
+    assert(basic.view().elapsed_ms==0);
+    assert(!basic.observe(true,6,true,false,12,4000)); // mid-run enable never claims synchronized
+
 }
