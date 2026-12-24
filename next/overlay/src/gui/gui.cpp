@@ -30,6 +30,7 @@
 
 #include <codecvt>
 #include <bcrypt.h>
+#include <cstdio>
 #pragma comment(lib, "bcrypt.lib")
 #include <gui/widgets/imgui_hotkey.hpp>
 #include <input/hotkey.hpp>
@@ -82,6 +83,8 @@ namespace big
         SDK::FVector native_candidate{};
         bool native_candidate_valid=false;
     };
+    struct race_height_player_t { int key=-1; double z=0; bool local=false; char name[96]{}; };
+    static std::atomic_int g_race_height_world{-1}; // Explicit opt-in for this running host Race only.
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_bool g_checkpoint_scan_requested{false};
     static std::atomic_uint64_t g_rescue_preview_request{0}; // world index and actor index, not UE pointers
@@ -100,6 +103,10 @@ namespace big
         int gi_players_in_session       = 0;
         int gamestate_player_states     = 0;
         int active_player_states        = -1;
+        int race_hud_world=-1;
+        int race_height_count=0;
+        bool race_height_visible=false;
+        race_height_player_t race_height_players[4]{};
         int checkpoint_world_index=-1;
         int checkpoint_count=0;
         int checkpoint_scan_status=0; // 0 not scanned, 1 complete, 2 truncated, -1 invalid
@@ -923,6 +930,76 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
     }
 }
 
+
+    // Read only already-replicated, active player pawns. A PlayerState alone
+    // is not a racer. Names and coordinates are copied as bounded POD values.
+    static void snapshot_race_height(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* local) noexcept {
+        __try {
+            if(!world||!game||!local||!game->HasAuthority()||!local->HasAuthority()||
+               static_cast<int>(game->Selected_Game_Mode)!=5||!game->GameBegun||game->IsRaceScoreFinalised){
+                g_race_height_world.store(-1);
+                g_snap.race_height_count=0;
+                return;
+            }
+            const int world_id=world->Index;
+            g_snap.race_hud_world=world_id;
+            if(g_race_height_world.load()!=world_id){
+                g_race_height_world.store(-1);
+                g_snap.race_height_count=0;
+                return;
+            }
+            static ULONGLONG last_ms=0;
+            static int last_world=-1;
+            const auto now=::GetTickCount64();
+            if(last_world==world_id && g_snap.race_height_count>0 && now-last_ms<50){
+                g_snap.race_height_visible=true;
+                return;
+            }
+            last_world=world_id;last_ms=now;
+            g_snap.race_height_count=0;
+            const auto local_position=local->K2_GetActorLocation();
+            if(!std::isfinite(local_position.Z)||std::abs(local_position.Z)>1e8)return;
+            auto& first=g_snap.race_height_players[0];
+            first={};first.key=local->Index;first.z=local_position.Z;first.local=true;
+            std::snprintf(first.name,sizeof(first.name),"You");
+            SDK::APawn* seen[4]{local,nullptr,nullptr,nullptr};
+            int count=1;
+            const int records=game->PlayerArray.Num();
+            if(records<1||records>16)return;
+            for(int i=0;i<records && count<4;++i){
+                auto* ps=game->PlayerArray[i];
+                if(!ps||ps->bIsInactive||ps->bIsSpectator||ps->bOnlySpectator||ps->bIsABot||ps->bFromPreviousLevel)continue;
+                auto* pawn=ps->PawnPrivate;
+                if(!pawn||pawn->PlayerState!=ps||!pawn->IsA(SDK::ABP_Character_C::StaticClass()))continue;
+                bool duplicate=false;
+                for(int j=0;j<count;++j)if(seen[j]==pawn)duplicate=true;
+                if(duplicate)continue;
+                const auto where=pawn->K2_GetActorLocation();
+                if(!std::isfinite(where.Z)||std::abs(where.Z)>1e8)continue;
+                auto& marker=g_snap.race_height_players[count];
+                marker={};marker.key=pawn->Index;marker.z=where.Z;
+                std::snprintf(marker.name,sizeof(marker.name),"Player %d",count+1);
+                const auto& text=ps->PlayerNamePrivate;
+                const int n=text.Num();
+                if(n>1&&n<=128&&text.CStr()){
+                    char converted[96]{};
+                    const int length=std::min(n-1,24);
+                    const int written=::WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.CStr(),length,converted,sizeof(converted)-1,nullptr,nullptr);
+                    if(written>0){
+                        for(int c=0;c<written;++c)if(static_cast<unsigned char>(converted[c])<32)converted[c]=' ';
+                        std::memcpy(marker.name,converted,static_cast<size_t>(written)+1);
+                    }
+                }
+                seen[count++]=pawn;
+            }
+            g_snap.race_height_count=count;
+            g_snap.race_height_visible=true;
+        }__except(EXCEPTION_EXECUTE_HANDLER){
+            g_snap.race_height_count=0;
+            g_snap.race_height_visible=false;
+        }
+    }
+
 // Resolve the requested native rescue again in the current world, never trust
 // the render snapshot's location as a capsule destination. Use the character's
 // own base-to-capsule calculation and clearance trace, then the existing
@@ -1158,6 +1235,9 @@ static void snapshot_body()
         SDK::ULevel* Level = World ? World->PersistentLevel : nullptr;
         SDK::APlayerController* playerController = nullptr;
 
+        g_snap.race_hud_world=-1;
+        g_snap.race_height_visible=false;
+        if(!World || (g_race_height_world.load()>=0 && g_race_height_world.load()!=World->Index)){g_race_height_world.store(-1);g_snap.race_height_count=0;}
         g_snap.world_valid = World != nullptr;
         g_snap.level_valid = Level != nullptr;
         g_snap.controller_source = 0;
@@ -1198,6 +1278,7 @@ static void snapshot_body()
             auto* active_gs = World->GameState;
             auto* active_game = active_gs && active_gs->IsA(SDK::AGS_Game_C::StaticClass()) ? static_cast<SDK::AGS_Game_C*>(active_gs) : nullptr;
             const int active_mode = active_game ? static_cast<int>(active_game->Selected_Game_Mode) : -1;
+            snapshot_race_height(World,active_game,g_pawn);
             const bool host_authority=active_game && active_game->HasAuthority();
             g_fly_observed_mode.store(active_mode);
             g_fly_host_authority.store(host_authority);
@@ -1586,6 +1667,57 @@ static void snapshot_body()
         if(!g_profile_restart_status.empty())ImGui::TextWrapped("%s",g_profile_restart_status.c_str());
     }
 
+
+    static void draw_race_height_hud(const game_snapshot_t& snapshot) {
+        if(!snapshot.race_height_visible||snapshot.race_hud_world<0||g_race_height_world.load()!=snapshot.race_hud_world||
+           snapshot.race_height_count<1||snapshot.race_height_count>4)return;
+        std::vector<wouff::race_height_sample> samples;
+        for(int i=0;i<snapshot.race_height_count;++i){
+            const auto& p=snapshot.race_height_players[i];
+            samples.push_back({p.key,p.z,p.local});
+        }
+        const auto view=wouff::make_race_height_view(std::move(samples));
+        if(!view.valid)return;
+        const auto display=ImGui::GetIO().DisplaySize;
+        if(display.x<400||display.y<370)return;
+        const float width=270.f, map_height=150.f, row_height=23.f;
+        const ImVec2 origin{display.x-width-20.f,100.f};
+        const ImVec2 bottom{origin.x+width,origin.y+206.f+row_height*static_cast<float>(view.points.size())};
+        auto* draw=ImGui::GetBackgroundDrawList();
+        constexpr ImU32 colours[]={IM_COL32(91,212,237,255),IM_COL32(255,176,77,255),IM_COL32(189,146,255,255),IM_COL32(111,224,162,255)};
+        draw->AddRectFilled(origin,bottom,IM_COL32(14,19,29,220),9.f);
+        draw->AddRect(origin,bottom,IM_COL32(90,112,147,180),9.f);
+        draw->PushClipRect(origin,bottom,true);
+        draw->AddText(ImVec2(origin.x+14,origin.y+10),IM_COL32(230,235,245,255),"RACE  /  HEIGHT GAP");
+        draw->AddText(ImVec2(origin.x+14,origin.y+29),IM_COL32(160,175,195,255),"Private host practice");
+        const float top=origin.y+50, base=top+map_height;
+        const float left=origin.x+20,right=origin.x+155;
+        draw->AddRectFilled(ImVec2(left,top),ImVec2(right,base),IM_COL32(24,33,49,245),5.f);
+        const float zero_y=base-static_cast<float>((0-view.low_cm)/(view.high_cm-view.low_cm))*map_height;
+        draw->AddLine(ImVec2(left,zero_y),ImVec2(right,zero_y),IM_COL32(95,130,165,200),1.f);
+        char range[48]{};
+        std::snprintf(range,sizeof(range),"%+.0f m",view.high_cm/100.);
+        draw->AddText(ImVec2(right+8,top),IM_COL32(180,190,205,255),range);
+        draw->AddText(ImVec2(right+8,zero_y-7.f),IM_COL32(180,190,205,255),"YOU");
+        std::snprintf(range,sizeof(range),"%+.0f m",view.low_cm/100.);
+        draw->AddText(ImVec2(right+8,base-14.f),IM_COL32(180,190,205,255),range);
+        for(size_t i=0;i<view.points.size();++i){
+            const auto& point=view.points[i];
+            const float x=left+22.f+29.f*static_cast<float>(i);
+            const float y=base-static_cast<float>(point.fraction)*map_height;
+            draw->AddLine(ImVec2(x,zero_y),ImVec2(x,y),colours[i],1.3f);
+            draw->AddCircleFilled(ImVec2(x,y),5.5f,colours[i],16);
+            const char* name="Racer";
+            for(int j=0;j<snapshot.race_height_count;++j)if(snapshot.race_height_players[j].key==point.key){name=snapshot.race_height_players[j].name;break;}
+            char label[144]{};
+            std::snprintf(label,sizeof(label),"%s  %+.1f m",name,point.gap_cm/100.);
+            const float yrow=base+7.f+row_height*static_cast<float>(i);
+            draw->AddCircleFilled(ImVec2(origin.x+19,yrow+7.f),4.f,colours[i],12);
+            draw->AddText(ImVec2(origin.x+32,yrow),colours[i],label);
+        }
+        draw->PopClipRect();
+    }
+
 	void gui::dx_on_tick()
 	{
         poll_profile_restart();
@@ -1653,6 +1785,8 @@ static void snapshot_body()
 		{
 			s_snap_valid = true;
 		}
+
+        if(s_snap_valid)draw_race_height_hud(s_snap);
 
         // Named cut presets: reliable only after the player captures coordinates.
         // This initialization runs even when the ImGui window is closed.
@@ -1757,7 +1891,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-10 |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-11 |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -1849,6 +1983,11 @@ static void snapshot_body()
                         else ImGui::TextDisabled("Not applied. Host Race lobby required.");
                         ImGui::SeparatorText("Race settings");
                         ImGui::TextDisabled("Host-only Race controls. Use in private lobbies.");
+                        bool height_hud=s_snap.race_hud_world>=0 && g_race_height_world.load()==s_snap.race_hud_world;
+                        if(s_snap.race_hud_world<0)ImGui::BeginDisabled();
+                        if(ImGui::Checkbox("Height minimap (private host Race)",&height_hud))g_race_height_world.store(height_hud?s_snap.race_hud_world:-1);
+                        if(s_snap.race_hud_world<0){ImGui::EndDisabled();ImGui::TextDisabled("Available during an active host Race.");}
+                        else ImGui::TextDisabled("Only enable with consenting players; height gaps are not official ranks.");
                         bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
                         if(ImGui::Checkbox("Race 1-4 (vanilla B-Hop)",&race))
                             wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
