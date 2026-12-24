@@ -1,0 +1,63 @@
+name: Publish Godot Practice Lab dev 3
+on:
+  push:
+    branches: ['release/godot-lab-dev-3']
+    paths: ['.github/workflows/publish-godot-lab-dev-3.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51514768544
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '892435ea723be7c1379f38f1861c9eb56a4dbdd371260dd754e2290bb6acc797  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find . -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-3 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — dev 3 / collision research
+
+          [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51514768544) passed 13 Python tests, verified official Godot 4.8, the permanent BAT, four matching movement-lab replay digests and an actual Godot convex preview fixture.
+
+          - Checkpoint Browser includes Inspect nearby 3D, opening a local collision-geometry visualization with orbit, zoom and radius controls.
+          - Private source catalogue audit found 9,482 convex candidates and 2,167 unique static-mesh package dependencies. The optional private catalogue can contain these derived polygons; the public distribution contains no extracted game assets.
+          - Candidate visualization is incomplete, does not create physical bodies, and is not certified walkable. Static meshes, complex collision, dynamic obstacles and actual Chaos behavior need more work.
+          - Movement Lab and deterministic scripted playback are unchanged. Existing permanent BAT from dev 2 automatically picks up this update; no new BAT is required. A private catalogue update adds the derived geometry if provided.
+
+          Graphical testing and native movement calibration are still required. This is a separate original-primitives research project, not a full playable recreation of the commercial game.
+          EOF
+          gh release create godot-lab-dev-3 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target 03c2e5f9ffc4f6a761b7a4c491e861b3981ead17 --title 'Godot Practice Lab — dev 3' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-3/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-3'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
