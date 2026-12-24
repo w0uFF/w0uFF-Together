@@ -150,7 +150,7 @@ jobs:
           $root=Join-Path $PWD 'godot/project'
           $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-route-comparison
           $out|Write-Host
-          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'ROUTE_COMPARISON_SMOKE PASS player_ticks=712 reference_ticks=712 gap_ticks=0' -or ($out -join "`n") -notmatch 'PRACTICE_MINIMAP_REFERENCE PASS'){throw 'TAS goal time comparison changed.'}
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'ROUTE_COMPARISON_SMOKE PASS player_ticks=712 reference_ticks=712 gap_ticks=0' -or ($out -join "`n") -notmatch 'PRACTICE_MINIMAP_REFERENCE PASS' -or ($out -join "`n") -notmatch 'REFERENCE_INPUT_GHOST_SMOKE PASS exact_turn=true bounds=true'){throw 'TAS goal time comparison changed.'}
       - name: Verify preserved catalogue navigation and clickable 3D landmarks
         shell: pwsh
         run: |
@@ -193,6 +193,19 @@ jobs:
           $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-practice-minimap
           $out | Write-Host
           if($LASTEXITCODE -ne 0 -or ($out -join "`n") -match 'SCRIPT ERROR' -or ($out -join "`n") -notmatch 'PRACTICE_MINIMAP_SMOKE PASS actual_player=true projection=true markers=true bounds=true reset=true'){throw 'Practice minimap regression.'}
+      - name: Verify paired input and pose history, comparison CSV and reference display
+        shell: pwsh
+        run: |
+          $root=(Resolve-Path godot/project).Path
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-paired-run
+          $out | Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -match 'SCRIPT ERROR' -or ($out -join "`n") -notmatch 'PAIRED_RUN_SMOKE PASS same_inputs_poses=true exact_sample_csv=true no_overwrite=true' -or ($out -join "`n") -notmatch 'REFERENCE_INPUT_REPLAY_SMOKE PASS equal_tick=true stale_keys_cleared=true'){throw 'Paired history regression.'}
+          $out=& $env:GODOT_CONSOLE --headless --path $root -- --smoke-run-comparison
+          $out | Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -match 'SCRIPT ERROR' -or ($out -join "`n") -notmatch 'RUN_COMPARISON_SMOKE PASS legacy_preserved=true incompatible_rejected=true missing_pair_blanks=true renamed_rejected=true'){throw 'Comparison compatibility regression.'}
+          $out=& $env:GODOT_CONSOLE --headless --resolution 800x600 --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-route-comparison
+          $out | Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -match 'SCRIPT ERROR' -or ($out -join "`n") -notmatch 'REFERENCE_INPUT_GHOST_SMOKE PASS exact_turn=true bounds=true'){throw 'Reference display low-resolution regression.'}
       - name: Verify preserved replay history, CSV export and exact saved-input playback
         shell: pwsh
         run: |
@@ -209,7 +222,7 @@ jobs:
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd','replay_clock.gd','replay_archive.gd','ghost_library.gd','input_overlay.gd','practice_minimap.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd','replay_clock.gd','replay_archive.gd','ghost_library.gd','input_overlay.gd','practice_minimap.gd','run_identity.gd','run_comparison.gd')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{

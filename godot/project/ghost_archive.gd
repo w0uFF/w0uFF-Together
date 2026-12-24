@@ -1,5 +1,6 @@
 extends RefCounted
 ## Local pose history for the primitive lab only. Ghosts never drive physics.
+const RunIdentity=preload("res://run_identity.gd")
 const TICK_HZ := 240
 const STRIDE := 8
 const MAX_SAMPLES := 36000 # 20 minutes at 30 Hz
@@ -35,6 +36,7 @@ static func decode(text: String) -> Dictionary:
 		return {}
 	if data.get("model","legacy") not in MODELS or not valid_frames(data.get("frames")):
 		return {}
+	if data.has("run_id") and not RunIdentity.valid(data.run_id):return {}
 	data["model"]=data.get("model","legacy")
 	return data
 
@@ -47,30 +49,34 @@ static func sample(frames: Array, at_tick: int) -> Vector3:
 	var fraction := clampf(float(at_tick - index*STRIDE)/float(STRIDE),0.0,1.0)
 	return Vector3(float(a[1]),float(a[2]),float(a[3])).lerp(Vector3(float(b[1]),float(b[2]),float(b[3])),fraction)
 
-static func save(frames: Array, directory: String = DIRECTORY, model: String = "legacy") -> String:
+static func save(frames: Array, directory: String = DIRECTORY, model: String = "legacy",run_id: String="") -> String:
 	if model not in MODELS or not valid_frames(frames):
 		return ""
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		return ""
-	var stamp := "%020d" % int(Time.get_unix_time_from_system()*1000000.0)
-	var nonce := "%020d_%010d" % [Time.get_ticks_usec(),randi()]
-	var name := "run_%s_%s.json" % [stamp,nonce]
-	var path := directory.path_join(name)
-	if FileAccess.file_exists(path):
-		return ""
-	var scratch := path + ".tmp"
+	if not run_id.is_empty() and not RunIdentity.valid(run_id):return ""
+	var id:=RunIdentity.create() if run_id.is_empty() else run_id
+	var name:=RunIdentity.filename(id)
+	if name.is_empty():return ""
+	var path:=directory.path_join(name)
+	var scratch:=path+".tmp"
+	var dir:=DirAccess.open(directory)
+	if not dir or dir.is_link(name) or dir.is_link(scratch.get_file()) or FileAccess.file_exists(path) or FileAccess.file_exists(scratch):return ""
 	var file := FileAccess.open(scratch,FileAccess.WRITE)
 	if not file:
 		return ""
-	var payload := JSON.stringify({"version":1,"tick_hz":TICK_HZ,"stride":STRIDE,"map":"primitive_lab","model":model,"frames":frames})
+	var record={"version":1,"tick_hz":TICK_HZ,"stride":STRIDE,"map":"primitive_lab","model":model,"frames":frames}
+	if not run_id.is_empty():record["run_id"]=run_id
+	var payload:=JSON.stringify(record)
 	if payload.to_utf8_buffer().size() > MAX_FILE_BYTES:
 		file.close()
 		DirAccess.remove_absolute(scratch)
 		return ""
-	file.store_string(payload)
-	file.close()
-	if DirAccess.rename_absolute(scratch,path) != OK:
-		return ""
+	file.store_string(payload);file.flush();var result:=file.get_error();file.close()
+	if result!=OK or FileAccess.file_exists(path):
+		DirAccess.remove_absolute(scratch);return ""
+	if DirAccess.rename_absolute(scratch,path)!=OK:
+		DirAccess.remove_absolute(scratch);return ""
 	return path
 
 static func valid_name(name: String) -> bool:
@@ -85,6 +91,7 @@ static func read_named(directory: String, filename: String) -> Dictionary:
 	if not file or file.get_length()>MAX_FILE_BYTES:return {}
 	var data:=decode(file.get_as_text())
 	file.close()
+	if not RunIdentity.matches(data,filename):return {}
 	if not data.is_empty():data["name"]=filename
 	return data
 
@@ -105,7 +112,7 @@ static func scan(directory: String, limit: int, model: String, previews_only: bo
 		if bytes+size>MAX_SCAN_BYTES:break
 		bytes+=size
 		var data:=decode(file.get_as_text());file.close()
-		if data.is_empty() or data.model!=model:continue
+		if data.is_empty() or data.model!=model or not RunIdentity.matches(data,filename):continue
 		if previews_only:
 			runs.append({"name":filename,"model":model,"seconds":float(data.frames[-1][0])/TICK_HZ})
 		else:

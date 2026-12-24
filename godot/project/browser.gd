@@ -2,6 +2,7 @@ extends Control
 const PrivateAudio=preload("res://private_audio.gd")
 const CatalogueData=preload("res://catalogue_data.gd")
 const ReplayArchive=preload("res://replay_archive.gd")
+const RunComparison=preload("res://run_comparison.gd")
 const GhostArchive=preload("res://ghost_archive.gd")
 const GhostLibrary=preload("res://ghost_library.gd")
 ## Private catalogue inspector. This does not yet simulate or certify collisions.
@@ -121,6 +122,8 @@ func _ready() -> void:
 		get_tree().quit(0 if ok else 6);return
 	if "--smoke-ghost-library" in OS.get_cmdline_user_args():
 		run_ghost_library_smoke();return
+	if "--smoke-run-comparison" in OS.get_cmdline_user_args():
+		run_comparison_smoke();return
 	if "--smoke-replay-history" in OS.get_cmdline_user_args():
 		run_replay_history_smoke();return
 	if "--smoke-private-audio" in OS.get_cmdline_user_args():
@@ -235,13 +238,18 @@ func build_ui() -> void:
 	export_personal.pressed.connect(func():begin_replay_export(ReplayArchive.read(selected_replay_path()),"personal_lab"))
 	var export_tas:=Button.new();export_tas.text="Export TAS inputs";replay_row.add_child(export_tas)
 	export_tas.pressed.connect(func():begin_replay_export(ReplayArchive.synthetic_reference_data(),"synthetic_tas"))
-	replay_status=label("New recorded input sequences are archived; prior runs stay on disk.",14,MUTED);outer.add_child(replay_status)
+	var comparison_row:=HBoxContainer.new();comparison_row.add_theme_constant_override("separation",10);outer.add_child(comparison_row)
+	replay_status=label("Recorded inputs and paired poses stay local.",14,MUTED);replay_status.size_flags_horizontal=Control.SIZE_EXPAND_FILL;replay_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;comparison_row.add_child(replay_status)
+	var compare:=Button.new();compare.text="Compare selected to TAS CSV";compare.disabled=replay_paths.is_empty();comparison_row.add_child(compare)
+	compare.pressed.connect(func():begin_comparison_export(selected_replay_path()))
 	replay_export=FileDialog.new();replay_export.title="Save local input CSV";replay_export.file_mode=FileDialog.FILE_MODE_SAVE_FILE
 	replay_export.access=FileDialog.ACCESS_FILESYSTEM;replay_export.filters=PackedStringArray(["*.csv ; CSV files"]);add_child(replay_export)
 	replay_export.file_selected.connect(func(path):
-		var ok:=ReplayArchive.export_csv(path,pending_export,pending_export_source)
-		replay_status.text="Saved exact lab input ticks." if ok else "Export failed or file exists. No existing file overwritten."
+		var comparison:=pending_export_source=="comparison"
+		var ok:=RunComparison.export_csv(path,pending_export) if comparison else ReplayArchive.export_csv(path,pending_export,pending_export_source)
+		replay_status.text=("Saved equal-tick comparison; blank poses are unsampled or unavailable." if comparison else "Saved exact lab input ticks.") if ok else "Export failed or file exists. No existing file overwritten."
 		pending_export.clear();pending_export_source="")
+	replay_export.canceled.connect(func():pending_export.clear();pending_export_source="")
 
 	var body:=HBoxContainer.new();body.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_theme_constant_override("separation",14);outer.add_child(body)
 	plot=MapPlot.new();plot.owner_browser=self;plot.size_flags_horizontal=Control.SIZE_EXPAND_FILL;plot.custom_minimum_size=Vector2(580,450);body.add_child(plot)
@@ -264,6 +272,14 @@ func begin_replay_export(data: Dictionary,source: String) -> void:
 	if data.is_empty():replay_status.text="No valid input sequence to export.";return
 	pending_export=data;pending_export_source=source
 	replay_export.current_file="synthetic_tas_inputs.csv" if source=="synthetic_tas" else "practice_inputs.csv"
+	replay_export.popup_centered_ratio(0.75)
+
+func begin_comparison_export(path: String) -> void:
+	var comparison:=RunComparison.prepare(path)
+	if comparison.has("error"):replay_status.text=str(comparison.error);return
+	pending_export=comparison;pending_export_source="comparison"
+	replay_status.text="Equal executed ticks, not equal position or progress. "+("Paired recorded poses." if comparison.pose_status=="paired_recorded_samples" else "No verified personal pose pair; input-only personal columns.")
+	replay_export.current_file="personal_vs_synthetic_tas.csv"
 	replay_export.popup_centered_ratio(0.75)
 
 func run_ghost_library_smoke() -> void:
@@ -305,6 +321,39 @@ func run_ghost_library_smoke() -> void:
 	DirAccess.remove_absolute(other);DirAccess.remove_absolute(dir)
 	print("GHOST_LIBRARY_SMOKE ","PASS" if ok else "FAIL"," model_filter=true max_ten=true stale_selection_rejected=true")
 	get_tree().quit(0 if ok else 48)
+
+func run_comparison_smoke() -> void:
+	var dir:="user://comparison_fixture_%d"%Time.get_ticks_usec()
+	var input_dir:=dir.path_join("inputs");var pose_dir:=dir.path_join("poses")
+	var inputs=[{"move_x":0.0,"move_y":1.0,"jump":false,"mouse_x":0.0,"mouse_y":0.0},
+		{"move_x":1.0,"move_y":0.0,"jump":true,"mouse_x":25.0,"mouse_y":-4.0}]
+	var old:=ReplayArchive.save(inputs,"legacy",input_dir)
+	var legacy:=RunComparison.prepare(old,pose_dir)
+	var ok: bool=not old.is_empty() and not legacy.has("error") and legacy.pose_status=="unpaired_legacy" and legacy.personal_poses.is_empty()
+	var csv_path:=dir.path_join("legacy.csv");ok=ok and RunComparison.export_csv(csv_path,legacy)
+	if ok:
+		var f:=FileAccess.open(csv_path,FileAccess.READ)
+		f.get_csv_line();var first:=f.get_csv_line();f.close()
+		ok=first.size()==20 and first[12].is_empty() and not first[15].is_empty() and first[18]=="unpaired_legacy"
+	var pair:=RunComparison.save_pair(inputs,[[0,1.0,2.0,3.0]],"legacy",input_dir,pose_dir)
+	var valid_pair:=RunComparison.prepare(pair.input_path,pose_dir)
+	ok=ok and not valid_pair.has("error") and valid_pair.pose_status=="paired_recorded_samples"
+	var different_model:=ReplayArchive.save(inputs,"projection_air",input_dir)
+	ok=ok and RunComparison.prepare(different_model,pose_dir).has("error")
+	# A renamed archive cannot be linked solely because it contains a run ID.
+	var renamed:=input_dir.path_join("run_other.json")
+	var copy_result:=DirAccess.copy_absolute(pair.input_path,renamed)
+	ok=ok and copy_result==OK and ReplayArchive.read(renamed).is_empty()
+	DirAccess.remove_absolute(renamed)
+	DirAccess.remove_absolute(pair.pose_path)
+	var missing:=RunComparison.prepare(pair.input_path,pose_dir)
+	ok=ok and not missing.has("error") and missing.pose_status=="paired_pose_missing_or_invalid" and missing.personal_poses.is_empty()
+	ok=ok and ReplayArchive.save(inputs,"legacy",input_dir,"../bad").is_empty()
+	for path in [old,pair.input_path,different_model,csv_path]:
+		if not path.is_empty() and FileAccess.file_exists(path):DirAccess.remove_absolute(path)
+	for folder in [input_dir,pose_dir,dir]:DirAccess.remove_absolute(folder)
+	print("RUN_COMPARISON_SMOKE ","PASS" if ok else "FAIL"," legacy_preserved=true incompatible_rejected=true missing_pair_blanks=true renamed_rejected=true")
+	get_tree().quit(0 if ok else 54)
 
 func run_replay_history_smoke() -> void:
 	var dir:="user://replay_test_%d_%d" % [Time.get_ticks_usec(),randi()]

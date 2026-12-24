@@ -2,6 +2,7 @@ extends RefCounted
 ## Local lab input history. The old single replay is read for compatibility;
 ## new runs are unique files so recording another run cannot erase earlier inputs.
 const GhostArchive=preload("res://ghost_archive.gd")
+const RunIdentity=preload("res://run_identity.gd")
 const RouteReference=preload("res://route_reference.gd")
 const RouteSearch=preload("res://route_search.gd")
 const DIRECTORY:="user://movement_lab_replays"
@@ -25,25 +26,34 @@ static func decode(text: String) -> Dictionary:
 	if not d is Dictionary or d.get("version")!=1 or d.get("tick_hz")!=240 or d.get("map")!="primitive_lab":return {}
 	var model: Variant=d.get("model","legacy")
 	if model not in GhostArchive.MODELS or not valid_inputs(d.get("inputs")):return {}
+	if d.has("run_id") and not RunIdentity.valid(d.run_id):return {}
 	d["model"]=model
 	return d
 
 static func read(path: String) -> Dictionary:
+	var dir:=DirAccess.open(path.get_base_dir())
+	if not dir or dir.is_link(path.get_file()):return {}
 	var f:=FileAccess.open(path,FileAccess.READ)
 	if not f:return {}
 	var length:=f.get_length()
 	if length<=0 or length>MAX_BYTES:f.close();return {}
-	var d:=decode(f.get_as_text());f.close();return d
+	var d:=decode(f.get_as_text());f.close()
+	return d if RunIdentity.matches(d,path.get_file()) else {}
 
-static func save(frames: Array,model: String,directory: String=DIRECTORY) -> String:
+static func save(frames: Array,model: String,directory: String=DIRECTORY,run_id: String="") -> String:
 	if model not in GhostArchive.MODELS or not valid_inputs(frames):return ""
 	if DirAccess.make_dir_recursive_absolute(directory)!=OK:return ""
-	var stamp:="%020d" % int(Time.get_unix_time_from_system()*1000000.0)
-	var nonce:="%020d_%010d" % [Time.get_ticks_usec(),randi()]
-	var destination:=directory.path_join("run_%s_%s.json"%[stamp,nonce])
+	if not run_id.is_empty() and not RunIdentity.valid(run_id):return ""
+	var id:=RunIdentity.create() if run_id.is_empty() else run_id
+	var name:=RunIdentity.filename(id)
+	if name.is_empty():return ""
+	var destination:=directory.path_join(name)
 	var stage:=destination+".tmp"
-	if FileAccess.file_exists(destination) or FileAccess.file_exists(stage):return ""
-	var payload:=JSON.stringify({"version":1,"tick_hz":240,"map":"primitive_lab","model":model,"inputs":frames})
+	var dir:=DirAccess.open(directory)
+	if not dir or dir.is_link(name) or dir.is_link(stage.get_file()) or FileAccess.file_exists(destination) or FileAccess.file_exists(stage):return ""
+	var record={"version":1,"tick_hz":240,"map":"primitive_lab","model":model,"inputs":frames}
+	if not run_id.is_empty():record["run_id"]=run_id
+	var payload:=JSON.stringify(record)
 	if payload.to_utf8_buffer().size()>MAX_BYTES:return ""
 	var f:=FileAccess.open(stage,FileAccess.WRITE)
 	if not f:return ""
@@ -61,7 +71,7 @@ static func list_paths(directory: String=DIRECTORY,legacy_path: String=LEGACY_FI
 		var files:=dir.get_files();files.sort();files.reverse()
 		for name in files:
 			if result.size()>=MAX_LISTED:break
-			if not name.begins_with("run_") or not name.ends_with(".json") or name.length()>120:continue
+			if not name.begins_with("run_") or not name.ends_with(".json") or name.length()>120 or dir.is_link(name):continue
 			result.append(directory.path_join(name))
 	if not legacy_path.is_empty() and FileAccess.file_exists(legacy_path):result.append(legacy_path)
 	return result
@@ -81,8 +91,8 @@ static func label_for_path(path: String) -> String:
 		return Time.get_datetime_string_from_unix_time(stamp,true)+" UTC · "+name[-1].right(4)
 	return path.get_file()
 
-static func synthetic_reference_data() -> Dictionary:
-	var r:=RouteReference.load_reference()
+static func synthetic_reference_data(reference: Dictionary={}) -> Dictionary:
+	var r:=RouteReference.load_reference() if reference.is_empty() else reference
 	if r.is_empty():return {}
 	var frames:=RouteSearch.inputs(int(r.contact_tick),r.parameters)
 	# Exact executed input prefix; no fabricated per-tick positions.

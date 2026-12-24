@@ -10,6 +10,7 @@ const RouteSearch = preload("res://route_search.gd")
 const RouteReference = preload("res://route_reference.gd")
 const ReplayClock = preload("res://replay_clock.gd")
 const ReplayArchive = preload("res://replay_archive.gd")
+const RunComparison = preload("res://run_comparison.gd")
 const TICK_HZ := 240
 const GRAVITY := 26.0
 const JUMP_DELTA_V := 12.75
@@ -116,12 +117,18 @@ var chosen_ghost_names:=PackedStringArray()
 var chosen_ghost_model: String=""
 var playback_status: Label
 var input_overlay: InputOverlay
+var reference_input_overlay: InputOverlay
+var reference_inputs: Array=[]
+var reference_yaws:=PackedFloat64Array()
+var reference_input_overlay_on:=false
+var reference_input_ghost_turn_seen:=false
 var practice_minimap: PracticeMinimap
 var minimap_smoke:=false
 var minimap_reference_seen:=false
 var slow_reference_smoke:=false
 var personal_replay_smoke:=false
 var input_overlay_smoke:=false
+var paired_run_smoke:=false
 var input_overlay_turn_seen:=false
 var step_reference_smoke:=false
 var step_fixture_callbacks:=0
@@ -144,8 +151,9 @@ func _ready() -> void:
 	step_reference_smoke="--smoke-step-reference" in OS.get_cmdline_user_args()
 	personal_replay_smoke="--smoke-personal-replay" in OS.get_cmdline_user_args()
 	input_overlay_smoke="--smoke-input-overlay" in OS.get_cmdline_user_args()
+	paired_run_smoke="--smoke-paired-run" in OS.get_cmdline_user_args()
 	minimap_smoke="--smoke-practice-minimap" in OS.get_cmdline_user_args()
-	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args() or slow_reference_smoke or step_reference_smoke or personal_replay_smoke or input_overlay_smoke or minimap_smoke
+	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args() or slow_reference_smoke or step_reference_smoke or personal_replay_smoke or input_overlay_smoke or minimap_smoke or paired_run_smoke
 	if route_reference_smoke:smoke_duration=RouteSearch.DURATION
 	route_ghost_smoke="--smoke-route-ghost" in OS.get_cmdline_user_args()
 	route_comparison_smoke="--smoke-route-comparison" in OS.get_cmdline_user_args()
@@ -154,6 +162,13 @@ func _ready() -> void:
 		ghost_test_directory="user://ghost_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
 	build_scene()
 	route_reference=RouteReference.load_reference()
+	var ref_data:=ReplayArchive.synthetic_reference_data(route_reference)
+	if not ref_data.is_empty():
+		reference_inputs=ref_data.inputs
+		var ref_yaw:=0.0
+		for row in reference_inputs:
+			ref_yaw-=float(row.mouse_x)*0.0025
+			reference_yaws.append(rad_to_deg(ref_yaw))
 	if (route_reference_smoke or route_ghost_smoke or route_comparison_smoke) and route_reference.is_empty():print("ROUTE_REFERENCE_MISSING");get_tree().quit(29);return
 	if not smoke:
 		var candidate:Variant=get_tree().get_meta("selected_ghost_names",PackedStringArray())
@@ -176,7 +191,7 @@ func _ready() -> void:
 			else:ghost_status="Selected replay could not be validated."
 	if route_ghost_smoke:run_route_ghost_smoke();return
 	if route_comparison_smoke:
-		create_route_ghost();route_ghost_on=true;mode="MANUAL";load_route_reference();return
+		create_route_ghost();route_ghost_on=true;reference_input_overlay_on=true;mode="MANUAL";load_route_reference();return
 	if smoke:
 		mode="SCRIPTED SMOKE"
 		if route_reference_smoke:
@@ -300,6 +315,9 @@ func build_scene() -> void:
 	camera=Camera3D.new();camera.fov=85;camera.current=true;add_child(camera)
 	var canvas:=CanvasLayer.new();add_child(canvas)
 	input_overlay=InputOverlay.new();canvas.add_child(input_overlay)
+	reference_input_overlay=InputOverlay.new();canvas.add_child(reference_input_overlay)
+	reference_input_overlay.offset_top=-360;reference_input_overlay.offset_bottom=-194
+	reference_input_overlay.visible=false
 	practice_minimap=PracticeMinimap.new();canvas.add_child(practice_minimap)
 	practice_minimap.configure(arena_centre,arena_size,[
 		{"centre":pad_centre,"size":pad_size,"colour":Color("ecaf57"),"label":"PAD"},
@@ -312,7 +330,7 @@ func build_scene() -> void:
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
 	playback_status=Label.new();playback_status.add_theme_font_size_override("font_size",14);content.add_child(playback_status)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 automatic ghosts (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects  •  I input overlay  •  V map\nScripted playback: [ / ] speed  •  P pause  •  . single tick\nResearch approximation — not an official TAS run";content.add_child(help)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 automatic ghosts (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects  •  I input overlay  •  J TAS inputs  •  V map\nScripted playback: [ / ] speed  •  P pause  •  . single tick\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -324,6 +342,7 @@ func create_player() -> void:
 
 func reset_run() -> void:
 	if is_instance_valid(input_overlay):input_overlay.reset()
+	if is_instance_valid(reference_input_overlay):reference_input_overlay.reset();reference_input_overlay.source_status.text="TAS INPUTS · READY"
 	# A new body avoids stale CharacterBody contact/cache state from the previous trial.
 	if is_instance_valid(player):
 		remove_child(player)
@@ -378,6 +397,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_PERIOD:
 				if scripted_playback():replay_clock.single_step()
 			KEY_I:input_overlay.visible=not input_overlay.visible
+			KEY_J:reference_input_overlay_on=not reference_input_overlay_on;update_reference_input_overlay()
 			KEY_V:practice_minimap.visible=not practice_minimap.visible
 			KEY_M:
 				local_audio_enabled=not local_audio_enabled
@@ -431,7 +451,9 @@ func _physics_process(delta: float) -> void:
 	if route_comparison_smoke and route_player_finish>=0:
 		var expected:=int(route_reference.landing_tick)+1
 		var map_reference_ok: bool=not practice_minimap.tas.is_empty() and practice_minimap.tas.pos==route_ghost.position and practice_minimap.player_pos==player.position
-		var ok:=route_player_finish==expected and map_reference_ok
+		var reference_input_bounds_ok:=get_viewport().get_visible_rect().encloses(reference_input_overlay.get_global_rect()) and not reference_input_overlay.get_global_rect().intersects(input_overlay.get_global_rect()) and not reference_input_overlay.get_global_rect().intersects(practice_minimap.get_global_rect())
+		var ok:=route_player_finish==expected and map_reference_ok and reference_input_ghost_turn_seen and reference_input_bounds_ok
+		print("REFERENCE_INPUT_GHOST_SMOKE ","PASS" if reference_input_ghost_turn_seen and reference_input_bounds_ok else "FAIL"," exact_turn=true bounds=",reference_input_bounds_ok)
 		print("PRACTICE_MINIMAP_REFERENCE ","PASS" if map_reference_ok else "FAIL")
 		print("ROUTE_COMPARISON_SMOKE ", "PASS" if ok else "FAIL"," player_ticks=",route_player_finish," reference_ticks=",expected," gap_ticks=",route_player_finish-expected)
 		get_tree().quit(0 if ok else 33);return
@@ -589,7 +611,8 @@ func _physics_process(delta: float) -> void:
 		tick+=1;return
 	if air_smoke:
 		air_quantized_rows.append("%d|%d|%d|%d|%d|%d|%d|%s" %[tick,roundi(player.position.x*1000),roundi(player.position.y*1000),roundi(player.position.z*1000),roundi(player.velocity.x*1000),roundi(player.velocity.y*1000),roundi(player.velocity.z*1000),event_name])
-	if mode=="RECORDING" or ghost_smoke:
+	if paired_run_smoke:recording.append(row.duplicate())
+	if mode=="RECORDING" or ghost_smoke or paired_run_smoke:
 		if tick%GhostArchive.STRIDE==0 and ghost_frames.size()<GhostArchive.MAX_SAMPLES:
 			ghost_frames.append([tick,player.position.x,player.position.y,player.position.z])
 		elif mode=="RECORDING" and ghost_frames.size()>=GhostArchive.MAX_SAMPLES:
@@ -607,6 +630,9 @@ func _physics_process(delta: float) -> void:
 	camera.position=player.position-look*6+Vector3(0,3.0,0);camera.look_at(player.position+look*2+Vector3(0,1.0+pitch*3,0))
 	mode_label.text="WOUFF  /  MOVEMENT LAB    —    "+mode
 	input_overlay.set_row(movement,bool(row.jump),Vector2(float(row.mouse_x),float(row.mouse_y)),rad_to_deg(yaw),scripted_playback(),mode=="RECORDING")
+	update_reference_input_overlay()
+	if route_comparison_smoke and route_player_elapsed==319:
+		reference_input_ghost_turn_seen=reference_input_overlay.visible and reference_input_overlay.source_status.text=="TAS INPUTS · GHOST TICK 318" and "+455.0" in reference_input_overlay.mouse_status.text
 	if input_overlay_smoke and replay_index==319:
 		input_overlay_turn_seen=absf(float(row.mouse_x)-455.0)<0.001 and "+455.0" in input_overlay.mouse_status.text and input_overlay.source_status.text=="INPUTS · REPLAY/TAS"
 	hud.text="Tick %d  •  %d Hz\nHeight %.2f m  •  speed %.2f m/s  •  vertical %.2f\nGround %s  •  pad contact %d  impulse %d  %s"%[tick,TICK_HZ,player.position.y,player.velocity.length(),player.velocity.y,"yes" if grounded else "no",pad_contacts,pad_impulses,event_name]
@@ -656,6 +682,42 @@ func finish_route_demo() -> void:
 			var reset_ok:=practice_minimap.ghosts.is_empty() and practice_minimap.tas.is_empty() and practice_minimap.player_pos==START
 			success=success and digest==route_reference.digest and minimap_reference_seen and projection_ok and markers_ok and bounds_ok and reset_ok
 			print("PRACTICE_MINIMAP_SMOKE ","PASS" if success else "FAIL"," actual_player=",minimap_reference_seen," projection=",projection_ok," markers=",markers_ok," bounds=",bounds_ok," reset=",reset_ok)
+		if paired_run_smoke:
+			var dir:="user://paired_run_fixture_%d_%d"%[Time.get_ticks_usec(),randi()]
+			var inputs_dir:=dir.path_join("inputs");var poses_dir:=dir.path_join("poses")
+			var saved:=RunComparison.save_pair(recording,ghost_frames,"legacy",inputs_dir,poses_dir)
+			var comparison:=RunComparison.prepare(saved.input_path,poses_dir) if not saved.input_path.is_empty() else {"error":"save failed"}
+			var pair_ok: bool=not saved.pose_path.is_empty() and not comparison.has("error") and comparison.pose_status=="paired_recorded_samples"
+			if pair_ok:
+				pair_ok=comparison.personal.inputs.size()==712 and comparison.personal_poses.size()==route_reference.frames.size() and comparison.personal.inputs[318].mouse_x==455.0
+				if pair_ok:
+					for k in comparison.personal_poses.size():
+						var a: Array=comparison.personal_poses[k];var b: Array=route_reference.frames[k]
+						if int(a[0])!=int(b[0]) or Vector3(a[1],a[2],a[3]).distance_to(Vector3(b[1],b[2],b[3]))>0.0001:pair_ok=false;break
+			var csv_path:=dir.path_join("comparison.csv")
+			var csv_ok:=pair_ok and RunComparison.export_csv(csv_path,comparison) and not RunComparison.export_csv(csv_path,comparison)
+			if csv_ok:
+				var f:=FileAccess.open(csv_path,FileAccess.READ)
+				var header:=f.get_csv_line()
+				var first:=f.get_csv_line()
+				var turn:=PackedStringArray();var last:=PackedStringArray()
+				for k in range(1,712):
+					var row:=f.get_csv_line()
+					if k==318:turn=row
+					if k==711:last=row
+				f.close()
+				csv_ok=header.size()==20 and first.size()==20 and not first[12].is_empty() and not first[15].is_empty() and turn.size()==20 and float(turn[5])==455.0 and float(turn[10])==455.0 and turn[12].is_empty() and turn[15].is_empty() and last.size()==20 and last[12].is_empty() and not last[15].is_empty()
+			var duplicate_blocked:=ReplayArchive.save(recording,"legacy",inputs_dir,saved.run_id).is_empty() and GhostArchive.save(ghost_frames,poses_dir,"legacy",saved.run_id).is_empty()
+			reference_input_overlay_on=true;mode="REPLAY";replay_index=319;update_reference_input_overlay()
+			var equal_tick_ok:=reference_input_overlay.visible and reference_input_overlay.source_status.text=="TAS INPUTS · EQUAL TICK 318" and "+455.0" in reference_input_overlay.mouse_status.text
+			replay_index=713;update_reference_input_overlay()
+			equal_tick_ok=equal_tick_ok and reference_input_overlay.source_status.text=="TAS INPUTS · REFERENCE FINISHED" and reference_input_overlay.last_pressed==[false,false,false,false,false]
+			success=success and digest==route_reference.digest and pair_ok and csv_ok and duplicate_blocked and equal_tick_ok
+			print("REFERENCE_INPUT_REPLAY_SMOKE ","PASS" if equal_tick_ok else "FAIL"," equal_tick=true stale_keys_cleared=true")
+			print("PAIRED_RUN_SMOKE ","PASS" if success else "FAIL"," same_inputs_poses=",pair_ok," exact_sample_csv=",csv_ok," no_overwrite=",duplicate_blocked)
+			for path in [saved.input_path,saved.pose_path,csv_path]:
+				if not path.is_empty() and FileAccess.file_exists(path):DirAccess.remove_absolute(path)
+			for folder in [inputs_dir,poses_dir,dir]:DirAccess.remove_absolute(folder)
 		if personal_replay_smoke:
 			success=success and digest==route_reference.digest
 			print("PERSONAL_REPLAY_SMOKE ", "PASS" if success else "FAIL"," exact_digest=",digest==route_reference.digest)
@@ -730,14 +792,14 @@ func save_recording() -> void:
 	if recording.is_empty():
 		ghost_status="Nothing recorded."
 		return
-	var path:=ReplayArchive.save(recording,movement_model)
-	if path.is_empty():
+	var saved:=RunComparison.save_pair(recording,ghost_frames,movement_model)
+	if saved.input_path.is_empty():
 		ghost_status="Could not save replay; previous runs retained."
 		return
-	if GhostArchive.save(ghost_frames,GhostArchive.DIRECTORY,movement_model).is_empty():
-		ghost_status="Input history saved; no valid ghost poses."
+	if saved.pose_path.is_empty():
+		ghost_status="Input history saved; no valid paired ghost poses."
 	else:
-		ghost_status="Run and input history saved. R to race recent ghosts; F2 for replay history."
+		ghost_status="Paired input and pose history saved. R to race; F2 for comparison export."
 		refresh_ghosts()
 
 func refresh_ghosts(directory: String = GhostArchive.DIRECTORY) -> void:
@@ -768,6 +830,30 @@ func refresh_ghosts(directory: String = GhostArchive.DIRECTORY) -> void:
 		ghost.visible=false
 		add_child(ghost)
 		ghost_nodes.append(ghost)
+
+func update_reference_input_overlay() -> void:
+	reference_input_overlay.visible=reference_input_overlay_on
+	if not reference_input_overlay_on:return
+	var index:=-1
+	var caption: String=""
+	if movement_model!="legacy" or reference_inputs.is_empty():
+		caption="TAS INPUTS · DIFFERENT MODEL"
+	elif mode=="REPLAY":
+		index=replay_index-1;caption="TAS INPUTS · EQUAL TICK %d"%index
+	elif mode in ["MANUAL","RECORDING"]:
+		if route_ghost_on and is_instance_valid(route_ghost) and route_ghost.visible and route_ghost_started:
+			index=route_player_elapsed-1;caption="TAS INPUTS · GHOST TICK %d"%index
+		else:caption="TAS INPUTS · WAITING FOR GHOST"
+	else:caption="TAS INPUTS · PERSONAL REPLAY OR GHOST"
+	if index<0 or index>=reference_inputs.size():
+		reference_input_overlay.reset()
+		reference_input_overlay.source_status.text="TAS INPUTS · REFERENCE FINISHED" if index>=reference_inputs.size() and not reference_inputs.is_empty() else caption
+		reference_input_overlay.mouse_status.text="F4 ghost / F6 personal replay"
+		return
+	var row: Dictionary=reference_inputs[index]
+	var movement:=Vector2(float(row.move_x),float(row.move_y)).limit_length(1.0)
+	reference_input_overlay.set_row(movement,bool(row.jump),Vector2(float(row.mouse_x),float(row.mouse_y)),reference_yaws[index],true,false)
+	reference_input_overlay.source_status.text=caption
 
 func update_practice_minimap() -> void:
 	var personal: Array[Dictionary]=[]
