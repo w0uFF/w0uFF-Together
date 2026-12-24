@@ -6,7 +6,7 @@ const MAX_SAMPLES := 36000 # 20 minutes at 30 Hz
 const MAX_GHOSTS := 10
 const MAX_FILE_BYTES := 4000000
 const DIRECTORY := "user://movement_lab_ghosts"
-const MODELS := ["legacy","projection_air"]
+const MODELS := ["legacy","projection_air","observed_vertical"]
 const COLOURS := ["ffb454","58dfba","9cb9ff","ef87b7","cae765","b394ff","65d7eb","ff8a75","f0de98","ccd5e2"]
 
 static func valid_frames(frames: Variant) -> bool:
