@@ -1,0 +1,70 @@
+name: Publish Godot Practice Lab dev 2
+on:
+  push:
+    branches: ['release/godot-lab-dev-2']
+    paths: ['.github/workflows/publish-godot-lab-dev-2.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51512424688
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-godot-test-bat
+          run-id: 51512985675
+          github-token: ${{ github.token }}
+          path: verified-launcher
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo 'aaaf83f5d2fa63d7e92a9f9a00d760962032a264615f9305e5a09fa3cdfa918b  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find ../verified-launcher -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-2 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — verified launcher preview
+
+Supersedes dev 1's launcher, which failed the final download verification gate. This build reuses the exact validated dev 1 project ZIP and replaces only the launcher with a Windows-tested correction. [End-to-end download and cache test](https://github.com/w0uFF/w0uFF-Together/actions/runs/51512985675) passed twice.
+
+          Separate from the Chained Together DLL. [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51512424688) passed nine Python tests, BAT bootstrap, Godot 4.8 headless browser smoke, and four identical scripted trajectory hashes across two Windows processes.
+
+          - Checkpoint Browser: reads an optional private derived catalogue, or a clearly labeled synthetic demo; search, filter, profile map, zoom and pan. The public package intentionally contains no extracted game assets.
+          - Movement Lab: original primitive practice area, approximate gravity/jump/pad timing, keyboard/mouse control, input HUD, record and replay. No AI, no full Chained Together recreation, no validated human or TAS leaderboard run.
+          - Recreated character at reset and settled contact before input playback, yielding identical hashes in the controlled test. This is not a claim of deterministic behavior on all systems or Chaos physics equivalence.
+
+          Double-click Wouff-Godot-Test.bat. It verifies and caches official Godot 4.8 separately, downloads the newest matching preview package, and leaves Steam and previous saves untouched. The optional private_catalogue.json can be placed beside the BAT. The BAT now reads the checksum as a file, uses module-independent .NET SHA256 and ZIP extraction, and preserves verified cache directories. In the lab: WASD, Space, mouse, R reset, F5 record/save, F6 replay, F2 browser. Graphical and interactive Windows playtesting still required.
+          EOF
+          gh release create godot-lab-dev-2 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target 882537d121a5ba96a7dbd19c339b7732d6f4c4ca --title 'Godot Practice Lab — dev 2' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-2/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-2'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
