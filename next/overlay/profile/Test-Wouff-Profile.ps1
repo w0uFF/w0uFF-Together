@@ -19,7 +19,7 @@ $fixtures=@{
 foreach($name in $fixtures.Keys){
   $file=Join-Path $store $name
   [IO.File]::WriteAllText($file,"synthetic fixture $name")
-  $digest=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+  $stream=[IO.File]::OpenRead($file);$sha=[Security.Cryptography.SHA256]::Create();try{$digest=([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose();$stream.Dispose()}
   $apply=$apply.Replace($fixtures[$name],$digest)
 }
 [IO.File]::WriteAllText((Join-Path $script 'Apply-Wouff-Profile.ps1'),$apply)
