@@ -1,7 +1,8 @@
 """Conservative swept-volume screening for a *candidate* ballistic arc.
 
 This is not an authoritative Chaos collision query. Bounding boxes are inflated
-around an upright capsule (a conservative superset of the exact shape), and each
+around an upright capsule (a conservative superset of the exact shape). Optional
+support-plane refinement still encloses the exported convex vertices, and each
 chord is expanded by its ballistic sagitta. A clear result only means no tested
 candidate bounds intersect the assumed trajectory; incomplete native geometry,
 dynamic obstacles, acceleration and contact mechanics can still invalidate it.
@@ -15,6 +16,7 @@ from typing import Iterable, Sequence
 from surface_candidates import NONBLOCKING_PROFILES, optimistic_time
 
 Vec = tuple[float, float, float]
+Plane = tuple[Vec, float]
 CAPSULE_RADIUS_CM = 26.0
 CAPSULE_HALFHEIGHT_CM = 85.0
 
@@ -24,6 +26,7 @@ class Bounds:
     lo: Vec
     hi: Vec
     source: str = ""
+    planes: tuple[Plane, ...] = ()
 
     def __post_init__(self):
         if len(self.lo) != 3 or len(self.hi) != 3:
@@ -41,7 +44,68 @@ class Screen:
     certified_native: bool = False
 
 
-def from_candidates(shapes: Iterable[dict]) -> tuple[list[Bounds], int]:
+def dot(a: Vec, b: Vec) -> float:
+    return sum(x*y for x,y in zip(a,b))
+
+
+def supporting_planes(vertices, indices) -> tuple[Plane, ...]:
+    """Outer halfspaces of the vertex hull, not a reconstruction of mesh topology.
+
+    Every retained plane is positioned by the maximum projection over *all*
+    vertices. Even incomplete triangles can only make the enclosure looser.
+    The winding is irrelevant because both normal directions are retained.
+    Degenerate/oversized data falls back to the bounding box.
+    """
+    if not (4<=len(vertices)<=256 and isinstance(indices,list) and
+            3<=len(indices)<=1536 and len(indices)%3==0 and
+            all(type(i) is int and 0<=i<len(vertices) for i in indices)):
+        return ()
+    result: list[Plane] = []
+    seen = set()
+    for i in range(0,len(indices),3):
+        a,b,c=(vertices[indices[i+k]] for k in range(3))
+        u=tuple(y-x for x,y in zip(a,b));v=tuple(y-x for x,y in zip(a,c))
+        cross=(u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0])
+        length=math.hypot(*cross)
+        if not math.isfinite(length) or length<=1e-9:continue
+        for sign in (-1.0,1.0):
+            n=tuple(sign*x/length for x in cross)
+            key=tuple(round(x,6) for x in n)
+            if key in seen:continue
+            seen.add(key)
+            limit=max(dot(n,p) for p in vertices)
+            if math.isfinite(limit):result.append((n,limit))
+            if len(result)>=128:return tuple(result)
+    return tuple(result)
+
+
+def segment_planes(a: Vec,b: Vec,planes: Sequence[Plane], radius: float,halfheight: float,sagitta: float) -> bool:
+    """Clip the capsule-centre chord against outward support halfspaces.
+
+    Capsule support in a unit-normal direction is r+(h-r)|n_z|;
+    the true parabola is within sagitta of the chord. An empty interval is
+    sufficient to rule out contact with this vertex enclosure. A nonempty
+    interval is deliberately not called a proven collision.
+    """
+    lo,hi=0.0,1.0
+    coord_scale=max(1.0,*(abs(x) for x in (*a,*b)))
+    for n,d in planes:
+        nz=abs(n[2])
+        margin=radius+(halfheight-radius)*nz+sagitta*nz
+        margin+=1e-6+max(coord_scale,abs(d))*1e-12
+        pa=dot(n,a);pb=dot(n,b);limit=d+margin
+        if not all(math.isfinite(x) for x in (pa,pb,limit)):
+            continue
+        if pa<=limit and pb<=limit:continue
+        if pa>limit and pb>limit:return False
+        t=(limit-pa)/(pb-pa)
+        if pb>pa:hi=min(hi,t)
+        else:lo=max(lo,t)
+        if lo>hi:return False
+    return True
+
+
+def from_candidates(shapes: Iterable[dict], *, refine_convex: bool=False) -> tuple[list[Bounds], int]:
     """Untrusted or malformed unknown collision data is counted, never skipped silently."""
     bounds, unknown = [], 0
     for i, shape in enumerate(shapes):
@@ -60,7 +124,8 @@ def from_candidates(shapes: Iterable[dict]) -> tuple[list[Bounds], int]:
         lo = tuple(min(p[k] for p in v) for k in range(3))
         hi = tuple(max(p[k] for p in v) for k in range(3))
         source = f"{shape.get('level','?')}:{shape.get('body_index',i)}:{shape.get('element',0)}:{i}"
-        bounds.append(Bounds(lo, hi, source))
+        planes=supporting_planes(v,shape.get("indices")) if refine_convex else ()
+        bounds.append(Bounds(lo, hi, source, planes))
     return bounds, unknown
 
 
@@ -135,7 +200,9 @@ def screen_arc(start: Vec, target: Vec, bounds: Sequence[Bounds], *,
         for original,box in inflated:
             # Ballistic z is concave, hence min z occurs at one endpoint.
             if min(a[2],p[2])>=original.hi[2]+halfheight_cm-eps:continue
-            if segment_box(a,p,box):blockers.add(original.source or "<unnamed>")
+            if segment_box(a,p,box) and (not original.planes or
+                    segment_planes(a,p,original.planes,radius_cm,halfheight_cm,sagitta)):
+                blockers.add(original.source or "<unnamed>")
         a=p
     if blockers:return Screen("candidate_bounds_blocked",duration,len(nearby),tuple(sorted(blockers)))
     status="unknown_geometry" if unknown_bounds else "clear_of_tested_bounds"
@@ -177,6 +244,7 @@ def main():
     parser.add_argument("--jump-cm-s",type=float,default=1275.0)
     parser.add_argument("--gravity-cm-s2",type=float,default=2600.0)
     parser.add_argument("--horizontal-limit-cm-s",type=float,default=700.0)
+    parser.add_argument("--refine-convex",action="store_true",help="Refine broad bounds using conservative support planes.")
     parser.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
     if args.missing_mesh_packages<0 or any(not math.isfinite(v) or v<=0 for v in
@@ -193,7 +261,7 @@ def main():
     faces=region.get("faces")
     if not isinstance(shapes,list) or len(shapes)>100000 or not isinstance(faces,list) or len(faces)>2000:
         parser.error("geometry/region exceeds diagnostic limits or is malformed")
-    bounds,unknown=from_candidates(shapes)
+    bounds,unknown=from_candidates(shapes,refine_convex=args.refine_convex)
     missing=unknown+args.missing_mesh_packages
     edges=build_reachability(faces,args.jump_cm_s,args.gravity_cm_s2,args.horizontal_limit_cm_s)
     clear,stats=screen_graph(faces,edges,bounds,unknown_bounds=missing,
@@ -202,10 +270,12 @@ def main():
     # This route is still a static-candidate sequence, never a playable TAS.
     route=candidate_path(faces,clear,tuple(args.start_cm)) if missing==0 else []
     report={"format_version":1,"certified_native":False,"known_bounds":len(bounds),
-            "unresolved":missing,"faces":len(faces),"optimistic_edges":sum(map(len,edges)),
+            "unresolved":missing,"faces":len(faces),
+            "refined_bounds":sum(bool(b.planes) for b in bounds),
+            "method":"support-plane outer enclosures plus bounds" if args.refine_convex else "bounds only","optimistic_edges":sum(map(len,edges)),
             "screen_status_counts":stats,"accepted_static_edges":sum(map(len,clear)),
             "candidate_path_face_ids":route,
-            "note":"Conservative bounds only; no native collision, acceleration, contact or dynamic obstacle guarantee."}
+            "note":"Conservative outer volumes only; no native collision, acceleration, contact or dynamic obstacle guarantee."}
     with args.output.open("x",encoding="utf-8") as f:json.dump(report,f,indent=2,allow_nan=False)
     print(json.dumps(report,indent=2,allow_nan=False))
 
