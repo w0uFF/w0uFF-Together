@@ -202,6 +202,21 @@ public:
         if(!plan_.segments.empty()&&plan_.map!=map)return false;
         plan_.map=std::move(map);plan_.segments.push_back(std::move(item));clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
     }
+    bool edit_segment(size_t index,practice_segment item){
+        std::lock_guard lock(mutex_);if(active()||index>=plan_.segments.size()||!valid_segment(item))return false;
+        plan_.segments[index]=std::move(item);clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
+    }
+    bool remove_segment(size_t index){
+        std::lock_guard lock(mutex_);if(active()||index>=plan_.segments.size())return false;
+        plan_.segments.erase(plan_.segments.begin()+static_cast<std::ptrdiff_t>(index));clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
+    }
+    bool move_segment(size_t index,int direction){
+        std::lock_guard lock(mutex_);
+        if(active()||index>=plan_.segments.size()||(direction!=-1&&direction!=1))return false;
+        if((direction<0&&index==0)||(direction>0&&index+1>=plan_.segments.size()))return false;
+        const auto next=static_cast<size_t>(static_cast<std::ptrdiff_t>(index)+direction);
+        std::swap(plan_.segments[index],plan_.segments[next]);clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
+    }
     bool clear_plan(){std::lock_guard lock(mutex_);if(active())return false;plan_={};state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;}
     bool arm(const split_context& ctx){
         std::lock_guard lock(mutex_);if(active()||!valid(ctx)||!valid_split_plan(plan_)||plan_.map!=ctx.map)return false;
