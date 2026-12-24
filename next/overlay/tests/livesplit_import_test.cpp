@@ -1,0 +1,20 @@
+#include "features/livesplit_import.hpp"
+#include <cassert>
+#include <sstream>
+#include <iostream>
+using namespace wouff;
+int main(){
+ split_plan p{"L_Game02",{{"Start & <test>",split_gate::sphere,{1,2,3},500,1250,1250},{"Finish",split_gate::manual,{0,0,0},500,3000,1750}},17};
+ std::stringstream s;assert(export_practice_lss(s,p));
+ auto parsed=import_lss(s.str(),"L_Game02");
+ assert(parsed&&parsed->segments.size()==2&&parsed->segments[0].name=="Start & <test>"&&parsed->segments[0].gate==split_gate::manual);
+ assert(parsed->segments[0].pb_ms==1250&&parsed->segments[1].pb_ms==3000&&parsed->segments[1].best_ms==1750&&parsed->attempts==17);
+ auto missing=import_lss("<Run><GameName>Chained Together</GameName><Segments><Segment><Name>A</Name><SplitTimes><SplitTime name=\"Personal Best\"><GameTime>00:00:03</GameTime></SplitTime></SplitTimes></Segment><Segment><Name>B</Name><SplitTimes><SplitTime name=\"Personal Best\"><RealTime>00:00:05.1234567</RealTime></SplitTime></SplitTimes></Segment></Segments></Run>","Map");
+ assert(missing&&missing->segments[0].pb_ms==-1&&missing->segments[1].pb_ms==-1);
+ assert(lss_rta_ms(L"01:02:03.1234567")==3723123);
+ assert(!lss_rta_ms(L"00:99:00.000")&&!lss_rta_ms(L"-00:00:01.00"));
+ assert(!import_lss("<!DOCTYPE Run [<!ENTITY x SYSTEM 'file:///C:/Windows/win.ini'>]><Run><Segments><Segment><Name>&x;</Name></Segment></Segments></Run>","Map"));
+ assert(!import_lss("<Run><GameName>Other Game</GameName><Segments><Segment><Name>A</Name></Segment></Segments></Run>","Map"));
+ assert(!import_lss("<Run><Segments><Segment><Name>A</Name>","Map"));
+ std::cout<<"LIVESPLIT_IMPORT_XMLLITE_OK\n";
+}
