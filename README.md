@@ -6,7 +6,7 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Platform:** Windows x64 · DirectX 12
 
-**Latest development build:** [dev-36-16](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-16), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
+**Latest development build:** [dev-36-16](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-16), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending. See the [short owner test checklist](https://github.com/w0uFF/w0uFF-Together/blob/dev/current-sdk-race-controls/docs/OWNER_TEST_CHECKLIST.md) rather than testing every intermediate build.
 > [!IMPORTANT]
 > This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
