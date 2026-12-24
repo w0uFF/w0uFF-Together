@@ -1,0 +1,24 @@
+name: Windows LiveSplit import fixture
+on:
+  push:
+    branches: ['dev/current-sdk-race-controls']
+    paths: ['next/overlay/src/features/livesplit_import.hpp','next/overlay/tests/livesplit_import_test.cpp','.github/workflows/livesplit-import-fixture.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  import:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile independent XML Lite parser fixture
+        shell: pwsh
+        run: |
+          cl.exe /nologo /std:c++20 /EHsc /utf-8 /I next/overlay/src next/overlay/tests/livesplit_import_test.cpp /Fe:livesplit_import_test.exe /link xmllite.lib shlwapi.lib
+          if($LASTEXITCODE -ne 0){throw 'XML Lite compile failed.'}
+          $out=& ./livesplit_import_test.exe
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LIVESPLIT_IMPORT_XMLLITE_OK'){throw 'XML Lite parser fixture failed.'}
