@@ -1,0 +1,34 @@
+name: Wouff Startup Profile tests
+on:
+  push:
+    branches: ['dev/profile-launcher']
+    paths: ['next/overlay/profile/**','.github/workflows/wouff-profile-launcher.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell fixture tests
+        shell: pwsh
+        run: |
+          $path=Join-Path $PWD 'next/overlay/profile/Test-Wouff-Profile.ps1'
+          $result=& powershell.exe -NoLogo -NoProfile -File $path
+          $result|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($result -join "`n") -notmatch 'PROFILE_LAUNCHER_TESTS_OK checks=13'){throw 'Windows PowerShell profile fixture gate failed.'}
+      - name: PowerShell 7 fixture tests
+        shell: pwsh
+        run: |
+          $result=& ./next/overlay/profile/Test-Wouff-Profile.ps1
+          $result|Write-Host
+          if(($result -join "`n") -notmatch 'PROFILE_LAUNCHER_TESTS_OK checks=13'){throw 'PowerShell 7 profile fixture gate failed.'}
+      - name: Archive launcher source only
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-profile-launcher-scripts
+          path: |
+            next/overlay/profile/Start-Wouff-Profile.bat
+            next/overlay/profile/Start-Wouff-Profile.ps1
+            next/overlay/profile/Apply-Wouff-Profile.ps1
