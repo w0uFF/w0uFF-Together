@@ -58,6 +58,7 @@ var movement_model := "legacy"
 var air_accel_ticks := 0
 var air_blocked_ticks := 0
 var air_peak_speed := 0.0
+var air_quantized_rows: PackedStringArray = []
 var air_projection := 0.0
 var air_limit := 0.0
 var ghost_smoke := false
@@ -153,7 +154,7 @@ func reset_run() -> void:
 		player.queue_free()
 	create_player()
 	player.global_position=START;player.velocity=Vector3.ZERO
-	tick=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
+	tick=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
 
 func _unhandled_input(event: InputEvent) -> void:
 	if smoke:return
@@ -217,7 +218,7 @@ func _physics_process(delta: float) -> void:
 				if sweep_mode:finish_sweep_trial(digest);return
 				print("MOVEMENT_LAB_SMOKE ","round=",smoke_round," pad_contacts=",pad_contacts," pad_impulses=",pad_impulses," apex_m=",max_altitude," replay_sha256=",digest)
 				if air_smoke:
-					print("AIR_RESEARCH_SMOKE round=",smoke_round," accel_ticks=",air_accel_ticks," blocked_ticks=",air_blocked_ticks," peak_m_s=",air_peak_speed," hash=",digest)
+					print("AIR_RESEARCH_SMOKE round=",smoke_round," accel_ticks=",air_accel_ticks," blocked_ticks=",air_blocked_ticks," peak_m_s=",air_peak_speed," hash=",digest," mm_hash=",str("\n".join(air_quantized_rows)).sha256_text())
 					if air_accel_ticks<1 or air_blocked_ticks<1 or air_peak_speed<7.0:get_tree().quit(15);return
 					if smoke_round==1:
 						var fixture_dir="user://air_model_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
@@ -288,6 +289,8 @@ func _physics_process(delta: float) -> void:
 	if not grounded or player.velocity.y>0:player.velocity.y=maxf(-MAX_FALL,player.velocity.y-GRAVITY*delta)
 	player.move_and_slide();max_altitude=maxf(max_altitude,player.global_position.y)
 	if smoke or mode=="REPLAY":digest_rows.append("%d|%.6f|%.6f|%.6f|%.6f|%.6f|%.6f|%s"%[tick,player.position.x,player.position.y,player.position.z,player.velocity.x,player.velocity.y,player.velocity.z,event_name])
+	if air_smoke:
+		air_quantized_rows.append("%d|%d|%d|%d|%d|%d|%d|%s" %[tick,roundi(player.position.x*1000),roundi(player.position.y*1000),roundi(player.position.z*1000),roundi(player.velocity.x*1000),roundi(player.velocity.y*1000),roundi(player.velocity.z*1000),event_name])
 	if mode=="RECORDING" or ghost_smoke:
 		if tick%GhostArchive.STRIDE==0 and ghost_frames.size()<GhostArchive.MAX_SAMPLES:
 			ghost_frames.append([tick,player.position.x,player.position.y,player.position.z])
