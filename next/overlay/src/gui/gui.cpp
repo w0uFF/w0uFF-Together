@@ -1458,13 +1458,23 @@ static void snapshot_body()
                         int duration=g_requested_race_seconds.load();
                         bool custom=duration!=0;
                         if(ImGui::Checkbox("Custom Race countdown",&custom))g_requested_race_seconds.store(custom?1800:0);
-                        if(custom){int minutes=duration>0?duration/60:30;
+                        if(custom){
+                            constexpr int max_seconds=2147483647;
+                            constexpr int max_minutes=max_seconds/60;
+                            const int current=g_requested_race_seconds.load();
+                            int preset=current>0?current/60:30;
+                            if(preset>120)preset=120;
+                            if(ImGui::SliderInt("Quick preset (minutes)",&preset,1,120))
+                                g_requested_race_seconds.store(preset*60);
+                            int minutes=current>0?current/60:30;
                             if(ImGui::InputInt("Race minutes",&minutes,1,60)) {
-                                constexpr int max_minutes=2147483647/60;
                                 if(minutes<1)minutes=1;
-                                if(minutes>max_minutes)minutes=max_minutes;
-                                g_requested_race_seconds.store(minutes*60);
-                            }}
+                                if(minutes>max_minutes)g_requested_race_seconds.store(max_seconds);
+                                else g_requested_race_seconds.store(minutes*60);
+                            }
+                            if(ImGui::Button("Maximum duration"))g_requested_race_seconds.store(max_seconds);
+                            ImGui::TextDisabled("Requested: %d seconds (maximum %d)",g_requested_race_seconds.load(),max_seconds);
+                        }
                         ImGui::Text("Current initial duration: %d seconds",g_current_race_seconds.load());
                         const auto status=g_race_timer_status.load();
                         if(status==1) ImGui::TextDisabled("Applied on host before starting.");
