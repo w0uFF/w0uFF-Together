@@ -110,7 +110,7 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
             }
             if(empty){if(is({L"Run",L"Segments",L"Segment",L"SplitTimes",L"SplitTime"}))pb_active=false;path.pop_back();}
         }else if(type==XmlNodeType_EndElement){
-            if(path.size()!=depth+1)return {};
+            if(path.size()!=depth)return {};
             if(is({L"Run",L"Segments",L"Segment"})&&!finish_segment())return {};
             if(is({L"Run",L"Segments",L"Segment",L"SplitTimes",L"SplitTime"}))pb_active=false;
             path.pop_back();
