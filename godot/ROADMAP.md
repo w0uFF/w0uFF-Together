@@ -19,7 +19,7 @@ An independent, original-art training simulator for the Chained Together course 
 4. Scripted TAS and input overlay, route search via offline maths/simulation. Compare to vanilla physics and real times.
 5. Ghost racing/HUD/minimap/interactive checkpoint catalogue. Original visual/sound design; expand only after gameplay calibration.
 
-## Current research checkpoint — dev 14 published
+## Current research checkpoint — dev 15 published
 
 - dev 2 permanent BAT verified end-to-end, browser and deterministic primitive laboratory. dev 3 private convex visualization (9,482 candidates, 2,167 unresolved static-mesh package dependencies). dev 4 ten local pose ghosts with validated history and time/height comparison. dev 5 brute-force finite timing sweep in the original primitive room, selectable scripted boost and baseline, exact input overlay. No native timing or real cut claim.
 - Private regional surface graph found five candidate support faces near the representative CarRace region, but none within 2.5 m of the requested start. The private v2 exporter requests 18 meshes and the missing pad interface Blueprint in one operation, plus the map package inventory. Windows fixture verified; owner export pending. This is the current blocking dependency for geometry-backed route search, not a reason to invent a cut.
@@ -38,3 +38,5 @@ An independent, original-art training simulator for the Chained Together course 
 - Dev 13 adds slow/paused/single-tick replay cadence without changing engine time scale or fixed physics delta in the static lab. Linux and Windows actual headless replays retained the original synthetic digest. Publication and permanent BAT E2E passed. No native route should be inferred without the pending geometry and calibration data.
 
 - Dev 14 keeps separate local input recordings and selected replay/CSV export, preserves the legacy record and refuses overwrites. Exact personal replay and 712-input reference CSV checks passed; release and permanent BAT E2E passed. The local pad-attempt report measures observed jump-edge offsets surrounding a Bouncing flag and complete ascent/apex observations; six local synthetic fixtures passed. It cannot certify native timing or group different pads as equivalent. Native controller starts ordinary jump on the Enhanced Input Started event, not repeated merely by holding the key; movement input may divert to MantleCheck. The next required evidence remains the private geometry export and a detailed vanilla trace.
+
+- Dev 15 adds explicit personal ghost opponent selection in the browser, model filtering, bounded archive scan and revalidation at lab launch; no local files removed. Linux/Windows selection and original exact replay regressions passed, as did the permanent BAT publication/download check. Native real-world geometry/calibration remain outstanding.
