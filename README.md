@@ -6,14 +6,14 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Platform:** Windows x64 · DirectX 12
 
-**Latest development build:** [dev-36-7](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-7), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
+**Latest development build:** [dev-36-8](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-8), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
 > This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
 1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
-   **Direct download (dev-36-7):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-7/d3d12.dll) · [Previous dev-36-6 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-6)
+   **Direct download (dev-36-8):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-8/d3d12.dll) · [Previous dev-36-7 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-7)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -36,7 +36,9 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
 
-## dev-36-7 development update
+## dev-36-8 development update
+
+- **Experimental Checkpoint Browser:** open it from Training to scan the current loaded levels on the game thread. Search and filter native rescue points/visible checkpoints, inspect their altitude and the vertical X/Z view. Native rescue input candidates can be copied for analysis, but are **not verified capsule destinations**. The browser does not teleport yet. Loaded-world coverage and responsiveness require manual testing; existing saved-position TP remains unchanged.
 
 - **Fly speed:** quick slider plus numeric input up to 100,000 cm/s, with proportional wheel steps at high speed. Start with moderate speeds; high-speed movement still needs in-game validation.
 
@@ -50,7 +52,7 @@ Features may vary by development release. Check the release notes and verify new
 
 All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
 
-[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-7) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51508509849) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
+[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-8) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51511372435) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
 
 ## Controls
 
@@ -67,7 +69,7 @@ All releases remain development builds. Use a private, consenting lobby or local
 | `Shift` | Temporary Fly speed boost (1.5×) |
 | Mouse wheel | Adjust Fly base speed across 100–100,000 cm/s |
 
-Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, or **B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-7). Existing custom keybindings may override defaults.
+Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, or **B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-8). Existing custom keybindings may override defaults.
 
 ## Builds and downloads
 
@@ -78,6 +80,10 @@ Windows development builds are published through **[GitHub Releases](https://git
 - `SHA256SUMS.txt` — hashes for file integrity verification
 
 **A successful automated build does not mean every feature has been verified in-game.** Development releases are marked experimental.
+
+## Separate Godot Practice Lab / TAS research
+
+The [Godot branch](https://github.com/w0uFF/w0uFF-Together/tree/dev/godot-practice-simulator/godot) is an independent research preview with a private-catalogue checkpoint browser and a primitive movement calibration lab. It is not a full reproduction of the commercial game. Do not mix it into the DLL installation. See the [Godot README](https://github.com/w0uFF/w0uFF-Together/blob/dev/godot-practice-simulator/godot/README.md).
 
 ## Credits and licensing
 
