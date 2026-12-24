@@ -1436,7 +1436,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   CURRENT SDK  |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-4  |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -1469,33 +1469,7 @@ static void snapshot_body()
                             ImGui::Text("Players present: %d",s_snap.gamestate_player_states);
                             ImGui::TextDisabled("Host B-Hop profile synchronization is not yet available.");
                         } else {
-                        bool private_match=g_private_practice_confirmed.load();
-                        if(ImGui::Checkbox("Private practice with consenting players", &private_match))
-                            g_private_practice_confirmed.store(private_match);
-                        bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
-                        if(ImGui::Checkbox("Race 1-4 (vanilla B-Hop)",&race))
-                            wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
-                        int profile=g_requested_bhop.load();
-                        const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
-                        if(ImGui::Combo("B-Hop profile",&profile,profiles,3)) g_requested_bhop.store(profile);
-                        ImGui::TextWrapped("A cooked Blueprint PAK cannot be safely hot-swapped. Profile selection is pending until restart; use the profile launcher.");
-                        if(profile!=0) ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Modified Race locked: peer capability transport not yet verified.");
-                        static std::string profile_save_status;
-                        if(ImGui::Button("Save profile for restart")) {
-                            try {
-                                wchar_t exe[4096]{};auto len=::GetModuleFileNameW(nullptr,exe,4096);
-                                if(!len||len>=4096)throw std::runtime_error("Game path unavailable");
-                                auto request=std::filesystem::path(exe).parent_path()/"WouffNextProfile.txt";
-                                std::ofstream out(request,std::ios::trunc);
-                                out<<(race?1:0)<<" "<<profile<<" "<<(g_unchained_requested.load()?1:0)<<"\n";
-                                out.flush();profile_save_status=out.good()?"Saved: close the game and run the profile launcher.":"Could not save profile";
-                            } catch (...) { profile_save_status="Could not save profile"; }
-                        }
-                        ImGui::TextWrapped("%s",profile_save_status.c_str());
-
-                        ImGui::Text("Players present: %d",s_snap.gamestate_player_states);
-                        ImGui::TextDisabled("All players must have the same verified B-Hop rules before modified Race can be enabled.");
-
+                        ImGui::TextDisabled("HOST RULES");
                         ImGui::Separator();
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE COUNTDOWN");
                         int duration=g_requested_race_seconds.load();
@@ -1524,6 +1498,35 @@ static void snapshot_body()
                         else if(status==2) ImGui::TextDisabled("Already started; changes apply to the next lobby.");
                         else if(status<0) ImGui::TextDisabled("GameState read failed; not applied.");
                         else ImGui::TextDisabled("Not applied. Host Race lobby and private practice confirmation required.");
+                        ImGui::SeparatorText("Race settings");
+                        bool private_match=g_private_practice_confirmed.load();
+                        if(ImGui::Checkbox("Private practice with consenting players", &private_match))
+                            g_private_practice_confirmed.store(private_match);
+                        bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
+                        if(ImGui::Checkbox("Race 1-4 (vanilla B-Hop)",&race))
+                            wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
+                        int profile=g_requested_bhop.load();
+                        const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
+                        if(ImGui::Combo("B-Hop profile",&profile,profiles,3)) g_requested_bhop.store(profile);
+                        ImGui::TextWrapped("A cooked Blueprint PAK cannot be safely hot-swapped. Profile selection is pending until restart; use the profile launcher.");
+                        if(profile!=0) ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Modified Race locked: peer capability transport not yet verified.");
+                        static std::string profile_save_status;
+                        if(ImGui::Button("Save profile for restart")) {
+                            try {
+                                wchar_t exe[4096]{};auto len=::GetModuleFileNameW(nullptr,exe,4096);
+                                if(!len||len>=4096)throw std::runtime_error("Game path unavailable");
+                                auto request=std::filesystem::path(exe).parent_path()/"WouffNextProfile.txt";
+                                std::ofstream out(request,std::ios::trunc);
+                                out<<(race?1:0)<<" "<<profile<<" "<<(g_unchained_requested.load()?1:0)<<"\n";
+                                out.flush();profile_save_status=out.good()?"Saved: close the game and run the profile launcher.":"Could not save profile";
+                            } catch (...) { profile_save_status="Could not save profile"; }
+                        }
+                        ImGui::TextWrapped("%s",profile_save_status.c_str());
+
+                        ImGui::Text("Players present: %d",s_snap.gamestate_player_states);
+                        ImGui::TextDisabled("All players must have the same verified B-Hop rules before modified Race can be enabled.");
+
+
                         }
                     }
                     else if(selected_tab==6)
