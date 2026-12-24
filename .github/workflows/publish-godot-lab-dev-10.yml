@@ -1,0 +1,61 @@
+name: Publish Godot Practice Lab dev 10
+on:
+  push:
+    branches: ['release/godot-lab-dev-10']
+    paths: ['.github/workflows/publish-godot-lab-dev-10.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51530959895
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '674ee96ce3a84346e450bb196c74e055a61a4cc1ecd561719d685ab838c5473f  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find . -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-10 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — dev 10 / synthetic route TAS and reference ghost
+
+          [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51530959895) passed 55 Python tests and all prior engine regressions. A finite, deterministic coarse-to-fine enumeration of explicit mouse-turn, jump and movement-hold inputs used the real Godot collision solver in the original primitive lab. 69 trials, 32 successful landings, fastest tested landing tick 711 (2.967 s at 240 Hz), with no supplemental jump and a landing 0.252 m from the platform centre. Windows and Linux selected and replayed the same sequence, exact trace hash cea1af2413d82b52ce27400a94528ce79d8bfa5856e1e3deb34ff25b5fb74ad3.
+
+          - F3 plays the verified synthetic route to the upper-right platform, exposing its actual scripted inputs in the lab HUD.
+          - F4 enables its collisionless ghost reference. Its independent clock starts with your first movement, remains at the landing when finished, and is hidden when using an incompatible movement model. Existing personal ghost archives remain untouched.
+          - This is a finite search of the original synthetic room, not a global optimum, native map cut, automated leaderboard run or AI agent. Actual native geometry, contacts and calibration still need owner data. The existing permanent BAT updates the preview; private audio remains local.
+
+          EOF
+          gh release create godot-lab-dev-10 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target 21bb1aabf87753ce5eab7057332a69cdb65b09c1 --title 'Godot Practice Lab — dev 10' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-10/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-10'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
