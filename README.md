@@ -8,7 +8,7 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Latest development build:** [dev-36-1](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-1), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
-> This mod is in active development. Native Race mode is playable, including the user-tested 1v1 and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
+> This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
@@ -39,7 +39,7 @@ Features may vary by development release. Check the release notes and verify new
 ## dev-36-1 development update
 
 - Current SDK compatibility: Windows x64 binary compiles; in-game Fly and other runtime paths require verification.
-- Race 1–4: private lobby host readiness for real selected players. Race mode and the custom countdown have been confirmed working in-game by w0uFF; additional group sizes and modified profiles still need verification.
+- Race 1–4: private lobby host readiness for real selected players. Solo Race, 1v1 Race and the custom countdown have been confirmed working in-game by w0uFF. The standalone B-Hop/Race PAK combination is reported to work; the integrated DLL peer compatibility checks are still under development. Three- and four-player combinations need additional verification.
 - B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Profile installation and authenticated peer compatibility are still being integrated; modified Race launches remain locked.
 - Character CSV telemetry: opt-in, bounded capture of local position, velocity, acceleration, jump, wing, and ground-contact observations. Inferred events are not a full engine trace.
 - Race countdown (1–120 minutes in dev-36-1): confirmed working in-game by w0uFF; the next development build moves it into Race & B-Hop, keeps the quick slider, and adds typed duration and a maximum-duration button (up to 2,147,483,647 seconds, subject to runtime validation).
