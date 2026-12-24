@@ -98,13 +98,22 @@ jobs:
           $hashes=@([regex]::Matches(($out -join "`n"),'AIR_RESEARCH_SMOKE round=\d+ accel_ticks=127 blocked_ticks=176 peak_m_s=7\.813[^\r\n]* hash=([0-9a-f]{64})') | ForEach-Object {$_.Groups[1].Value})
           $mm=@([regex]::Matches(($out -join "`n"),'mm_hash=([0-9a-f]{64})') | ForEach-Object {$_.Groups[1].Value})
           if($LASTEXITCODE -ne 0 -or $hashes.Count -ne 2 -or @($hashes|Where-Object {$_ -ne 'e0e85aa4911c3ff17cdc4d03529fdb147e5680b3d4740f45b1f52e97720ccf12'}).Count -ne 0 -or $mm.Count -ne 2 -or @($mm|Select-Object -Unique).Count -ne 1 -or ($out -join "`n") -notmatch 'AIR_MODEL_GHOST_ISOLATION_OK'){throw 'Projected air model or archive isolation changed.'}
+      - name: Verify isolated coupled rigid-body gravity and radius sensitivity
+        shell: pwsh
+        run: |
+          $root=Join-Path $PWD 'godot/project'
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://RigidLab.tscn --fixed-fps 240 -- --smoke-rigid
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'RIGID_LAB_CHECK PASS rounds=2'){throw 'Coupled rigid-body diagnostic failed.'}
+          $results=@($out | Where-Object {$_ -match 'RIGID_LAB_RESULT'})
+          if($results.Count -ne 2){throw 'Expected two isolated diagnostic trials.'}
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{
