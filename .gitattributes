@@ -1,3 +1,7 @@
 # The native DLL verifies exact bytes of these profile scripts.
 next/overlay/profile/v3/*.ps1 text eol=lf
 next/overlay/profile/v3/*.bat text eol=lf
+next/overlay/profile/v4/*.ps1 text eol=lf
+next/overlay/profile/v4/*.bat text eol=lf
+next/overlay/profile/v4/*.cs text eol=lf
+next/overlay/installer/v4/*.ps1 text eol=lf

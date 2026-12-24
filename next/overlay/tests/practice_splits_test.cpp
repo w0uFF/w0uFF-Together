@@ -66,6 +66,12 @@ int main(){
     assert(restored->choose("race TEST")==settings);assert(restored->remove("Race test")&&restored->startup=="Default");
     settings.fly_speed=0;assert(!profiles.upsert("bad",settings,false));
     std::stringstream invalid_config("WOUFF_SETTINGS_V1 \"missing\" 0");assert(!read_settings_profiles(invalid_config));
+    assert(!practice_native_running(0,true,false,0,false));
+    assert(!practice_native_running(0,true,true,0,false));
+    assert(practice_native_running(0,true,true,1,false));
+    assert(!practice_native_running(0,false,true,1,false));
+    assert(practice_native_running(5,false,true,1799,false));
+    assert(settings_profiles{}.choose("Default").action_keys[5]==33&&settings_profiles{}.choose("Default").action_keys[6]==34);
     wouff::basic_practice_timer basic;
     assert(!basic.observe(true,-1,false,false,-1,100));
     assert(!basic.observe(true,5,false,false,0,200));

@@ -1,0 +1,258 @@
+param(
+  [string]$GameRoot='',
+  [switch]$ForceChooser,
+  [switch]$StageOnly,
+  [switch]$WaitForGameExit,
+  [string]$ReadyFile='',
+  [switch]$RegisterForRestart,
+  [switch]$InstallOnly,
+  [switch]$PrepareLaunch,
+  [ValidatePattern('^[01] [012] [01]$')][string]$Selection,
+  [switch]$RememberChoice,
+  [string]$SteamWrappedExe='',
+  [string[]]$SteamWrappedArguments=@()
+)
+$ErrorActionPreference='Stop'
+function Test-GameRoot([string]$Root) {
+  if(-not $Root){return $false}
+  return (Test-Path -LiteralPath (Join-Path $Root 'ChainedTogether/Binaries/Win64/ChainedTogether-Win64-Shipping.exe') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $Root 'ChainedTogether/Content/Paks') -PathType Container)
+}
+function Find-GameRoot {
+  $steam=@()
+  foreach($key in @('HKCU:\Software\Valve\Steam','HKLM:\SOFTWARE\WOW6432Node\Valve\Steam')){
+    try {$v=Get-ItemProperty -LiteralPath $key -ErrorAction Stop;foreach($p in @($v.SteamPath,$v.InstallPath)){if($p){$steam+=$p}}} catch {}
+  }
+  if(${env:ProgramFiles(x86)}){$steam+=(Join-Path ${env:ProgramFiles(x86)} 'Steam')}
+  foreach($install in @($steam|Select-Object -Unique)){
+    $libs=@($install)
+    $vdf=Join-Path $install 'steamapps/libraryfolders.vdf'
+    if(Test-Path -LiteralPath $vdf){
+      $raw=Get-Content -LiteralPath $vdf -Raw
+      foreach($m in [regex]::Matches($raw,'(?im)^\s*"path"\s+"((?:\\.|[^"])*)"')){
+        $libs+=$m.Groups[1].Value.Replace('\\','\')
+      }
+    }
+    foreach($lib in @($libs|Select-Object -Unique)){
+      $candidate=Join-Path $lib 'steamapps/common/ChainedTogether'
+      if(Test-GameRoot $candidate){return $candidate}
+    }
+  }
+  return ''
+}
+function Write-AtomicText([string]$Path,[string]$Text){
+  $tmp="$Path.tmp.$([guid]::NewGuid().ToString('N'))"
+  try {
+    [System.IO.File]::WriteAllText($tmp,$Text,[System.Text.UTF8Encoding]::new($false))
+    if(Test-Path -LiteralPath $Path){
+      $old="$Path.previous.$([guid]::NewGuid().ToString('N'))"
+      [System.IO.File]::Replace($tmp,$Path,$old)
+      Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    }
+    else{[System.IO.File]::Move($tmp,$Path)}
+  } finally {if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}}
+}
+function Assert-Profile([string]$Request){
+  if($Request -notmatch '^[01] [012] [01]$'){throw 'Invalid startup profile request.'}
+}
+function Normalize-Profile([string]$Request){
+  Assert-Profile $Request
+  $parts=$Request.Split(' ')
+  return ('{0} {1} 0' -f $parts[0],$parts[1])
+}
+function Show-Chooser([string]$Initial,[bool]$Remember){
+  Add-Type -AssemblyName System.Windows.Forms
+  Add-Type -AssemblyName System.Drawing
+  [System.Windows.Forms.Application]::EnableVisualStyles()
+  $form=[Windows.Forms.Form]::new()
+  $form.Text='w0uFF Together | Startup Profile';$form.StartPosition='CenterScreen'
+  $form.ClientSize=[Drawing.Size]::new(520,330);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
+  $form.BackColor=[Drawing.Color]::FromArgb(24,28,40);$form.ForeColor=[Drawing.Color]::White
+  $font=[Drawing.Font]::new('Segoe UI',11);$form.Font=$font
+  function Place($ctrl,[int]$x,[int]$y,[int]$w,[int]$h){$ctrl.SetBounds($x,$y,$w,$h);$form.Controls.Add($ctrl)}
+  $heading=[Windows.Forms.Label]::new();$heading.Text='PRACTICE STUDIO';$heading.Font=[Drawing.Font]::new('Segoe UI',22,[Drawing.FontStyle]::Bold);Place $heading 22 17 476 42
+  $hint=[Windows.Forms.Label]::new();$hint.Text='Choose the PAK profile before the game starts.';Place $hint 24 65 470 28
+  $label=[Windows.Forms.Label]::new();$label.Text='B-Hop Profile';Place $label 24 106 470 25
+  $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 134 470 32
+  $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 180 470 30
+  $rememberBox=[Windows.Forms.CheckBox]::new();$rememberBox.Text='Remember My Choice';$rememberBox.Checked=$Remember;Place $rememberBox 24 216 470 28
+  $note=[Windows.Forms.Label]::new();$note.Text='Private practice only. Startup PAKs affect the whole session.';$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 250 470 24
+  $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 284 124 35
+  $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::Black;Place $cancel 236 284 124 35
+  $form.AcceptButton=$play;$form.CancelButton=$cancel
+  $parts=$Initial.Split(' ');$select.SelectedIndex=[int]$parts[1];$race.Checked=$parts[0] -eq '1'
+  try {
+    if($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return $null}
+    return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$rememberBox.Checked}
+  }finally{$form.Dispose();$font.Dispose()}
+}
+
+if(-not $GameRoot){$GameRoot=Find-GameRoot}
+if(-not(Test-GameRoot $GameRoot)){
+  if($StageOnly -or $Selection){throw 'Valid game root required.'}
+  Add-Type -AssemblyName System.Windows.Forms
+  $dialog=[Windows.Forms.FolderBrowserDialog]::new();$dialog.Description='Select ChainedTogether game folder (Steam > Installed Files > Browse)'
+  try{if($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return};$GameRoot=$dialog.SelectedPath}finally{$dialog.Dispose()}
+}
+if(-not(Test-GameRoot $GameRoot)){throw 'Invalid game folder.'}
+$GameRoot=[IO.Path]::GetFullPath($GameRoot)
+$Win64=Join-Path $GameRoot 'ChainedTogether/Binaries/Win64'
+$exeFull=''
+if($SteamWrappedExe){
+  $exeFull=[IO.Path]::GetFullPath($SteamWrappedExe)
+  $allowed=@((Join-Path $GameRoot 'ChainedTogether.exe'),(Join-Path $Win64 'ChainedTogether-Win64-Shipping.exe'))
+  if($allowed -notcontains $exeFull -or -not(Test-Path -LiteralPath $exeFull -PathType Leaf)){throw 'Steam wrapper supplied an unexpected executable. No PAKs changed.'}
+}
+function Get-FileDigest([string]$Path){
+  $stream=[IO.File]::OpenRead($Path);$sha=[Security.Cryptography.SHA256]::Create()
+  try{return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose();$stream.Dispose()}
+}
+function Register-Launcher([string]$Win64){
+  # Dedicated, versioned directory, never overwrite existing unknown files.
+  $destination=Join-Path $Win64 'WouffProfileLauncher/v3'
+  $source=[IO.Path]::GetFullPath($PSScriptRoot)
+  if([IO.Path]::GetFullPath($destination) -ieq $source){return}
+  $files=@('Start-Wouff-Profile.ps1','Start-Wouff-Profile.bat','Apply-Wouff-Profile.ps1',
+    'PakProfiles/ChainedTogether-Race-1to4-GPT_P.pak','PakProfiles/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak',
+    'PakProfiles/JnkProd-BHop_P.pak')
+  $digests=@{}
+  foreach($name in $files){
+    $path=Join-Path $source $name
+    if(-not(Test-Path -LiteralPath $path -PathType Leaf)){throw "Launcher registration needs the entire extracted kit: $name"}
+    $digests[$name]=Get-FileDigest $path
+  }
+  $parent=Split-Path -Parent $destination
+  if(Test-Path -LiteralPath $parent){
+    if((Get-Item -LiteralPath $parent).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Launcher registration folder is a reparse point.'}
+  }
+  if(Test-Path -LiteralPath $destination){
+    if((Get-Item -LiteralPath $destination).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Launcher version folder is a reparse point.'}
+    foreach($name in $files){
+      $path=Join-Path $destination $name
+      if(-not(Test-Path -LiteralPath $path -PathType Leaf) -or ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint)){
+        throw "Existing launcher file is missing or unsafe: $name"
+      }
+      $current=Get-FileDigest $path
+      if($current -eq $digests[$name]){continue}
+      $previous=@{
+        'Start-Wouff-Profile.ps1'='68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4'
+        'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
+      }
+      if(-not $previous.ContainsKey($name) -or $current -ne $previous[$name]){throw "Existing launcher differs: $name. Nothing overwritten."}
+    }
+    # Preflight succeeded for every file. Migrate only known legacy scripts,
+    # atomically and with rollback of any earlier replacement.
+    $changed=@()
+    try{
+      foreach($name in $files){
+        $path=Join-Path $destination $name
+        if((Get-FileDigest $path) -eq $digests[$name]){continue}
+        $tmp="$path.upgrade.$([guid]::NewGuid().ToString('N')).tmp"
+        $bak="$path.preupgrade.$([guid]::NewGuid().ToString('N')).bak"
+        try{
+          Copy-Item -LiteralPath (Join-Path $source $name) -Destination $tmp
+          if((Get-FileDigest $tmp) -ne $digests[$name]){throw "Upgrade verification failed: $name"}
+          [IO.File]::Replace($tmp,$path,$bak)
+          $changed+=@(@{path=$path;backup=$bak})
+        }finally{if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}}
+      }
+    }catch{
+      foreach($item in $changed){if(Test-Path -LiteralPath $item.backup){[IO.File]::Replace($item.backup,$item.path,$null)}}
+      throw
+    }
+    Write-Host 'PROFILE_LAUNCHER_REGISTERED (verified upgrade)'
+    return
+  }
+  New-Item -ItemType Directory -Force $parent|Out-Null
+  $stage=Join-Path $parent ('v3-staging-'+[guid]::NewGuid().ToString('N'))
+  try{
+    New-Item -ItemType Directory -Force (Join-Path $stage 'PakProfiles')|Out-Null
+    foreach($name in $files){
+      $path=Join-Path $stage $name
+      Copy-Item -LiteralPath (Join-Path $source $name) -Destination $path
+      if((Get-FileDigest $path) -ne $digests[$name]){throw "Launcher staging failed: $name"}
+    }
+    [IO.Directory]::Move($stage,$destination)
+  }finally{if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force}}
+  Write-Host 'PROFILE_LAUNCHER_REGISTERED'
+}
+# Validate the private owner's exact PAK files before registering or requesting a game close.
+function Assert-ApprovedAssets {
+  $digests=@{
+    'ChainedTogether-Race-1to4-GPT_P.pak'='db6d7a2294ecd401c8eae050cb82ef7773ff2db93d7b014a6397e93aa2776aee';
+    'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak'='519db5c0eae456cf19394952fdce19d7b55a28163bcb8dfa8c9073a283428cd8';
+    'JnkProd-BHop_P.pak'='159ab82369962dbcb379bc5e7e2d83b407d473d1efbf32102ecc9bd4bc04767a'
+  }
+  foreach($name in $digests.Keys){
+    $path=Join-Path (Join-Path $PSScriptRoot 'PakProfiles') $name
+    if(-not(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileDigest $path) -ne $digests[$name]){throw "Missing or altered profile asset: $name. Reinstall the private profile kit."}
+  }
+}
+if($InstallOnly){Assert-ApprovedAssets;Register-Launcher $Win64;Write-Host 'Profile support installed. Launch Chained Together normally.';return}
+if($ReadyFile){Assert-ApprovedAssets}
+
+# A native restart must prove this exact PowerShell script actually started before
+# the DLL closes the game. Only accept its empty Windows temporary-file ticket.
+if($ReadyFile){
+  if(-not $WaitForGameExit -or (-not $ForceChooser -and -not $StageOnly)){throw 'Invalid restart handoff.'}
+  $ticket=[IO.Path]::GetFullPath($ReadyFile)
+  $separators=[char[]]@([char]92,[char]47)
+  $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd($separators)
+  if((Split-Path -Parent $ticket).TrimEnd($separators) -ine $temp -or [IO.Path]::GetFileName($ticket) -notmatch '^WPF[0-9A-Fa-f]{4}\.tmp$' -or -not(Test-Path -LiteralPath $ticket -PathType Leaf)){throw 'Invalid restart ticket.'}
+  $item=Get-Item -LiteralPath $ticket
+  if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -ne 0){throw 'Restart ticket is not a new local file.'}
+  [IO.File]::WriteAllText($ticket,"READY:$PID")
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  $approved=$false
+  try{
+    while($deadline.Elapsed.TotalSeconds -lt 12){
+      if(-not(Test-Path -LiteralPath $ticket -PathType Leaf)){break}
+      try{if([IO.File]::ReadAllText($ticket) -ceq "GO:$PID"){$approved=$true;break}}catch [IO.IOException]{}
+      Start-Sleep -Milliseconds 100
+    }
+  }finally{if(Test-Path -LiteralPath $ticket -PathType Leaf){Remove-Item -LiteralPath $ticket -Force}}
+  if(-not $approved){throw 'Restart was not acknowledged; the profile was not changed.'}
+}
+# A restart request waits for the genuine game to close; it never terminates processes.
+$clock=[Diagnostics.Stopwatch]::StartNew()
+while(Get-Process -Name 'ChainedTogether-Win64-Shipping','ChainedTogether' -ErrorAction SilentlyContinue){
+  if(-not $WaitForGameExit){throw 'Close Chained Together before applying a startup PAK profile.'}
+  if($clock.Elapsed.TotalSeconds -ge 120){throw 'The game is still open. No PAKs changed; close it and run the launcher again.'}
+  Start-Sleep -Milliseconds 250
+}
+$reqPath=Join-Path $Win64 'WouffNextProfile.txt'
+$settingsPath=Join-Path $Win64 'WouffLauncherSettings.json'
+$saved=$null
+if(Test-Path -LiteralPath $settingsPath){try{$candidate=Get-Content -Raw -LiteralPath $settingsPath|ConvertFrom-Json;if($candidate.version -eq 1 -and $candidate.remember -is [bool]){$candidate.request=Normalize-Profile $candidate.request;$saved=$candidate}}catch{Write-Warning 'Saved launcher preference is invalid; chooser will be displayed.'}}
+$requested='0 0 0'
+if(Test-Path -LiteralPath $reqPath){try{$r=(Get-Content -Raw -LiteralPath $reqPath).Trim();$requested=Normalize-Profile $r}catch{Write-Warning 'Pending request is invalid; safe default is Vanilla.'}}
+elseif($saved){$requested=$saved.request}
+$chooserRequest=Join-Path $Win64 'WouffShowProfileChooser.txt'
+$showNext=Test-Path -LiteralPath $chooserRequest -PathType Leaf
+$choice=$null
+if($Selection){$choice=@{request=(Normalize-Profile $Selection);remember=[bool]$RememberChoice}}
+elseif($saved -and $saved.remember -and -not $ForceChooser -and -not $showNext -and $requested -eq $saved.request){$choice=@{request=$saved.request;remember=$true}}
+elseif($StageOnly){throw 'StageOnly requires explicit selection or an unchanged remembered choice.'}
+else{$choice=Show-Chooser $requested ([bool]($saved -and $saved.remember));if($null -eq $choice){if($PrepareLaunch){exit 3};return}}
+Assert-Profile $choice.request
+if($RegisterForRestart){Register-Launcher $Win64}
+$previousRequest=$null
+if(Test-Path -LiteralPath $reqPath){$previousRequest=Get-Content -Raw -LiteralPath $reqPath}
+try{
+  Write-AtomicText $reqPath ($choice.request+[Environment]::NewLine)
+  & (Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1') -GameRoot $GameRoot
+}catch{
+  if($null -ne $previousRequest){Write-AtomicText $reqPath $previousRequest}
+  elseif(Test-Path -LiteralPath $reqPath){Remove-Item -LiteralPath $reqPath -Force}
+  throw
+}
+Write-AtomicText $settingsPath (@{version=1;request=$choice.request;remember=[bool]$choice.remember}|ConvertTo-Json)
+Write-Host "PROFILE_LAUNCHER_STAGED $($choice.request) remember=$($choice.remember)"
+if($showNext -and -not $Selection){Remove-Item -LiteralPath $chooserRequest -Force}
+if($StageOnly -or $PrepareLaunch){return}
+if($exeFull){
+  # Explicit wrapper mode is not automatically installed in Steam.
+  Start-Process -FilePath $exeFull -ArgumentList $SteamWrappedArguments -WorkingDirectory (Split-Path -Parent $exeFull) -Wait
+}else{
+  # Direct launcher shortcut uses the official Steam game entry.
+  Start-Process 'steam://run/2567870//-dx12'
+}

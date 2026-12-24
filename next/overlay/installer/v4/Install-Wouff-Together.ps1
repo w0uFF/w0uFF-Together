@@ -1,0 +1,70 @@
+param(
+  [Parameter(Mandatory=$true)][string]$GameRoot,
+  [Parameter(Mandatory=$true)][string]$CandidateDll,
+  [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedDllSha256
+)
+$ErrorActionPreference='Stop'
+$Expected=$ExpectedDllSha256.ToLowerInvariant()
+function Hash([string]$file){(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()}
+function PlainFile([string]$file){(Test-Path -LiteralPath $file -PathType Leaf) -and -not ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint)}
+function SafeDirectory([string]$folder){(Test-Path -LiteralPath $folder -PathType Container) -and -not ((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint)}
+if(Get-Process -Name 'ChainedTogether','ChainedTogether-Win64-Shipping' -ErrorAction SilentlyContinue){throw 'Close Chained Together before installing.'}
+$GameRoot=[IO.Path]::GetFullPath($GameRoot)
+$win64=Join-Path $GameRoot 'ChainedTogether/Binaries/Win64'
+if(-not(SafeDirectory $win64) -or -not(PlainFile (Join-Path $win64 'ChainedTogether-Win64-Shipping.exe')) -or
+   -not(SafeDirectory (Join-Path $GameRoot 'ChainedTogether/Content/Paks'))){throw 'Invalid or linked game folder. No files changed.'}
+if(-not(PlainFile $CandidateDll) -or (Hash $CandidateDll) -ne $Expected){throw 'DLL checksum mismatch. No files changed.'}
+$launcher=Join-Path $win64 'WouffProfileLauncher/v3'
+$start=Join-Path $PSScriptRoot 'Start-Wouff-Profile.ps1'
+$apply=Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1'
+$cs=Join-Path $PSScriptRoot 'SteamProfileLauncher.cs'
+if((Hash $start) -ne 'df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529' -or
+   (Hash $apply) -ne '9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e' -or
+   (Hash $cs) -ne '2292aa238cf697ca4156b272d8901305d2507256608f592ce61eb1cfd42b39d7'){throw 'Launcher support script checksum mismatch. No files changed.'}
+$destWrapper=Join-Path $launcher 'WouffSteamLauncher.exe'
+$marker=Join-Path $launcher 'WouffSteamLauncher.source.sha256'
+$binaryMarker=Join-Path $launcher 'WouffSteamLauncher.binary.sha256'
+$csHash=Hash $cs
+$oldSource='e7ff16729a56337a77217126172a72a4e6eb4f0ffbc32b320a4322ea6d866a2f'
+if(Test-Path -LiteralPath $destWrapper){
+  if(-not(PlainFile $destWrapper) -or -not(PlainFile $marker)){throw 'Unrecognized existing Steam launcher. Not overwritten.'}
+  $existingSource=(Get-Content -Raw -LiteralPath $marker).Trim()
+  if($existingSource -ne $csHash -and $existingSource -ne $oldSource){throw 'Unrecognized existing Steam launcher. Not overwritten.'}
+  if($existingSource -eq $csHash -and (-not(PlainFile $binaryMarker) -or (Get-Content -Raw -LiteralPath $binaryMarker).Trim() -ne (Hash $destWrapper))){throw 'Installed launcher was modified outside Wouff Together.'}
+}
+$work=Join-Path ([IO.Path]::GetTempPath()) ('WouffInstall-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work|Out-Null
+try{
+  $wrapper=Join-Path $work 'WouffSteamLauncher.exe'
+  Add-Type -Path $cs -OutputAssembly $wrapper -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll'
+  if(-not(PlainFile $wrapper)){throw 'Could not compile launcher.'}
+  & $start -GameRoot $GameRoot -InstallOnly
+  if(-not(PlainFile $destWrapper) -or $existingSource -ne $csHash){
+    $stage=Join-Path $launcher ('WouffSteamLauncher-'+[guid]::NewGuid().ToString('N')+'.tmp')
+    try{
+      Copy-Item -LiteralPath $wrapper -Destination $stage
+      if((Hash $stage) -ne (Hash $wrapper)){throw 'Launcher staging verification failed.'}
+      if(Test-Path -LiteralPath $destWrapper){[IO.File]::Replace($stage,$destWrapper,("$destWrapper.old."+[guid]::NewGuid().ToString('N')+'.bak'))}
+      else{[IO.File]::Move($stage,$destWrapper)}
+    }finally{if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}}
+    [IO.File]::WriteAllText($marker,$csHash)
+    [IO.File]::WriteAllText($binaryMarker,(Hash $destWrapper))
+  }
+  if(Get-Process -Name 'ChainedTogether','ChainedTogether-Win64-Shipping' -ErrorAction SilentlyContinue){throw 'Game opened during installation. Close and retry.'}
+  $dest=Join-Path $win64 'd3d12.dll'
+  if((Test-Path -LiteralPath $dest) -and -not(PlainFile $dest)){throw 'DLL path is not a regular file.'}
+  if(-not(Test-Path -LiteralPath $dest) -or (Hash $dest) -ne $Expected){
+    $stage=Join-Path $win64 ('d3d12-wouff-stage-'+[guid]::NewGuid().ToString('N')+'.dll')
+    try{
+      Copy-Item -LiteralPath $CandidateDll -Destination $stage
+      if((Hash $stage) -ne $Expected){throw 'Staged DLL checksum mismatch.'}
+      if(Test-Path -LiteralPath $dest){
+        $backup=Join-Path $win64 ('d3d12-before-wouff-'+[guid]::NewGuid().ToString('N')+'.bak')
+        [IO.File]::Replace($stage,$dest,$backup)
+        Write-Host "Previous DLL backed up: $backup"
+      }else{[IO.File]::Move($stage,$dest)}
+    }finally{if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}}
+  }
+  if((Hash $dest) -ne $Expected){throw 'Installed DLL verification failed.'}
+  Write-Host 'WOUFF_INSTALL_FILES_OK'
+}finally{Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}

@@ -75,7 +75,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-26";
+    static constexpr char wouff_build_id[]="DEV-36-27";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -329,7 +329,6 @@ namespace big
     static std::atomic_int g_requested_race_seconds{0}; // 0 = vanilla duration
     static std::atomic_int g_race_timer_status{0};
     static std::atomic_int g_current_race_seconds{1800};
-    static std::atomic_bool g_unchained_requested{false};
     static std::atomic_int g_fly_runtime_status{0}; // 0 off, 1 active, 2 blocked, 3 no pawn/controller, 4 request not reflected
     static std::atomic_int g_fly_observed_mode{-1};
     static std::atomic_bool g_fly_host_authority{false};
@@ -418,10 +417,21 @@ namespace big
 	// w0uFF: automatic-jump hotkeys and synthetic input removed; native jump only.
 
 	static hotkey g_wouff_freecam_hotkey("wouff_freecam", VK_F7);
-    static hotkey g_split_action_hotkey("wouff_practice_split",VK_F9);
-    static hotkey g_split_reset_hotkey("wouff_practice_reset",VK_F10);
+    static hotkey g_split_action_hotkey("wouff_practice_split",VK_PRIOR);
+    static hotkey g_split_reset_hotkey("wouff_practice_reset",VK_NEXT);
+    static bool timer_modifier_only(unsigned key){
+        return key==VK_SHIFT||key==VK_LSHIFT||key==VK_RSHIFT||key==VK_CONTROL||key==VK_LCONTROL||key==VK_RCONTROL||
+            key==VK_MENU||key==VK_LMENU||key==VK_RMENU||key==VK_LWIN||key==VK_RWIN;
+    }
+    static bool normalize_timer_modifier_keys(){
+        bool changed=false;
+        if(timer_modifier_only(g_split_action_hotkey.get_vk_value())){g_split_action_hotkey.set_vk_value(VK_PRIOR);changed=true;}
+        if(timer_modifier_only(g_split_reset_hotkey.get_vk_value())){g_split_reset_hotkey.set_vk_value(VK_NEXT);changed=true;}
+        return changed;
+    }
+    static bool g_timer_keys_migration_pending=true;
     static bool split_key_conflicts(unsigned key,unsigned menu_key){
-        return !key||key==menu_key||key==g_wouff_save_current_position.get_vk_value()||key==g_wouff_tp_to_latest_saved_position.get_vk_value()||
+        return !key||timer_modifier_only(key)||key==menu_key||key==g_wouff_save_current_position.get_vk_value()||key==g_wouff_tp_to_latest_saved_position.get_vk_value()||
             key==g_repeat_checkpoint_hotkey.get_vk_value()||key==g_wouff_fly_mode.get_vk_value()||key==g_wouff_freecam_hotkey.get_vk_value()||
             g_split_action_hotkey.get_vk_value()==g_split_reset_hotkey.get_vk_value();
     }
@@ -473,6 +483,7 @@ namespace big
         g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);
         const auto keys=mod_profile_keys();
         for(size_t i=0;i<keys.size();++i)keys[i]->set_vk_value(static_cast<uint8_t>(s.action_keys[i]));
+        normalize_timer_modifier_keys();
         g_hud_layout=s.hud;mark_hud_layout_dirty();
         g_draw_g_pawn_foot_pos=s.foot;g_draw_g_pawn_hitbox=s.hitbox;g_draw_hitbox_proximity_based=s.nearby;
         g_draw_g_pawn_sphere_radius_hitbox=s.radius;g_draw_g_pawn_sphere_segment_count=s.segments;
@@ -2426,8 +2437,11 @@ static void snapshot_body()
             const auto launcher=win64/L"WouffProfileLauncher"/L"v3";
             const auto start=launcher/L"Start-Wouff-Profile.ps1";
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
-            if(!profile_script_matches(start,"68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4") ||
-               !profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157"))
+            const bool legacy_pair=profile_script_matches(start,"68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4") &&
+                profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157");
+            const bool current_pair=profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529") &&
+                profile_script_matches(apply,"9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e");
+            if(!legacy_pair&&!current_pair)
                 return "Profile support is not installed or has changed. Install the private profile support pack once; the game remains open.";
             wchar_t system[4096]{};
             const auto system_len=::GetSystemDirectoryW(system,4096);
@@ -2970,6 +2984,8 @@ static void snapshot_body()
         bool advanced=g_speedrun_splits_enabled.load();
         if(ImGui::Checkbox("Show optional splits",&advanced))g_speedrun_splits_enabled.store(advanced);
         ImGui::Hotkey(advanced?"Start / next split":"Start / stop timer",g_split_action_hotkey);ImGui::Hotkey("Reset attempt",g_split_reset_hotkey);
+        if(normalize_timer_modifier_keys())hotkey::save_hotkeys();
+        ImGui::TextDisabled("Defaults: Page Up / Page Down. Modifier-only keys are not timer shortcuts.");
         if(split_key_conflicts(g_split_action_hotkey.get_vk_value(),menu_key)||split_key_conflicts(g_split_reset_hotkey.get_vk_value(),menu_key))
             ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict. Choose unused timer keys.");
         auto view=g_practice_timer.view();
@@ -3091,7 +3107,7 @@ static void snapshot_body()
         if(snapshot.basic_timer.observed_countdown_s>=0&&snapshot.basic_timer.phase!=wouff::basic_timer_phase::waiting)
             std::snprintf(igt,sizeof(igt),"Race remaining %d:%02d",snapshot.basic_timer.observed_countdown_s/60,snapshot.basic_timer.observed_countdown_s%60);
         else if(snapshot.basic_timer.observed_igt_s>=0&&snapshot.basic_timer.matched_native_start)
-            std::snprintf(igt,sizeof(igt),"IGT %d s  |  Delta %+.2f s",snapshot.basic_timer.observed_igt_s,snapshot.basic_timer.elapsed_ms/1000.-snapshot.basic_timer.observed_igt_s);
+            std::snprintf(igt,sizeof(igt),"IGT %d s  |  Delta approx %+.2f s",snapshot.basic_timer.observed_igt_s,snapshot.basic_timer.elapsed_ms/1000.-snapshot.basic_timer.observed_igt_s);
         else if(snapshot.basic_timer.phase==wouff::basic_timer_phase::waiting)std::snprintf(igt,sizeof(igt),"Ready - auto start with game");
         else if(snapshot.basic_timer.observed_igt_s>=0)std::snprintf(igt,sizeof(igt),"IGT %d s  |  manual start",snapshot.basic_timer.observed_igt_s);
         else std::snprintf(igt,sizeof(igt),"RTA clock - IGT unavailable");
@@ -3327,7 +3343,14 @@ static void snapshot_body()
 			s_snap_valid = true;
 		}
 
-        ensure_hud_layout_loaded();ensure_mod_profiles_loaded();flush_hud_layout();
+        ensure_hud_layout_loaded();
+        if(g_timer_keys_migration_pending&&mod_profile_hotkeys_ready()){
+            if(g_split_action_hotkey.get_vk_value()==VK_F9)g_split_action_hotkey.set_vk_value(VK_PRIOR);
+            if(g_split_reset_hotkey.get_vk_value()==VK_F10)g_split_reset_hotkey.set_vk_value(VK_NEXT);
+            normalize_timer_modifier_keys();hotkey::save_hotkeys();
+            m_table.insert_or_assign("timer_hotkeys_paged_v2",true);save_pref();g_timer_keys_migration_pending=false;
+        }
+        ensure_mod_profiles_loaded();flush_hud_layout();
         if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);}
         draw_speedrun_hud(s_snap);
 
@@ -3445,8 +3468,7 @@ static void snapshot_body()
                     if (ImGui::Selectable("05  Race", selected_tab==5)) selected_tab=5;
                     if (ImGui::Selectable("06  B-Hop", selected_tab==7)) selected_tab=7;
                     if (ImGui::Selectable("07  Character logs", selected_tab==4)) selected_tab=4;
-                    if (ImGui::Selectable("08  Experimental", selected_tab==6)) selected_tab=6;
-                    if (ImGui::Selectable("09  Speedrun", selected_tab==8)) selected_tab=8;
+                    if (ImGui::Selectable("08  Speedrun", selected_tab==8)) selected_tab=8;
                     ImGui::Separator();
                     ImGui::TextColored(ImVec4(.72f,.53f,.94f,1.f), "INSERT  /  Menu");
                     ImGui::TextDisabled("N  /  Default Fly toggle");
@@ -3554,16 +3576,7 @@ static void snapshot_body()
                         const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
                         if(ImGui::Combo("Normal B-Hop profile",&profile,profiles,3)) g_requested_normal_bhop.store(profile);
                         ImGui::TextWrapped("The cooked B-Hop profile takes effect at game startup and is global for that process.");
-                        draw_profile_restart(g_renderer->m_window_handle,installed_profile_info().race_pak,profile,g_unchained_requested.load());
-                    }
-                    else if(selected_tab==6)
-                    {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"EXPERIMENTAL / PRIVATE PRACTICE");
-                        bool unchained=g_unchained_requested.load();
-                        if(ImGui::Checkbox("Unchained (next launch)",&unchained))g_unchained_requested.store(unchained);
-                        ImGui::TextWrapped("Unchained (next launch) applies the selected PAK when restarting.");
-                        draw_profile_restart(g_renderer->m_window_handle,installed_profile_info().race_pak,g_requested_normal_bhop.load(),unchained);
-
+                        draw_profile_restart(g_renderer->m_window_handle,installed_profile_info().race_pak,profile,false);
                     }
                     else if (selected_tab==4)
                     {
@@ -4520,6 +4533,7 @@ static void snapshot_body()
 				}
 			};
 
+            g_timer_keys_migration_pending=!m_table["timer_hotkeys_paged_v2"].value_or(false);
 			constexpr auto is_open_at_startup_name = "is_open_at_startup";
 			init_node(m_table, m_is_open_at_startup, is_open_at_startup_name, false);
 			constexpr auto onboarded_name = "onboarded";

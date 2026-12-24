@@ -260,10 +260,11 @@ struct basic_timer_view {
     int observed_igt_s=-1;
     int observed_countdown_s=-1;
 };
-// Race uses the replicated countdown, started when characters attach, not
-// the earlier GameBegun flag. No game state is written by this predicate.
+// The native upward timer and Race countdown both start when characters
+// attach; GameBegun alone can be observed earlier. Race can begin independently
+// of that flag. No game state is written by this predicate.
 inline bool practice_native_running(int mode,bool begun,bool attached,int timer,bool finished)noexcept{
-    return mode==5 ? attached&&timer>0&&!finished : begun;
+    return attached&&timer>0&&(mode==5 ? !finished : begun);
 }
 class basic_practice_timer {
     basic_timer_view state_{};
