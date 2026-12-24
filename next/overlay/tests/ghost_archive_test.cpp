@@ -52,4 +52,9 @@ int main(){
         std::stringstream in(text);auto result=read_ghost_archive(in);
         if(result){assert(valid_ghost_run(*result));std::stringstream out;assert(write_ghost_archive(out,*result));assert(read_ghost_archive(out));}
     }
+    auto faster=r;faster.poses[1].z=300;faster.poses[2].z=300;
+    auto higher=r;higher.poses[2].z=450;
+    auto slower=faster;slower.poses[1].z=200;
+    assert(better_ghost(rank_ghost(higher),rank_ghost(faster)));
+    assert(better_ghost(rank_ghost(faster),rank_ghost(slower)));
 }

@@ -77,4 +77,25 @@ int main(){
     assert(selection.arm(c,false,"MultiMap"));assert(selection.step(c,{0,0,0,100,0},6000,true).selected==10);
     selection.cancel();assert(selection.replace_bank({}));
     assert(selection.status().archived==0);
+    ghost_auto_record auto_record;
+    assert(!auto_record.offer(false,false,false,false));
+    assert(auto_record.offer(true,false,false,false));
+    assert(!auto_record.offer(true,false,false,false));
+    assert(!auto_record.offer(true,true,true,false));
+    assert(auto_record.offer(true,false,false,false));
+    auto_record.suppress();assert(!auto_record.offer(true,false,false,false));
+    assert(!auto_record.offer(true,true,false,false));
+    assert(auto_record.offer(true,false,false,false));
+    ghost_session partial;
+    assert(partial.arm(c,true,"Partial"));partial.step(c,{0,0,0,100,0},1000,true);
+    partial.step(c,{0,0,0,300,0},1050,true);assert(partial.context_changed(wrong));partial.stop();
+    assert(partial.completed()&&partial.completed()->poses.size()==2&&partial.status().completion==1);
+    assert(partial.arm(c,true,"Cancelled"));partial.step(c,{0,0,0,100,0},2000,true);
+    partial.step(c,{0,0,0,300,0},2050,true);partial.cancel();assert(partial.status().completion==1);
+    ghost_session ranked;
+    for(int i=0;i<10;++i){auto item=*last;item.label="Best_"+std::to_string(i);item.poses.back().z=2000+i*100;assert(ranked.import_run(std::move(item)));}
+    assert(ranked.arm(c,true,"Low"));ranked.step(c,{0,0,0,100,0},10000,true);ranked.step(c,{0,0,0,110,0},10050,true);ranked.stop();
+    assert(ranked.completed()&&ranked.completed()->label=="Low"&&ranked.status().archived==10);
+    assert(ranked.arm(c,false,"BestAgain"));assert(ranked.step(c,{0,0,0,100,0},11000,true).selected==10);
+    auto best_frame=ranked.step(c,{0,0,0,100,0},11100,true);for(size_t i=0;i<best_frame.visible;++i)assert(best_frame.ghosts[i].pose.z>=2000);
 }

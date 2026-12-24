@@ -31,4 +31,18 @@ int main(){
  assert(!make_race_height_view({{1,0,false}}).valid);
  assert(!make_race_height_view({{1,0,true},{1,100,false}}).valid);
  assert(!make_race_height_view({{1,0,true},{2,NAN,false}}).valid);
+ // Native Solo Race may begin before the first mod tick. Preserve elapsed time.
+ race_countdown_session solo;
+ auto u=solo.observe(1,2,true,true,true,true,false,1800,1799,900);
+ assert(u.set_initial&&u.set_remaining&&u.initial==900&&u.remaining==899);
+ u=solo.observe(1,2,true,true,true,true,false,900,898,1200);assert(!u.set_remaining&&!u.set_initial);
+ u=solo.observe(2,3,true,true,true,true,false,1800,1795,900);assert(!u.set_initial&&!u.set_remaining);
+ u=solo.observe(2,3,true,true,true,false,false,1800,0,600);assert(u.set_initial&&u.initial==600&&!u.set_remaining);
+ u=solo.observe(2,3,true,true,true,true,false,600,600,900);assert(!u.set_remaining&&u.initial==600);
+ u=solo.observe(3,4,false,true,true,true,false,1800,1800,900);assert(!u.set_initial&&!u.set_remaining);
+ u=solo.observe(3,4,true,false,true,true,false,1800,1800,900);assert(!u.set_initial&&!u.set_remaining);
+ u=solo.observe(3,4,true,true,false,true,false,1800,1800,900);assert(!u.set_initial&&!u.set_remaining);
+ race_countdown_session toggle;
+ u=toggle.observe(5,6,true,true,true,false,false,1800,0,600);assert(u.set_initial&&u.initial==600);
+ u=toggle.observe(5,6,true,true,true,false,false,600,0,0);assert(u.set_initial&&u.initial==1800);
 }

@@ -76,7 +76,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-30";
+    static constexpr char wouff_build_id[]="DEV-36-31";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -249,6 +249,7 @@ namespace big
     static std::atomic<ULONGLONG> g_input_wheel_up_until{0},g_input_wheel_down_until{0},g_mouse_raw_last{0};
     static std::atomic<int> g_mouse_raw_x{0},g_mouse_raw_y{0};
     static wouff::ghost_session g_ghost_session;
+    static void save_completed_ghost(uint64_t completion,bool retry);
     static wouff::practice_timer g_practice_timer;
     static wouff::basic_practice_timer g_basic_timer;
     static std::atomic_bool g_speedrun_splits_enabled{false};
@@ -256,6 +257,8 @@ namespace big
     static std::atomic_int g_speedrun_action{0};
     static std::atomic_int g_ghost_command{0};
     static wouff::ghost_prearm g_ghost_prearm;
+    static wouff::ghost_auto_record g_ghost_auto;
+    static std::atomic_bool g_ghost_auto_record_enabled{false};
     static std::atomic_int g_ghost_pending{0};
     static std::atomic_bool g_ghost_missed_start{false};
     static std::atomic_int g_ghost_limit{10};
@@ -274,6 +277,7 @@ namespace big
         // Native session / Race unlock diagnostics (game-thread snapshot)
         bool session_gi_valid            = false;
         bool standalone_verified = false;
+        bool spawn_without_lobby = false;
         int selected_game_mode = -1;
         bool hosting_online_session      = false;
         int gi_players_in_session       = 0;
@@ -665,6 +669,12 @@ namespace big
 	gui::~gui()
 	{
         g_character_telemetry.stop_and_wait();
+        // Best effort on orderly unloading; forced process termination cannot be guaranteed.
+        try {
+            if(g_ghost_command.exchange(0)==4)g_ghost_session.cancel();
+            else g_ghost_session.stop();
+            save_completed_ghost(g_ghost_session.status().completion,false);
+        }catch(...){}
 		g_gui = nullptr;
 	}
 
@@ -1251,6 +1261,7 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
 {
     g_snap.session_gi_valid = false;
     g_snap.standalone_verified = false;
+    g_snap.spawn_without_lobby = false;
     g_snap.selected_game_mode = -1;
     g_snap.hosting_online_session = false;
     g_snap.gi_players_in_session = 0;
@@ -1268,6 +1279,7 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
             {
                 g_snap.session_gi_valid = true;
                 g_snap.hosting_online_session = game_gi->HostingOnlineSession;
+                g_snap.spawn_without_lobby = game_gi->SpawnWithoutLobby;
                 g_snap.selected_game_mode = static_cast<int>(game_gi->SelectedGameMode);
                 g_snap.gi_players_in_session = players;
             }
@@ -1687,15 +1699,19 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
             if(!gs || !gs->IsA(SDK::AGS_Game_C::StaticClass())) return;
             auto* game=static_cast<SDK::AGS_Game_C*>(gs);
             g_current_race_seconds.store(game->InitialCountdown);
-            if(!game->HasAuthority() || g_snap.selected_game_mode!=5 ||
-               !(g_snap.standalone_verified || (g_snap.session_gi_valid && g_snap.hosting_online_session))) return;
-            if(game->GameBegun || game->CharactersAreAttached){g_race_timer_status.store(2);return;}
-            int duration=g_requested_race_seconds.load();
-            if(!duration)return; // opt-in only
-            if(duration<60)return; // positive whole minutes; UI checks int32 conversion before storing
-            game->InitialCountdown=duration; // native SetTimer reads this field later
-            g_current_race_seconds.store(duration);
-            g_race_timer_status.store(1);
+            static wouff::race_countdown_session countdown;
+            const auto* gi=world->OwningGameInstance;
+            const bool solo_start=gi&&gi->IsA(SDK::UCustomGI_C::StaticClass())&&
+                static_cast<const SDK::UCustomGI_C*>(gi)->SpawnWithoutLobby;
+            const bool permitted=g_snap.standalone_verified||solo_start||
+                (g_snap.session_gi_valid&&g_snap.hosting_online_session);
+            const auto update=countdown.observe(world->Index,game->Index,game->HasAuthority(),
+                static_cast<int>(game->Selected_Game_Mode)==5,permitted,game->CharactersAreAttached,
+                game->IsRaceScoreFinalised,game->InitialCountdown,game->Timer,g_requested_race_seconds.load());
+            if(update.set_initial)game->InitialCountdown=update.initial;
+            if(update.set_remaining)game->SetTimer(update.remaining);
+            if(update.set_initial||update.set_remaining)g_current_race_seconds.store(update.initial);
+            g_race_timer_status.store(update.status);
         } __except(EXCEPTION_EXECUTE_HANDLER){g_race_timer_status.store(-1);}
     }
 
@@ -1766,9 +1782,15 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const bool active=prior==G::armed_record||prior==G::armed_play||prior==G::running_record||prior==G::running_play;
             const bool finished=game&&static_cast<int>(game->Selected_Game_Mode)==5&&game->IsRaceScoreFinalised;
             const bool live=world&&game&&wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished);
-            if(command==1||command==2)g_ghost_prearm.request(command,live);
-            if(command==4){g_ghost_prearm.cancel();g_ghost_session.cancel();}
-            if(command==3){g_ghost_prearm.cancel();g_ghost_session.stop();}
+            static bool automatic_pending=false;
+            const bool automatic_enabled=g_ghost_auto_record_enabled.load();
+            if(!automatic_enabled&&automatic_pending){g_ghost_prearm.cancel();automatic_pending=false;}
+            if(command==1||command==2){g_ghost_prearm.request(command,live);automatic_pending=false;g_ghost_auto.suppress();}
+            if(command==4){g_ghost_prearm.cancel();automatic_pending=false;g_ghost_auto.suppress();g_ghost_session.cancel();}
+            if(command==3){g_ghost_prearm.cancel();automatic_pending=false;g_ghost_auto.suppress();g_ghost_session.stop();}
+            if(g_ghost_auto.offer(automatic_enabled,live,active,g_ghost_prearm.pending()!=0)&&command==0){
+                g_ghost_prearm.request(1,false);automatic_pending=true;
+            }
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
             if(!command&&!active&&!g_ghost_prearm.pending()&&!(g_gui&&g_gui->is_open()))return;
             wouff::ghost_context ctx;
@@ -1789,13 +1811,17 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 g_snap.ghost_eligible=ctx.allowed;
                 if(ctx.allowed)std::snprintf(g_snap.ghost_map,sizeof(g_snap.ghost_map),"%s",ctx.map.c_str());
             }
-            if(discontinuity){g_ghost_prearm.cancel();g_ghost_session.cancel();g_ghost_pending.store(0);g_snap.ghost_status=g_ghost_session.status();return;}
-            if(active&&game&&(finished||(!live&&ctx.allowed))){g_ghost_session.stop();g_snap.ghost_status=g_ghost_session.status();return;}
-            if(active&&!ctx.allowed){g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();}
+            if(discontinuity||(active&&pawn&&pawn->FlyMode)){g_ghost_prearm.cancel();automatic_pending=false;g_ghost_session.cancel();g_ghost_pending.store(0);g_snap.ghost_status=g_ghost_session.status();return;}
+            // A normal run boundary must save the valid prefix before a new context
+            // is sampled. Explicit Cancel/teleport/Fly and invalid pose gaps remain cancellations.
+            if(active&&(finished||!live||!ctx.allowed||g_ghost_session.context_changed(ctx))){
+                g_ghost_session.stop();g_snap.ghost_status=g_ghost_session.status();return;
+            }
             const auto now=::GetTickCount64();
             const int begin=g_ghost_prearm.observe(live,ctx.allowed,now);
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
             if(begin){
+                automatic_pending=false;
                 const auto wall=std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 static unsigned serial=0;
@@ -2633,8 +2659,7 @@ static void snapshot_body()
                     }
                     continue;
                 }
-                if(!g_ghost_manual_pick&&map_counts[candidate.preview.map_key]>=per_map)continue;
-                if(selected.size()>=limit)break;
+                if(g_ghost_manual_pick&&selected.size()>=limit)break;
                 std::optional<wouff::ghost_run> run;
                 if(ghost_file_plain(candidate.path)){
                     std::error_code ec;const auto bytes=std::filesystem::file_size(candidate.path,ec);
@@ -2652,11 +2677,26 @@ static void snapshot_body()
                 const bool duplicate=std::any_of(selected.begin(),selected.end(),[&](const auto& item){
                     return item.map_key==run->map_key&&item.build_key==run->build_key&&item.label==run->label;});
                 if(duplicate){if(g_ghost_manual_pick){g_ghost_archive_status="Selected archive identifiers are duplicated.";return false;}continue;}
+                if(!g_ghost_manual_pick){
+                    if(run->scripted_tas)continue; // automatic personal ghosts are your own attempts
+                    const auto score=wouff::rank_ghost(*run);
+                    if(map_counts[run->map_key]>=per_map){
+                        auto worst=selected.end();
+                        for(auto it=selected.begin();it!=selected.end();++it){
+                            if(it->map_key!=run->map_key)continue;
+                            if(worst==selected.end()||wouff::better_ghost(wouff::rank_ghost(*worst),wouff::rank_ghost(*it)))worst=it;
+                        }
+                        if(worst!=selected.end()&&wouff::better_ghost(score,wouff::rank_ghost(*worst)))*worst=std::move(*run);
+                        continue;
+                    }
+                    if(selected.size()>=limit)continue;
+                }
                 ++map_counts[run->map_key];selected.push_back(std::move(*run));
             }
             if(selected.empty()&&!recording){g_ghost_archive_status="No validated ghost archives for this SDK.";return false;}
             const auto count=selected.size();
-            std::reverse(selected.begin(),selected.end()); // bank is oldest to newest
+            if(g_ghost_manual_pick)std::reverse(selected.begin(),selected.end());
+            else std::stable_sort(selected.begin(),selected.end(),[](const auto& a,const auto& b){return wouff::better_ghost(wouff::rank_ghost(b),wouff::rank_ghost(a));}); // best played first in reverse iteration
             if(!g_ghost_session.replace_bank(std::move(selected))){
                 g_ghost_archive_status="Could not stage ghost selection; previous bank retained.";return false;
             }
@@ -2703,7 +2743,7 @@ static void snapshot_body()
             case S::armed_play:return "Armed: waiting for native start";
             case S::running_record:return "Recording local practice run";
             case S::running_play:return "Playing compatible practice ghosts";
-            case S::saved:return "Run finished and archived";
+            case S::saved:return "Attempt archived (full or partial)";
             case S::stopped:return "Stopped";
             case S::cancelled:return "Cancelled: context changed, Fly/teleport, or recording gap";
             case S::incompatible:return "No compatible archive within 2 m of this start";
@@ -2725,6 +2765,9 @@ static void snapshot_body()
         for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
         ImGui::Text("Archive headers: %zu | Compatible start: %zu | Playing: %zu | Samples: %zu",
                     g_ghost_candidates.size(),compatible,snapshot.ghost_status.selected,snapshot.ghost_status.recorded);
+        bool auto_record=g_ghost_auto_record_enabled.load();
+        if(ImGui::Checkbox("Auto-record ghosts (this game session)",&auto_record))g_ghost_auto_record_enabled.store(auto_record);
+        ImGui::TextDisabled("Off by default. Armed recordings save automatically when the run ends or you leave.");
         draw_hud_placement_controls("Customize ghost HUD placement",ghost_hud_placement);
         if(active||pending)ImGui::BeginDisabled();
         if(ImGui::Button("Refresh archive list"))scan_ghost_candidates();
@@ -2732,7 +2775,7 @@ static void snapshot_body()
         if(!g_ghost_manual_pick){
             int limit=g_ghost_limit.load();
             if(ImGui::SliderInt("Max automatic ghosts",&limit,1,10))g_ghost_limit.store(limit);
-            ImGui::TextDisabled("Newest archives for each map are staged before launch; up to ten matching ghosts play at GO.");
+            ImGui::TextDisabled("Best progress from the indexed archives per map (height, then time). Up to ten compatible ghosts play at GO. Saved files are never deleted automatically.");
         }else{
             ImGui::Checkbox("Current SDK only",&g_ghost_compatible_only);
             if(ImGui::Button("Clear selection"))for(auto& candidate:g_ghost_candidates)candidate.selected=false;
@@ -3517,7 +3560,7 @@ static void snapshot_body()
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE — HOST SETTINGS");
                         const bool edit_host_rules=s_snap_valid && s_snap.session_gi_valid &&
-                            (s_snap.hosting_online_session || s_snap.standalone_verified);
+                            (s_snap.hosting_online_session || s_snap.standalone_verified || s_snap.spawn_without_lobby);
                         if (!edit_host_rules) {
                             ImGui::TextDisabled("Race rules are controlled by the lobby host.");
                             if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
@@ -3575,10 +3618,10 @@ static void snapshot_body()
                         }
                         ImGui::Text("Current initial duration: %d seconds",g_current_race_seconds.load());
                         const auto status=g_race_timer_status.load();
-                        if(status==1) ImGui::TextDisabled("Applied on host before starting.");
+                        if(status==1) ImGui::TextDisabled("Applied to the authoritative Race countdown.");
                         else if(status==2) ImGui::TextDisabled("Already started; changes apply to the next lobby.");
                         else if(status<0) ImGui::TextDisabled("GameState read failed; not applied.");
-                        else ImGui::TextDisabled("Not applied. Host Race lobby required.");
+                        else ImGui::TextDisabled("Not applied. Solo or private host Race required.");
                         ImGui::SeparatorText("Race settings");
                         ImGui::TextDisabled("Host-only Race controls. Use in private lobbies.");
                         bool height_hud=g_race_height_enabled.load();

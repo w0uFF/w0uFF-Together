@@ -40,6 +40,20 @@ public:
         return std::exchange(command_,0);
     }
 };
+// Auto-record is an explicit opt-in, not permission to start midway through
+// a run. Offer one arm per idle period; explicit cancel cannot instantly rearm.
+class ghost_auto_record {
+    bool offered_=false,saw_live_=false;
+public:
+    bool offer(bool enabled,bool live,bool active,bool pending) noexcept {
+        if(live){saw_live_=true;return false;}
+        if(saw_live_){offered_=false;saw_live_=false;}
+        if(!enabled){offered_=false;return false;}
+        if(offered_||active||pending)return false;
+        offered_=true;return true;
+    }
+    void suppress()noexcept{offered_=true;}
+};
 inline constexpr std::size_t ghost_max_staged=40;
 class ghost_session {
     mutable std::mutex mutex_;
@@ -63,7 +77,18 @@ class ghost_session {
     bool remember(std::shared_ptr<const ghost_run> run) {
         if(!run||!valid_ghost_run(*run))return false;
         for(const auto& item:bank_)if(item->label==run->label&&item->map_key==run->map_key&&item->build_key==run->build_key)return false;
-        if(bank_.size()>=ghost_max_active)bank_.erase(bank_.begin());
+        std::size_t group_count=0;auto worst=bank_.end();
+        for(auto it=bank_.begin();it!=bank_.end();++it){
+            if((*it)->map_key!=run->map_key||(*it)->build_key!=run->build_key)continue;
+            ++group_count;
+            if(worst==bank_.end()||better_ghost(rank_ghost(**worst),rank_ghost(**it)))worst=it;
+        }
+        if(group_count>=ghost_max_active){
+            // A valid recording is still saved even if it is not in the playback top ten.
+            if(!better_ghost(rank_ghost(*run),rank_ghost(**worst)))return true;
+            bank_.erase(worst);
+        }
+        if(bank_.size()>=ghost_max_staged)bank_.erase(bank_.begin());
         bank_.push_back(std::move(run));return true;
     }
     bool finish_recording() {
@@ -124,6 +149,9 @@ public:
         std::lock_guard lock(mutex_);
         if(state_==ghost_state::running_record&&finish_recording())return;
         if(active(state_))clear_active(ghost_state::stopped);
+    }
+    bool context_changed(const ghost_context& observed) const {
+        std::lock_guard lock(mutex_);return active(state_)&&!same(observed,identity_);
     }
     ghost_frame step(const ghost_context& observed,ghost_pose pose,std::uint64_t now_ms,bool begin,bool discontinuity=false,std::size_t max_ghosts=ghost_max_active) {
         std::lock_guard lock(mutex_);

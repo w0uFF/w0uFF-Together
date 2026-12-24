@@ -35,6 +35,39 @@ inline race_start_result evaluate_race_start(bool host, bool private_confirmed, 
     result.allowed=result.missing.empty();return result;
 }
 
+// A new Solo Race can initialize its countdown before the first mod tick.
+// Apply on authoritative start only, including the first native countdown value.
+// Never reset a running countdown in response to a UI setting change.
+struct race_countdown_update { int initial=0, remaining=0; bool set_initial=false,set_remaining=false; int status=0; };
+class race_countdown_session {
+    int world_=-1,state_=-1;
+    bool started_=false,overridden_=false;
+    int desired_at_start_=0,original_initial_=0;
+public:
+    race_countdown_update observe(int world,int state,bool authority,bool race,bool permitted,bool attached,bool finished,int initial,int remaining,int requested) noexcept {
+        if(world_!=world||state_!=state){world_=world;state_=state;started_=false;overridden_=false;desired_at_start_=0;original_initial_=0;}
+        if(!authority||!race||!permitted||initial<0)return {};
+        if(!attached){
+            if(started_)started_=false;
+            desired_at_start_=requested;
+            if(requested>=60){if(!overridden_){original_initial_=initial;overridden_=true;}return {requested,0,initial!=requested,false,1};}
+            if(overridden_){overridden_=false;return {original_initial_,0,initial!=original_initial_,false,0};}
+            return {};
+        }
+        if(finished)return {initial,remaining,false,false,2};
+        if(started_)return {initial,remaining,false,false,2};
+        started_=true;
+        const int chosen=desired_at_start_>=60?desired_at_start_:requested;
+        // If loaded only after native GO, tolerate at most two elapsed seconds.
+        // Preserve the elapsed countdown instead of moving the start backwards.
+        if(chosen<60||remaining<=0||remaining>initial||initial-remaining>2)return {initial,remaining,false,false,2};
+        const int target=chosen-(initial-remaining);
+        if(target<=0)return {initial,remaining,false,false,2};
+        if(initial!=chosen&&!overridden_){original_initial_=initial;overridden_=true;}
+        return {chosen,target,initial!=chosen,remaining!=target,1};
+    }
+};
+
 struct race_height_sample { int key{}; double height_cm{}; bool local{}; };
 struct race_height_point { int key{}; double gap_cm{}, fraction{}; bool local{}; };
 struct race_height_view { bool valid{}; double low_cm{}, high_cm{}; std::vector<race_height_point> points; };

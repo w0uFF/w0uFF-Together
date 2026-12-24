@@ -46,6 +46,17 @@ inline bool valid_ghost_run(const ghost_run& r) {
     }
     return true;
 }
+// Race ranks vertical progress in whole metres. Equal heights prefer the
+// attempt that reached that metre first, not the most recently saved file.
+struct ghost_rank { double height_m{}; std::uint64_t time_ms{}; };
+inline ghost_rank rank_ghost(const ghost_run& r) noexcept {
+    ghost_rank result{-1e9,0};
+    for(const auto& pose:r.poses){const double height=std::floor(pose.z/100.0);if(height>result.height_m)result={height,pose.elapsed_ms};}
+    return result;
+}
+inline bool better_ghost(ghost_rank a,ghost_rank b) noexcept {
+    return a.height_m!=b.height_m?a.height_m>b.height_m:a.time_ms<b.time_ms;
+}
 inline bool write_ghost_archive(std::ostream& out,const ghost_run& r){
     if(!valid_ghost_run(r))return false;
     out.imbue(std::locale::classic());
