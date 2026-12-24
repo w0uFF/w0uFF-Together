@@ -1441,7 +1441,7 @@ static void snapshot_body()
             if(attrs==INVALID_FILE_ATTRIBUTES || (attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
             std::ifstream input(path,std::ios::binary|std::ios::ate);
             if(!input)return false;
-            const auto length=input.tellg();
+            const auto length=static_cast<std::streamoff>(input.tellg());
             if(length<=0 || length>65536)return false;
             std::vector<unsigned char> data(static_cast<size_t>(length));
             input.seekg(0);
@@ -1459,6 +1459,74 @@ static void snapshot_body()
         }catch(...){return false;}
     }
 
+
+    struct profile_restart_pending_t {
+        HANDLE process=nullptr;
+        DWORD pid=0;
+        HWND game_window=nullptr;
+        ULONGLONG started=0;
+        std::filesystem::path ticket;
+    };
+    static profile_restart_pending_t g_profile_restart{};
+    static std::string g_profile_restart_status;
+    static bool g_profile_restart_closing=false;
+
+    static void finish_profile_restart_wait(bool remove_ticket) {
+        if(g_profile_restart.process)::CloseHandle(g_profile_restart.process);
+        if(remove_ticket && !g_profile_restart.ticket.empty())::DeleteFileW(g_profile_restart.ticket.c_str());
+        g_profile_restart={};
+    }
+
+    static void poll_profile_restart() {
+        if(!g_profile_restart.process)return;
+        try{
+            if(::WaitForSingleObject(g_profile_restart.process,0)==WAIT_OBJECT_0){
+                finish_profile_restart_wait(true);
+                g_profile_restart_status="Launcher stopped before it was ready. Game remains open.";
+                return;
+            }
+            if(::GetTickCount64()-g_profile_restart.started>10000){
+                finish_profile_restart_wait(true);
+                g_profile_restart_status="Launcher did not acknowledge. Game remains open.";
+                return;
+            }
+            std::string response;
+            {
+                std::ifstream in(g_profile_restart.ticket,std::ios::binary);
+                if(!in)return;
+                char raw[64]{};
+                in.read(raw,sizeof(raw));
+                response.assign(raw,static_cast<size_t>(in.gcount()));
+            }
+            const auto pid_text=std::to_string(g_profile_restart.pid);
+            if(response!="READY:"+pid_text)return;
+            DWORD window_pid=0;
+            if(!::IsWindow(g_profile_restart.game_window) ||
+               !::GetWindowThreadProcessId(g_profile_restart.game_window,&window_pid) ||
+               window_pid!=::GetCurrentProcessId()){
+                finish_profile_restart_wait(true);
+                g_profile_restart_status="Game window changed. Restart cancelled.";
+                return;
+            }
+            {
+                std::ofstream out(g_profile_restart.ticket,std::ios::binary|std::ios::trunc);
+                if(!out)return;
+                out<<"GO:"<<pid_text;
+                out.flush();
+                if(!out)return;
+            }
+            const HWND target=g_profile_restart.game_window;
+            finish_profile_restart_wait(false); // The acknowledged launcher removes its ticket.
+            g_profile_restart_closing=true;
+            g_profile_restart_status=::PostMessageW(target,WM_CLOSE,0,0)?
+                "Closing game normally; profile chooser will open afterwards.":
+                "Launcher waiting. Close the game normally to continue.";
+        }catch(...){
+            finish_profile_restart_wait(true);
+            g_profile_restart_status="Launcher handoff failed; game remains open.";
+        }
+    }
+
     static std::string restart_with_verified_profile_launcher(HWND game_window) {
         try {
             DWORD pid=0;
@@ -1472,7 +1540,7 @@ static void snapshot_body()
             const auto launcher=win64/L"WouffProfileLauncher"/L"v2";
             const auto start=launcher/L"Start-Wouff-Profile.ps1";
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
-            if(!profile_script_matches(start,"8d4515daedd2fe4c3574cfb338de6ae5325e2ed28e0ff86c8f7875541f93b883") ||
+            if(!profile_script_matches(start,"112015f72fdba9be249d717842f0bb39aecd00980d72acb026679c7e42b37018") ||
                !profile_script_matches(apply,"8391c4e82ea00a1bbddfd11ce4c8aa111b2095f7f328e8b338208a05d1dd4d12"))
                 return "Verified startup launcher v2 is missing or changed. Run the private Start-Wouff-Profile BAT first.";
             wchar_t system[4096]{};
@@ -1480,38 +1548,47 @@ static void snapshot_body()
             if(!system_len || system_len>=4096)return "Windows PowerShell path unavailable; nothing closed.";
             const auto power=std::filesystem::path(system)/L"WindowsPowerShell"/L"v1.0"/L"powershell.exe";
             if(!std::filesystem::is_regular_file(power))return "Windows PowerShell unavailable; nothing closed.";
+            if(g_profile_restart.process || g_profile_restart_closing)return "A restart is already pending.";
+            wchar_t temp[MAX_PATH+1]{},ticket_name[MAX_PATH+1]{};
+            const DWORD temp_len=::GetTempPathW(MAX_PATH+1,temp);
+            if(!temp_len || temp_len>MAX_PATH || !::GetTempFileNameW(temp,L"WPF",0,ticket_name))
+                return "Could not create restart ticket; game remains open.";
+            const std::filesystem::path ticket(ticket_name);
             std::wstring command=L"\""+power.wstring()+L"\" -NoLogo -NoProfile -File \""+start.wstring()+
-                L"\" -GameRoot \""+root.wstring()+L"\" -ForceChooser -WaitForGameExit";
+                L"\" -GameRoot \""+root.wstring()+L"\" -ForceChooser -WaitForGameExit -ReadyFile \""+ticket.wstring()+L"\"";
             STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
-            if(!::CreateProcessW(power.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NEW_CONSOLE,nullptr,launcher.c_str(),&si,&pi))
+            if(!::CreateProcessW(power.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NEW_CONSOLE,nullptr,launcher.c_str(),&si,&pi)){
+                ::DeleteFileW(ticket.c_str());
                 return "Could not start the launcher; game remains open.";
-            ::CloseHandle(pi.hThread);::CloseHandle(pi.hProcess);
-            if(!::PostMessageW(game_window,WM_CLOSE,0,0))
-                return "Launcher waiting. Close the game normally to continue.";
-            return "Closing game normally; profile chooser will open afterwards.";
+            }
+            ::CloseHandle(pi.hThread);
+            g_profile_restart.process=pi.hProcess;
+            g_profile_restart.pid=pi.dwProcessId;
+            g_profile_restart.started=::GetTickCount64();
+            g_profile_restart.game_window=game_window;
+            g_profile_restart.ticket=ticket;
+            return "Waiting for verified launcher to acknowledge; game is still open.";
         }catch(...){return "Restart unavailable; game remains open.";}
     }
 
     static void draw_profile_restart(HWND window) {
-        static std::string status;
-        static bool requested=false;
-        if(!requested && ImGui::Button("Restart with Launcher"))ImGui::OpenPopup("Restart with Launcher?");
+        if(!g_profile_restart.process && !g_profile_restart_closing && ImGui::Button("Restart with Launcher"))ImGui::OpenPopup("Restart with Launcher?");
         if(ImGui::BeginPopupModal("Restart with Launcher?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::TextWrapped("Close Chained Together normally and reopen the remembered-profile chooser? Unsaved practice progress may be lost.");
             if(ImGui::Button("Restart")){
-                status=restart_with_verified_profile_launcher(window);
-                requested=status.starts_with("Closing game") || status.starts_with("Launcher waiting");
+                g_profile_restart_status=restart_with_verified_profile_launcher(window);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
             if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
-        if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
+        if(!g_profile_restart_status.empty())ImGui::TextWrapped("%s",g_profile_restart_status.c_str());
     }
 
 	void gui::dx_on_tick()
 	{
+        poll_profile_restart();
 		if (!g_lua_manager)
 		{
 			return;
