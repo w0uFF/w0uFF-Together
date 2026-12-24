@@ -2,6 +2,8 @@ param(
   [string]$GameRoot='',
   [switch]$ForceChooser,
   [switch]$StageOnly,
+  [switch]$WaitForGameExit,
+  [switch]$RegisterForRestart,
   [ValidatePattern('^[01] [012] [01]$')][string]$Selection,
   [switch]$RememberChoice,
   [string]$SteamWrappedExe='',
@@ -81,7 +83,13 @@ function Show-Chooser([string]$Initial,[bool]$Remember){
   }finally{$form.Dispose();$font.Dispose()}
 }
 
-if(Get-Process -Name 'ChainedTogether-Win64-Shipping','ChainedTogether' -ErrorAction SilentlyContinue){throw 'Close Chained Together before applying a startup PAK profile.'}
+# A restart request waits for the genuine game to close; it never terminates processes.
+$clock=[Diagnostics.Stopwatch]::StartNew()
+while(Get-Process -Name 'ChainedTogether-Win64-Shipping','ChainedTogether' -ErrorAction SilentlyContinue){
+  if(-not $WaitForGameExit){throw 'Close Chained Together before applying a startup PAK profile.'}
+  if($clock.Elapsed.TotalSeconds -ge 120){throw 'The game is still open. No PAKs changed; close it and run the launcher again.'}
+  Start-Sleep -Milliseconds 250
+}
 if(-not $GameRoot){$GameRoot=Find-GameRoot}
 if(-not(Test-GameRoot $GameRoot)){
   if($StageOnly -or $Selection){throw 'Valid game root required.'}
@@ -92,6 +100,58 @@ if(-not(Test-GameRoot $GameRoot)){
 if(-not(Test-GameRoot $GameRoot)){throw 'Invalid game folder.'}
 $GameRoot=[IO.Path]::GetFullPath($GameRoot)
 $Win64=Join-Path $GameRoot 'ChainedTogether/Binaries/Win64'
+$exeFull=''
+if($SteamWrappedExe){
+  $exeFull=[IO.Path]::GetFullPath($SteamWrappedExe)
+  $allowed=@((Join-Path $GameRoot 'ChainedTogether.exe'),(Join-Path $Win64 'ChainedTogether-Win64-Shipping.exe'))
+  if($allowed -notcontains $exeFull -or -not(Test-Path -LiteralPath $exeFull -PathType Leaf)){throw 'Steam wrapper supplied an unexpected executable. No PAKs changed.'}
+}
+function Get-FileDigest([string]$Path){
+  $stream=[IO.File]::OpenRead($Path);$sha=[Security.Cryptography.SHA256]::Create()
+  try{return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose();$stream.Dispose()}
+}
+function Register-Launcher([string]$Win64){
+  # Dedicated, versioned directory, never overwrite existing unknown files.
+  $destination=Join-Path $Win64 'WouffProfileLauncher/v2'
+  $source=[IO.Path]::GetFullPath($PSScriptRoot)
+  if([IO.Path]::GetFullPath($destination) -ieq $source){return}
+  $files=@('Start-Wouff-Profile.ps1','Start-Wouff-Profile.bat','Apply-Wouff-Profile.ps1',
+    'PakProfiles/ChainedTogether-Race-1to4-GPT_P.pak','PakProfiles/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak',
+    'PakProfiles/JnkProd-BHop_P.pak','PakProfiles/ChainedTogether-Unchained-Private-Practice_P.pak')
+  $digests=@{}
+  foreach($name in $files){
+    $path=Join-Path $source $name
+    if(-not(Test-Path -LiteralPath $path -PathType Leaf)){throw "Launcher registration needs the entire extracted kit: $name"}
+    $digests[$name]=Get-FileDigest $path
+  }
+  $parent=Split-Path -Parent $destination
+  if(Test-Path -LiteralPath $parent){
+    if((Get-Item -LiteralPath $parent).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Launcher registration folder is a reparse point.'}
+  }
+  if(Test-Path -LiteralPath $destination){
+    if((Get-Item -LiteralPath $destination).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Launcher version folder is a reparse point.'}
+    foreach($name in $files){
+      $path=Join-Path $destination $name
+      if(-not(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileDigest $path) -ne $digests[$name]){
+        throw "Existing launcher v2 differs: $name. Nothing overwritten."
+      }
+    }
+    Write-Host 'PROFILE_LAUNCHER_REGISTERED (already verified)'
+    return
+  }
+  New-Item -ItemType Directory -Force $parent|Out-Null
+  $stage=Join-Path $parent ('v2-staging-'+[guid]::NewGuid().ToString('N'))
+  try{
+    New-Item -ItemType Directory -Force (Join-Path $stage 'PakProfiles')|Out-Null
+    foreach($name in $files){
+      $path=Join-Path $stage $name
+      Copy-Item -LiteralPath (Join-Path $source $name) -Destination $path
+      if((Get-FileDigest $path) -ne $digests[$name]){throw "Launcher staging failed: $name"}
+    }
+    [IO.Directory]::Move($stage,$destination)
+  }finally{if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force}}
+  Write-Host 'PROFILE_LAUNCHER_REGISTERED'
+}
 $reqPath=Join-Path $Win64 'WouffNextProfile.txt'
 $settingsPath=Join-Path $Win64 'WouffLauncherSettings.json'
 $saved=$null
@@ -105,6 +165,7 @@ elseif($saved -and $saved.remember -and -not $ForceChooser -and $requested -eq $
 elseif($StageOnly){throw 'StageOnly requires explicit selection or an unchanged remembered choice.'}
 else{$choice=Show-Chooser $requested ([bool]($saved -and $saved.remember));if($null -eq $choice){return}}
 Assert-Profile $choice.request
+if($RegisterForRestart){Register-Launcher $Win64}
 $previousRequest=$null
 if(Test-Path -LiteralPath $reqPath){$previousRequest=Get-Content -Raw -LiteralPath $reqPath}
 try{
@@ -118,10 +179,7 @@ try{
 Write-AtomicText $settingsPath (@{version=1;request=$choice.request;remember=[bool]$choice.remember}|ConvertTo-Json)
 Write-Host "PROFILE_LAUNCHER_STAGED $($choice.request) remember=$($choice.remember)"
 if($StageOnly){return}
-if($SteamWrappedExe){
-  $exeFull=[IO.Path]::GetFullPath($SteamWrappedExe)
-  $allowed=@((Join-Path $GameRoot 'ChainedTogether.exe'),(Join-Path $Win64 'ChainedTogether-Win64-Shipping.exe'))
-  if($allowed -notcontains $exeFull -or -not(Test-Path -LiteralPath $exeFull -PathType Leaf)){throw 'Steam wrapper supplied an unexpected executable.'}
+if($exeFull){
   # Explicit wrapper mode is not automatically installed in Steam.
   Start-Process -FilePath $exeFull -ArgumentList $SteamWrappedArguments -WorkingDirectory (Split-Path -Parent $exeFull) -Wait
 }else{
