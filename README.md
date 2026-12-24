@@ -6,14 +6,14 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Platform:** Windows x64 · DirectX 12
 
-**Latest development build:** [dev-36-17](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-17), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending. See the [short owner test checklist](https://github.com/w0uFF/w0uFF-Together/blob/dev/current-sdk-race-controls/docs/OWNER_TEST_CHECKLIST.md) rather than testing every intermediate build.
+**Latest development build:** [dev-36-18](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-18), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending. See the [short owner test checklist](https://github.com/w0uFF/w0uFF-Together/blob/dev/current-sdk-race-controls/docs/OWNER_TEST_CHECKLIST.md) rather than testing every intermediate build.
 > [!IMPORTANT]
 > This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
 1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
-   **Direct download (dev-36-17):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-17/d3d12.dll) · [Previous dev-36-16 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-16)
+   **Direct download (dev-36-18):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-18/d3d12.dll) · [Previous dev-36-17 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-17)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -37,6 +37,12 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 - The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
+
+## dev-36-18 development update
+
+- **Persistent HUD layout:** optional normalized positions of the input overlay, Race minimap, ghost HUD and Speedrun timer are saved locally and restored on restart. The four independent feature enable switches remain independent; malformed configuration is preserved before replacement. Reset controls remain available.
+- **Personal ghost archive selection:** scan up to 128 recent local archives by map, SDK and start proximity before loading compatible full recordings. Choose specific archives (up to ten), refresh or use automatic selection. Failed validation preserves the prior idle bank; archives are never deleted or rewritten. Ghosts remain local, collisionless HUD projections, not network participants.
+- [Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-18) · [Windows and portable build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51535103320) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51535103202). Native runtime, including persistence across actual game launches, requires owner testing.
 
 ## dev-36-17 development update
 
