@@ -6,14 +6,14 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Platform:** Windows x64 · DirectX 12
 
-**Latest development build:** [dev-36-14](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-14), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
+**Latest development build:** [dev-36-16](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-16), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
 > This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
 1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
-   **Direct download (dev-36-14):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-14/d3d12.dll) · [Previous dev-36-13 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-13)
+   **Direct download (dev-36-16):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-16/d3d12.dll) · [Previous dev-36-14 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-14)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -37,6 +37,13 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 - The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
+
+## dev-36-16 development update
+
+- **LiveSplit import and split editing:** import bounded local .lss files, with optional explicitly selected Classic legacy reference-name mapping. The importer validates format and RealTime comparisons while refusing DTD. Failed or cancelled imports leave the draft unchanged. Edit selected split name, trigger and coordinates, reorder or remove splits. Changes reset comparisons explicitly; no-op edits are disabled and the saved plan remains on disk until saved.
+- **Detailed character calibration:** the optional Start calibration capture records local body mass, position, angular velocity and game delta with availability flags, plus native jump, axes, Bouncing, floor and gravity parameters. Raw Space is sampled only while the game is foreground. Existing CSV columns retain their order and details are appended. Copy latest CSV path from the same tab.
+- The scoped Windows COM header fixes passed complete Windows compilation. Dev-36-15 was not published. Native runtime and actual LiveSplit GUI validation remain pending; calibration samples are observational, not exact Chaos substep instrumentation.
+- [Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-16) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51528054821) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51528054798).
 
 ## dev-36-14 development update
 
@@ -84,7 +91,7 @@ All releases remain development builds. Use a private, consenting lobby or local
 | `Shift` | Temporary Fly speed boost (1.5×) |
 | Mouse wheel | Adjust Fly base speed across 100–100,000 cm/s |
 
-Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, **B-Hop**, or **Speedrun**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-14). Existing custom keybindings may override defaults.
+Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, **B-Hop**, or **Speedrun**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-16). Existing custom keybindings may override defaults.
 
 ## Builds and downloads
 
