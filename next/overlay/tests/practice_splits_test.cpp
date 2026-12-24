@@ -1,5 +1,6 @@
 #include "features/practice_splits.hpp"
 #include "features/settings_profiles.hpp"
+#include "features/passive_ui_input.hpp"
 #include <cassert>
 #include <sstream>
 using namespace wouff;
@@ -41,6 +42,16 @@ int main(){
     c.position.z=110;
     automatic.observe(c,1100,false,false);
     assert(automatic.view().state==split_state::complete&&automatic.view().current[0]==350);
+    passive_ui_input route;
+    assert(!route.route(false,false,ui_input_edge::pointer_down,1));
+    assert(!route.route(false,false,ui_input_edge::pointer_up,1));
+    assert(route.route(false,true,ui_input_edge::pointer_down,1));
+    assert(route.route(true,false,ui_input_edge::other));
+    assert(!route.route(false,false,ui_input_edge::pointer_down,2));
+    assert(route.route(false,false,ui_input_edge::pointer_up,1));
+    assert(!route.route(false,false,ui_input_edge::pointer_up,2));
+    assert(route.route(false,false,ui_input_edge::focus));
+    assert(route.route(false,false,ui_input_edge::key_up));
     settings_profiles profiles;
     assert(profiles.choose("Default").feature_mask==0&&!profiles.choose("Default").timer);
     assert(profiles.choose("Speedrun Training").input&&profiles.choose("Speedrun Training").timer);

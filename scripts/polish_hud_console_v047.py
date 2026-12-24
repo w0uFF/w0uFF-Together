@@ -61,3 +61,52 @@ assert src.count("ImGuiWindowFlags_NoSavedSettings")==0,"Unexpected duplicate co
 assert src.count("ImGuiWindowFlags_NoInputs")==1
 gui.write_text(src,encoding="utf-8")
 print("v0.4.7: Startup success + proper upstream credit; draggable HUD in menu, click-through during play.")
+
+# The renderer must leave native Slate input alone when the mod menu is closed.
+# Raw input observation callbacks still run and static_wndproc still forwards
+# every message to Unreal's original WndProc.
+renderer = root / "src/gui/renderer.cpp"
+src = renderer.read_text(encoding="utf-8")
+marker = '#include "gui.hpp"'
+assert src.count(marker) == 1
+src = src.replace(marker, marker+'\n#include "features/passive_ui_input.hpp"')
+old = """\tvoid renderer::wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+\t{
+\t\tfor (const auto& cb : m_wndproc_callbacks)
+\t\t{
+\t\t\tcb(hwnd, msg, wparam, lparam);
+\t\t}
+
+\t\tImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam);
+\t}"""
+new = """\tvoid renderer::wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+\t{
+        static wouff::passive_ui_input policy;
+        const bool was_open=g_gui && g_gui->is_open();
+\t\tfor (const auto& cb : m_wndproc_callbacks)
+\t\t{
+\t\t\tcb(hwnd, msg, wparam, lparam);
+\t\t}
+        const bool open=g_gui && g_gui->is_open();
+        using edge=wouff::ui_input_edge;
+        edge e=edge::other;unsigned button=0;
+        switch(msg){
+            case WM_LBUTTONDOWN:case WM_LBUTTONDBLCLK:e=edge::pointer_down;button=1;break;
+            case WM_RBUTTONDOWN:case WM_RBUTTONDBLCLK:e=edge::pointer_down;button=2;break;
+            case WM_MBUTTONDOWN:case WM_MBUTTONDBLCLK:e=edge::pointer_down;button=4;break;
+            case WM_XBUTTONDOWN:case WM_XBUTTONDBLCLK:e=edge::pointer_down;button=HIWORD(wparam)==XBUTTON1?8:16;break;
+            case WM_LBUTTONUP:e=edge::pointer_up;button=1;break;
+            case WM_RBUTTONUP:e=edge::pointer_up;button=2;break;
+            case WM_MBUTTONUP:e=edge::pointer_up;button=4;break;
+            case WM_XBUTTONUP:e=edge::pointer_up;button=HIWORD(wparam)==XBUTTON1?8:16;break;
+            case WM_KEYUP:case WM_SYSKEYUP:e=edge::key_up;break;
+            case WM_SETFOCUS:case WM_KILLFOCUS:e=edge::focus;break;
+            case WM_CAPTURECHANGED:e=edge::capture_changed;break;
+        }
+        if(policy.route(was_open,open,e,button))
+            ImGui_ImplWin32_WndProcHandler(hwnd, msg, wparam, lparam);
+\t}"""
+assert src.count(old) == 1, "Native/ImGui dispatch marker changed"
+assert src.count("return CallWindowProcW(g_renderer->m_og_wndproc, hwnd, msg, wparam, lparam);")==1
+renderer.write_text(src.replace(old,new), encoding="utf-8")
+print("Passive HUD input: only open ImGui receives pointer presses; native WndProc always receives input.")

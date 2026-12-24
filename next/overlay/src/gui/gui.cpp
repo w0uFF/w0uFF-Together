@@ -26,6 +26,11 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Checkpoint_BP_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Lobby_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/SoloPlay_W_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_ComboBox_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_SettingsMain_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_MainMenu_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GM_MainMenu_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Basic.hpp"
 
 #include "gui/renderer.hpp"
@@ -70,7 +75,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-24";
+    static constexpr char wouff_build_id[]="DEV-36-25";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -1543,6 +1548,81 @@ static void find_w_lobby_c(SDK::UObject** out) noexcept
     }
 }
 
+
+    // Main menu exclusively: augment the actual SoloPlay widget, and repair
+    // the native Back route only if its IsInMainMenu flag contradicts its
+    // verified owning controller and main-menu GameMode.
+    static std::atomic_uint g_solo_race_option_count{0},g_native_menu_flag_repairs{0},g_native_menu_faults{0};
+    static void update_native_main_menu(SDK::UWorld* world) noexcept {
+        __try {
+            static int world_index=-1,solo_index=-1,settings_index=-1,scan_wait=0;
+            static SDK::UWorld* previous_world=nullptr;
+            if(previous_world!=world||!world||(world_index!=world->Index)){
+                previous_world=world;world_index=world?world->Index:-1;solo_index=settings_index=-1;scan_wait=0;
+            }
+            if(!world||!world->AuthorityGameMode||!world->AuthorityGameMode->IsA(SDK::AGM_MainMenu_C::StaticClass())||
+                !world->OwningGameInstance||!world->OwningGameInstance->IsA(SDK::UCustomGI_C::StaticClass()))return;
+            auto* gi=static_cast<SDK::UCustomGI_C*>(world->OwningGameInstance);
+            if(gi->HostingOnlineSession)return;
+            auto* solo_class=SDK::USoloPlay_W_C::StaticClass();
+            auto* settings_class=SDK::UW_SettingsMain_C::StaticClass();
+            auto* controller_class=SDK::APC_MainMenu_C::StaticClass();
+            if(!controller_class)return;
+            auto& arr=*(SDK::UObject::GObjects);
+            const int total=arr.NumElements;
+            if(total<=0||total>=3000000)return;
+            const auto valid_visible=[&](SDK::UObject* obj,SDK::UClass* type)->bool{
+                if(!obj||!type||obj->Class!=type)return false;
+                auto* widget=static_cast<SDK::UUserWidget*>(obj);
+                if(!widget->IsInViewport()||!widget->IsVisible())return false;
+                auto* controller=widget->GetOwningPlayer();
+                return controller&&controller->IsA(controller_class)&&controller->IsLocalPlayerController();
+            };
+            auto* solo=solo_index>=0&&solo_index<total?arr.GetByIndex(solo_index):nullptr;
+            if(!valid_visible(solo,solo_class)){solo=nullptr;solo_index=-1;}
+            auto* settings=settings_index>=0&&settings_index<total?arr.GetByIndex(settings_index):nullptr;
+            if(!valid_visible(settings,settings_class)){settings=nullptr;settings_index=-1;}
+            if((!solo&&!settings)&&(--scan_wait<=0)){
+                scan_wait=45;
+                for(int i=0;i<total;++i){
+                    auto* obj=arr.GetByIndex(i);
+                    if(!obj)continue;
+                    if(!solo&&solo_class&&obj->Class==solo_class&&valid_visible(obj,solo_class)){solo=obj;solo_index=i;}
+                    if(!settings&&settings_class&&obj->Class==settings_class&&valid_visible(obj,settings_class)){settings=obj;settings_index=i;}
+                    if(solo||settings)break;
+                }
+            }
+            if(settings){
+                auto* menu=static_cast<SDK::UW_SettingsMain_C*>(settings);
+                if(!menu->IsInMainMenu){
+                    menu->IsInMainMenu=true;g_native_menu_flag_repairs.fetch_add(1,std::memory_order_relaxed);
+                }
+            }
+            if(!solo)return;
+            auto* menu=static_cast<SDK::USoloPlay_W_C*>(solo);
+            auto* wrapper=menu->W_ComboBox_2;
+            if(!wrapper||!wrapper->ComboBoxString_75)return;
+            auto* box=wrapper->ComboBoxString_75;
+            const SDK::FString race(L"Race Mode");
+            auto index=box->FindOptionIndex(race);
+            if(index<0){
+                wrapper->AddOneOption(race);
+                index=box->FindOptionIndex(race);
+                if(index>=0)g_solo_race_option_count.fetch_add(1,std::memory_order_relaxed);
+            }
+            if(index<0||box->GetSelectedIndex()!=index)return;
+            // Solo's native Play opens the selected map using the game instance's
+            // selected mode. Clear a stale save via native mode change logic
+            // (Lava branch) before assigning Race, whose saves are not supported.
+            if(static_cast<int>(gi->SelectedGameMode)!=5){
+                menu->Update_Game_Mode(SDK::FString(L"Lava Mode"));
+                gi->SelectedGameMode=SDK::E_Gamemodes::NewEnumerator5;
+                gi->SetPlayersInSession(1);
+                if(menu->SaveBox)menu->SaveBox->SetVisibility(SDK::ESlateVisibility::Collapsed);
+            }
+        } __except(EXCEPTION_EXECUTE_HANDLER){g_native_menu_faults.fetch_add(1,std::memory_order_relaxed);}
+    }
+
 static void apply_race_unlock(SDK::UObject* lobby) noexcept
 {
     __try
@@ -1822,6 +1902,7 @@ static void snapshot_body()
         g_snap.player_controller_valid = false;
         g_snap.pawn_valid = false;
         g_snap.chain={};
+        update_native_main_menu(World);
         snapshot_session_state(World);
         scan_checkpoint_previews(World);
 
@@ -3611,6 +3692,8 @@ static void snapshot_body()
                                 static_cast<unsigned long long>(g_pawn_route_faults[route].load(std::memory_order_relaxed)),
                                 g_pawn_route_codes[route].load(std::memory_order_relaxed));
 
+                        ImGui::TextDisabled("Native Solo Race options added: %u | Settings flags repaired: %u | faults: %u",
+                            g_solo_race_option_count.load(),g_native_menu_flag_repairs.load(),g_native_menu_faults.load());
                         ImGui::Text("World / persistent level: %s / %s", s_snap.world_valid ? "FOUND" : "NOT FOUND", s_snap.level_valid ? "FOUND" : "NOT FOUND");
                         ImGui::Text("World source: %s", g_world_acquisition_path.load(std::memory_order_relaxed) == 1
                             ? "Current SDK GWorld" : "no validated world");
