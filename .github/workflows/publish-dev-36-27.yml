@@ -10,6 +10,10 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f1003d92e682f0423e326363d94463be7bf54626
+          fetch-depth: 1
       - name: Fetch verified Windows candidate
         uses: actions/download-artifact@v4
         with:
@@ -38,9 +42,19 @@ jobs:
           fi
           cat > notes.md <<'EOF'
           ## Native timer sync and safer hotkeys
-          - Enable the practice timer before starting a run. It observes the native game-start signal and measures elapsed time independently with a monotonic clock.
-          - Basic time display no longer requires a split plan. Advanced splits are optional; plans for another map are not displayed. Native IGT and synchronized difference are displayed separately.
-          - Manual F9 start/stop and F10 reset remain available. Existing Input Overlay improvements and v3 launcher compatibility are retained; replace only d3d12.dll.
-          - [Windows and portable checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51593540928) · [Profile fixtures](https://github.com/w0uFF/w0uFF-Together/actions/runs/51585040510) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51585040545). Native start alignment still needs an in-game check.
+          - Stopwatch and ghosts observe the native start after character attachment and timer launch, rather than counting the loading screen. The stopwatch remains independent; whole-second IGT delta is approximate.
+          - Page Up is manual Start/Split; Page Down resets. Modifier-only keys cannot start/reset the timer. Prior defaults migrate once; custom shortcuts remain configurable.
+          - Removed the Unchained next-launch menu. The private standalone installer supports the stable v3 path, removes legacy Unchained startup selection, configures Steam automatically, and is delivered separately.
+          - Includes DEV-36-26 Solo Race, settings profiles, auto splits, passive HUD input, and native ghost preparation. Frame-pacing changes are in a later candidate.
+          - [Windows and portable checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51593540928) · [Profile fixtures](https://github.com/w0uFF/w0uFF-Together/actions/runs/51593540868) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51593540908) · [Standalone installer verification](https://github.com/w0uFF/w0uFF-Together/actions/runs/51593739572). Owner runtime sync and launcher installation remain to be tested.
           EOF
-          gh release create dev-36-27 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target f1003d92e682f0423e326363d94463be7bf54626 --title 'dev-36-27 — Independent practice stopwatch' --notes-file notes.md --prerelease --latest=false
+          expected=f1003d92e682f0423e326363d94463be7bf54626
+          test "$(git rev-parse HEAD)" = "$expected"
+          existing="$(git ls-remote origin refs/tags/dev-36-27 | awk '{print $1}')"
+          if [ -z "$existing" ]; then
+            git tag dev-36-27 "$expected"
+            git push origin refs/tags/dev-36-27
+          else
+            test "$existing" = "$expected"
+          fi
+          gh release create dev-36-27 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --verify-tag --title 'dev-36-27 — Native timer sync and Page Up/Down' --notes-file notes.md --prerelease --latest=false
