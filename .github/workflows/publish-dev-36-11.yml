@@ -1,0 +1,54 @@
+name: Publish dev-36-11 test build
+on:
+  push:
+    branches: ['release/dev-36-11']
+    paths: ['.github/workflows/publish-dev-36-11.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51518922383
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '4b6345d02e3332297be03c22482cd73cbc943b959e8815e9cd343aeef963f57b  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-11 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — Private Race altitude minimap
+
+          Windows x64 DLL and portable tests passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51518922383).
+
+          - Race offers an opt-in Height minimap during an active host Race. It displays the locally observed player's height and the relative height of up to three other active replicated character pawns.
+          - Read-only snapshot updates are bounded to 20 Hz. Inactive, bot, spectator, previous-level, unmatched and repeated pawn records are excluded. Height gaps are not official Race rankings.
+          - The toggle is scoped to the current running host world and clears when the context changes. Do not enable it outside a consenting private Race.
+          - The checked rescue browser, local Fly, separated B-Hop, profile startup and Restart with Launcher from dev-36-10 are retained.
+
+          ### Testing
+          Install the verified DEV-36-11 DLL with the game closed. In a private solo or consenting Race hosted by you, open Race after the run begins and enable Height minimap. Check the local marker and then a consenting second player's marker while climbing/falling and leaving the session. Do not interpret vertical proximity as official placement. Runtime rendering and roster behavior remain unverified.
+
+          Local ghost recording and replay integration remains future work.
+          EOF
+          gh release create dev-36-11 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target 26de46f2febe805a7b3a50f7d5db4b427b1e5920 --title 'dev-36-11 — Private Race altitude minimap' --notes-file notes.md --prerelease --latest=false
