@@ -1,5 +1,6 @@
 extends Control
 const PrivateAudio=preload("res://private_audio.gd")
+const CatalogueData=preload("res://catalogue_data.gd")
 ## Private catalogue inspector. This does not yet simulate or certify collisions.
 const BG := Color("0e1520")
 const PANEL := Color("182333")
@@ -16,6 +17,11 @@ var map_name := "Demo — synthetic landmarks"
 var origin := 0.0
 var span_low := 0.0
 var span_high := 3600.0
+var map_low:=0.0
+var map_high:=3600.0
+var map_min_x:=0.0
+var map_max_x:=0.0
+var geometry_button: Button
 var query := ""
 var category := "All"
 var load_message := "No private catalogue loaded. Demo only."
@@ -48,16 +54,16 @@ class MapPlot extends Control:
 			val += step
 		points.clear(); entries.clear()
 		if b.visible_rows.is_empty(): return
-		var min_x := INF; var max_x := -INF
-		for row in b.visible_rows:
-			var x: float = float(row.actor_origin_cm[0]);min_x=minf(min_x,x);max_x=maxf(max_x,x)
+		# Keep the world X projection stable when filters change.
+		var min_x: float=b.map_min_x
+		var max_x: float=b.map_max_x
 		for row in b.visible_rows:
 			var alt: float = float(row.altitude_m)
 			if alt < b.span_low or alt > b.span_high: continue
-			var x: float = float(row.actor_origin_cm[0]);var p := Vector2(inset.position.x+((x-min_x)/maxf(1.0,max_x-min_x))*inset.size.x,inset.end.y-(alt-b.span_low)/range_m*inset.size.y)
+			var x: float = float(row.actor_origin_cm[0]);var fraction:=0.5 if max_x-min_x<1.0 else (x-min_x)/(max_x-min_x);var p := Vector2(inset.position.x+fraction*inset.size.x,inset.end.y-(alt-b.span_low)/range_m*inset.size.y)
 			points.append(p); entries.append(row)
 			var col := RESCUE if row.type=="BP_RescuePoint_C" else PAD if row.type=="BP_Trampoline_C" else CHECKPOINT
-			var is_selected: bool = b.selected.get("actor", "") == row.get("actor", "-")
+			var is_selected: bool = CatalogueData.identity(b.selected)==CatalogueData.identity(row)
 			if is_selected: draw_circle(p, 9.0, TEXT, false, 2.0)
 			draw_circle(p,4.0 if is_selected else 3.0,col)
 	func _gui_input(event: InputEvent) -> void:
@@ -65,8 +71,8 @@ class MapPlot extends Control:
 		if event is InputEventMouseButton and event.pressed:
 			if event.button_index==MOUSE_BUTTON_WHEEL_UP or event.button_index==MOUSE_BUTTON_WHEEL_DOWN:
 				var ratio := clampf(1.0-event.position.y/maxf(size.y,1.0),0,1)
-				var old: float = b.span_high-b.span_low;var new: float=clampf(old*(0.78 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.28),100,6000)
-				var centre: float=b.span_low+old*ratio;b.span_low=centre-new*ratio;b.span_high=b.span_low+new
+				var old: float = b.span_high-b.span_low;var new: float=clampf(old*(0.78 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.28),100,maxf(100,b.map_high-b.map_low))
+				var centre: float=b.span_low+old*ratio;b.set_span(centre-new*ratio,centre-new*ratio+new)
 				queue_redraw();accept_event()
 			elif event.button_index==MOUSE_BUTTON_LEFT:
 				var best := 12.0;var idx := -1
@@ -78,7 +84,7 @@ class MapPlot extends Control:
 		elif event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_MIDDLE: dragging=false
 		elif event is InputEventMouseMotion and dragging:
 			var delta: float=(event.position.y-drag_y)/maxf(size.y,1)*(b.span_high-b.span_low)
-			b.span_low+=delta;b.span_high+=delta;drag_y=event.position.y;queue_redraw()
+			b.set_span(b.span_low+delta,b.span_high+delta);drag_y=event.position.y;queue_redraw()
 
 func _ready() -> void:
 	var catalogue_path := ""
@@ -86,9 +92,24 @@ func _ready() -> void:
 		if arg.begins_with("--catalogue="): catalogue_path=arg.trim_prefix("--catalogue=")
 	if not catalogue_path.is_empty(): load_catalogue(catalogue_path)
 	if rows.is_empty():
+		map_name="Demo — synthetic landmarks";origin=0.0
 		for i in range(18):
 			rows.append({"actor":"demo_%d"%i,"name":"Demo checkpoint %02d"%(i+1),"level":"Synthetic","type":"BP_RescuePoint_C" if i%4!=3 else "BP_Trampoline_C","actor_origin_cm":[sin(i)*4000,0,i*20000],"altitude_m":i*200.0,"validated":false})
-	build_ui(); refresh()
+	compute_extent();build_ui();refresh()
+	if not "--smoke" in OS.get_cmdline_user_args():restore_view()
+	if "--smoke-browser-navigation" in OS.get_cmdline_user_args():
+		if rows.size()<2:get_tree().quit(5);return
+		var min_x:=map_min_x;var max_x:=map_max_x
+		choose(rows[-1]);var key:=CatalogueData.identity(selected)
+		var altitude:=float(selected.altitude_m);set_span(altitude-200,altitude+50);save_view()
+		query="no_such_landmark";refresh()
+		var ok:=selected.is_empty() and geometry_button.disabled and map_min_x==min_x and map_max_x==max_x
+		restore_view()
+		ok=ok and not selected.is_empty() and CatalogueData.identity(selected)==key and not geometry_button.disabled
+		get_tree().set_meta("collision_focus_key",CatalogueData.identity(rows[0]));restore_view()
+		ok=ok and not selected.is_empty() and CatalogueData.identity(selected)==CatalogueData.identity(rows[0]) and float(selected.altitude_m)>=span_low
+		print("BROWSER_NAV_SMOKE ", "PASS" if ok else "FAIL", " stable_projection=true selection_restore=true")
+		get_tree().quit(0 if ok else 6);return
 	if "--smoke-private-audio" in OS.get_cmdline_user_args():
 		if PrivateAudio.load_clip("not_allowlisted.wav")!=null or PrivateAudio.import_pack("res://missing.zip")!="Not the supplied Audio.zip.":
 			get_tree().quit(4);return
@@ -100,18 +121,55 @@ func _ready() -> void:
 		print("CHECKPOINT_BROWSER_SMOKE_OK count=",rows.size()," map=",map_name);get_tree().quit()
 
 func load_catalogue(path: String) -> void:
-	if not FileAccess.file_exists(path): load_message="Catalogue not found — demo only.";return
-	var v: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
-	if not v is Dictionary or v.get("format_version")!=1: load_message="Unsupported catalogue — demo only.";return
+	var v:=CatalogueData.read(path)
+	if v.is_empty():load_message="Missing or unsupported catalogue — demo only.";return
 	map_name=str(v.get("map","Unknown map"));origin=float(v.get("height_origin_cm",0))
-	for raw in v.get("landmarks",[]):
-		if not raw is Dictionary: continue
-		if raw.get("type", "") not in ["BP_RescuePoint_C","BP_Trampoline_C","Checkpoint_BP_C"]: continue
-		if raw.get("coordinate_space","")!="main_world" or not raw.has("altitude_m") or not raw.has("actor_origin_cm"): continue
-		rows.append(raw)
-	rows.sort_custom(func(a,b):return float(a.altitude_m)<float(b.altitude_m))
-	if not rows.is_empty(): span_low=floor(float(rows[0].altitude_m)/100)*100;span_high=ceil(float(rows[-1].altitude_m)/100)*100
-	load_message="Private catalogue loaded. All teleport points remain unverified."
+	rows=CatalogueData.landmarks(v)
+	load_message="Private catalogue loaded. All teleport points remain unverified." if not rows.is_empty() else "No valid native landmarks — demo only."
+
+func compute_extent() -> void:
+	map_low=floor(float(rows[0].altitude_m)/100)*100
+	map_high=maxf(map_low+100,ceil(float(rows[-1].altitude_m)/100)*100)
+	map_min_x=INF;map_max_x=-INF
+	for row in rows:
+		var x:=float(row.actor_origin_cm[0]);map_min_x=minf(map_min_x,x);map_max_x=maxf(map_max_x,x)
+	span_low=map_low;span_high=map_high
+
+func set_span(low: float,high: float) -> void:
+	if not is_finite(low) or not is_finite(high) or high<=low:return
+	var width:=clampf(high-low,100,map_high-map_low)
+	span_low=clampf(low,map_low,map_high-width);span_high=span_low+width
+
+func save_view() -> void:
+	get_tree().set_meta("catalogue_view",{"map":map_name,"selected":CatalogueData.identity(selected) if not selected.is_empty() else "",
+		"span_low":span_low,"span_high":span_high,"query":query,"category":category})
+
+func restore_view() -> void:
+	var saved: Variant=get_tree().get_meta("catalogue_view",{})
+	if not saved is Dictionary or saved.get("map")!=map_name:return
+	var key: String=str(saved.get("selected",""))
+	# A marker chosen in 3D takes priority over a previously selected browser row.
+	var focus_key: String=str(get_tree().get_meta("collision_focus_key",""))
+	if not focus_key.is_empty() and focus_key!=key:
+		key=focus_key;query="";category="All"
+	else:
+		query=str(saved.get("query",""))
+		category=str(saved.get("category","All"))
+	if CatalogueData.number(saved.get("span_low")) and CatalogueData.number(saved.get("span_high")):
+		set_span(float(saved.span_low),float(saved.span_high))
+	search.text=query
+	for i in filters.item_count:
+		if filters.get_item_text(i)==category:filters.select(i);break
+	refresh()
+	for row in visible_rows:
+		if CatalogueData.identity(row)==key:
+			choose(row)
+			# Ensure a 3D-selected landmark is visible in the restored projection.
+			var alt:=float(row.altitude_m)
+			if alt<span_low or alt>span_high:
+				var width:=span_high-span_low;set_span(alt-width*0.5,alt+width*0.5);plot.queue_redraw()
+			break
+	get_tree().remove_meta("collision_focus_key")
 
 func label(text: String, size_px: int=16, color: Color=TEXT) -> Label:
 	var l:=Label.new();l.text=text;l.add_theme_font_size_override("font_size",size_px);l.add_theme_color_override("font_color",color);return l
@@ -126,17 +184,18 @@ func build_ui() -> void:
 	search=LineEdit.new();search.placeholder_text="Search checkpoint, section or altitude";search.size_flags_horizontal=Control.SIZE_EXPAND_FILL;search.text_changed.connect(func(t):query=t.to_lower();refresh());controls.add_child(search)
 	filters=OptionButton.new();for opt in ["All","Rescue points","Pads","Checkpoints"]:filters.add_item(opt)
 	filters.item_selected.connect(func(i):category=filters.get_item_text(i);refresh());controls.add_child(filters)
-	var reset:=Button.new();reset.text="Reset zoom";reset.pressed.connect(func():span_low=0;span_high=maxf(3600,float(rows[-1].altitude_m)+100);plot.queue_redraw());controls.add_child(reset)
+	var reset:=Button.new();reset.text="Reset zoom";reset.pressed.connect(func():set_span(map_low,map_high);plot.queue_redraw());controls.add_child(reset)
 	var tools_row:=HBoxContainer.new();tools_row.add_theme_constant_override("separation",10);outer.add_child(tools_row)
 	tools_row.add_child(label("PRACTICE TOOLS",14,MUTED))
-	var lab:=Button.new();lab.text="Movement Lab";lab.pressed.connect(func():get_tree().change_scene_to_file("res://Lab.tscn"));tools_row.add_child(lab)
-	var geometry:=Button.new();geometry.text="Inspect nearby 3D";geometry.pressed.connect(func():
+	var lab:=Button.new();lab.text="Movement Lab";lab.pressed.connect(func():save_view();get_tree().change_scene_to_file("res://Lab.tscn"));tools_row.add_child(lab)
+	geometry_button=Button.new();geometry_button.text="Inspect nearby 3D";geometry_button.disabled=true;geometry_button.pressed.connect(func():
 		if not selected.is_empty():
 			var p: Array=selected.actor_origin_cm
 			get_tree().set_meta("collision_focus_cm",Vector3(float(p[0]),float(p[1]),float(p[2])))
+			get_tree().set_meta("collision_focus_key",CatalogueData.identity(selected));save_view()
 			get_tree().change_scene_to_file("res://CollisionPreview.tscn"))
-	tools_row.add_child(geometry)
-	var physics:=Button.new();physics.text="Rigid-body diagnostic";physics.pressed.connect(func():get_tree().change_scene_to_file("res://RigidLab.tscn"));tools_row.add_child(physics)
+	tools_row.add_child(geometry_button)
+	var physics:=Button.new();physics.text="Rigid-body diagnostic";physics.pressed.connect(func():save_view();get_tree().change_scene_to_file("res://RigidLab.tscn"));tools_row.add_child(physics)
 	var audio:=Button.new();audio.text="Import private Audio.zip";tools_row.add_child(audio)
 	var audio_status:=label("Optional local jump/footstep effects. No audio bundled.",14,MUTED);outer.add_child(audio_status)
 	var picker:=FileDialog.new();picker.title="Select the supplied private Audio.zip";picker.file_mode=FileDialog.FILE_MODE_OPEN_FILE
@@ -149,7 +208,7 @@ func build_ui() -> void:
 	var right:=VBoxContainer.new();right.custom_minimum_size.x=420;right.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_child(right);right.add_child(label("LANDMARKS   /   INSPECT",16,MUTED))
 	list=ItemList.new();list.size_flags_vertical=Control.SIZE_EXPAND_FILL;list.item_selected.connect(func(i):if not _syncing: choose(visible_rows[i]));right.add_child(list)
 	details=RichTextLabel.new();details.bbcode_enabled=false;details.custom_minimum_size.y=128;right.add_child(details)
-	outer.add_child(label("Scroll to zoom  •  Middle drag to pan  •  Click a point to inspect   |   Position previews only; no teleport or simulated routes yet",14,MUTED))
+	outer.add_child(label("Scroll to zoom  •  Middle drag to pan  •  Click a point to inspect   |   X/height projection; no teleport or simulated routes yet",14,MUTED))
 
 func refresh() -> void:
 	visible_rows.clear(); list.clear()
@@ -162,10 +221,14 @@ func refresh() -> void:
 		visible_rows.append(row);var kind: String="RESCUE" if t=="BP_RescuePoint_C" else "PAD" if t=="BP_Trampoline_C" else "CHECKPOINT"
 		list.add_item("%7.1f m   |   %s   %s"%[alt,kind,row.name])
 	plot.queue_redraw()
+	if not selected.is_empty():
+		for row in visible_rows:
+			if CatalogueData.identity(row)==CatalogueData.identity(selected):choose(row);return
+	selected={};geometry_button.disabled=true
 	details.text="%d matching landmarks. Select one to inspect."%visible_rows.size()
 
 func choose(row: Dictionary) -> void:
-	selected=row;var pos_v: Array=row.actor_origin_cm
+	selected=row;geometry_button.disabled=false;var pos_v: Array=row.actor_origin_cm
 	details.text="%s\nAltitude: %.2f m  •  %s\nUE centre: %.1f, %.1f, %.1f cm\nCandidate only — verify collision and capsule clearance."%[row.name,float(row.altitude_m),row.level,float(pos_v[0]),float(pos_v[1]),float(pos_v[2])]
 	if row.get("impulse_force_override") != null: details.text+="\nPad impulse override: %s cm/s"%str(row.impulse_force_override)
 	var idx:=visible_rows.find(row)
