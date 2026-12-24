@@ -2093,15 +2093,15 @@ static void snapshot_body()
             finish_profile_restart_wait(false); // The acknowledged launcher removes its ticket.
             g_profile_restart_closing=true;
             g_profile_restart_status=::PostMessageW(target,WM_CLOSE,0,0)?
-                "Closing game normally; profile chooser will open afterwards.":
-                "Launcher waiting. Close the game normally to continue.";
+                "Closing game normally; the selected profile will be applied and the game restarted.":
+                "Profile application is waiting for game exit. Close the game normally to continue.";
         }catch(...){
             finish_profile_restart_wait(true);
             g_profile_restart_status="Launcher handoff failed; game remains open.";
         }
     }
 
-    static std::string restart_with_verified_profile_launcher(HWND game_window) {
+    static std::string restart_with_verified_profile_launcher(HWND game_window, const std::string& selection) {
         try {
             DWORD pid=0;
             if(!game_window || !::IsWindow(game_window) || !::GetWindowThreadProcessId(game_window,&pid) || pid!=::GetCurrentProcessId())
@@ -2111,12 +2111,12 @@ static void snapshot_body()
             if(!count || count>=4096)return "Game path unavailable; nothing closed.";
             const auto win64=std::filesystem::path(executable).parent_path();
             const auto root=win64.parent_path().parent_path().parent_path();
-            const auto launcher=win64/L"WouffProfileLauncher"/L"v2";
+            const auto launcher=win64/L"WouffProfileLauncher"/L"v3";
             const auto start=launcher/L"Start-Wouff-Profile.ps1";
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
-            if(!profile_script_matches(start,"112015f72fdba9be249d717842f0bb39aecd00980d72acb026679c7e42b37018") ||
-               !profile_script_matches(apply,"8391c4e82ea00a1bbddfd11ce4c8aa111b2095f7f328e8b338208a05d1dd4d12"))
-                return "Verified startup launcher v2 is missing or changed. Run the private Start-Wouff-Profile BAT first.";
+            if(!profile_script_matches(start,"e66d4222de3faacde092d1434b013adad24d147837707e35adff55e566e3eb31") ||
+               !profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157"))
+                return "Profile support is not installed or has changed. Install the private profile support pack once; the game remains open.";
             wchar_t system[4096]{};
             const auto system_len=::GetSystemDirectoryW(system,4096);
             if(!system_len || system_len>=4096)return "Windows PowerShell path unavailable; nothing closed.";
@@ -2130,6 +2130,12 @@ static void snapshot_body()
             const std::filesystem::path ticket(ticket_name);
             std::wstring command=L"\""+power.wstring()+L"\" -NoLogo -NoProfile -File \""+start.wstring()+
                 L"\" -GameRoot \""+root.wstring()+L"\" -ForceChooser -WaitForGameExit -ReadyFile \""+ticket.wstring()+L"\"";
+            // Fixed numeric arguments only, never raw user-entered command text.
+            if(selection.size()!=5 || selection[0]<'0' || selection[0]>'1' || selection[1]!=' ' ||
+               selection[2]<'0' || selection[2]>'2' || selection[3]!=' ' || selection[4]<'0' || selection[4]>'1'){
+                ::DeleteFileW(ticket.c_str());return "Invalid profile selection; game remains open.";
+            }
+            command+=L" -Selection \""+std::wstring(selection.begin(),selection.end())+L"\" -RememberChoice";
             STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
             if(!::CreateProcessW(power.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NEW_CONSOLE,nullptr,launcher.c_str(),&si,&pi)){
                 ::DeleteFileW(ticket.c_str());
@@ -2145,12 +2151,13 @@ static void snapshot_body()
         }catch(...){return "Restart unavailable; game remains open.";}
     }
 
-    static void draw_profile_restart(HWND window) {
-        if(!g_profile_restart.process && !g_profile_restart_closing && ImGui::Button("Restart with Launcher"))ImGui::OpenPopup("Restart with Launcher?");
-        if(ImGui::BeginPopupModal("Restart with Launcher?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-            ImGui::TextWrapped("Close Chained Together normally and reopen the remembered-profile chooser? Unsaved practice progress may be lost.");
+    static void draw_profile_restart(HWND window, bool race, int profile, bool unchained) {
+        std::string selection=std::to_string(race?1:0)+" "+std::to_string(std::clamp(profile,0,2))+" "+std::to_string(unchained?1:0);
+        if(!g_profile_restart.process && !g_profile_restart_closing && ImGui::Button("Apply & Restart"))ImGui::OpenPopup("Apply & Restart?");
+        if(ImGui::BeginPopupModal("Apply & Restart?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Apply the selected profile and restart Chained Together automatically? Unsaved practice progress may be lost.");
             if(ImGui::Button("Restart")){
-                g_profile_restart_status=restart_with_verified_profile_launcher(window);
+                g_profile_restart_status=restart_with_verified_profile_launcher(window,selection);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
@@ -3161,19 +3168,7 @@ static void snapshot_body()
                         if(ImGui::Combo("Race B-Hop profile",&profile,profiles,3)) g_requested_race_bhop.store(profile);
                         ImGui::TextWrapped("Race profile is separate from the normal practice preference. A cooked Blueprint PAK is global until restart; live mode switching and peer synchronization are not implemented yet.");
                         if(profile!=0) ImGui::TextDisabled("Private lobbies only. The local PAK determines the actual movement rules.");
-                        static std::string profile_save_status;
-                        if(ImGui::Button("Save profile for restart")) {
-                            try {
-                                wchar_t exe[4096]{};auto len=::GetModuleFileNameW(nullptr,exe,4096);
-                                if(!len||len>=4096)throw std::runtime_error("Game path unavailable");
-                                auto request=std::filesystem::path(exe).parent_path()/"WouffNextProfile.txt";
-                                std::ofstream out(request,std::ios::trunc);
-                                out<<(race?1:0)<<" "<<profile<<" "<<(g_unchained_requested.load()?1:0)<<"\n";
-                                out.flush();profile_save_status=out.good()?"Saved. Choose Restart with Launcher (or open the startup BAT after closing).":"Could not save profile";
-                            } catch (...) { profile_save_status="Could not save profile"; }
-                        }
-                        ImGui::TextWrapped("%s",profile_save_status.c_str());
-                        draw_profile_restart(g_renderer->m_window_handle);
+                        draw_profile_restart(g_renderer->m_window_handle,race,profile,g_unchained_requested.load());
 
                         if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
                             else ImGui::TextDisabled("Active player count unavailable.");
@@ -3196,27 +3191,15 @@ static void snapshot_body()
                         const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
                         if(ImGui::Combo("Normal B-Hop profile",&profile,profiles,3)) g_requested_normal_bhop.store(profile);
                         ImGui::TextWrapped("The cooked B-Hop profile takes effect at game startup and is global for that process.");
-                        static std::string normal_profile_status;
-                        if(ImGui::Button("Save normal profile for restart")) {
-                            try {
-                                wchar_t exe[4096]{};auto len=::GetModuleFileNameW(nullptr,exe,4096);
-                                if(!len||len>=4096)throw std::runtime_error("Game path unavailable");
-                                auto request=std::filesystem::path(exe).parent_path()/"WouffNextProfile.txt";
-                                std::ofstream out(request,std::ios::trunc);
-                                out<<0<<" "<<profile<<" "<<(g_unchained_requested.load()?1:0)<<"\n";
-                                out.flush();normal_profile_status=out.good()?"Saved. Choose Restart with Launcher (or open the startup BAT after closing).":"Could not save profile";
-                            } catch (...) { normal_profile_status="Could not save profile"; }
-                        }
-                        ImGui::TextWrapped("%s",normal_profile_status.c_str());
-                        draw_profile_restart(g_renderer->m_window_handle);
+                        draw_profile_restart(g_renderer->m_window_handle,wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock),profile,g_unchained_requested.load());
                     }
                     else if(selected_tab==6)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"EXPERIMENTAL / PRIVATE PRACTICE");
                         bool unchained=g_unchained_requested.load();
                         if(ImGui::Checkbox("Unchained (next launch)",&unchained))g_unchained_requested.store(unchained);
-                        ImGui::TextWrapped("Unchained requires the GameState-only PAK selected in the Startup Launcher; choose it before joining.");
-                        draw_profile_restart(g_renderer->m_window_handle);
+                        ImGui::TextWrapped("Unchained (next launch) applies the selected PAK when restarting.");
+                        draw_profile_restart(g_renderer->m_window_handle,wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock),g_requested_normal_bhop.load(),unchained);
 
                     }
                     else if (selected_tab==4)
