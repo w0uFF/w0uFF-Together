@@ -69,7 +69,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-19";
+    static constexpr char wouff_build_id[]="DEV-36-20";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -1217,7 +1217,7 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
 static int try_rescue_preview(SDK::UWorld* world, SDK::ABP_Character_C* pawn, uint64_t request, bool authorized) noexcept
 {
     __try{
-        if(!authorized || !wouff::feature_registry::enabled(wouff::feature_id::teleport))return 3;
+        if(!authorized)return 3;
         if(!world || !pawn || !pawn->HasAuthority() || !pawn->Capsule || !pawn->Sphere || pawn->FlyMode)return 3;
         const int request_world=static_cast<int>(request>>32);
         const int request_actor=static_cast<int>(request&0xffffffffull)-1;
@@ -1598,12 +1598,10 @@ static void snapshot_body()
         snapshot_session_state(World);
         scan_checkpoint_previews(World);
 
-        // A modified Race requires a verified roster handshake (not active in this compatibility build).
-        // Vanilla Race can be requested by the detected host alone.
+        // Race lobby capacity is independent of the local B-Hop profile selection.
         g_snap.race_lobby_widget_found = false;
         g_snap.race_mode_active = (g_snap.selected_game_mode == 5);
         if (wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock) &&
-            g_requested_race_bhop.load() == 0 &&
             g_snap.race_mode_active && (g_snap.standalone_verified || (g_snap.session_gi_valid && g_snap.hosting_online_session)))
         {
             static SDK::UObject* race_lobby_cached = nullptr;
@@ -1636,9 +1634,11 @@ static void snapshot_body()
             const bool host_authority=active_game && active_game->HasAuthority();
             g_fly_observed_mode.store(active_mode);
             g_fly_host_authority.store(host_authority);
-            const bool practice_mode = active_mode>=0 && active_mode<5;
-            // Keep checkpoint teleport restricted to verified host practice outside Race.
-            const bool authorized_practice = host_authority && practice_mode;
+            // Local authoritative host only; do not infer authority from the Race mode value.
+            // Explicit checkpoint clicks are private practice, not official run evidence.
+            const bool authorized_practice = playerController &&
+                playerController->IsLocalPlayerController() && playerController->HasAuthority() &&
+                g_pawn && g_pawn->HasAuthority();
             if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request){
                 ghost_discontinuity=true;
                 g_rescue_preview_status.store(try_rescue_preview(World,g_pawn,rescue_request,authorized_practice));
@@ -1684,8 +1684,8 @@ static void snapshot_body()
             auto* fly_pc=playerController && playerController->IsA(SDK::APC_Game_C::StaticClass()) &&
                 playerController->IsLocalPlayerController() && playerController->HasAuthority()
                 ? static_cast<SDK::APC_Game_C*>(playerController) : nullptr;
-            // Only the local authoritative host pawn is affected; no controller-wide broadcast.
-            const bool effective_fly=requested && host_authority && active_mode>=0 && active_mode<=5 && fly_pc && g_pawn && g_pawn->HasAuthority();
+            // Only the local authoritative host pawn is affected; no game-mode dependency or controller-wide broadcast.
+            const bool effective_fly=requested && fly_pc && g_pawn && g_pawn->HasAuthority();
             if(effective_fly && (!fly_applied || fly_pawn!=g_pawn)){
                 g_pawn->SetFlyMode(true);
                 fly_applied=true;fly_pawn=g_pawn;stop_retry=0;
@@ -1699,7 +1699,7 @@ static void snapshot_body()
                 }
             }
             if(!requested)g_fly_runtime_status.store(fly_applied?5:0);
-            else if(!host_authority || active_mode<0 || active_mode>5)g_fly_runtime_status.store(2);
+            else if(!fly_pc || !g_pawn || !g_pawn->HasAuthority())g_fly_runtime_status.store(2);
             else if(!fly_pc||!g_pawn||!g_pawn->Capsule||!g_pawn->Sphere)g_fly_runtime_status.store(3);
             else if(!g_pawn->FlyMode)g_fly_runtime_status.store(4);
             else g_fly_runtime_status.store(1);
@@ -3105,13 +3105,13 @@ static void snapshot_body()
                         draw_hud_placement_controls("Customize minimap placement",race_hud_placement);
                         draw_ghost_controls(s_snap);
                         bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
-                        if(ImGui::Checkbox("Race 1-4 (vanilla B-Hop)",&race))
+                        if(ImGui::Checkbox("Race 1-4",&race))
                             wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
                         int profile=g_requested_race_bhop.load();
                         const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
                         if(ImGui::Combo("Race B-Hop profile",&profile,profiles,3)) g_requested_race_bhop.store(profile);
                         ImGui::TextWrapped("Race profile is separate from the normal practice preference. A cooked Blueprint PAK is global until restart; live mode switching and peer synchronization are not implemented yet.");
-                        if(profile!=0) ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Modified Race locked: peer capability transport not yet verified.");
+                        if(profile!=0) ImGui::TextDisabled("Private lobbies only. The local PAK determines the actual movement rules.");
                         static std::string profile_save_status;
                         if(ImGui::Button("Save profile for restart")) {
                             try {
@@ -3129,7 +3129,7 @@ static void snapshot_body()
                         if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
                             else ImGui::TextDisabled("Active player count unavailable.");
                             ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
-                        ImGui::TextDisabled("All players must have the same verified B-Hop rules before modified Race can be enabled.");
+                        ImGui::TextDisabled("Local installed PAKs determine each participant’s movement rules. Use private lobbies only.");
 
 
                         }
@@ -3145,7 +3145,7 @@ static void snapshot_body()
                         int profile=g_requested_normal_bhop.load();
                         const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
                         if(ImGui::Combo("Normal B-Hop profile",&profile,profiles,3)) g_requested_normal_bhop.store(profile);
-                        ImGui::TextWrapped("The current cooked PAK cannot be switched at runtime. Restart requests affect the entire game: restore vanilla before Race until live mode switching and verification are available.");
+                        ImGui::TextWrapped("The cooked B-Hop profile takes effect at game startup and is global for that process.");
                         static std::string normal_profile_status;
                         if(ImGui::Button("Save normal profile for restart")) {
                             try {
@@ -3328,7 +3328,7 @@ static void snapshot_body()
                         ImGui::Text("Game mode: %d | Host authority: %s",g_fly_observed_mode.load(),g_fly_host_authority.load()?"Yes":"No");
                         if(g_fly_runtime_status.load()==1)
                             ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"FLY ACTIVE — PRACTICE ONLY");
-                        const char* fly_states[]={"Off","Active (native flag verified)","Blocked: host authority/game mode not verified","Player/controller not ready","Native Fly request not reflected","Stopping: awaiting native confirmation"};
+                        const char* fly_states[]={"Off","Active (native flag verified)","Blocked: local controller or pawn is not authoritative","Player/controller not ready","Native Fly request not reflected","Stopping: awaiting native confirmation"};
                         const auto fly_status=g_fly_runtime_status.load();
                         ImGui::Text("Fly status: %s",fly_states[fly_status>=0&&fly_status<=5?fly_status:3]);
                         bool fly_armed=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
@@ -3389,13 +3389,13 @@ static void snapshot_body()
                         ImGui::TextWrapped("20 practice slots. Capture a safe start point, then use F8 to repeat it.");
                         ImGui::TextWrapped("Co-op worked in the previous working DLL. This build still needs a multiplayer test; checkpoints target your character.");
                         bool tp_enabled=wouff::feature_registry::enabled(wouff::feature_id::teleport);
-                        if(ImGui::Checkbox("Enable checkpoints",&tp_enabled))
+                        if(ImGui::Checkbox("Enable checkpoint hotkeys",&tp_enabled))
                             wouff::feature_registry::set(wouff::feature_id::teleport,tp_enabled);
-                        const char* tp_states[]={"Idle","Arrived at capsule target","Blocked: host practice only; disabled in Race","Player physics components not ready","Native teleport did not reach target"};
+                        const char* tp_states[]={"Idle","Arrived at capsule target","Blocked: local host authority or checkpoint hotkeys disabled","Player physics components not ready","Native teleport did not reach target"};
                         int tp_status=g_tp_runtime_status.load();
                         ImGui::Text("Teleport status: %s",tp_states[tp_status>=0&&tp_status<=4?tp_status:3]);
                         if (!tp_enabled)
-                            ImGui::TextWrapped("Enable checkpoints to save and teleport.");
+                            ImGui::TextWrapped("Enable hotkeys and saved slots if desired. The checkpoint browser works independently.");
                         else
                         {
                             ImGui::Hotkey("Save current position", g_wouff_save_current_position);
@@ -3792,7 +3792,9 @@ static void snapshot_body()
                         ImGui::Text("Native rescue base: %.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);
                         if(ImGui::Button("Copy candidate coordinates")){char coords[120];snprintf(coords,sizeof(coords),"%.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);ImGui::SetClipboardText(coords);}
                         ImGui::SameLine();
-                        const bool can_test=wouff::feature_registry::enabled(wouff::feature_id::teleport)&&g_fly_host_authority.load()&&g_fly_observed_mode.load()>=0&&g_fly_observed_mode.load()<5&&s_snap.checkpoint_world_index>=0&&p.actor_index>=0;
+                        // A deliberate browser click does not require arming the global hotkeys.
+                        // The game-thread revalidates the host, native destination and clearance.
+                        const bool can_test=s_snap.checkpoint_world_index>=0&&p.actor_index>=0;
                         if(!can_test)ImGui::BeginDisabled();
                         if(ImGui::Button("Check & teleport (experimental)")){
                             const uint64_t encoded=(static_cast<uint64_t>(static_cast<uint32_t>(s_snap.checkpoint_world_index))<<32)|(static_cast<uint32_t>(p.actor_index)+1ull);
@@ -3800,11 +3802,11 @@ static void snapshot_body()
                             g_rescue_preview_request.store(encoded);
                         }
                         if(!can_test)ImGui::EndDisabled();
-                        ImGui::TextDisabled("Enable checkpoints; host practice outside Race, Fly off.");
+                        ImGui::TextDisabled("Private host practice only; Fly off. Hotkey toggle is not required for this button.");
                     }else ImGui::TextDisabled("This visible landmark has no native rescue destination; pick a nearby rescue point.");
                     break;
                 }
-                const char* rescue_status[]={"Idle","Checking native destination...","Arrived at checked capsule target (experimental)","Blocked: host practice / Fly / checkpoint setting","Stale or invalid native destination","No walkable floor detected","Capsule clearance test failed","Native movement did not confirm arrival"};
+                const char* rescue_status[]={"Idle","Checking native destination...","Arrived at checked capsule target (experimental)","Blocked: local host authority or Fly is active","Stale or invalid native destination","No walkable floor detected","Capsule clearance test failed","Native movement did not confirm arrival"};
                 const int rs=g_rescue_preview_status.load();
                 ImGui::Text("Rescue teleport: %s",rescue_status[rs>=0&&rs<=7?rs:7]);
             }
