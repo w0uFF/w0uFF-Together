@@ -33,12 +33,22 @@ try {
 if($hashText -notmatch '(?im)^([0-9a-f]{64})\s+Wouff-Godot-Project\.zip\s*$'){throw 'Project checksum not found.'}
 $projectHash=$Matches[1].ToLowerInvariant()
 if($asset.digest -and $asset.digest -ine "sha256:$projectHash"){throw 'GitHub asset digest differs from release checksum.'}
+function Get-Sha256([string]$Path){
+  $stream=[System.IO.File]::OpenRead($Path)
+  $sha=[System.Security.Cryptography.SHA256]::Create()
+  try { return ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant() }
+  finally { $sha.Dispose(); $stream.Dispose() }
+}
+function Expand-LocalZip([string]$Zip,[string]$Destination){
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip,$Destination)
+}
 function Confirm-Download([string]$Url,[string]$Path,[string]$Digest){
-  if(Test-Path -LiteralPath $Path){if((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ieq $Digest){return}}
+  if(Test-Path -LiteralPath $Path){if((Get-Sha256 $Path) -ieq $Digest){return}}
   $temp="$Path.download.$([guid]::NewGuid().ToString('N'))"
   try{
     Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $temp
-    if((Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash -ine $Digest){throw "Checksum mismatch: $Url"}
+    if((Get-Sha256 $temp) -ine $Digest){throw "Checksum mismatch: $Url"}
     Move-Item -LiteralPath $temp -Destination $Path -Force
   }finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Force}}
 }
@@ -47,7 +57,7 @@ function Expand-Verified([string]$Zip,[string]$Target,[string]$Digest,[string]$R
   if((Test-Path -LiteralPath $marker) -and (Test-Path -LiteralPath (Join-Path $Target $Required)) -and ((Get-Content -LiteralPath $marker -Raw).Trim() -ieq $Digest)){return}
   if(Test-Path -LiteralPath $Target){throw "Existing cache directory is incomplete: $Target. Keep it as a backup; rename it and retry."}
   $stage="$Target.staging.$([guid]::NewGuid().ToString('N'))"
-  Expand-Archive -LiteralPath $Zip -DestinationPath $stage
+  Expand-LocalZip $Zip $stage
   if(-not(Test-Path -LiteralPath (Join-Path $stage $Required))){throw "Expected package file missing: $Required"}
   Set-Content -LiteralPath (Join-Path $stage '.verified-sha256') -Value $Digest -Encoding ascii
   Move-Item -LiteralPath $stage -Destination $Target
@@ -69,7 +79,7 @@ $engineMarker=Join-Path $engineDir '.verified-sha256'
 if(-not((Test-Path -LiteralPath $engineMarker) -and ((Get-Content -LiteralPath $engineMarker -Raw).Trim() -ieq $engineHash))){
   if(Test-Path -LiteralPath $engineDir){throw "Incomplete engine cache: $engineDir. Rename it and retry."}
   $stage="$engineDir.staging.$([guid]::NewGuid().ToString('N'))"
-  Expand-Archive -LiteralPath $engineZip -DestinationPath $stage
+  Expand-LocalZip $engineZip $stage
   if(-not(Get-ChildItem -LiteralPath $stage -Filter 'Godot_v4.8-stable_win64.exe' -Recurse -File)){throw 'Godot executable missing.'}
   Set-Content -LiteralPath (Join-Path $stage '.verified-sha256') -Value $engineHash -Encoding ascii
   Move-Item -LiteralPath $stage -Destination $engineDir
@@ -78,7 +88,7 @@ $engine=Get-ChildItem -LiteralPath $engineDir -Filter 'Godot_v4.8-stable_win64.e
 if(-not $engine){throw 'Cached Godot executable missing.'}
 $catalogue=Join-Path $root 'private_catalogue.json'
 $beside=Join-Path (Split-Path -Parent $env:WOUFF_TEST_BAT) 'private_catalogue.json'
-if(Test-Path -LiteralPath $beside){if(-not(Test-Path -LiteralPath $catalogue) -or (Get-FileHash -LiteralPath $beside).Hash -ne (Get-FileHash -LiteralPath $catalogue).Hash){Copy-Item -LiteralPath $beside -Destination $catalogue -Force}}
+if(Test-Path -LiteralPath $beside){if(-not(Test-Path -LiteralPath $catalogue) -or (Get-Sha256 $beside) -ne (Get-Sha256 $catalogue)){Copy-Item -LiteralPath $beside -Destination $catalogue -Force}}
 $project=Join-Path $projectRoot 'project'
 $argsList=@('--path',('"' + $project + '"'))
 if(Test-Path -LiteralPath $catalogue){$argsList+=@('--',('--catalogue="' + $catalogue + '"'))}
