@@ -196,6 +196,7 @@ namespace big
     static std::atomic<float> g_fly_speed{600.f};
     static std::atomic<bool> g_fly_scroll_adjust{true};
     static std::atomic_bool g_fly_camera_pitch{true};
+    static std::atomic_bool g_fly_hold_mode{false};
 	// w0uFF: automatic-jump hotkeys and synthetic input removed; native jump only.
 
 	static hotkey g_wouff_freecam_hotkey("wouff_freecam", VK_F7);
@@ -1658,15 +1659,23 @@ static void snapshot_body()
                         const char* fly_states[]={"Off","Active (native flag verified)","Blocked: Race or non-authoritative session","Player/controller not ready","Native Fly request not reflected","Stopping: awaiting native confirmation"};
                         const auto fly_status=g_fly_runtime_status.load();
                         ImGui::Text("Fly status: %s",fly_states[fly_status>=0&&fly_status<=5?fly_status:3]);
-                        bool fly_enabled = wouff::feature_registry::enabled(wouff::feature_id::fly_mode) && g_wouff_fly_mode_state.load();
-                        if (ImGui::Checkbox("Fly enabled", &fly_enabled)) {
-                            wouff::feature_registry::set(wouff::feature_id::fly_mode, fly_enabled);
-                            g_wouff_fly_mode_state.store(fly_enabled);
+                        bool fly_armed=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
+                        if(ImGui::Checkbox("Enable Fly hotkey",&fly_armed)){
+                            wouff::feature_registry::set(wouff::feature_id::fly_mode,fly_armed);
+                            if(!fly_armed)g_wouff_fly_mode_state.store(false);
                         }
-                        if(ImGui::Button("Stop Fly")){
-                            wouff::feature_registry::set(wouff::feature_id::fly_mode,false);
+                        bool hold=g_fly_hold_mode.load();
+                        const char* fly_mode_labels[]={"Toggle","Hold"};
+                        int activation=hold?1:0;
+                        if(ImGui::Combo("Activation mode",&activation,fly_mode_labels,2)){
+                            g_fly_hold_mode.store(activation==1);
                             g_wouff_fly_mode_state.store(false);
                         }
+                        if(fly_armed && !hold && !g_wouff_fly_mode_state.load()){
+                            if(ImGui::Button("Start Fly"))g_wouff_fly_mode_state.store(true);
+                            ImGui::SameLine();
+                        }
+                        if(ImGui::Button("Stop Fly"))g_wouff_fly_mode_state.store(false);
                         ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
                         float speed = g_fly_speed.load(std::memory_order_relaxed);
                         if (ImGui::SliderFloat("Fly speed (cm/s)", &speed, 100.f, 3000.f, "%.0f"))
@@ -2130,13 +2139,16 @@ static void snapshot_body()
                 std::memory_order_relaxed);
             return;
         }
-		if (msg == WM_KEYUP && wparam == g_wouff_fly_mode.get_vk_value())
-		{
-			// 只切状态；真正应用由每帧逻辑在角色就绪时完成（按键瞬间不在关卡里也不丢键）
-			const bool desired = !(wouff::feature_registry::enabled(wouff::feature_id::fly_mode) && g_wouff_fly_mode_state.load());
-            wouff::feature_registry::set(wouff::feature_id::fly_mode, desired);
-            g_wouff_fly_mode_state.store(desired);
-		}
+        // An armed module is required; opening the menu to rebind cannot start Fly.
+        if(g_fly_hold_mode.load() && msg==WM_KILLFOCUS)g_wouff_fly_mode_state.store(false);
+        if(wparam==g_wouff_fly_mode.get_vk_value() && wouff::feature_registry::enabled(wouff::feature_id::fly_mode)){
+            if(g_fly_hold_mode.load()){
+                if(msg==WM_KEYDOWN && !m_is_open)g_wouff_fly_mode_state.store(true);
+                if(msg==WM_KEYUP)g_wouff_fly_mode_state.store(false);
+            } else if(msg==WM_KEYUP && !m_is_open) {
+                g_wouff_fly_mode_state.store(!g_wouff_fly_mode_state.load());
+            }
+        }
 
 
 		// 自由视角：只发请求，由游戏主线程执行（CheatManager 创建 + ToggleDebugCamera）
