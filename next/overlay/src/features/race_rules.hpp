@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cmath>
 namespace wouff {
 enum class bhop_variant { vanilla, gpt_strict, jnkprod };
 enum class peer_support { unknown, incompatible, wouff, standalone_pak };
@@ -32,5 +33,37 @@ inline race_start_result evaluate_race_start(bool host, bool private_confirmed, 
         if(!verified)result.missing.push_back(r.name);
     }
     result.allowed=result.missing.empty();return result;
+}
+
+struct race_height_sample { int key{}; double height_cm{}; bool local{}; };
+struct race_height_point { int key{}; double gap_cm{}, fraction{}; bool local{}; };
+struct race_height_view { bool valid{}; double low_cm{}, high_cm{}; std::vector<race_height_point> points; };
+// Map relative, replicated vertical positions to a readable lane. A height
+// difference is not a native race score/rank. Missing/invalid samples fail closed.
+inline race_height_view make_race_height_view(std::vector<race_height_sample> samples) {
+    race_height_view view;
+    if(samples.empty()||samples.size()>4)return view;
+    const auto local_count=std::count_if(samples.begin(),samples.end(),[](auto& p){return p.local;});
+    if(local_count!=1)return view;
+    std::vector<int> keys;
+    double baseline=0;
+    for(const auto& p:samples){
+        if(!std::isfinite(p.height_cm)||std::abs(p.height_cm)>1e8||
+           std::find(keys.begin(),keys.end(),p.key)!=keys.end())return view;
+        keys.push_back(p.key);
+        if(p.local)baseline=p.height_cm;
+    }
+    view.low_cm=-2500;view.high_cm=2500;
+    for(const auto& p:samples){
+        const auto gap=p.height_cm-baseline;
+        view.low_cm=std::min(view.low_cm,gap-500);
+        view.high_cm=std::max(view.high_cm,gap+500);
+    }
+    std::sort(samples.begin(),samples.end(),[](const auto& a,const auto& b){if(a.local!=b.local)return a.local;return a.key<b.key;});
+    for(const auto& p:samples){
+        const auto gap=p.height_cm-baseline;
+        view.points.push_back({p.key,gap,(gap-view.low_cm)/(view.high_cm-view.low_cm),p.local});
+    }
+    view.valid=true;return view;
 }
 }
