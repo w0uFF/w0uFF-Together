@@ -2,6 +2,7 @@ extends Node3D
 ## Original primitive sandbox to calibrate movement, not a reconstruction of Chaos.
 ## Distances in metres. Only gravity/jump/pad timing come from decoded vanilla data.
 const GhostArchive = preload("res://ghost_archive.gd")
+const InputOverlay = preload("res://input_overlay.gd")
 const AirControl = preload("res://air_control.gd")
 const PrivateAudio = preload("res://private_audio.gd")
 const RouteSearch = preload("res://route_search.gd")
@@ -113,8 +114,11 @@ var replay_clock:=ReplayClock.new()
 var chosen_ghost_names:=PackedStringArray()
 var chosen_ghost_model: String=""
 var playback_status: Label
+var input_overlay: InputOverlay
 var slow_reference_smoke:=false
 var personal_replay_smoke:=false
+var input_overlay_smoke:=false
+var input_overlay_turn_seen:=false
 var step_reference_smoke:=false
 var step_fixture_callbacks:=0
 
@@ -135,7 +139,8 @@ func _ready() -> void:
 	slow_reference_smoke="--smoke-slow-reference" in OS.get_cmdline_user_args()
 	step_reference_smoke="--smoke-step-reference" in OS.get_cmdline_user_args()
 	personal_replay_smoke="--smoke-personal-replay" in OS.get_cmdline_user_args()
-	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args() or slow_reference_smoke or step_reference_smoke or personal_replay_smoke
+	input_overlay_smoke="--smoke-input-overlay" in OS.get_cmdline_user_args()
+	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args() or slow_reference_smoke or step_reference_smoke or personal_replay_smoke or input_overlay_smoke
 	if route_reference_smoke:smoke_duration=RouteSearch.DURATION
 	route_ghost_smoke="--smoke-route-ghost" in OS.get_cmdline_user_args()
 	route_comparison_smoke="--smoke-route-comparison" in OS.get_cmdline_user_args()
@@ -285,6 +290,7 @@ func build_scene() -> void:
 	route_goal_body=make_box(Vector3(8,14,-10),Vector3(5,0.6,5),Color("4cb9b3"),true)
 	camera=Camera3D.new();camera.fov=85;camera.current=true;add_child(camera)
 	var canvas:=CanvasLayer.new();add_child(canvas)
+	input_overlay=InputOverlay.new();canvas.add_child(input_overlay)
 	var panel:=PanelContainer.new();panel.position=Vector2(20,20);panel.custom_minimum_size=Vector2(460,0);canvas.add_child(panel)
 	var margin:=MarginContainer.new();for k in ["margin_top","margin_bottom","margin_left","margin_right"]:margin.add_theme_constant_override(k,12)
 	panel.add_child(margin);var content:=VBoxContainer.new();margin.add_child(content)
@@ -292,7 +298,7 @@ func build_scene() -> void:
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
 	playback_status=Label.new();playback_status.add_theme_font_size_override("font_size",14);content.add_child(playback_status)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 automatic ghosts (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects\nScripted playback: [ / ] speed  •  P pause  •  . single tick\nResearch approximation — not an official TAS run";content.add_child(help)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 automatic ghosts (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects  •  I input overlay\nScripted playback: [ / ] speed  •  P pause  •  . single tick\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -303,6 +309,7 @@ func create_player() -> void:
 	var character:=MeshInstance3D.new();character.mesh=cap_mesh;var mat:=StandardMaterial3D.new();mat.albedo_color=Color("b8a5ee");character.material_override=mat;player.add_child(character)
 
 func reset_run() -> void:
+	if is_instance_valid(input_overlay):input_overlay.reset()
 	# A new body avoids stale CharacterBody contact/cache state from the previous trial.
 	if is_instance_valid(player):
 		remove_child(player)
@@ -355,6 +362,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if scripted_playback():replay_clock.paused=not replay_clock.paused;replay_clock.step_requested=false
 			KEY_PERIOD:
 				if scripted_playback():replay_clock.single_step()
+			KEY_I:input_overlay.visible=not input_overlay.visible
 			KEY_M:
 				local_audio_enabled=not local_audio_enabled
 				if not local_audio_enabled:
@@ -572,7 +580,10 @@ func _physics_process(delta: float) -> void:
 	var look:=Vector3(0,0,-1).rotated(Vector3.UP,yaw)
 	camera.position=player.position-look*6+Vector3(0,3.0,0);camera.look_at(player.position+look*2+Vector3(0,1.0+pitch*3,0))
 	mode_label.text="WOUFF  /  MOVEMENT LAB    —    "+mode
-	hud.text="Tick %d  •  %d Hz\nW:%d  A:%d  S:%d  D:%d  SPACE:%d\nMouse Δ %.1f / %.1f   yaw %.1f°\nHeight %.2f m  •  speed %.2f m/s  •  vertical %.2f\nGround %s  •  pad contact %d  impulse %d  %s"%[tick,TICK_HZ,int(movement.y>0),int(movement.x<0),int(movement.y<0),int(movement.x>0),int(bool(row.jump)),float(row.mouse_x),float(row.mouse_y),rad_to_deg(yaw),player.position.y,player.velocity.length(),player.velocity.y,"yes" if grounded else "no",pad_contacts,pad_impulses,event_name]
+	input_overlay.set_row(movement,bool(row.jump),Vector2(float(row.mouse_x),float(row.mouse_y)),rad_to_deg(yaw),scripted_playback(),mode=="RECORDING")
+	if input_overlay_smoke and replay_index==319:
+		input_overlay_turn_seen=absf(float(row.mouse_x)-455.0)<0.001 and "+455.0" in input_overlay.mouse_status.text and input_overlay.source_status.text=="INPUTS · REPLAY/TAS"
+	hud.text="Tick %d  •  %d Hz\nHeight %.2f m  •  speed %.2f m/s  •  vertical %.2f\nGround %s  •  pad contact %d  impulse %d  %s"%[tick,TICK_HZ,player.position.y,player.velocity.length(),player.velocity.y,"yes" if grounded else "no",pad_contacts,pad_impulses,event_name]
 	hud.text+="\nLocal effects: "+("mute" if not local_audio_enabled else "private WAV" if not jump_audio.is_empty() else "none loaded")
 	hud.text+="\nModel: "+("projected air research" if movement_model=="projection_air" else "historical vertical fit" if movement_model=="observed_vertical" else "legacy approximation")
 	if movement_model=="observed_vertical":hud.text+="\nObserved-session gravity %.2f m/s²; pad still synthetic." % OBSERVED_GRAVITY
@@ -594,6 +605,16 @@ func finish_route_demo() -> void:
 		if slow_reference_smoke or step_reference_smoke:
 			print("REPLAY_CLOCK_SMOKE ", "PASS" if success and digest==route_reference.digest else "FAIL"," mode=","slow" if slow_reference_smoke else "step"," exact_digest=",digest==route_reference.digest)
 			success=success and digest==route_reference.digest
+		if input_overlay_smoke:
+			input_overlay.set_row(Vector2(-1,1),true,Vector2(12,-5),20,false,true)
+			var highlighted:=input_overlay.last_pressed==[true,true,false,false,true] and input_overlay.styles[0].bg_color==InputOverlay.KEY_ACTIVE and input_overlay.styles[2].bg_color==InputOverlay.KEY_IDLE
+			input_overlay.reset()
+			var cleared:=input_overlay.last_pressed==[false,false,false,false,false] and input_overlay.source_status.text=="INPUTS · READY"
+			var overlay_rect:=input_overlay.get_global_rect()
+			var panel_rect:Rect2=input_overlay.get_child(0).get_global_rect()
+			var bounded:=get_viewport().get_visible_rect().encloses(overlay_rect) and get_viewport().get_visible_rect().encloses(panel_rect) and overlay_rect.size.x>=280 and overlay_rect.size.y>=160
+			success=success and digest==route_reference.digest and input_overlay_turn_seen and highlighted and cleared and bounded
+			print("INPUT_OVERLAY_SMOKE ","PASS" if success else "FAIL"," replay_mouse_455=",input_overlay_turn_seen," highlight=",highlighted," reset=",cleared," within_viewport=",bounded)
 		if personal_replay_smoke:
 			success=success and digest==route_reference.digest
 			print("PERSONAL_REPLAY_SMOKE ", "PASS" if success else "FAIL"," exact_digest=",digest==route_reference.digest)

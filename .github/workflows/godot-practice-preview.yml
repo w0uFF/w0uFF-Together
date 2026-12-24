@@ -171,6 +171,13 @@ jobs:
           $out=& $env:GODOT_CONSOLE --headless --path $root -- --smoke-ghost-library
           $out | Write-Host
           if($LASTEXITCODE -ne 0 -or ($out -join "`n") -match 'SCRIPT ERROR' -or ($out -join "`n") -notmatch 'GHOST_LIBRARY_SMOKE PASS model_filter=true max_ten=true stale_selection_rejected=true'){throw 'Ghost library selection failed.'}
+      - name: Check visual input indicator against executed reference ticks
+        shell: pwsh
+        run: |
+          $root=(Resolve-Path godot/project).Path
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-input-overlay
+          $out | Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -match 'SCRIPT ERROR' -or ($out -join "`n") -notmatch 'INPUT_OVERLAY_SMOKE PASS replay_mouse_455=true highlight=true reset=true within_viewport=true'){throw 'Executed input overlay changed.'}
       - name: Verify preserved replay history, CSV export and exact saved-input playback
         shell: pwsh
         run: |
@@ -187,7 +194,7 @@ jobs:
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd','replay_clock.gd','replay_archive.gd','ghost_library.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd','replay_clock.gd','replay_archive.gd','ghost_library.gd','input_overlay.gd')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{
