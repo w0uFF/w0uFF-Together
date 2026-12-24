@@ -7,6 +7,7 @@
 #include "features/race_rules.hpp"
 #include "features/ghost_session.hpp"
 #include "features/practice_splits.hpp"
+#include "features/livesplit_import.hpp"
 
 //Include just the files needed for faster compilation
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_structs.hpp"
@@ -32,6 +33,8 @@
 
 #include <codecvt>
 #include <bcrypt.h>
+#include <commdlg.h>
+#pragma comment(lib, "comdlg32.lib")
 #include <cstdio>
 #pragma comment(lib, "bcrypt.lib")
 #include <gui/widgets/imgui_hotkey.hpp>
@@ -2102,7 +2105,115 @@ static void snapshot_body()
             default:return "Idle";
         }
     }
-    static void draw_speedrun_controls(const game_snapshot_t& snapshot,unsigned menu_key){
+    static void import_split_lss(HWND owner,const std::string& map,bool legacy){
+        if(!wouff::valid_split_map(map))return;
+        try{
+            std::vector<wchar_t> filename(32768,L'\0');
+            OPENFILENAMEW dialog{};
+            dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=owner;
+            dialog.lpstrFilter=L"LiveSplit splits (*.lss)\0*.lss\0\0";
+            dialog.lpstrFile=filename.data();dialog.nMaxFile=static_cast<DWORD>(filename.size());
+            dialog.lpstrTitle=L"Import a LiveSplit practice plan";dialog.lpstrDefExt=L"lss";
+            dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY|OFN_DONTADDTORECENT;
+            if(!::GetOpenFileNameW(&dialog)){
+                if(::CommDlgExtendedError()!=0)g_split_file_status="Could not open the file picker.";
+                return;
+            }
+            const std::filesystem::path path(filename.data());
+            if(!ghost_file_plain(path)){g_split_file_status="Choose a regular local .lss file.";return;}
+            std::ifstream in(path,std::ios::binary|std::ios::ate);
+            if(!in){g_split_file_status="Could not read the selected .lss file.";return;}
+            const std::streamoff n=in.tellg();
+            if(n<=0||n>static_cast<std::streamoff>(wouff::lss_max_bytes)){
+                g_split_file_status="LSS file must be between 1 byte and 4 MiB.";return;
+            }
+            std::string bytes(static_cast<size_t>(n),'\0');
+            in.seekg(0);
+            if(!in.read(bytes.data(),static_cast<std::streamsize>(n))||in.peek()!=std::char_traits<char>::eof()){
+                g_split_file_status="LSS read failed or file changed; draft unchanged.";return;
+            }
+            auto plan=wouff::import_lss(bytes,map);
+            if(!plan){g_split_file_status="Unsupported or invalid LSS file; draft unchanged.";return;}
+            const auto mapped=legacy?wouff::attach_classic_reference_gates(*plan):0;
+            const auto count=plan->segments.size();
+            if(!g_practice_timer.replace_plan(std::move(*plan))){
+                g_split_file_status="Cannot replace the active plan; draft unchanged.";return;
+            }
+            g_split_file_status="Imported "+std::to_string(count)+" splits ("+std::to_string(mapped)
+                +" legacy gates). RealTime comparisons only; Save plan to keep this draft.";
+        }catch(...){g_split_file_status="LSS import failed; draft unchanged.";}
+    }
+    static void draw_split_editor(const game_snapshot_t& snapshot,const wouff::split_view& view){
+        static size_t selected=0;
+        static uint64_t revision=~uint64_t{0};
+        static wouff::practice_segment draft;
+        if(view.plan.segments.empty()){revision=~uint64_t{0};return;}
+        if(revision!=view.revision||selected>=view.plan.segments.size()){
+            selected=std::min(selected,view.plan.segments.size()-1);
+            draft=view.plan.segments[selected];revision=view.revision;
+        }
+        ImGui::SeparatorText("Edit splits");
+        const auto label=std::to_string(selected+1)+". "+view.plan.segments[selected].name;
+        if(ImGui::BeginCombo("Selected split",label.c_str())){
+            for(size_t i=0;i<view.plan.segments.size();++i){
+                ImGui::PushID(static_cast<int>(i));
+                const auto row=std::to_string(i+1)+". "+view.plan.segments[i].name;
+                if(ImGui::Selectable(row.c_str(),i==selected)){selected=i;draft=view.plan.segments[i];}
+                if(i==selected)ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::InputText("Name##edit_split",&draft.name);
+        int gate=static_cast<int>(draft.gate);
+        const char* kinds[]={"Manual","Height threshold","Position radius","Position radius and above"};
+        if(ImGui::Combo("Trigger##edit_split",&gate,kinds,4))draft.gate=static_cast<wouff::split_gate>(gate);
+        if(gate>=2){
+            ImGui::InputDouble("X (cm)",&draft.target.x,0,0,"%.2f");
+            ImGui::InputDouble("Y (cm)",&draft.target.y,0,0,"%.2f");
+            ImGui::InputDouble("Radius (cm)##edit",&draft.radius,0,0,"%.2f");
+        }
+        if(gate>=1){
+            ImGui::InputDouble("Z (cm)",&draft.target.z,0,0,"%.2f");
+            if(snapshot.split_eligible&&view.plan.map==snapshot.split_map&&ImGui::Button("Use current position")){
+                const auto p=snapshot.pawn_location;draft.target={p.X,p.Y,p.Z};
+            }
+        }
+        draft.pb_ms=-1;draft.best_ms=-1;
+        ImGui::TextWrapped("Changing, moving or removing a split resets all comparisons. Saved plan stays unchanged until saved.");
+        const auto& original=view.plan.segments[selected];
+        const bool changed=draft.name!=original.name||draft.gate!=original.gate||
+            draft.target.x!=original.target.x||draft.target.y!=original.target.y||
+            draft.target.z!=original.target.z||draft.radius!=original.radius;
+        const bool valid=changed&&wouff::valid_segment(draft);
+        if(!valid)ImGui::BeginDisabled();
+        if(ImGui::Button("Apply edit (reset PB)")){
+            if(g_practice_timer.edit_segment(selected,draft))g_split_file_status="Split updated; comparisons reset.";
+            else g_split_file_status="Split edit rejected.";
+        }
+        if(!valid)ImGui::EndDisabled();
+        ImGui::SameLine();if(ImGui::Button("Revert edit"))draft=view.plan.segments[selected];
+        const bool first=selected==0;
+        if(first)ImGui::BeginDisabled();
+        if(ImGui::Button("Move up")){
+            if(g_practice_timer.move_segment(selected,-1)){--selected;g_split_file_status="Split moved; comparisons reset.";}
+        }
+        if(first)ImGui::EndDisabled();
+        ImGui::SameLine();
+        const bool last=selected+1>=view.plan.segments.size();
+        if(last)ImGui::BeginDisabled();
+        if(ImGui::Button("Move down")){
+            if(g_practice_timer.move_segment(selected,1)){++selected;g_split_file_status="Split moved; comparisons reset.";}
+        }
+        if(last)ImGui::EndDisabled();
+        ImGui::SameLine();if(ImGui::Button("Remove split"))ImGui::OpenPopup("Remove this split?");
+        if(ImGui::BeginPopupModal("Remove this split?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Remove selected split and reset comparisons?");
+            if(ImGui::Button("Remove")){if(g_practice_timer.remove_segment(selected))g_split_file_status="Split removed; comparisons reset.";ImGui::CloseCurrentPopup();}
+            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+        }
+    }
+    static void draw_speedrun_controls(const game_snapshot_t& snapshot,unsigned menu_key,HWND owner){
         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"SPEEDRUN / PRACTICE TIMER");
         bool enabled=g_speedrun_enabled.load();
         if(ImGui::Checkbox("Enable practice timer",&enabled))g_speedrun_enabled.store(enabled);
@@ -2141,7 +2252,27 @@ static void snapshot_body()
                 if(ImGui::Button("Replace draft")){g_practice_timer.replace_plan(wouff::classic_reference_plan());ImGui::CloseCurrentPopup();}
                 ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
             }
-            if(ImGui::Button("Load saved map plan"))load_split_plan(map);
+            if(ImGui::Button("Load saved map plan")){
+                if(view.plan.segments.empty()||view.revision==g_split_saved_revision)load_split_plan(map);
+                else ImGui::OpenPopup("Discard unsaved split changes?");
+            }
+            if(ImGui::BeginPopupModal("Discard unsaved split changes?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+                ImGui::TextWrapped("Load the saved map plan and replace unsaved changes?");
+                if(ImGui::Button("Load saved plan")){load_split_plan(map);ImGui::CloseCurrentPopup();}
+                ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+            }
+            static bool use_legacy=false;
+            if(map=="L_Game02")ImGui::Checkbox("Match known Classic names to legacy gates",&use_legacy);
+            const bool legacy=map=="L_Game02"&&use_legacy;
+            if(ImGui::Button("Import LiveSplit (.lss)")){
+                if(view.plan.segments.empty())import_split_lss(owner,map,legacy);
+                else ImGui::OpenPopup("Import and replace split draft?");
+            }
+            if(ImGui::BeginPopupModal("Import and replace split draft?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+                ImGui::TextWrapped("Import replaces the current draft. The last saved plan stays on disk until you save the imported plan.");
+                if(ImGui::Button("Choose file")){ImGui::CloseCurrentPopup();import_split_lss(owner,map,legacy);}
+                ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+            }
             static std::string name;
             static int gate=2;
             static float radius=500.f;
@@ -2156,6 +2287,7 @@ static void snapshot_body()
                 }else g_split_file_status="Cannot add: use a name, matching map, and fewer than 64 splits.";
             }
         }
+        draw_split_editor(snapshot,g_practice_timer.view());
         if(ImGui::Button("New blank draft"))ImGui::OpenPopup("Clear split draft?");
         if(ImGui::BeginPopupModal("Clear split draft?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::TextWrapped("Clear the draft and comparisons? The last saved file is kept.");
@@ -2500,7 +2632,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-14 |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-15 |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -2631,7 +2763,7 @@ static void snapshot_body()
                     }
                     else if(selected_tab==8)
                     {
-                        draw_speedrun_controls(s_snap,g_gui_toggle.get_vk_value());
+                        draw_speedrun_controls(s_snap,g_gui_toggle.get_vk_value(),g_renderer->m_window_handle);
                     }
                     else if(selected_tab==7)
                     {
