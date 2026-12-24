@@ -30,4 +30,7 @@ int main(){
  std::stringstream oversized("WOUFF_SPLIT_PLAN_V1\nMap 0 999999999\n");assert(!read_split_plan(oversized));
  t.reset();c.map="Wrong";assert(!t.arm(c));
  assert(t.add_segment("Map",{"Manual Finish",split_gate::manual,{0,0,0},500}));assert(t.view().plan.segments[0].pb_ms==-1);
+ assert(t.move_segment(2,-1)&&t.view().plan.segments[1].name=="Manual Finish");
+ assert(t.edit_segment(1,{"Updated",split_gate::altitude,{0,0,1000},500}));
+ assert(t.remove_segment(1)&&t.view().plan.segments.size()==2);assert(!t.move_segment(0,-1));
 }
