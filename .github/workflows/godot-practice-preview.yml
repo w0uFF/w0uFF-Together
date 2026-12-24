@@ -1,0 +1,84 @@
+name: Godot Practice Lab - Windows preview
+on:
+  push:
+    branches: ['dev/godot-practice-simulator']
+    paths: ['godot/project/**', 'godot/tools/**', 'godot/Wouff-Godot-Test.bat', '.github/workflows/godot-practice-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Portable catalogue and diagnostic tests
+        shell: pwsh
+        run: |
+          python -m unittest discover -s godot/tools -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'Python tests failed.' }
+      - name: Fetch and verify official Godot 4.8 Windows engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assetName = 'Godot_v4.8-stable_win64.exe.zip'
+          $release = gh api repos/godotengine/godot-builds/releases/tags/4.8-stable | ConvertFrom-Json
+          $asset = @($release.assets | Where-Object name -eq $assetName)
+          if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Official engine digest missing.' }
+          $asset = $asset[0]
+          $expected = $asset.digest.Substring(7)
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile godot-engine.zip
+          if ((Get-FileHash godot-engine.zip -Algorithm SHA256).Hash -ine $expected) { throw 'Godot engine checksum mismatch.' }
+          Expand-Archive godot-engine.zip -DestinationPath engine
+          $exe = Get-ChildItem engine -Recurse -Filter '*_console.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'Godot console executable missing.' }
+          "GODOT_CONSOLE=$($exe.FullName)" | Out-File $env:GITHUB_ENV -Append
+          "GODOT_ENGINE_SHA=$expected" | Out-File $env:GITHUB_ENV -Append
+          "GODOT_ENGINE_URL=$($asset.browser_download_url)" | Out-File $env:GITHUB_ENV -Append
+      - name: Run actual Godot project twice, check replay determinism
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $PWD 'godot/project'
+          $a = & $env:GODOT_CONSOLE --headless --path $root -- --smoke
+          $a | Write-Host
+          if ($LASTEXITCODE -ne 0 -or ($a -join "`n") -notmatch 'CHECKPOINT_BROWSER_SMOKE_OK count=18') { throw 'Browser smoke failed.' }
+          $hashes=@()
+          for($i=0;$i -lt 2;$i++){
+            $b = & $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-lab
+            $b | Write-Host
+            if ($LASTEXITCODE -ne 0) { throw 'Movement lab failed.' }
+            $hashes += @([regex]::Matches(($b -join "`n"),'replay_sha256=([0-9a-f]{64})') | ForEach-Object {$_.Groups[1].Value})
+          }
+          if ($hashes.Count -ne 4 -or @($hashes | Select-Object -Unique).Count -ne 1) { throw 'Replay digests differed.' }
+          "REPLAY_HASH=$($hashes[0])" | Out-File $env:GITHUB_ENV -Append
+      - name: Package source-only Windows preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
+          New-Item -ItemType Directory -Force package/project | Out-Null
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd')){
+            Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
+          }
+          @{
+            version=1
+            engine_url=$env:GODOT_ENGINE_URL
+            engine_sha256=$env:GODOT_ENGINE_SHA
+            commit=$env:GITHUB_SHA
+            replay_sha256=$env:REPLAY_HASH
+          } | ConvertTo-Json | Set-Content -Encoding utf8 package/manifest.json
+          Compress-Archive -Path package/* -DestinationPath Wouff-Godot-Project.zip
+          $hash=(Get-FileHash Wouff-Godot-Project.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Wouff-Godot-Project.zip" | Set-Content -Encoding ascii SHA256SUMS.txt
+          Write-Host "PROJECT_SHA256=$hash"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot-windows-preview
+          path: |
+            Wouff-Godot-Project.zip
+            SHA256SUMS.txt
