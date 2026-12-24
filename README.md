@@ -6,14 +6,14 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Platform:** Windows x64 · DirectX 12
 
-**Latest development build:** [dev-36-9](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-9), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
+**Latest development build:** [dev-36-10](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-10), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
 > This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
 1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
-   **Direct download (dev-36-9):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-9/d3d12.dll) · [Previous dev-36-8 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-8)
+   **Direct download (dev-36-10):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-10/d3d12.dll) · [Previous dev-36-9 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-9)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -36,7 +36,9 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
 
-## dev-36-9 development update
+## dev-36-10 development update
+
+- **Restart with Launcher:** available in Race, B-Hop and Experimental after registering the private v2 startup kit by launching its BAT once. The DLL verifies the exact registered scripts and waits for a readiness acknowledgement before requesting a normal game close. The launcher waits for the game to exit before applying a choice. Remember My Choice still works; explicit restart opens the chooser. [52 Windows PowerShell fixture checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51517749618) passed; game/Steam UI lifecycle still requires manual testing. The normal Steam Play button is not configured automatically.
 
 - **Experimental Checkpoint Browser:** open it from Training to scan the current loaded levels on the game thread. Search and filter native rescue points/visible checkpoints, inspect their altitude and the vertical X/Z view. Select a native rescue point and use **Check & Teleport** in local, non-Race host practice with checkpoints enabled and Fly off. Before a relocation, the game thread re-resolves the actor, checks its native capsule location, walkable floor and capsule clearance. Visible checkpoints without a resolved rescue destination are not eligible. The precise result and rejection reason are displayed; runtime behavior and loaded-world coverage still require in-game testing. Existing saved-position TP remains unchanged.
 
@@ -44,7 +46,7 @@ Features may vary by development release. Check the release notes and verify new
 
 - Current SDK compatibility: Windows x64 binary compiled and verified. Native Fly host activation and vertical movement are user-confirmed; dev-36-5 checks actual game mode and local host authority, and keeps Fly local to the host-owned character. dev-36-6 corrects the reversed lateral movement axis reported by w0uFF. Camera-relative movement, stop controls, current-mode eligibility and capsule-coordinate teleport still require in-game verification.
 - Race 1–4: private lobby host readiness for real selected players. Solo Race, 1v1 Race and the custom countdown have been confirmed working in-game by w0uFF. The standalone B-Hop/Race PAK combination is confirmed working in solo Race; the integrated DLL peer compatibility checks are still under development. Three- and four-player combinations need additional verification.
-- B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Race host profile and normal B-Hop preferences have separate tabs and requested state. The cooked PAK is still global until restart with the profile launcher. Automatic launcher integration, live mode-specific application and authenticated peer compatibility remain pending; modified Race launches remain locked.
+- B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Race host profile and normal B-Hop preferences have separate tabs and requested state. The cooked PAK is still global until restart with the profile launcher. Direct Steam Play integration, live mode-specific application and authenticated peer compatibility remain pending; modified Race launches remain locked.
 - Character CSV telemetry: opt-in, bounded capture of local position, velocity, acceleration, jump, wing, and ground-contact observations. Inferred events are not a full engine trace.
 - Race countdown: confirmed working in-game by w0uFF at two hours. Now first in the Race host settings, with a quick slider, typed minutes and a maximum-duration button. Input saturates at 60–2,147,483,647 seconds; huge numeric input cannot wrap to the minimum. Race settings can be edited only by the detected host. Active player records exclude inactive, spectator, bot and repeated pointer entries; raw records remain visible. Exact real-player count still requires in-game verification.
 - Checkpoints: direct Enable checkpoints in Training, native capsule/sphere placement and velocity reset. Existing saved locations may require recalibration; the status reports observed arrival.
@@ -52,7 +54,7 @@ Features may vary by development release. Check the release notes and verify new
 
 All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
 
-[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-9) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51515148078) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
+[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-10) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51517623265) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
 
 ## Controls
 
@@ -69,7 +71,7 @@ All releases remain development builds. Use a private, consenting lobby or local
 | `Shift` | Temporary Fly speed boost (1.5×) |
 | Mouse wheel | Adjust Fly base speed across 100–100,000 cm/s |
 
-Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, or **B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-9). Existing custom keybindings may override defaults.
+Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, or **B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-10). Existing custom keybindings may override defaults.
 
 ## Builds and downloads
 
