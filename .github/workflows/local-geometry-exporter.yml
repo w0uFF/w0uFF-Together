@@ -1,0 +1,26 @@
+name: Private geometry exporter fixture
+on:
+  push:
+    branches: ['dev/godot-practice-simulator']
+    paths: ['godot/tools/Export-CT-CarRace-Geometry.ps1','godot/tools/Test-Export-LocalGeometry.ps1','.github/workflows/local-geometry-exporter.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell fixture
+        shell: pwsh
+        run: |
+          $path=Join-Path $PWD 'godot/tools/Test-Export-LocalGeometry.ps1'
+          $result=& powershell.exe -NoLogo -NoProfile -File $path
+          $result | Write-Host
+          if($LASTEXITCODE -ne 0 -or ($result -join "`n") -notmatch 'GEOMETRY_EXPORT_TESTS_OK checks=8'){throw 'Windows PowerShell exporter fixture failed.'}
+      - name: PowerShell 7 fixture
+        shell: pwsh
+        run: |
+          $result=& ./godot/tools/Test-Export-LocalGeometry.ps1 6>&1
+          $result | Write-Host
+          if(($result -join "`n") -notmatch 'GEOMETRY_EXPORT_TESTS_OK checks=8'){throw 'PowerShell 7 exporter fixture failed.'}
