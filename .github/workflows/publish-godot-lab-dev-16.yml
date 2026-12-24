@@ -1,0 +1,62 @@
+name: Publish Godot Practice Lab dev 16
+on:
+  push:
+    branches: ['release/godot-lab-dev-16']
+    paths: ['.github/workflows/publish-godot-lab-dev-16.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51538211776
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '4b7d97e3cfdd3ce47a3b20b1c4ce2bca15ae2b1ea1b8ba4db850100dd58fdb5f  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find . -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-16 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — dev 16 / executed input overlay
+
+          [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51538211776) passed 61 Python tests and actual Godot input indicator, ghost, archive, reference and playback regressions.
+
+          - A compact bottom-right W/A/S/D/Space overlay highlights effective movement and jump commands actually executed by the lab. For recorded, scripted and TAS replay, it reads the replay row instead of live keyboard state.
+          - Shows mouse delta, yaw and live/recording/replay source. I toggles visibility. Reset clears stale keys. Opposing raw physical keys that cancel in the movement vector are not separately inferred.
+          - The exact reference turn of 455 mouse counts, highlighted keys, reset and viewport bounds passed Linux and Windows headless tests, with the original trajectory digest unchanged. Graphical interaction remains for owner playtesting.
+          - Prior ghost selection, inputs and CSV export remain. Same permanent BAT. No native game route certified.
+
+          EOF
+          gh release create godot-lab-dev-16 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target 67eb4db390641c73c9b35108ab5d67d2d51becd0 --title 'Godot Practice Lab — dev 16' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-16/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-16'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
