@@ -4,7 +4,9 @@
 
 w0uFF Together includes a **Practice Studio** for practicing cuts, moving around the map and exploring experimental 1v1 Race features.
 
-**Platform:** Windows x64 · DirectX 12 [NOT UPDATED FOR LATEST PATCH WITH THE NEW MAP. I want to finish map with my friends first]
+**Platform:** Windows x64 · DirectX 12
+
+> Current game SDK compatibility, local character CSV, Race 1–4, B-Hop profile selection, and experimental Unchained/countdown are being integrated on the dedicated candidate branch. See [current build status](next/STATUS.md). The existing download is unchanged until the new Windows build succeeds.
 > [!IMPORTANT]
 > This mod is in active development. Some features, especially multiplayer Race mode, are experimental and are not yet fully playable.
 
@@ -33,6 +35,13 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 - The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
+
+## Current update
+
+- Race 1–4: host-side readiness for real selected players in private practice.
+- B-Hop profiles: Vanilla, GPT Strict Revert, and JnkProd (Claude), credited separately. A modified Race remains locked pending real peer validation.
+- Character telemetry: opt-in CSV capture of local position, velocities, jump state, wings, and ground contact observations.
+- Experimental: Unchained and configurable initial Race countdown (server-side). Runtime verification pending.
 
 ## Controls
 

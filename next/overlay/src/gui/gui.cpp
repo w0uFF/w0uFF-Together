@@ -1,0 +1,2248 @@
+#include "gui.hpp"
+#include "features/feature_registry.hpp"
+#include "features/practice_checkpoints.hpp"
+#include "features/teleport_mailbox.hpp"
+#include "features/custom_cut_panel.hpp"
+#include "features/character_telemetry.hpp"
+#include "features/race_rules.hpp"
+
+//Include just the files needed for faster compilation
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_structs.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/InputCore_structs.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Engine_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/UnrealContainers.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_Character_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CustomGI_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GS_Game_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Lobby_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Basic.hpp"
+
+#include "gui/renderer.hpp"
+#include "hooks/hooking.hpp"
+#include "lua/bindings/imgui_window.hpp"
+#include "lua_extensions/lua_manager_extension.hpp"
+#include "lua_extensions/lua_module_ext.hpp"
+
+#include <codecvt>
+#include <gui/widgets/imgui_hotkey.hpp>
+#include <input/hotkey.hpp>
+#include <input/is_key_pressed.hpp>
+#include <lua/lua_manager.hpp>
+#include <memory/gm_address.hpp>
+#include <misc/cpp/imgui_stdlib.h>
+//#include <polyhook2/PE/IatHook.hpp>
+
+CRITICAL_SECTION g_mutex = {0};
+
+#define Lock()                          \
+	{                                   \
+		EnterCriticalSection(&g_mutex); \
+	}
+
+#define Unlock()                        \
+	{                                   \
+		LeaveCriticalSection(&g_mutex); \
+	}
+
+constexpr auto M_PI = 3.14159265358979323846;
+
+namespace big
+{
+	static SDK::ABP_Character_C* g_pawn                = nullptr;
+	static SDK::APlayerController* g_player_controller = nullptr;
+	static SDK::UCustomGI_C* g_customgi                = nullptr;
+	static SDK::AHUD* g_ahud                           = nullptr;
+
+    // Unreal objects are read only on the game thread. Other threads receive
+    // a synchronized copy of the POD snapshot, never UE object pointers.
+	struct snap_line_t
+	{
+		SDK::FVector2D a, b;
+	};
+
+	struct snap_actor_t
+	{
+		char name[64]{};
+		SDK::FVector pos{};
+		int line_count = 0; // 0 或 12（hitbox 框线）
+		snap_line_t lines[12]{};
+	};
+
+	struct game_snapshot_t
+	{
+		bool pawn_valid              = false;
+		bool player_controller_valid = false;
+        bool world_valid             = false;
+        bool level_valid             = false;
+        // Native session / Race unlock diagnostics (game-thread snapshot)
+        bool session_gi_valid            = false;
+        bool standalone_verified = false;
+        int selected_game_mode = -1;
+        bool hosting_online_session      = false;
+        int gi_players_in_session       = 0;
+        int gamestate_player_states     = 0;
+        bool race_lobby_widget_found    = false;
+        bool race_mode_active           = false;
+        unsigned long play_button_forced_frames = 0;
+        int race_scan_objects          = -1; // v0.5.1: objects seen by last walk (negative = sanity fail)
+        int controller_source        = 0;  // 1: LocalPlayers, 2: GameplayStatics, 3: local level actor
+        int pawn_source              = 0;  // 1: Pawn, 2: K2_GetPawn, 3: GetPlayerPawn, 4: GetPlayerCharacter, 5: matching actor
+		bool customgi_valid          = false;
+		bool ahud_valid              = false;
+		bool gs_game_valid           = false;
+		int gs_game_timer            = 0;
+		SDK::FVector pawn_translation{};
+		SDK::FVector pawn_location{};
+		// 脚底投影
+		bool foot_on_screen = false;
+		SDK::FVector2D foot_screen{};
+		// debug 球：球心投影 + 像素半径
+		bool sphere_center_on_screen = false;
+		SDK::FVector2D sphere_center_screen{};
+		float sphere_pixel_radius = 0;
+		bool inside_sphere        = false;
+		// 500m 内 actor 列表（GUI 列表 / hitbox 框）
+		int actor_count = 0;
+		snap_actor_t actors[64];
+	};
+
+	static game_snapshot_t g_snap{};
+    static std::mutex g_snapshot_mutex;
+    static wouff::character_telemetry g_character_telemetry;
+    static std::atomic_int g_requested_bhop{0}; // 0=vanilla, 1=GPT strict, 2=JnkProd
+    static std::atomic_bool g_private_practice_confirmed{false};
+    static std::atomic_int g_requested_race_seconds{0}; // 0 = vanilla duration
+    static std::atomic_int g_race_timer_status{0};
+    static std::atomic_int g_current_race_seconds{1800};
+    static std::atomic_bool g_unchained_requested{false};
+
+
+    // All snapshot reads and writes hold the same mutex; volatile alone
+    // cannot synchronize cross-thread access in C++.
+    static bool snapshot_read(game_snapshot_t* out)
+    {
+        std::lock_guard<std::mutex> lock(g_snapshot_mutex);
+        *out = g_snap;
+        return true;
+    }
+
+    static void snapshot_write_begin() { g_snapshot_mutex.lock(); }
+    static void snapshot_write_end() { g_snapshot_mutex.unlock(); }
+
+    // Shared, validated position mailbox. Only the locally controlled pawn
+    // is ever moved, and only from the game thread.
+    static wouff::teleport_mailbox g_teleports;
+    static std::atomic_bool g_repeat_checkpoint_request{false};
+    static hotkey g_repeat_checkpoint_hotkey("wouff_repeat_checkpoint", VK_F8);
+
+    static void request_teleport(const SDK::FVector& pos)
+    {
+        if (!wouff::feature_registry::enabled(wouff::feature_id::teleport)) return;
+        g_teleports.submit({pos.X, pos.Y, pos.Z});
+    }
+
+    static std::atomic_bool g_freecam_request{false};
+    static std::atomic_uint64_t g_tick_calls{0};
+    static std::atomic_uint64_t g_snapshot_faults{0};
+    static std::atomic_uint64_t g_resolver_faults{0};
+    // v0.5.0: custom 1v1 staging removed; session/race diagnostics only.
+    static std::atomic_int g_race_scan_objects{-1};          // last walk's object count (negative = sanity fail)
+    static std::atomic_uint64_t g_session_gi_read_faults{0};
+    static std::atomic_uint64_t g_race_widget_scan_faults{0};
+    static std::atomic_uint64_t g_race_apply_faults{0};
+    // v0.4.4 diagnostics: separate protected resolver calls. No actor selection changes.
+    static std::atomic_uint64_t g_controller_route_faults[3]{};
+    static std::atomic_uint64_t g_pawn_route_faults[5]{};
+    static std::atomic_ulong g_controller_route_codes[3]{};
+    static std::atomic_ulong g_pawn_route_codes[5]{};
+
+    static void record_controller_exception(int route, unsigned long code) noexcept
+    {
+        g_resolver_faults.fetch_add(1, std::memory_order_relaxed);
+        g_controller_route_faults[route].fetch_add(1, std::memory_order_relaxed);
+        g_controller_route_codes[route].store(code, std::memory_order_relaxed);
+    }
+
+    static void record_pawn_exception(int route, unsigned long code) noexcept
+    {
+        g_resolver_faults.fetch_add(1, std::memory_order_relaxed);
+        g_pawn_route_faults[route].fetch_add(1, std::memory_order_relaxed);
+        g_pawn_route_codes[route].store(code, std::memory_order_relaxed);
+    }
+
+
+	static void snapshot_on_game_thread();
+
+	static bool g_draw_g_pawn_foot_pos        = false;
+	static bool g_draw_g_pawn_hitbox          = false;
+	static bool g_draw_hitbox_proximity_based = false;
+
+	static float g_draw_g_pawn_sphere_radius_hitbox   = 200;
+	static int32_t g_draw_g_pawn_sphere_segment_count = 32;
+	static ImVec4 g_draw_pawn_sphere_hitbox_color_edit{1, 1, 1, 1};
+	static ImU32 g_draw_pawn_sphere_hitbox_color_final             = IM_COL32(255, 255, 255, 255);
+	static std::optional<SDK::FVector> g_draw_pawn_sphere_position = {};
+
+	static std::optional<SDK::FVector> g_latest_saved_position{};
+	static hotkey g_wouff_save_current_position("wouff_save_current_position", 0x5A); // Z
+	static hotkey g_wouff_tp_to_latest_saved_position("wouff_tp_to_latest_saved_position", 0x51); // Q
+	static std::atomic_bool g_wouff_fly_mode_state{false};
+	static hotkey g_wouff_fly_mode("wouff_fly_mode", VK_F7);
+    // UI/input values are published atomically; only the game thread writes UE movement.
+    static std::atomic<float> g_fly_speed{600.f};
+    static std::atomic<bool> g_fly_scroll_adjust{true};
+	// w0uFF: automatic-jump hotkeys and synthetic input removed; native jump only.
+
+	static hotkey g_wouff_freecam_hotkey("wouff_freecam", 0);
+
+	struct shouldDrawActorInfo
+	{
+		size_t index;
+		bool shouldDraw;
+	};
+
+	static std::unordered_map<size_t, shouldDrawActorInfo> g_shouldDraw;
+
+	// 游戏主线程 tick hook：每帧驱动游戏状态快照（联机崩溃修复）
+	static void hook_UEngine_UpdateTimeAndHandleMaxTickRate(void* this_)
+	{
+		big::g_hooking->get_original<hook_UEngine_UpdateTimeAndHandleMaxTickRate>()(this_);
+
+		g_tick_calls.fetch_add(1, std::memory_order_relaxed);
+		snapshot_on_game_thread();
+	}
+
+	static void hook_srand(unsigned int seed)
+	{
+	}
+
+	static int hook_rand()
+	{
+		return 1337;
+	}
+
+	gui::gui()
+	{
+		// 游戏主线程 tick hook：每帧驱动游戏状态快照采集（联机崩溃修复，渲染线程不再遍历 UE 对象）
+		static auto inside_UpdateTimeAndHandleMaxTickRate = gmAddress::scan("66 0F 5A C0 C6 05");
+		if (inside_UpdateTimeAndHandleMaxTickRate)
+        {
+            static auto UpdateTimeAndHandleMaxTickRate = inside_UpdateTimeAndHandleMaxTickRate.offset(-0xCB);
+            static auto hook_game_tick_ = big::hooking::detour_hook_helper::add<hook_UEngine_UpdateTimeAndHandleMaxTickRate>("game thread tick", UpdateTimeAndHandleMaxTickRate);
+        }
+
+		init_pref();
+
+		g_renderer->add_dx_callback({[this]
+		                             {
+			                             dx_on_tick();
+		                             },
+		                             -5});
+
+		g_renderer->add_wndproc_callback(
+		    [this](HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+		    {
+			    wndproc(hwnd, msg, wparam, lparam);
+		    });
+
+		g_renderer->add_init_callback(
+		    [this]()
+		    {
+			    dx_init();
+			    //g_renderer->rescale(g_gui->scale);
+		    });
+
+		g_gui = this;
+	}
+
+	gui::~gui()
+	{
+		g_gui = nullptr;
+	}
+
+	bool gui::is_open() const
+	{
+		return m_is_open;
+	}
+
+	void gui::toggle(bool toggle)
+	{
+		m_is_open = toggle;
+
+		toggle_mouse();
+	}
+
+	void gui::dx_init()
+	{
+		static auto bgColor     = ImVec4(0.09f, 0.094f, 0.129f, .9f);
+		static auto primary     = ImVec4(0.172f, 0.380f, 0.909f, 1.f);
+		static auto secondary   = ImVec4(0.443f, 0.654f, 0.819f, 1.f);
+		static auto whiteBroken = ImVec4(0.792f, 0.784f, 0.827f, 1.f);
+
+		auto& style             = ImGui::GetStyle();
+		style.WindowPadding     = ImVec2(15, 15);
+		style.WindowRounding    = 10.f;
+		style.WindowBorderSize  = 0.f;
+		style.FramePadding      = ImVec2(5, 5);
+		style.FrameRounding     = 4.0f;
+		style.ItemSpacing       = ImVec2(12, 8);
+		style.ItemInnerSpacing  = ImVec2(8, 6);
+		style.IndentSpacing     = 25.0f;
+		style.ScrollbarSize     = 15.0f;
+		style.ScrollbarRounding = 9.0f;
+		style.GrabMinSize       = 5.0f;
+		style.GrabRounding      = 3.0f;
+		style.ChildRounding     = 4.0f;
+
+		auto& colors = style.Colors;
+		//colors[ImGuiCol_Text]                 = ImGui::ColorConvertU32ToFloat4(g_gui->text_color);
+		colors[ImGuiCol_TextDisabled] = ImVec4(0.24f, 0.23f, 0.29f, 1.00f);
+		//colors[ImGuiCol_WindowBg]             = ImGui::ColorConvertU32ToFloat4(g_gui->background_color);
+		//colors[ImGuiCol_ChildBg]              = ImGui::ColorConvertU32ToFloat4(g_gui->background_color);
+		colors[ImGuiCol_PopupBg]              = ImVec4(0.07f, 0.07f, 0.09f, 1.00f);
+		colors[ImGuiCol_Border]               = ImVec4(0.80f, 0.80f, 0.83f, 0.88f);
+		colors[ImGuiCol_BorderShadow]         = ImVec4(0.92f, 0.91f, 0.88f, 0.00f);
+		colors[ImGuiCol_FrameBg]              = ImVec4(0.10f, 0.09f, 0.12f, 1.00f);
+		colors[ImGuiCol_FrameBgHovered]       = ImVec4(0.24f, 0.23f, 0.29f, 1.00f);
+		colors[ImGuiCol_FrameBgActive]        = ImVec4(0.56f, 0.56f, 0.58f, 1.00f);
+		colors[ImGuiCol_TitleBg]              = ImVec4(0.10f, 0.09f, 0.12f, 1.00f);
+		colors[ImGuiCol_TitleBgCollapsed]     = ImVec4(1.00f, 0.98f, 0.95f, 0.75f);
+		colors[ImGuiCol_TitleBgActive]        = ImVec4(0.07f, 0.07f, 0.09f, 1.00f);
+		colors[ImGuiCol_MenuBarBg]            = ImVec4(0.10f, 0.09f, 0.12f, 1.00f);
+		colors[ImGuiCol_ScrollbarBg]          = ImVec4(0.10f, 0.09f, 0.12f, 1.00f);
+		colors[ImGuiCol_ScrollbarGrab]        = ImVec4(0.80f, 0.80f, 0.83f, 0.31f);
+		colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.56f, 0.56f, 0.58f, 1.00f);
+		colors[ImGuiCol_ScrollbarGrabActive]  = ImVec4(0.06f, 0.05f, 0.07f, 1.00f);
+		colors[ImGuiCol_CheckMark]            = ImVec4(1.00f, 0.98f, 0.95f, 0.61f);
+		colors[ImGuiCol_SliderGrab]           = ImVec4(0.80f, 0.80f, 0.83f, 0.31f);
+		colors[ImGuiCol_SliderGrabActive]     = ImVec4(0.06f, 0.05f, 0.07f, 1.00f);
+		colors[ImGuiCol_Button]               = ImVec4(0.24f, 0.23f, 0.29f, 1.00f);
+		colors[ImGuiCol_ButtonHovered]        = ImVec4(0.24f, 0.23f, 0.29f, 1.00f);
+		colors[ImGuiCol_ButtonActive]         = ImVec4(0.56f, 0.56f, 0.58f, 1.00f);
+		colors[ImGuiCol_Header]               = ImVec4(0.30f, 0.29f, 0.32f, 1.00f);
+		colors[ImGuiCol_HeaderHovered]        = ImVec4(0.56f, 0.56f, 0.58f, 1.00f);
+		colors[ImGuiCol_HeaderActive]         = ImVec4(0.06f, 0.05f, 0.07f, 1.00f);
+		colors[ImGuiCol_ResizeGrip]           = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+		colors[ImGuiCol_ResizeGripHovered]    = ImVec4(0.56f, 0.56f, 0.58f, 1.00f);
+		colors[ImGuiCol_ResizeGripActive]     = ImVec4(0.06f, 0.05f, 0.07f, 1.00f);
+		colors[ImGuiCol_PlotLines]            = ImVec4(0.40f, 0.39f, 0.38f, 0.63f);
+		colors[ImGuiCol_PlotLinesHovered]     = ImVec4(0.25f, 1.00f, 0.00f, 1.00f);
+		colors[ImGuiCol_PlotHistogram]        = ImVec4(0.40f, 0.39f, 0.38f, 0.63f);
+		colors[ImGuiCol_PlotHistogramHovered] = ImVec4(0.25f, 1.00f, 0.00f, 1.00f);
+		colors[ImGuiCol_TextSelectedBg]       = ImVec4(0.25f, 1.00f, 0.00f, 0.43f);
+
+        // w0uFF Together / Practice Studio — graphite + amethyst palette.
+        style.WindowPadding = ImVec2(17, 15);
+        style.FramePadding = ImVec2(10, 7);
+        style.ItemSpacing = ImVec2(10, 10);
+        style.WindowRounding = 12.0f;
+        style.ChildRounding = 9.0f;
+        style.FrameRounding = 7.0f;
+        style.GrabRounding = 6.0f;
+        style.ScrollbarRounding = 8.0f;
+        style.WindowBorderSize = 1.0f;
+        colors[ImGuiCol_WindowBg] = ImVec4(.054f,.059f,.094f, .97f);
+        colors[ImGuiCol_ChildBg] = ImVec4(.073f,.078f,.120f,1.f);
+        colors[ImGuiCol_Text] = ImVec4(.94f,.94f,.99f,1.f);
+        colors[ImGuiCol_TextDisabled] = ImVec4(.54f,.57f,.68f,1.f);
+        colors[ImGuiCol_Border] = ImVec4(.22f,.19f,.34f,1.f);
+        colors[ImGuiCol_FrameBg] = ImVec4(.12f,.12f,.19f,1.f);
+        colors[ImGuiCol_FrameBgHovered] = ImVec4(.20f,.17f,.33f,1.f);
+        colors[ImGuiCol_FrameBgActive] = ImVec4(.28f,.19f,.49f,1.f);
+        colors[ImGuiCol_CheckMark] = ImVec4(.73f,.48f,.99f,1.f);
+        colors[ImGuiCol_Header] = ImVec4(.17f,.15f,.27f,1.f);
+        colors[ImGuiCol_HeaderHovered] = ImVec4(.28f,.20f,.45f,1.f);
+        colors[ImGuiCol_HeaderActive] = ImVec4(.41f,.23f,.66f,1.f);
+        colors[ImGuiCol_Separator] = ImVec4(.23f,.19f,.37f,1.f);
+        colors[ImGuiCol_Button] = ImVec4(.27f,.18f,.44f,1.f);
+        colors[ImGuiCol_ButtonHovered] = ImVec4(.39f,.24f,.63f,1.f);
+        colors[ImGuiCol_ButtonActive] = ImVec4(.53f,.32f,.79f,1.f);
+        colors[ImGuiCol_TitleBg] = ImVec4(.08f,.07f,.13f,1.f);
+        colors[ImGuiCol_TitleBgActive] = ImVec4(.12f,.09f,.20f,1.f);
+        colors[ImGuiCol_ScrollbarBg] = ImVec4(.07f,.07f,.11f,1.f);
+        colors[ImGuiCol_ScrollbarGrab] = ImVec4(.27f,.21f,.42f,1.f);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(.43f,.30f,.62f,1.f);
+        colors[ImGuiCol_SliderGrab] = ImVec4(.65f,.43f,.88f,1.f);
+        colors[ImGuiCol_SliderGrabActive] = ImVec4(.77f,.52f,.97f,1.f);
+
+		save_default_style();
+	}
+
+	static void SetPlayerPosition(SDK::ABP_Character_C* Pawn, SDK::FVector& new_position)
+	{
+        SDK::FHitResult sweep_hit{};
+        const SDK::FRotator current_rotation = Pawn->K2_GetActorRotation();
+        Pawn->SetActorLocationAndRotation_UpdateTarget_(new_position, current_rotation, false, true, &sweep_hit);
+	}
+
+	static void SetPlayerPosition(SDK::ABP_Character_C* Pawn, SDK::FVector3f& new_position)
+	{
+		SDK::FVector pos{new_position.X, new_position.Y, new_position.Z};
+		SetPlayerPosition(Pawn, pos);
+	}
+
+	template<typename T>
+	static void save_to_json_file(const std::filesystem::path& positions_file_path, nlohmann::json& json, T func)
+	{
+		std::ofstream file(positions_file_path);
+		if (file.is_open())
+		{
+			file << json.dump(4);
+
+			func();
+		}
+	}
+
+
+    // Practice checkpoint presets are loaded/saved by the render/UI thread.
+    // Coordinates originate exclusively from a consistent game-thread position snapshot.
+    static bool load_practice_checkpoints(const std::filesystem::path& file_path,
+        std::array<wouff::calibrated_cut, wouff::known_cuts.size()>& cuts)
+    {
+        std::ifstream file(file_path);
+        if (!file.is_open())
+            return false;
+        try
+        {
+            nlohmann::json doc;
+            file >> doc;
+            if (!doc.is_object() || doc.value("schema_version", 0) != 1 ||
+                !doc.contains("presets") || !doc["presets"].is_array())
+                return false;
+
+            // Never retain stale calibrations when reloading a file.
+            auto fresh = wouff::make_practice_catalog();
+            for (const auto& item : doc["presets"])
+            {
+                if (!item.is_object() || !item.contains("id") || !item["id"].is_string())
+                    continue;
+                const std::string id = item["id"].get<std::string>();
+                if (!item.contains("position") || !item["position"].is_object())
+                    continue;
+                const auto& pos = item["position"];
+                if (!pos.contains("X") || !pos.contains("Y") || !pos.contains("Z") ||
+                    !pos["X"].is_number() || !pos["Y"].is_number() || !pos["Z"].is_number())
+                    continue;
+                const wouff::cut_position p{pos["X"].get<double>(), pos["Y"].get<double>(), pos["Z"].get<double>()};
+                if (!p.valid())
+                    continue;
+                for (auto& cut : fresh)
+                {
+                    if (cut.reference.id == id)
+                    {
+                        cut.position = p;
+                        break;
+                    }
+                }
+            }
+            cuts = fresh;
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            LOG(WARNING) << "Invalid practice checkpoint file: " << e.what();
+            return false;
+        }
+    }
+
+    static bool save_practice_checkpoints(const std::filesystem::path& file_path,
+        const std::array<wouff::calibrated_cut, wouff::known_cuts.size()>& cuts)
+    {
+        try
+        {
+            nlohmann::json doc;
+            doc["schema_version"] = 1;
+            doc["game"] = "Chained Together original main map";
+            doc["status"] = "Positions saved by the player. Each preset only teleports the local character.";
+            doc["presets"] = nlohmann::json::array();
+            for (const auto& cut : cuts)
+            {
+                nlohmann::json position = nullptr;
+                if (cut.position)
+                    position = {{"X", cut.position->x}, {"Y", cut.position->y}, {"Z", cut.position->z}};
+                doc["presets"].push_back({
+                    {"id", std::string(cut.reference.id)}, {"area", std::string(cut.reference.area)},
+                    {"title", std::string(cut.reference.title)}, {"description", std::string(cut.reference.description)},
+                    {"guide", std::string(cut.reference.guide_url)},
+                    {"evidence", std::string(cut.reference.evidence)},
+                    {"solo", std::string(cut.reference.solo_tip)},
+                    {"duo", std::string(cut.reference.duo_tip)},
+                    {"position", position}});
+            }
+            std::filesystem::create_directories(file_path.parent_path());
+            // Save to a temporary file; original stays untouched on write failure.
+            auto temp_path = file_path;
+            temp_path += ".tmp";
+            {
+                std::ofstream file(temp_path, std::ios::trunc);
+                if (!file.is_open())
+                    return false;
+                file << doc.dump(2);
+                file.flush();
+                if (!file.good())
+                    return false;
+            }
+            // Windows rename won't replace an existing destination. Use ReplaceFileW
+            // to preserve the original unless replacement succeeds.
+            if (std::filesystem::exists(file_path))
+            {
+                auto backup_path = file_path;
+                backup_path += ".bak";
+                if (!::ReplaceFileW(file_path.c_str(), temp_path.c_str(), backup_path.c_str(), 0, nullptr, nullptr))
+                    return false;
+            }
+            else
+                std::filesystem::rename(temp_path, file_path);
+            return true;
+        }
+        catch (const std::exception& e)
+        {
+            LOG(ERROR) << "Cannot save practice checkpoints: " << e.what();
+            return false;
+        }
+    }
+
+	static SDK::FVector RotateCorner(SDK::FVector origin, SDK::FVector corner, float theta)
+	{
+		float x = corner.X - origin.X;
+		float y = corner.Y - origin.Y;
+
+		return {origin.X + (x * cos(theta) - y * sin(theta)), origin.Y + (x * sin(theta) + y * cos(theta)), corner.Z};
+	}
+
+	static constexpr float DegreesToRadians(float degrees)
+	{
+		return degrees * (M_PI / 180.0f);
+	}
+
+	static bool is_player_inside_sphere(const SDK::FVector& center, const SDK::FVector& player, double radius)
+	{
+		// Calculate the squared distance between the center and the player
+		double distanceSquared =
+		    std::pow(player.X - center.X, 2) + std::pow(player.Y - center.Y, 2) + std::pow(player.Z - center.Z, 2);
+
+		// Calculate the squared radius
+		double radiusSquared = std::pow(radius, 2);
+
+		// Check if the squared distance is less than or equal to the squared radius
+		return distanceSquared <= radiusSquared;
+	}
+
+	static void hook_event(SDK::UObject* obj, SDK::UFunction* func, void* idk)
+	{
+		big::g_hooking->get_original<hook_event>()(obj, func, idk);
+
+		//if (fKey.KeyName.ToString() == "SpaceBar")
+		{
+			static std::unordered_set<std::string> allFuncs;
+			const auto funcName = func->GetFullName();
+			if (!allFuncs.contains(funcName))
+			{
+				LOG(INFO) << funcName;
+				allFuncs.insert(funcName);
+			}
+		}
+	}
+
+	// 计算 actor 包围盒的 12 条边线并投影到屏幕坐标，存进快照条目。
+	// 仅游戏主线程调用（不能碰 ImGui）；投影失败则 line_count 保持 0。
+	static void collect_box_lines(SDK::APlayerController* playerController, SDK::AActor* actor, snap_actor_t* out)
+	{
+		out->line_count = 0;
+
+		SDK::FVector origin, extent;
+		actor->GetActorBounds(true, &origin, &extent, true);
+		const auto rotation = actor->K2_GetActorRotation();
+		float yaw           = DegreesToRadians(rotation.Yaw);
+
+		// Define corners of the bounding box
+		SDK::FVector t1 = {origin.X - extent.X, origin.Y - extent.Y, origin.Z + extent.Z};
+		SDK::FVector t2 = {origin.X + extent.X, origin.Y - extent.Y, origin.Z + extent.Z};
+		SDK::FVector t3 = {origin.X + extent.X, origin.Y + extent.Y, origin.Z + extent.Z};
+		SDK::FVector t4 = {origin.X - extent.X, origin.Y + extent.Y, origin.Z + extent.Z};
+
+		SDK::FVector b1 = {origin.X - extent.X, origin.Y - extent.Y, origin.Z - extent.Z};
+		SDK::FVector b2 = {origin.X + extent.X, origin.Y - extent.Y, origin.Z - extent.Z};
+		SDK::FVector b3 = {origin.X + extent.X, origin.Y - extent.Y, origin.Z - extent.Z};
+		SDK::FVector b4 = {origin.X - extent.X, origin.Y + extent.Y, origin.Z - extent.Z};
+
+		// Rotate corners around the origin
+		t1 = RotateCorner(origin, t1, yaw);
+		t2 = RotateCorner(origin, t2, yaw);
+		t3 = RotateCorner(origin, t3, yaw);
+		t4 = RotateCorner(origin, t4, yaw);
+
+		b1 = RotateCorner(origin, b1, yaw);
+		b2 = RotateCorner(origin, b2, yaw);
+		b3 = RotateCorner(origin, b3, yaw);
+		b4 = RotateCorner(origin, b4, yaw);
+
+		// Project corners to screen space
+		SDK::FVector2D ts1, ts2, ts3, ts4;
+		SDK::FVector2D bs1, bs2, bs3, bs4;
+
+		if (!playerController->ProjectWorldLocationToScreen(t1, &ts1, true) || !playerController->ProjectWorldLocationToScreen(t2, &ts2, true)
+		    || !playerController->ProjectWorldLocationToScreen(t3, &ts3, true) || !playerController->ProjectWorldLocationToScreen(t4, &ts4, true)
+		    || !playerController->ProjectWorldLocationToScreen(b1, &bs1, true) || !playerController->ProjectWorldLocationToScreen(b2, &bs2, true)
+		    || !playerController->ProjectWorldLocationToScreen(b3, &bs3, true) || !playerController->ProjectWorldLocationToScreen(b4, &bs4, true))
+		{
+			return;
+		}
+
+		const SDK::FVector2D edges[12][2] =
+		    {{ts1, ts2}, {ts2, ts3}, {ts3, ts4}, {ts4, ts1}, {bs1, bs2}, {bs2, bs3}, {bs3, bs4}, {bs4, bs1}, {ts1, bs1}, {ts2, bs2}, {ts3, bs3}, {ts4, bs4}};
+		for (int i = 0; i < 12; i++)
+		{
+			out->lines[i].a = edges[i][0];
+			out->lines[i].b = edges[i][1];
+		}
+		out->line_count = 12;
+	}
+
+    // Runtime regression in game v1.11.2: OwningGameInstance->LocalPlayers[0]
+    // can be unavailable even after the rendering hook starts. Try the engine's
+    // local-player API before any actor search. Never choose an arbitrary pawn
+    // in co-op: each candidate must originate from local player index 0 or
+    // explicitly belong to a locally controlled controller.
+    static SDK::APlayerController* resolve_local_controller(SDK::UWorld* world, SDK::ULevel* level, int* source)
+    {
+        *source = 0;
+        SDK::APlayerController* pc = nullptr;
+        __try
+        {
+            if (world && world->OwningGameInstance)
+            {
+                const auto& local_players = world->OwningGameInstance->LocalPlayers;
+                if (local_players.Num() > 0 && local_players[0])
+                {
+                    auto* candidate = local_players[0]->PlayerController;
+                    if (candidate && candidate->IsA(SDK::APlayerController::StaticClass()))
+                    {
+                        pc = candidate;
+                        *source = 1;
+                    }
+                }
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            record_controller_exception(0, static_cast<unsigned long>(GetExceptionCode()));
+        }
+        if (pc) return pc;
+
+        // Prefer the engine's public player-index lookup over hard-coded SDK
+        // member offsets. An exception here must not skip other fallback paths.
+        __try
+        {
+            auto* candidate = SDK::UGameplayStatics::GetPlayerController(world, 0);
+            if (candidate && candidate->IsA(SDK::APlayerController::StaticClass()))
+            {
+                pc = candidate;
+                *source = 2;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            record_controller_exception(1, static_cast<unsigned long>(GetExceptionCode()));
+        }
+        if (pc) return pc;
+
+        // Last resort: a player controller positively identified as LOCAL.
+        // Do not pick the first controller, which may be a teammate in co-op.
+        __try
+        {
+            if (level)
+            {
+                for (SDK::AActor* actor : level->Actors)
+                {
+                    if (actor && actor->IsA(SDK::APlayerController::StaticClass()))
+                    {
+                        auto* candidate = static_cast<SDK::APlayerController*>(actor);
+                        if (candidate->IsLocalPlayerController())
+                        {
+                            pc = candidate;
+                            *source = 3;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            record_controller_exception(2, static_cast<unsigned long>(GetExceptionCode()));
+        }
+        return pc;
+    }
+
+    static SDK::ABP_Character_C* resolve_local_pawn(SDK::UWorld* world,
+                                                    SDK::ULevel* level,
+                                                    SDK::APlayerController* pc,
+                                                    int* source)
+    {
+        *source = 0;
+        SDK::ABP_Character_C* pawn = nullptr;
+        __try
+        {
+            if (pc && pc->Pawn && pc->Pawn->IsA(SDK::ABP_Character_C::StaticClass()))
+            {
+                pawn = static_cast<SDK::ABP_Character_C*>(pc->Pawn);
+                *source = 1;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            record_pawn_exception(0, static_cast<unsigned long>(GetExceptionCode()));
+        }
+        if (pawn) return pawn;
+
+        __try
+        {
+            auto* candidate = pc ? pc->K2_GetPawn() : nullptr;
+            if (candidate && candidate->IsA(SDK::ABP_Character_C::StaticClass()))
+            {
+                pawn = static_cast<SDK::ABP_Character_C*>(candidate);
+                *source = 2;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            record_pawn_exception(1, static_cast<unsigned long>(GetExceptionCode()));
+        }
+        if (pawn) return pawn;
+
+        __try
+        {
+            auto* candidate = SDK::UGameplayStatics::GetPlayerPawn(world, 0);
+            if (candidate && candidate->IsA(SDK::ABP_Character_C::StaticClass()))
+            {
+                pawn = static_cast<SDK::ABP_Character_C*>(candidate);
+                *source = 3;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            record_pawn_exception(2, static_cast<unsigned long>(GetExceptionCode()));
+        }
+        if (pawn) return pawn;
+
+        __try
+        {
+            auto* candidate = SDK::UGameplayStatics::GetPlayerCharacter(world, 0);
+            if (candidate && candidate->IsA(SDK::ABP_Character_C::StaticClass()))
+            {
+                // Generated SDK exposes ACharacter and ABP_Character_C as
+                // unrelated C++ types; runtime IsA above validates this
+                // same-address cast before the blueprint wrapper is used.
+                pawn = reinterpret_cast<SDK::ABP_Character_C*>(candidate);
+                *source = 4;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            record_pawn_exception(3, static_cast<unsigned long>(GetExceptionCode()));
+        }
+        if (pawn) return pawn;
+
+        __try
+        {
+            if (pc && level)
+            {
+                for (SDK::AActor* actor : level->Actors)
+                {
+                    if (actor && actor->IsA(SDK::ABP_Character_C::StaticClass()))
+                    {
+                        auto* candidate = static_cast<SDK::ABP_Character_C*>(actor);
+                        if (candidate->Controller == pc)
+                        {
+                            pawn = candidate;
+                            *source = 5;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            record_pawn_exception(4, static_cast<unsigned long>(GetExceptionCode()));
+        }
+        return pawn;
+    }
+
+	// 快照主体：由 snapshot_on_game_thread 在 SEH 保护下调用。
+	// 关卡切换/掉线/重生时游戏对象可能被销毁且内存被复用，解引用过期指针
+	// 会导致异常；有 SEH 兜底时异常只会丢弃本帧快照，不再让整个进程崩溃
+	// （此前三次联机崩溃均源于此处使用未校验的裸指针）。
+	
+    // Game version 1.11.2: verified in the user's working 2026-11-09
+    // x64 d3d12.dll. It reads GWorld from GetModuleHandleA(0)+0x6FD1448.
+    // Its subsequent world->OwningGameInstance and local-player offsets
+    // match our generated SDK. Use this reference only while the expected
+    // module layout is present; never select an arbitrary network pawn.
+    static std::atomic_int g_world_acquisition_path{0}; // 1=reference 2=SDK
+    static std::atomic_uint64_t g_reference_world_faults{0};
+    // Read-only: GUObjectArray address extracted from exact working DLL.
+    static std::atomic_int g_reference_object_count{-1};
+    static std::atomic_uint64_t g_reference_object_probe_faults{0};
+    static void probe_reference_objects() noexcept
+    {
+        __try
+        {
+            auto* base = reinterpret_cast<unsigned char*>(::GetModuleHandleW(nullptr));
+            if (!base) return;
+            const int num = *reinterpret_cast<const int*>(base + SDK::Offsets::GObjects + 0x14);
+            g_reference_object_count.store(num > 0 && num < 4000000 ? num : -2, std::memory_order_relaxed);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            g_reference_object_probe_faults.fetch_add(1, std::memory_order_relaxed);
+            g_reference_object_count.store(-3, std::memory_order_relaxed);
+        }
+    }
+
+
+    static SDK::UWorld* resolve_reference_world()
+    {
+        SDK::UWorld* candidate = nullptr;
+        __try
+        {
+            auto* image_base = reinterpret_cast<unsigned char*>(::GetModuleHandleW(nullptr));
+            if (image_base)
+            {
+                candidate = *reinterpret_cast<SDK::UWorld**>(image_base + SDK::Offsets::GWorld);
+                // The reference checks World+0x30, World+0x1B8. These fields
+                // are PersistentLevel and OwningGameInstance in our SDK.
+                if (candidate && candidate->PersistentLevel && candidate->OwningGameInstance)
+                {
+                    g_world_acquisition_path.store(1, std::memory_order_relaxed);
+                    return candidate;
+                }
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            g_reference_world_faults.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        g_world_acquisition_path.store(2, std::memory_order_relaxed);
+        return nullptr;
+    }
+
+// Isolate SEH into a POD-only helper; snapshot_body itself constructs
+// C++ objects and MSVC refuses __try in functions requiring unwinding.
+static void snapshot_session_state(SDK::UWorld* world) noexcept
+{
+    g_snap.session_gi_valid = false;
+    g_snap.standalone_verified = false;
+    g_snap.selected_game_mode = -1;
+    g_snap.hosting_online_session = false;
+    g_snap.gi_players_in_session = 0;
+    g_snap.gamestate_player_states = 0;
+    __try
+    {
+        g_snap.standalone_verified = world && SDK::UKismetSystemLibrary::IsStandalone(world);
+        auto* gi = world ? world->OwningGameInstance : nullptr;
+        if (gi && gi->IsA(SDK::UCustomGI_C::StaticClass()))
+        {
+            auto* game_gi = reinterpret_cast<SDK::UCustomGI_C*>(gi);
+            const int players = game_gi->PlayersInSession;
+            if (players >= 0 && players <= 16)
+            {
+                g_snap.session_gi_valid = true;
+                g_snap.hosting_online_session = game_gi->HostingOnlineSession;
+                g_snap.selected_game_mode = static_cast<int>(game_gi->SelectedGameMode);
+                g_snap.gi_players_in_session = players;
+            }
+        }
+        auto* game_state = world ? world->GameState : nullptr;
+        if (game_state && game_state->IsA(SDK::AGameStateBase::StaticClass()))
+        {
+            const int replicated_players = game_state->PlayerArray.Num();
+            if (replicated_players >= 0 && replicated_players <= 16)
+                g_snap.gamestate_player_states = replicated_players;
+        }
+    }
+    __except(EXCEPTION_EXECUTE_HANDLER)
+    {
+        g_session_gi_read_faults.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+// ===== v0.5.0: native Race Mode unlock (solo / 1v1 lobbies) ===================
+// The stock lobby greys out its Start button until the selected mode's player
+// requirement is met; the current Race build wants four players (2v2). While a
+// race-mode lobby exists with fewer participants we call the game's own
+// development path UW_Lobby_C::CheatActivatePlayButton() every frame so solo and
+// 1v1 lobbies can start. The widget instance only lives while the lobby screen is
+// shown, so a throttled GObjects walk discovers it without touching gameplay
+// actors; all UE access stays SEH-isolated in POD-only helpers (game thread).
+static SDK::UClass* s_race_lobby_class = nullptr;   // game-thread only (snapshot_body context)
+static bool         s_race_lobby_class_tried = false;
+
+static void find_w_lobby_c(SDK::UObject** out) noexcept
+{
+    *out = nullptr;
+    __try
+    {
+        auto& arr = *(SDK::UObject::GObjects);
+        // v0.5.1: the live game holds ~210k objects (probe cap is 4M), so a low
+        // sanity bound silently disabled this walk entirely.
+        const int total = (arr.NumElements > 0 && arr.NumElements < 3000000) ? arr.NumElements : -1;
+        g_race_scan_objects.store(total, std::memory_order_relaxed);
+        if (!s_race_lobby_class_tried)
+        {
+            s_race_lobby_class = SDK::UW_Lobby_C::StaticClass(); // cached by the dumper impl; may be null pre-load
+            s_race_lobby_class_tried = (s_race_lobby_class != nullptr);
+        }
+        for (int i = 0; total > 0 && i < total; ++i)
+        {
+            auto* obj = arr.GetByIndex(i);
+            if (obj && s_race_lobby_class && obj->Class == s_race_lobby_class)
+            {
+                *out = obj;
+                return;
+            }
+        }
+    }
+    __except(EXCEPTION_EXECUTE_HANDLER)
+    {
+        g_race_widget_scan_faults.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+static void apply_race_unlock(SDK::UObject* lobby) noexcept
+{
+    __try
+    {
+        auto* w = reinterpret_cast<SDK::UW_Lobby_C*>(lobby);
+        if (!w || !SDK::UKismetSystemLibrary::IsServer(w)) return;
+        bool race_now = false;
+        int players = 0;
+        w->is_race_mode(&race_now);
+        g_snap.race_mode_active = race_now;
+        // Prefer the replicated roster; GameInstance can lag behind.
+        players = (g_snap.gamestate_player_states > 0) ? g_snap.gamestate_player_states : g_snap.gi_players_in_session;
+        if (!race_now || players < 1 || players > 4) return;
+        int selected = 0;
+        w->CountSelectedChars(&selected);
+        if (selected != players) return;
+        w->CheatActivatePlayButton();
+        ++g_snap.play_button_forced_frames;
+    }
+    __except(EXCEPTION_EXECUTE_HANDLER)
+    {
+        g_race_apply_faults.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+        static void apply_race_duration(SDK::UWorld* world) noexcept
+    {
+        g_race_timer_status.store(0);
+        __try {
+            auto* gs=world ? world->GameState : nullptr;
+            if(!gs || !gs->IsA(SDK::AGS_Game_C::StaticClass())) return;
+            auto* game=static_cast<SDK::AGS_Game_C*>(gs);
+            g_current_race_seconds.store(game->InitialCountdown);
+            if(!g_private_practice_confirmed.load() || !game->HasAuthority() || g_snap.selected_game_mode!=5) return;
+            if(game->GameBegun || game->CharactersAreAttached){g_race_timer_status.store(2);return;}
+            int duration=g_requested_race_seconds.load();
+            if(!duration)return; // opt-in only
+            if(duration<60||duration>7200)return;
+            game->InitialCountdown=duration; // native SetTimer reads this field later
+            g_current_race_seconds.store(duration);
+            g_race_timer_status.store(1);
+        } __except(EXCEPTION_EXECUTE_HANDLER){g_race_timer_status.store(-1);}
+    }
+
+static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v.X,v.Y,v.Z}; }
+    static void collect_character_sample(SDK::UWorld* world, wouff::character_sample* s) noexcept
+    {
+        s->tick = g_tick_calls.load(std::memory_order_relaxed);
+        s->elapsed_us = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        s->game_mode = g_snap.selected_game_mode; s->players = g_snap.gamestate_player_states;
+        __try {
+            s->world_index=world ? world->Index : -1;
+            auto* p=g_pawn;
+            if(!p||!g_snap.pawn_valid) return;
+            s->pawn_index=p->Index;
+            s->ground_component_index=p->PrevGroundedComponentFloor ? p->PrevGroundedComponentFloor->Index : -1;
+            s->location=copy_vec(g_snap.pawn_location);
+            s->velocity=copy_vec(p->CharacterVelocity);
+            s->previous_velocity=copy_vec(p->PreviousVelocity);
+            s->acceleration=copy_vec(p->Acceleration);
+            s->server_velocity=copy_vec(p->ServerRepVelocity);
+            if(p->Capsule) s->capsule_velocity=copy_vec(p->Capsule->GetPhysicsLinearVelocity(SDK::FName{}));
+            if(p->Sphere) s->sphere_velocity=copy_vec(p->Sphere->GetPhysicsLinearVelocity(SDK::FName{}));
+            s->grounded=p->Grounded;s->grounded_temp=p->GroundedTemp;s->server_grounded=p->ServerRepGrounded;
+            s->stopped_grounded=p->HasStoppedGrounded;s->jumping=p->IsJumping;s->jumped=p->hasJumped;
+            s->wings=p->HasWings;s->fly=p->FlyMode;s->can_fix_ground=p->CanFixToGround;s->jump_debug=p->InJumpDebug;
+            s->space_down=(::GetAsyncKeyState(VK_SPACE)&0x8000)!=0;
+            s->jump_force=p->JumpForce;s->jump_time=p->JumpTime;s->jump_height=p->JumpHeight;
+            s->walkable_slope=p->MaxWalkableSlope;s->speed=p->Speed;s->valid=true;
+        } __except(EXCEPTION_EXECUTE_HANDLER) { s->valid=false; }
+    }
+
+static void snapshot_body()
+	{
+		g_pawn              = nullptr;
+		g_player_controller = nullptr;
+
+        if ((g_tick_calls.load(std::memory_order_relaxed) % 180) == 1) probe_reference_objects();
+        SDK::UWorld* World = resolve_reference_world();
+        SDK::ULevel* Level = World ? World->PersistentLevel : nullptr;
+        SDK::APlayerController* playerController = nullptr;
+
+        g_snap.world_valid = World != nullptr;
+        g_snap.level_valid = Level != nullptr;
+        g_snap.controller_source = 0;
+        g_snap.pawn_source = 0;
+        g_snap.player_controller_valid = false;
+        g_snap.pawn_valid = false;
+        snapshot_session_state(World);
+
+        // A modified Race requires a verified roster handshake (not active in this compatibility build).
+        // Vanilla Race can be requested by the explicitly confirmed private host alone.
+        g_snap.race_lobby_widget_found = false;
+        g_snap.race_mode_active = (g_snap.selected_game_mode == 5);
+        if (wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock) &&
+            g_requested_bhop.load() == 0 && g_private_practice_confirmed.load() &&
+            g_snap.race_mode_active && (g_snap.standalone_verified || g_snap.hosting_online_session))
+        {
+            static SDK::UObject* race_lobby_cached = nullptr;
+            static int race_rescan_in=0;
+            static SDK::UWorld* cached_world=nullptr;
+            if(cached_world!=World){cached_world=World;race_lobby_cached=nullptr;race_rescan_in=0;}
+            if (!race_lobby_cached || --race_rescan_in<=0) {
+                SDK::UObject* found=nullptr;find_w_lobby_c(&found);race_lobby_cached=found;race_rescan_in=found?30:15;
+            }
+            if(race_lobby_cached){apply_race_unlock(race_lobby_cached);g_snap.race_lobby_widget_found=true;}
+        }
+        apply_race_duration(World);
+
+        if (Level)
+        {
+            SDK::TArray<SDK::AActor*>& Actors = Level->Actors;
+            playerController = resolve_local_controller(World, Level, &g_snap.controller_source);
+            g_player_controller = playerController;
+            g_pawn = resolve_local_pawn(World, Level, playerController, &g_snap.pawn_source);
+
+			// ---- 写请求：传送（渲染/消息线程发起，这里执行；角色不在就丢弃）----
+            if (const auto pending = g_teleports.consume();
+                pending && g_pawn &&
+                wouff::feature_registry::enabled(wouff::feature_id::teleport))
+            {
+                SDK::FVector target{pending->x, pending->y, pending->z};
+                // Do not retain pre-teleport momentum across repeated cut practice.
+                // Only the local resolved character is touched, on the game thread.
+                if ((g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr))
+                {
+                    (g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr)->StopMovementImmediately();
+                    (g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr)->PendingLaunchVelocity = SDK::FVector{0,0,0};
+                }
+                SetPlayerPosition(g_pawn, target);
+                if ((g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr))
+                    (g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr)->StopMovementImmediately();
+            }
+
+			// ---- 写请求：自由视角 ----
+			static bool s_freecam_on = false;
+			if (g_freecam_request.exchange(false))
+			{
+				if (g_player_controller && wouff::feature_registry::enabled(wouff::feature_id::free_camera))
+				{
+					if (!g_player_controller->CheatManager)
+					{
+						g_player_controller->CheatManager = (SDK::UCheatManager*)(SDK::UGameplayStatics::SpawnObject(SDK::UCheatManager::StaticClass(), g_player_controller));
+					}
+					g_player_controller->CheatManager->ToggleDebugCamera();
+				    s_freecam_on = !s_freecam_on;
+				}
+
+			}
+
+			// ---- 飞行模式：F7/勾选只切状态；角色就绪或状态变化时立即应用 ----
+			static SDK::ABP_Character_C* s_last_fly_pawn = nullptr;
+			static bool s_last_fly_state                 = false;
+            const bool effective_fly = 
+                wouff::feature_registry::enabled(wouff::feature_id::fly_mode) &&
+                g_snap.standalone_verified && g_snap.selected_game_mode != 5 &&
+                g_wouff_fly_mode_state.load(std::memory_order_acquire);
+			if (g_pawn && g_pawn->IsA(SDK::ABP_Character_C::StaticClass())
+				    && ((effective_fly && (g_pawn != s_last_fly_pawn || !s_last_fly_state)) || (!effective_fly && s_last_fly_pawn == g_pawn && s_last_fly_state)))
+			{
+				s_last_fly_pawn  = g_pawn;
+				s_last_fly_state = effective_fly;
+				g_pawn->SetFlyMode(effective_fly);
+			}
+            // The current game uses a simulated physics capsule, not CharacterMovement max speed.
+            // Keep native horizontal controls and constrain velocity only while standalone Fly is active.
+            static bool s_vertical_active=false;
+            static SDK::ABP_Character_C* s_vertical_pawn=nullptr;
+            if (effective_fly && g_pawn && g_pawn->FlyMode && g_pawn->Capsule)
+            {
+                if(s_vertical_pawn!=g_pawn){s_vertical_pawn=g_pawn;s_vertical_active=false;}
+                auto v=g_pawn->Capsule->GetPhysicsLinearVelocity(SDK::FName{});
+                const auto speed=static_cast<double>(g_fly_speed.load(std::memory_order_relaxed));
+                const auto horizontal=std::sqrt(v.X*v.X+v.Y*v.Y);
+                bool changed=false;
+                if(horizontal>speed && std::isfinite(horizontal)){v.X*=speed/horizontal;v.Y*=speed/horizontal;changed=true;}
+                const bool up=(::GetAsyncKeyState(VK_SPACE)&0x8000)!=0;
+                const bool down=(::GetAsyncKeyState(VK_CONTROL)&0x8000)!=0;
+                if(up!=down){v.Z=up?speed:-speed;s_vertical_active=true;changed=true;}
+                else if(s_vertical_active){v.Z=0;s_vertical_active=false;changed=true;}
+                if(changed)g_pawn->Capsule->SetPhysicsLinearVelocity(v,false,SDK::FName{});
+            }
+            else {s_vertical_pawn=nullptr;s_vertical_active=false;}
+
+			// ---- 快照：pawn 状态 ----
+			g_snap.pawn_valid              = g_pawn != nullptr;
+			g_snap.player_controller_valid = g_player_controller != nullptr;
+			if (g_pawn)
+			{
+				g_snap.pawn_translation = g_pawn->GetTransform().Translation;
+				g_snap.pawn_location    = g_pawn->K2_GetActorLocation();
+			}
+
+			// ---- 快照：脚底投影 ----
+			g_snap.foot_on_screen = false;
+			if (g_pawn && playerController && wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug) && g_draw_g_pawn_foot_pos)
+			{
+				SDK::FVector2D screen;
+				if (playerController->ProjectWorldLocationToScreen(g_snap.pawn_translation, &screen, true))
+				{
+					g_snap.foot_on_screen = true;
+					g_snap.foot_screen    = screen;
+				}
+			}
+
+			// ---- 快照：debug 球（球心 + 半径边缘点投影，渲染线程画 2D 圆）----
+			g_snap.sphere_center_on_screen = false;
+			g_snap.inside_sphere           = false;
+			if (g_pawn && playerController && wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug) && g_draw_g_pawn_hitbox)
+			{
+				const SDK::FVector center = g_draw_pawn_sphere_position ? *g_draw_pawn_sphere_position : g_snap.pawn_translation;
+				g_snap.inside_sphere      = is_player_inside_sphere(center, g_snap.pawn_translation, g_draw_g_pawn_sphere_radius_hitbox);
+
+				SDK::FVector2D center_screen;
+				if (playerController->ProjectWorldLocationToScreen(center, &center_screen, true))
+				{
+					// 投一个半径边缘点估算像素半径
+					const SDK::FVector edge{center.X + g_draw_g_pawn_sphere_radius_hitbox, center.Y, center.Z};
+					SDK::FVector2D edge_screen;
+					if (playerController->ProjectWorldLocationToScreen(edge, &edge_screen, true))
+					{
+						const double dx = edge_screen.X - center_screen.X;
+						const double dy = edge_screen.Y - center_screen.Y;
+						g_snap.sphere_center_on_screen = true;
+						g_snap.sphere_center_screen    = center_screen;
+						g_snap.sphere_pixel_radius     = (float)std::sqrt(dx * dx + dy * dy);
+					}
+				}
+			}
+
+            // The old once-per-60-frame UObject::GObjects walk triggered an
+            // access violation approximately every 60 ticks in v1.11.2.
+            // It is optional telemetry, not needed for Fly or checkpoints.
+            // Keep it disabled until a versioned, validated SDK is available.
+            g_customgi = nullptr;
+            g_ahud = nullptr;
+            g_snap.customgi_valid = false;
+            g_snap.ahud_valid = false;
+            g_snap.gs_game_valid = false;
+            g_snap.gs_game_timer = 0;
+
+			// ---- 快照：500m 内 actor 列表（GUI 列表 / hitbox 框线）----
+			g_snap.actor_count = 0;
+			if (g_pawn && playerController && wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug) && (g_draw_hitbox_proximity_based || (g_gui && g_gui->is_open())))
+			{
+				for (SDK::AActor* Actor : Actors)
+				{
+					if (g_snap.actor_count >= 64)
+					{
+						break;
+					}
+					if (!Actor)
+					{
+						continue;
+					}
+
+					const auto pos = Actor->K2_GetActorLocation();
+					if (g_snap.pawn_location.GetDistanceTo(pos) > 500)
+					{
+						continue;
+					}
+
+					auto& entry     = g_snap.actors[g_snap.actor_count];
+					const auto name = Actor->Name.ToString();
+					strncpy_s(entry.name, name.c_str(), 63);
+					entry.pos        = pos;
+					entry.line_count = 0;
+					if (wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug) && g_draw_hitbox_proximity_based)
+					{
+						collect_box_lines(playerController, Actor, &entry);
+					}
+					g_snap.actor_count++;
+				}
+			}
+		}
+		else
+		{
+			// 主菜单/换关卡：清空快照有效位
+			g_snap.pawn_valid              = false;
+			g_snap.player_controller_valid = false;
+            g_snap.controller_source = 0;
+            g_snap.pawn_source = 0;
+			g_snap.foot_on_screen          = false;
+			g_snap.sphere_center_on_screen = false;
+			g_snap.actor_count             = 0;
+		}
+
+        if (g_character_telemetry.running()) { wouff::character_sample row{}; collect_character_sample(World,&row); g_character_telemetry.push(row); }
+
+	}
+
+	// 游戏主线程每帧入口：SEH 保护快照主体。
+	// 异常时清空所有游戏对象指针、丢弃本帧快照，并保证 seqlock 正常收尾（偶数次）。
+	static void snapshot_on_game_thread()
+	{
+		snapshot_write_begin();
+		__try
+		{
+			snapshot_body();
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+            g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
+			g_pawn              = nullptr;
+			g_player_controller = nullptr;
+			g_snap.pawn_valid              = false;
+			g_snap.player_controller_valid = false;
+            g_snap.controller_source = 0;
+            g_snap.pawn_source = 0;
+			g_snap.customgi_valid          = false;
+			g_snap.ahud_valid              = false;
+			g_snap.foot_on_screen          = false;
+			g_snap.sphere_center_on_screen = false;
+			g_snap.actor_count             = 0;
+		}
+		snapshot_write_end();
+	}
+
+
+	void gui::dx_on_tick()
+	{
+		if (!g_lua_manager)
+		{
+			return;
+		}
+
+		g_lua_manager->process_file_watcher_queue();
+
+		push_theme_colors();
+
+		g_lua_manager->always_draw_independent_gui();
+
+		if (!m_onboarded->ref<bool>())
+		{
+			static bool onboarding_open = false;
+			if (!onboarding_open)
+			{
+				toggle(true);
+				ImGui::OpenPopup("w0uFF Together — First launch");
+				onboarding_open = true;
+			}
+
+			const auto window_size = ImVec2{600, 400};
+			ImGui::SetNextWindowSize(window_size, ImGuiCond_Always);
+
+			RECT rect;
+			ImVec2 window_position = ImVec2(640, 360);
+			if (GetWindowRect(g_renderer->m_window_handle, &rect))
+			{
+				float width     = rect.right - rect.left;
+				float height    = rect.bottom - rect.top;
+				window_position = ImVec2{(width - window_size.x) / 2, (height - window_size.y) / 2};
+			}
+			ImGui::SetNextWindowPos(window_position, ImGuiCond_Always);
+
+			if (ImGui::BeginPopupModal("w0uFF Together — First launch"))
+			{
+				if (ImGui::Hotkey("Open GUI Keybind", g_gui_toggle))
+				{
+					g_editing_gui_keybind = true;
+				}
+
+				ImGui::TextWrapped("Welcome to w0uFF Practice Studio. Modules are disabled at every launch. Enable Fly or Teleport only when you need them.");
+                ImGui::TextWrapped("Use Settings to check whether the Unreal tick and local player are detected before practicing.");
+
+				if (ImGui::Button("Enter Studio"))
+				{
+					m_onboarded->ref<bool>() = true;
+					save_pref();
+					ImGui::CloseCurrentPopup();
+				}
+
+				ImGui::EndPopup();
+			}
+		}
+
+		// ===== 渲染线程只消费游戏主线程快照，不再直接解引用 UE 对象（联机崩溃修复）=====
+		// 游戏对象遍历 / SetFlyMode / 传送 / 自由视角全部挪到主线程 snapshot_on_game_thread() 执行
+		static game_snapshot_t s_snap{};
+		    static bool s_snap_valid = false;
+		if (snapshot_read(&s_snap))
+		{
+			s_snap_valid = true;
+		}
+
+        // Named cut presets: reliable only after the player captures coordinates.
+        // This initialization runs even when the ImGui window is closed.
+        static auto practice_file_path = g_file_manager.get_project_file("./practice_checkpoints.json").get_path();
+        static auto practice_cuts = wouff::make_practice_catalog();
+        static int selected_practice_cut = 0;
+        static bool practice_initialized = false;
+        static bool practice_save_error = false;
+        static bool practice_load_error = false;
+        if (!practice_initialized)
+        {
+            practice_initialized = true;
+            if (std::filesystem::exists(practice_file_path))
+                practice_load_error = !load_practice_checkpoints(practice_file_path, practice_cuts);
+            else
+                practice_save_error = !save_practice_checkpoints(practice_file_path, practice_cuts);
+        }
+        if (g_repeat_checkpoint_request.exchange(false) &&
+            wouff::feature_registry::enabled(wouff::feature_id::teleport) &&
+            s_snap_valid && s_snap.pawn_valid)
+        {
+            const auto& selected = practice_cuts[static_cast<std::size_t>(selected_practice_cut)];
+            if (selected.position)
+            {
+                const auto& p = *selected.position;
+                request_teleport(SDK::FVector{p.x, p.y, p.z});
+            }
+        }
+
+		// w0uFF: no keybd_event / automatic bunny hop, preserving native jump inputs.
+
+		// debug 绘制：hitbox 框线 / debug 球 / 脚底位置（全部来自快照 POD）
+		if (s_snap_valid && wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug))
+		{
+			auto draw_list = ImGui::GetBackgroundDrawList();
+
+			if (g_draw_hitbox_proximity_based)
+			{
+				for (int ai = 0; ai < s_snap.actor_count; ai++)
+				{
+					const auto& a = s_snap.actors[ai];
+					for (int li = 0; li < a.line_count; li++)
+					{
+						draw_list->AddLine({(float)a.lines[li].a.X, (float)a.lines[li].a.Y},
+						                   {(float)a.lines[li].b.X, (float)a.lines[li].b.Y},
+						                   IM_COL32(255, 255, 255, 255),
+						                   2);
+					}
+				}
+			}
+
+			if (g_draw_g_pawn_hitbox && s_snap.sphere_center_on_screen && s_snap.sphere_pixel_radius > 0)
+			{
+				draw_list->AddText(ImVec2(ImGui::GetIO().DisplaySize.x / 2.0f, ImGui::GetIO().DisplaySize.y * 0.075f),
+				                   s_snap.inside_sphere ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255),
+				                   s_snap.inside_sphere ? "Is Inside Sphere" : "Is Outside Sphere");
+				draw_list->AddCircle({(float)s_snap.sphere_center_screen.X, (float)s_snap.sphere_center_screen.Y},
+				                     s_snap.sphere_pixel_radius,
+				                     g_draw_pawn_sphere_hitbox_color_final);
+			}
+
+			if (g_draw_g_pawn_foot_pos && s_snap.foot_on_screen)
+			{
+				draw_list->AddCircleFilled({(float)s_snap.foot_screen.X, (float)s_snap.foot_screen.Y},
+				                           3.5f,
+				                           IM_COL32(255, 255, 255, 255));
+			}
+		}
+
+
+		// New w0uFF Together module: no SDK object dereferences on the render thread.
+		if (wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud) && s_snap_valid && s_snap.pawn_valid)
+		{
+			ImGui::SetNextWindowPos(ImVec2(16.0f, 48.0f), ImGuiCond_FirstUseEver);
+			ImGui::SetNextWindowBgAlpha(0.65f);
+			// Shared HUD policy: normal gameplay is non-interactive; opening INSERT
+			// exposes the title bar so widgets can be dragged. Saved ImGui window
+			// settings retain their positions when the backend supports persistence.
+			// Future HUD widgets should use this same policy.
+			const auto flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav |
+			    (m_is_open ? ImGuiWindowFlags_NoCollapse :
+			     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs);
+			if (ImGui::Begin("w0uFF Together - Coordinates", nullptr, flags))
+			{
+				ImGui::TextUnformatted("w0uFF Together");
+				ImGui::Text("X: %.1f  Y: %.1f  Z: %.1f", s_snap.pawn_translation.X, s_snap.pawn_translation.Y, s_snap.pawn_translation.Z);
+			}
+			ImGui::End();
+		}
+
+		if (m_is_open)
+		{
+            ImGui::SetMouseCursor(g_gui->m_mouse_cursor);
+
+            if (true)
+            {
+                ImGui::SetNextWindowSize(ImVec2(980.f, 660.f), ImGuiCond_FirstUseEver);
+                if (ImGui::Begin("w0uFF Together  |  Practice Studio##wouff_main", nullptr, ImGuiWindowFlags_NoCollapse))
+                {
+                    static int selected_tab = 0;
+                    ImGui::TextColored(ImVec4(.76f,.52f,1.f,1.f), "w0uFF");
+                    ImGui::SameLine();
+                    ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("   CURRENT SDK  |  EXPERIMENTAL");
+                    ImGui::Separator();
+                    ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
+                    ImGui::TextDisabled("NAVIGATION");
+                    if (ImGui::Selectable("01  Training", selected_tab==0)) selected_tab=0;
+                    if (ImGui::Selectable("02  Flight", selected_tab==1)) selected_tab=1;
+                    if (ImGui::Selectable("03  Visuals", selected_tab==2)) selected_tab=2;
+                    if (ImGui::Selectable("04  Settings", selected_tab==3)) selected_tab=3;
+                    if (ImGui::Selectable("05  Race & B-Hop", selected_tab==5)) selected_tab=5;
+                    if (ImGui::Selectable("06  Character logs", selected_tab==4)) selected_tab=4;
+                    if (ImGui::Selectable("07  Experimental", selected_tab==6)) selected_tab=6;
+                    ImGui::Separator();
+                    ImGui::TextColored(ImVec4(.72f,.53f,.94f,1.f), "INSERT  /  Menu");
+                    ImGui::TextDisabled("F7  /  Fly toggle");
+                    ImGui::TextDisabled("F8  /  Repeat cut");
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("ALL MODULES START OFF");
+                    ImGui::TextDisabled("Vanilla speed + jump");
+                    ImGui::EndChild();
+                    ImGui::SameLine();
+                    ImGui::BeginChild("##wouff_content", ImVec2(0,0), false);
+
+                    const auto tick_calls = g_tick_calls.load(std::memory_order_relaxed);
+                    if (selected_tab==5)
+                    {
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE / B-HOP");
+                        bool private_match=g_private_practice_confirmed.load();
+                        if(ImGui::Checkbox("Private practice with consenting players", &private_match))
+                            g_private_practice_confirmed.store(private_match);
+                        bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
+                        if(ImGui::Checkbox("Race 1-4 (vanilla B-Hop)",&race))
+                            wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
+                        int profile=g_requested_bhop.load();
+                        const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
+                        if(ImGui::Combo("B-Hop profile",&profile,profiles,3)) g_requested_bhop.store(profile);
+                        ImGui::TextWrapped("A cooked Blueprint PAK cannot be safely hot-swapped. Profile selection is pending until restart; use the profile launcher.");
+                        if(profile!=0) ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Modified Race locked: peer capability transport not yet verified.");
+                        static std::string profile_save_status;
+                        if(ImGui::Button("Save profile for restart")) {
+                            try {
+                                wchar_t exe[4096]{};auto len=::GetModuleFileNameW(nullptr,exe,4096);
+                                if(!len||len>=4096)throw std::runtime_error("Game path unavailable");
+                                auto request=std::filesystem::path(exe).parent_path()/"WouffNextProfile.txt";
+                                std::ofstream out(request,std::ios::trunc);
+                                out<<(race?1:0)<<" "<<profile<<" "<<(g_unchained_requested.load()?1:0)<<"\n";
+                                out.flush();profile_save_status=out.good()?"Saved: close the game and run the profile launcher.":"Could not save profile";
+                            } catch (...) { profile_save_status="Could not save profile"; }
+                        }
+                        ImGui::TextWrapped("%s",profile_save_status.c_str());
+
+                        ImGui::Text("Players present: %d",s_snap.gamestate_player_states);
+                        ImGui::TextDisabled("All players must have the same verified B-Hop rules before modified Race can be enabled.");
+                    }
+                    else if(selected_tab==6)
+                    {
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"EXPERIMENTAL / PRIVATE PRACTICE");
+                        bool unchained=g_unchained_requested.load();
+                        if(ImGui::Checkbox("Unchained (next launch)",&unchained))g_unchained_requested.store(unchained);
+                        ImGui::TextWrapped("Unchained requires the GameState-only PAK selected in the profile launcher; restart before joining.");
+                        int duration=g_requested_race_seconds.load();
+                        bool custom=duration!=0;
+                        if(ImGui::Checkbox("Custom Race countdown",&custom))g_requested_race_seconds.store(custom?1800:0);
+                        if(custom){int minutes=duration>0?duration/60:30;
+                            if(ImGui::SliderInt("Race minutes",&minutes,1,120))g_requested_race_seconds.store(minutes*60);}
+                        ImGui::Text("Current initial duration: %d seconds",g_current_race_seconds.load());
+                        const auto status=g_race_timer_status.load();
+                        if(status==1) ImGui::TextDisabled("Applied on host before starting.");
+                        else if(status==2) ImGui::TextDisabled("Already started; changes apply to the next lobby.");
+                        else if(status<0) ImGui::TextDisabled("GameState read failed; not applied.");
+                        else ImGui::TextDisabled("Not applied. Host Race lobby and private practice confirmation required.");
+                    }
+                    else if (selected_tab==4)
+                    {
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CHARACTER TELEMETRY");
+                        ImGui::TextWrapped("Read-only local character sampling on each game-thread tick. Start before a jump or pad interaction; stop and export afterwards.");
+                        static std::string csv_status;
+                        if (!g_character_telemetry.running()) {
+                            if (ImGui::Button("Start recording")) { try { g_character_telemetry.start(); csv_status="Recording"; } catch (...) { csv_status="Recording allocation failed"; } }
+                        } else if (ImGui::Button("Stop recording")) { g_character_telemetry.stop(); csv_status="Stopped"; }
+                        ImGui::Text("Samples: %zu / 120000",g_character_telemetry.size());
+                        ImGui::Text("Dropped: %llu",static_cast<unsigned long long>(g_character_telemetry.dropped()));
+                        if (!g_character_telemetry.running() && g_character_telemetry.size() && ImGui::Button("Export CSV")) {
+                            try {
+                                auto fname=std::format("./character_telemetry_{}.csv",std::chrono::system_clock::now().time_since_epoch().count());
+                                auto path=g_file_manager.get_project_file(fname.c_str()).get_path();
+                                csv_status=g_character_telemetry.write_csv(path) ? "Saved: "+path.string() : "CSV write failed";
+                            } catch (...) { csv_status="CSV export failed"; }
+                        }
+                        ImGui::TextWrapped("%s",csv_status.c_str());
+                        ImGui::TextDisabled("Frame samples are not a complete substep/ProcessEvent trace.");
+                    }
+                    else if (selected_tab==3)
+                    {
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "MODULE SETTINGS");
+                        ImGui::TextWrapped("Modules are OFF at every launch. Enable only the functions you intend to use.");
+                        ImGui::SeparatorText("Modules");
+                        for (const auto& feature : wouff::features)
+                        {
+                            ImGui::PushID(feature.key);
+                            bool active = wouff::feature_registry::enabled(feature.id);
+                            if (ImGui::Checkbox(feature.title, &active))
+                            {
+                                wouff::feature_registry::set(feature.id, active);
+                                if (!active && feature.id == wouff::feature_id::fly_mode)
+                                    g_wouff_fly_mode_state.store(false);
+                                save_feature_pref(feature.key, active);
+                            }
+                            ImGui::TextDisabled("%s", feature.description);
+                            ImGui::PopID();
+                        }
+                        ImGui::SeparatorText("Runtime diagnostics");
+                        ImGui::Text("Unreal tick callbacks: %llu", static_cast<unsigned long long>(tick_calls));
+                        ImGui::Text("Snapshot read failures: %llu", static_cast<unsigned long long>(g_snapshot_faults.load(std::memory_order_relaxed)));
+                        ImGui::Text("Local resolver exceptions: %llu", static_cast<unsigned long long>(g_resolver_faults.load(std::memory_order_relaxed)));
+                        // All counters are read on the render thread through atomics.
+                        ImGui::TextDisabled("Controller route failures (total / last SEH code)");
+                        static const char* controller_names[] = {"LocalPlayers", "GameplayStatics", "LocalActor"};
+                        for (int route = 0; route < 3; ++route)
+                            ImGui::Text("C%d %s: %llu / 0x%08lX",
+                                route + 1, controller_names[route],
+                                static_cast<unsigned long long>(g_controller_route_faults[route].load(std::memory_order_relaxed)),
+                                g_controller_route_codes[route].load(std::memory_order_relaxed));
+                        ImGui::TextDisabled("Pawn route failures (total / last SEH code)");
+                        static const char* pawn_names[] = {"Pawn", "K2_GetPawn", "GetPlayerPawn", "GetPlayerCharacter", "LocalActor"};
+                        for (int route = 0; route < 5; ++route)
+                            ImGui::Text("P%d %s: %llu / 0x%08lX",
+                                route + 1, pawn_names[route],
+                                static_cast<unsigned long long>(g_pawn_route_faults[route].load(std::memory_order_relaxed)),
+                                g_pawn_route_codes[route].load(std::memory_order_relaxed));
+
+                        ImGui::Text("World / persistent level: %s / %s", s_snap.world_valid ? "FOUND" : "NOT FOUND", s_snap.level_valid ? "FOUND" : "NOT FOUND");
+                        ImGui::Text("World source: %s", g_world_acquisition_path.load(std::memory_order_relaxed) == 1
+                            ? "Current SDK GWorld" : "no validated world");
+
+                        ImGui::Text("Current GObjects count: %d", g_reference_object_count.load(std::memory_order_relaxed));
+                        ImGui::Text("Reference GObjects probe exceptions: %llu",
+                            static_cast<unsigned long long>(g_reference_object_probe_faults.load(std::memory_order_relaxed)));
+                        ImGui::Text("Session GI / hosting online session: %s / %s",
+                            s_snap.session_gi_valid ? "YES" : "NO",
+                            s_snap.hosting_online_session ? "YES" : "NO");
+                        ImGui::Text("Players in session (GI): %d, GameState PlayerStates: %d",
+                            s_snap.gi_players_in_session, s_snap.gamestate_player_states);
+                        ImGui::Text("Race lobby widget: %s | race mode active: %s | Start forced frames: %lu",
+                            s_snap.race_lobby_widget_found ? "FOUND" : "not found",
+                            s_snap.race_mode_active ? "YES" : "no",
+                            (unsigned long)s_snap.play_button_forced_frames);
+                        ImGui::Text("Race unlock internals: last walk scanned %d objects | UW_Lobby_C class resolved: %s",
+                            g_race_scan_objects.load(std::memory_order_relaxed),
+                            s_race_lobby_class_tried ? (s_race_lobby_class ? "YES" : "NO") : "not tried");
+                        ImGui::Text("Session GI read exceptions: %llu | race widget scan/apply faults: %llu / %llu",
+                            static_cast<unsigned long long>(g_session_gi_read_faults.load(std::memory_order_relaxed)),
+                            static_cast<unsigned long long>(g_race_widget_scan_faults.load(std::memory_order_relaxed)),
+                            static_cast<unsigned long long>(g_race_apply_faults.load(std::memory_order_relaxed)));
+                        ImGui::Text("GWorld read exceptions: %llu",
+                            static_cast<unsigned long long>(g_reference_world_faults.load(std::memory_order_relaxed)));
+
+                        ImGui::Text("Controller resolution path: %d", s_snap.controller_source);
+                        ImGui::Text("Pawn resolution path: %d", s_snap.pawn_source);
+                        ImGui::TextDisabled("Controller: 1=LocalPlayers 2=GameplayStatics 3=LocalActor");
+                        ImGui::TextDisabled("Pawn: 1=Pawn 2=K2 3=GetPlayerPawn 4=Character 5=Actor");
+                        ImGui::Text("Local player controller: %s", (s_snap_valid && s_snap.player_controller_valid) ? "FOUND" : "NOT FOUND");
+                        ImGui::Text("Local pawn: %s", (s_snap_valid && s_snap.pawn_valid) ? "FOUND" : "NOT FOUND");
+                        if (!tick_calls)
+                            ImGui::TextColored(ImVec4(1.f,.52f,.44f,1.f), "Legacy UE game-tick hook inactive; gameplay actions cannot run.");
+                        else if (!s_snap_valid || !s_snap.pawn_valid)
+                            ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f), "Tick active; local pawn not detected. Report this status.");
+                        else
+                            ImGui::TextColored(ImVec4(.54f,.88f,.69f,1.f), "Pawn detected; in-game compatibility not yet verified.");
+                        ImGui::SeparatorText("Interface");
+                        if (ImGui::Checkbox("Open menu at startup", &m_is_open_at_startup->ref<bool>())) save_pref();
+                        if (ImGui::Hotkey("Menu shortcut", g_gui_toggle)) g_editing_gui_keybind = true;
+                        ImGui::TextDisabled("Code provenance & license: see NOTICE.md / LICENSE in sources.");
+                    }
+                    else if (selected_tab==1)
+                    {
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "FLIGHT / FREE CAMERA");
+                        ImGui::TextDisabled("Fly is optional; current compatibility build enables it in standalone practice only.");
+                        if (!wouff::feature_registry::enabled(wouff::feature_id::fly_mode))
+                            ImGui::TextWrapped("Enable the Fly module in Settings to use F7.");
+                        else
+                        {
+                            bool fly_enabled = g_wouff_fly_mode_state.load();
+                            if (ImGui::Checkbox("Fly enabled", &fly_enabled)) g_wouff_fly_mode_state.store(fly_enabled);
+                            ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
+                            float speed = g_fly_speed.load(std::memory_order_relaxed);
+                            if (ImGui::SliderFloat("Fly speed (cm/s)", &speed, 100.f, 3000.f, "%.0f"))
+                                g_fly_speed.store(speed, std::memory_order_relaxed);
+                            bool scroll = g_fly_scroll_adjust.load(std::memory_order_relaxed);
+                            if (ImGui::Checkbox("Mouse wheel changes Fly speed", &scroll))
+                                g_fly_scroll_adjust.store(scroll, std::memory_order_relaxed);
+                            ImGui::TextDisabled("Space = world up | Ctrl = world down | F7 = toggle Fly");
+                            ImGui::TextDisabled("Mouse wheel adjusts speed during Fly with the menu closed.");
+                        }
+                        if (wouff::feature_registry::enabled(wouff::feature_id::free_camera))
+                            ImGui::Hotkey("Free camera hotkey", g_wouff_freecam_hotkey);
+                        if (!tick_calls) ImGui::TextDisabled("Unreal tick not detected. Check Settings / Runtime diagnostics.");
+                    }
+                    else if (selected_tab==0)
+                    {
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CUT PRACTICE / CHECKPOINTS");
+                        ImGui::TextWrapped("20 practice slots. Capture a safe start point, then use F8 to repeat it.");
+                        ImGui::TextWrapped("Co-op worked in the previous working DLL. This build still needs a multiplayer test; checkpoints target your character.");
+                        if (!wouff::feature_registry::enabled(wouff::feature_id::teleport))
+                            ImGui::TextWrapped("Enable the Teleport module in Settings first.");
+                        else
+                        {
+                            ImGui::Hotkey("Save current position", g_wouff_save_current_position);
+                            ImGui::Hotkey("Recall last position", g_wouff_tp_to_latest_saved_position);
+                        }
+                    }
+                    else
+                    {
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "VISUALS / DEBUG");
+                        ImGui::TextDisabled("Optional overlays; nothing enabled automatically.");
+                        ImGui::TextDisabled("With INSERT open, drag a HUD widget by its title bar to reposition it.");
+                        if (!wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug) &&
+                            !wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud))
+                            ImGui::TextWrapped("Enable a visual module in Settings.");
+                    }
+                    if ((selected_tab==0 || selected_tab==2) && (!s_snap_valid || !s_snap.pawn_valid))
+                        ImGui::TextColored(ImVec4(1.f,.60f,.37f,1.f), "No active local character detected. See Settings > Runtime diagnostics.");
+
+					// ===== 游戏内功能：全部消费游戏主线程快照，渲染线程不再解引用 UE 对象 =====
+					if (s_snap_valid && s_snap.pawn_valid)
+					{
+						const auto& current_pos = s_snap.pawn_translation;
+
+						static auto positions_file_path =
+						    g_file_manager.get_project_file("./positions.json").get_path();
+
+								if (selected_tab == 0 && s_snap.gs_game_valid)
+                        ImGui::Text("Game timer: %d", s_snap.gs_game_timer);
+
+					if (selected_tab == 0 && wouff::feature_registry::enabled(wouff::feature_id::teleport))
+						{
+
+                            static wouff::practice::custom_cut_panel s_custom_cuts;
+                            static auto s_custom_cut_path =
+                                g_file_manager.get_project_file("./practice_custom_cuts.json").get_path();
+                            s_custom_cuts.draw(s_custom_cut_path, current_pos.X, current_pos.Y, current_pos.Z,
+                                s_snap_valid && s_snap.pawn_valid,
+                                [](double x, double y, double z)
+                                {
+                                    request_teleport(SDK::FVector{x,y,z});
+                                });
+                            if (ImGui::CollapsingHeader("w0uFF Practice — Known Cuts", ImGuiTreeNodeFlags_DefaultOpen))
+                            {
+                                ImGui::TextWrapped("Community cuts by area. Precise X/Y/Z are NOT publicly verified: capture each start once before teleporting.");
+                                ImGui::TextDisabled("Local character only. Coop/chain synchronization is NOT validated.");
+                                ImGui::Hotkey("Repeat selected cut (F8)", g_repeat_checkpoint_hotkey);
+                                const auto cut_count = static_cast<int>(practice_cuts.size());
+                                if (selected_practice_cut < 0 || selected_practice_cut >= cut_count)
+                                    selected_practice_cut = 0;
+                                if (ImGui::BeginCombo("Known cut", practice_cuts[static_cast<std::size_t>(selected_practice_cut)].reference.title.data()))
+                                {
+                                    for (int i = 0; i < cut_count; ++i)
+                                    {
+                                        const auto& entry = practice_cuts[static_cast<std::size_t>(i)];
+                                        const bool chosen = i == selected_practice_cut;
+                                        if (ImGui::Selectable(entry.reference.title.data(), chosen))
+                                            selected_practice_cut = i;
+                                        if (chosen)
+                                            ImGui::SetItemDefaultFocus();
+                                    }
+                                    ImGui::EndCombo();
+                                }
+                                auto& cut = practice_cuts[static_cast<std::size_t>(selected_practice_cut)];
+                                ImGui::TextWrapped("%s", cut.reference.description.data());
+                                ImGui::TextDisabled("Evidence: %s", cut.reference.evidence.data());
+                                if (ImGui::TreeNode("Comment faire le cut — SOLO / DUO"))
+                                {
+                                    ImGui::TextColored(ImVec4(.8f, .8f, .3f, 1.f), "Conseils d entrainement, pas execution garantie.");
+                                    ImGui::SeparatorText("SOLO");
+                                    ImGui::TextWrapped("%s", cut.reference.solo_tip.data());
+                                    ImGui::SeparatorText("DUO");
+                                    ImGui::TextWrapped("%s", cut.reference.duo_tip.data());
+                                    ImGui::TextDisabled("Le partenaire et la chaine ne sont PAS teletransportes ensemble.");
+                                    ImGui::TreePop();
+                                }
+                                if (ImGui::Button("Copier le lien du guide"))
+                                    ImGui::SetClipboardText(cut.reference.guide_url.data());
+                                if (cut.position)
+                                    ImGui::Text("Calibrated: X %.2f / Y %.2f / Z %.2f",
+                                        cut.position->x, cut.position->y, cut.position->z);
+                                else
+                                    ImGui::TextDisabled("NOT CALIBRATED — teleport disabled");
+
+                                if (ImGui::Button("Capture current position as this cut start"))
+                                {
+                                    const wouff::cut_position pos{current_pos.X, current_pos.Y, current_pos.Z};
+                                    if (pos.valid())
+                                    {
+                                        cut.position = pos;
+                                        practice_save_error = !save_practice_checkpoints(practice_file_path, practice_cuts);
+                                    }
+                                }
+                                ImGui::SameLine();
+                                if (!cut.position)
+                                    ImGui::BeginDisabled();
+                                if (ImGui::Button("Teleport / Repeat"))
+                                {
+                                    if (cut.position)
+                                    {
+                                        const auto& pos = *cut.position;
+                                        request_teleport(SDK::FVector{pos.x, pos.y, pos.z});
+                                    }
+                                }
+                                if (!cut.position)
+                                    ImGui::EndDisabled();
+                                if (cut.position && ImGui::Button("Clear this cut calibration"))
+                                {
+                                    cut.position.reset();
+                                    practice_save_error = !save_practice_checkpoints(practice_file_path, practice_cuts);
+                                }
+                                if (ImGui::Button("Reload presets from JSON"))
+                                    practice_load_error = !load_practice_checkpoints(practice_file_path, practice_cuts);
+                                if (practice_load_error)
+                                    ImGui::TextColored(ImVec4(1.f, .4f, .4f, 1.f), "Invalid/unreadable checkpoint JSON (not overwritten on startup)");
+                                if (practice_save_error)
+                                    ImGui::TextColored(ImVec4(1.f, .4f, .4f, 1.f), "Could not save practice_checkpoints.json");
+                                ImGui::TextDisabled("Guide: %s", cut.reference.guide_url.data());
+                                ImGui::TextDisabled("Saved file: practice_checkpoints.json");
+                                ImGui::Separator();
+                            }
+								ImGui::Separator();
+
+								// Show the player's current position
+							ImGui::Text("Player Position: X: %.2f | Y: %.2f | Z: %.2f",
+							            current_pos.X,
+							            current_pos.Y,
+							            current_pos.Z);
+
+							ImGui::SeparatorText("Custom Position");
+							static SDK::FVector3f new_set_position{current_pos.X, current_pos.Y, current_pos.Z};
+							ImGui::InputFloat("X", &new_set_position.X);
+							ImGui::InputFloat("Y", &new_set_position.Y);
+							ImGui::InputFloat("Z", &new_set_position.Z);
+
+							static nlohmann::json json;
+							static std::vector<std::string> positionNames;
+
+							if (ImGui::Button("Teleport To Custom Position"))
+							{
+								SDK::FVector pos{new_set_position.X, new_set_position.Y, new_set_position.Z};
+								request_teleport(pos);
+							}
+
+							ImGui::SeparatorText("JSON File");
+
+							// Load JSON file and display named positions
+							static std::string selectedPosition;
+
+							static bool load_once = true;
+							if (ImGui::Button("Refresh Positions From JSON File") || load_once)
+							{
+								load_once = false;
+								std::ifstream file(positions_file_path);
+								if (file.is_open())
+								{
+									try
+									{
+										file >> json;
+										positionNames.clear();
+										for (auto& el : json["positions"].items())
+										{
+											positionNames.push_back(el.key());
+										}
+										std::sort(positionNames.begin(), positionNames.end());
+									}
+									catch (const std::exception& e)
+									{
+										LOG(ERROR) << e.what();
+									}
+								}
+							}
+
+							static int currentIndex = 0;
+							static bool once        = true;
+							if (once && positionNames.size())
+							{
+								once             = false;
+								selectedPosition = positionNames[0];
+							}
+
+							if (ImGui::Combo(
+							        "Selected Position",
+							        &currentIndex,
+							        [](void* vec, int idx, const char** out_text)
+							        {
+								        std::vector<std::string>* vector = reinterpret_cast<std::vector<std::string>*>(vec);
+								        if (idx < 0 || idx >= vector->size())
+								        {
+									        return false;
+								        }
+								        *out_text = vector->at(idx).c_str();
+								        return true;
+							        },
+							        reinterpret_cast<void*>(&positionNames),
+							        positionNames.size()))
+							{
+								selectedPosition = positionNames[currentIndex];
+							}
+
+							if (selectedPosition.size() && ImGui::Button("Teleport To Selected Position"))
+							{
+								SDK::FVector teleport_pos = current_pos;
+								try
+								{
+									teleport_pos.X = json["positions"][selectedPosition]["X"];
+									teleport_pos.Y = json["positions"][selectedPosition]["Y"];
+									teleport_pos.Z = json["positions"][selectedPosition]["Z"];
+								}
+								catch (const std::exception& e)
+								{
+									LOG(ERROR) << e.what();
+								}
+
+								request_teleport(teleport_pos);
+							}
+
+							if (selectedPosition.size() && ImGui::Button("Delete Selected Position From File"))
+							{
+								try
+								{
+									json["positions"].erase(selectedPosition);
+
+									save_to_json_file(positions_file_path,
+									                  json,
+									                  [&]()
+									                  {
+										                  std::erase_if(positionNames,
+										                                [&](auto& a)
+										                                {
+											                                return a == selectedPosition;
+										                                });
+										                  std::sort(positionNames.begin(), positionNames.end());
+									                  });
+								}
+								catch (const std::exception& e)
+								{
+									LOG(ERROR) << e.what();
+								}
+							}
+
+							ImGui::Separator();
+
+							static char positionName[128] = "";
+							ImGui::InputText("Position Name", positionName, IM_ARRAYSIZE(positionName));
+							if (strlen(positionName) > 0)
+							{
+								if (ImGui::Button("Save Current Position To JSON File"))
+								{
+									try
+									{
+										json["positions"][positionName] = {{"X", current_pos.X},
+										                                   {"Y", current_pos.Y},
+										                                   {"Z", current_pos.Z}};
+
+										save_to_json_file(positions_file_path,
+										                  json,
+										                  [&]()
+										                  {
+											                  positionNames.push_back(positionName);
+											                  std::sort(positionNames.begin(), positionNames.end());
+										                  });
+									}
+									catch (const std::exception& e)
+									{
+										LOG(ERROR) << e.what();
+									}
+								}
+							}
+							else
+							{
+								ImGui::Text("Please enter a valid position name for saving to JSON File");
+							}
+
+						} // Teleport controls
+						if (selected_tab == 2 && wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug) && ImGui::CollapsingHeader("Hitbox Debug"))
+						{
+							ImGui::Checkbox("Proximity Based", &g_draw_hitbox_proximity_based);
+							ImGui::Checkbox("Draw Player Foot Position", &g_draw_g_pawn_foot_pos);
+							ImGui::Checkbox("Draw Debug Sphere", &g_draw_g_pawn_hitbox);
+							ImGui::SliderFloat("Debug Sphere Sphere Radius", &g_draw_g_pawn_sphere_radius_hitbox, 1, 5000);
+							ImGui::InputFloat("Debug Sphere Sphere Radius##2", &g_draw_g_pawn_sphere_radius_hitbox);
+							ImGui::SliderInt("Debug Sphere Sphere Segment Count", &g_draw_g_pawn_sphere_segment_count, 1, 100);
+							ImGui::InputInt("Debug Sphere Sphere Segment Count##2", &g_draw_g_pawn_sphere_segment_count);
+							if (ImGui::ColorEdit4("Debug Sphere Sphere Color",
+							                      &g_draw_pawn_sphere_hitbox_color_edit.x))
+							{
+								g_draw_pawn_sphere_hitbox_color_final = ImGui::ColorConvertFloat4ToU32(g_draw_pawn_sphere_hitbox_color_edit);
+							}
+							static float debug_sphere_x = 0;
+							static float debug_sphere_y = 0;
+							static float debug_sphere_z = 0;
+							if (ImGui::InputFloat("Sphere X", &debug_sphere_x))
+							{
+								g_draw_pawn_sphere_position = {debug_sphere_x, debug_sphere_y, debug_sphere_z};
+							}
+							if (ImGui::InputFloat("Sphere Y", &debug_sphere_y))
+							{
+								g_draw_pawn_sphere_position = {debug_sphere_x, debug_sphere_y, debug_sphere_z};
+							}
+							if (ImGui::InputFloat("Sphere Z", &debug_sphere_z))
+							{
+								g_draw_pawn_sphere_position = {debug_sphere_x, debug_sphere_y, debug_sphere_z};
+							}
+							if (ImGui::Button("Debug Sphere - Place At Custom Position"))
+							{
+								g_draw_pawn_sphere_position = {debug_sphere_x, debug_sphere_y, debug_sphere_z};
+							}
+							if (ImGui::Button("Debug Sphere - Place At Current Position"))
+							{
+								g_draw_pawn_sphere_position = s_snap.pawn_translation;
+							}
+							if (ImGui::Button("Debug Sphere - Attach To Player"))
+							{
+								g_draw_pawn_sphere_position = {};
+							}
+
+							// 500m 内 actor 列表（主线程采集进快照，这里只显示）
+							for (int ai = 0; ai < s_snap.actor_count; ai++)
+							{
+								const auto& a = s_snap.actors[ai];
+								ImGui::PushID(ai);
+								ImGui::Text("[%d] %s (%.2f | Y: %.2f | Z: %.2f)", ai + 1, a.name, a.pos.X, a.pos.Y, a.pos.Z);
+								if (wouff::feature_registry::enabled(wouff::feature_id::teleport) && ImGui::Button("Teleport To"))
+								{
+									SDK::FVector pos = a.pos;
+									request_teleport(pos);
+								}
+								ImGui::PopID();
+							}
+						}
+					}
+				    ImGui::EndChild();
+				}
+				ImGui::End();
+			}
+		}
+
+		pop_theme_colors();
+	}
+
+	void gui::save_default_style()
+	{
+		memcpy(&m_default_config, &ImGui::GetStyle(), sizeof(ImGuiStyle));
+	}
+
+	void gui::restore_default_style() const
+	{
+		memcpy(&ImGui::GetStyle(), &m_default_config, sizeof(ImGuiStyle));
+	}
+
+	void gui::push_theme_colors()
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.27f,.18f,.44f,1.f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.39f,.24f,.63f,1.f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.53f,.32f,.79f,1.f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(.12f,.12f,.19f,1.f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(.20f,.17f,.33f,1.f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(.28f,.19f,.49f,1.f));
+    }
+
+    void gui::pop_theme_colors()
+    {
+        ImGui::PopStyleColor(6);
+    }
+
+	void gui::wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+	{
+		if (msg == WM_KEYUP && wparam == g_gui_toggle.get_vk_value())
+		{
+			// Persist and restore the cursor position between menu instances.
+			static POINT cursor_coords{};
+			if (g_gui->m_is_open)
+			{
+				GetCursorPos(&cursor_coords);
+			}
+			else if (cursor_coords.x + cursor_coords.y != 0)
+			{
+				SetCursorPos(cursor_coords.x, cursor_coords.y);
+			}
+
+			toggle(g_editing_gui_keybind || !m_is_open);
+			if (g_editing_gui_keybind)
+			{
+				g_editing_gui_keybind = false;
+			}
+
+			LOG(DEBUG) << "w0uFF menu toggled: " << (m_is_open ? "visible" : "hidden");
+		}
+
+		// 存档：位置取自游戏主线程快照（消息线程不解引用 UE 对象）
+		if (wouff::feature_registry::enabled(wouff::feature_id::teleport) && msg == WM_KEYUP && wparam == g_wouff_save_current_position.get_vk_value())
+		{
+			game_snapshot_t snap;
+			if (snapshot_read(&snap) && snap.pawn_valid)
+			{
+				g_latest_saved_position = snap.pawn_translation;
+			}
+		}
+
+        // F8: repeat the selected, already calibrated cut without reopening the menu.
+        // The UI thread resolves the selected position, avoiding cross-thread reads.
+        if (msg == WM_KEYUP && wparam != 0 &&
+            wparam == g_repeat_checkpoint_hotkey.get_vk_value() &&
+            wouff::feature_registry::enabled(wouff::feature_id::teleport))
+            g_repeat_checkpoint_request.store(true);
+
+		// 传送：只发请求，由游戏主线程执行
+		if (wouff::feature_registry::enabled(wouff::feature_id::teleport) && msg == WM_KEYUP && wparam == g_wouff_tp_to_latest_saved_position.get_vk_value() && g_latest_saved_position)
+		{
+			request_teleport(*g_latest_saved_position);
+		}
+
+        if (msg == WM_MOUSEWHEEL && !m_is_open &&
+            wouff::feature_registry::enabled(wouff::feature_id::fly_mode) &&
+            g_wouff_fly_mode_state.load(std::memory_order_acquire) &&
+            g_fly_scroll_adjust.load(std::memory_order_relaxed))
+        {
+            const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA;
+            const float speed = g_fly_speed.load(std::memory_order_relaxed);
+            g_fly_speed.store(std::clamp(speed + delta * 100.f, 100.f, 3000.f),
+                std::memory_order_relaxed);
+            return;
+        }
+		if (wouff::feature_registry::enabled(wouff::feature_id::fly_mode) && msg == WM_KEYUP && wparam == g_wouff_fly_mode.get_vk_value())
+		{
+			// 只切状态；真正应用由每帧逻辑在角色就绪时完成（按键瞬间不在关卡里也不丢键）
+			g_wouff_fly_mode_state = !g_wouff_fly_mode_state;
+		}
+
+
+		// 自由视角：只发请求，由游戏主线程执行（CheatManager 创建 + ToggleDebugCamera）
+		if (wouff::feature_registry::enabled(wouff::feature_id::free_camera) && msg == WM_KEYUP && wparam == g_wouff_freecam_hotkey.get_vk_value())
+		{
+			g_freecam_request = true;
+		}
+	}
+
+	// TODO: Cleanup all this
+	using ClipCursor_t           = BOOL (*)(const RECT* lpRect);
+	ClipCursor_t orig_ClipCursor = nullptr;
+
+	static BOOL hook_ClipCursor(const RECT* lpRect)
+	{
+		if (!g_gui || !g_gui->is_open())
+		{
+			return orig_ClipCursor(lpRect);
+		}
+
+		return 1;
+	}
+
+	// TODO: Cleanup all this
+	template<class F>
+	bool EachImportFunction(HMODULE module, const char* dllname, const F& f)
+	{
+		if (module == 0)
+		{
+			return false;
+		}
+
+		size_t ImageBase             = (size_t)module;
+		PIMAGE_DOS_HEADER pDosHeader = (PIMAGE_DOS_HEADER)ImageBase;
+		if (pDosHeader->e_magic != IMAGE_DOS_SIGNATURE)
+		{
+			return false;
+		}
+		PIMAGE_NT_HEADERS pNTHeader = (PIMAGE_NT_HEADERS)(ImageBase + pDosHeader->e_lfanew);
+
+		size_t RVAImports = pNTHeader->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+		if (RVAImports == 0)
+		{
+			return false;
+		}
+
+		IMAGE_IMPORT_DESCRIPTOR* pImportDesc = (IMAGE_IMPORT_DESCRIPTOR*)(ImageBase + RVAImports);
+		while (pImportDesc->Name != 0)
+		{
+			if (!dllname || stricmp((const char*)(ImageBase + pImportDesc->Name), dllname) == 0)
+			{
+				IMAGE_IMPORT_BY_NAME** func_names = (IMAGE_IMPORT_BY_NAME**)(ImageBase + pImportDesc->Characteristics);
+				void** import_table               = (void**)(ImageBase + pImportDesc->FirstThunk);
+				for (size_t i = 0;; ++i)
+				{
+					if ((size_t)func_names[i] == 0)
+					{
+						break;
+					}
+					const char* funcname = (const char*)(ImageBase + (size_t)func_names[i]->Name);
+					f(funcname, import_table[i]);
+				}
+			}
+			++pImportDesc;
+		}
+		return true;
+	}
+
+	// TODO: Cleanup all this
+	template<class T>
+	static void ForceWrite(T& dst, const T& src)
+	{
+		DWORD old_flag;
+		::VirtualProtect(&dst, sizeof(T), PAGE_EXECUTE_READWRITE, &old_flag);
+		dst = src;
+		::VirtualProtect(&dst, sizeof(T), old_flag, &old_flag);
+	}
+
+	void gui::toggle_mouse() const
+	{
+		auto& io = ImGui::GetIO();
+
+		if (m_is_open)
+		{
+			io.MouseDrawCursor  = true;
+			io.ConfigFlags     &= ~ImGuiConfigFlags_NoMouse;
+			io.ConfigFlags     &= ~ImGuiConfigFlags_NoMouseCursorChange;
+
+			// TODO: Cleanup all this
+			static bool first_time = true;
+			if (first_time)
+			{
+				first_time = false;
+
+				if (GetModuleHandleA("user32.dll"))
+				{
+					orig_ClipCursor = &ClipCursor;
+
+					EachImportFunction(::GetModuleHandleA(0),
+					                   "user32.dll",
+					                   [](const char* funcname, void*& func)
+					                   {
+						                   //if (strcmp(funcname, "SetCursorPos") == 0)
+						                   if (strcmp(funcname, "ClipCursor") == 0)
+						                   {
+							                   ForceWrite<void*>(func, hook_ClipCursor);
+						                   }
+					                   });
+				}
+				else
+				{
+					LOG(ERROR) << "no user32 hook setcus";
+				}
+			}
+		}
+		else
+		{
+			io.MouseDrawCursor  = false;
+			io.ConfigFlags     |= ImGuiConfigFlags_NoMouse;
+			io.ConfigFlags     |= ImGuiConfigFlags_NoMouseCursorChange;
+		}
+	}
+
+	void gui::init_pref()
+	{
+		try
+		{
+			const auto file_name = rom::g_project_name + '-' + rom::g_project_name + '-' + "GUI.cfg";
+			m_file_path          = g_file_manager.get_project_folder("config").get_path() / file_name;
+			if (std::filesystem::exists(m_file_path))
+			{
+				m_table = toml::parse_file(m_file_path.c_str());
+			}
+
+			auto init_node = [](toml::table& table, toml::node*& node, const char* node_name, bool default_value)
+			{
+				const auto entry_doesnt_exist = !table.contains(node_name);
+				if (entry_doesnt_exist)
+				{
+					table.insert_or_assign(node_name, default_value);
+				}
+
+				node = table.get(node_name);
+				if (node == nullptr)
+				{
+					LOG(ERROR) << "what";
+				}
+
+				if (node == nullptr || node->type() != toml::node_type::boolean)
+				{
+					LOG(WARNING) << "Invalid serialized data. Clearing " << node_name;
+
+					table.insert_or_assign(node_name, default_value);
+					node = table.get(node_name);
+					if (node == nullptr)
+					{
+						LOG(ERROR) << "what2";
+					}
+				}
+			};
+
+			constexpr auto is_open_at_startup_name = "is_open_at_startup";
+			init_node(m_table, m_is_open_at_startup, is_open_at_startup_name, false);
+			constexpr auto onboarded_name = "onboarded";
+			init_node(m_table, m_onboarded, onboarded_name, false);
+
+			// Separate persisted feature gates from hotkey and UI settings.
+			auto* feature_table = m_table["wouff_features"].as_table();
+			if (!feature_table)
+			{
+				m_table.insert_or_assign("wouff_features", toml::table{});
+				feature_table = m_table["wouff_features"].as_table();
+			}
+			for (const auto& feature : wouff::features)
+			{
+				// Deliberately ignore persisted ON values: user requests an all-OFF launch.
+				wouff::feature_registry::set(feature.id, false);
+				feature_table->insert_or_assign(feature.key, false);
+			}
+
+			save_pref();
+
+			toggle(m_is_open_at_startup->ref<bool>());
+		}
+		catch (const std::exception& e)
+		{
+			LOG(INFO) << "Failed init hotkeys: " << e.what();
+
+			toggle(false);
+		}
+	}
+
+	void gui::save_feature_pref(const char* feature_key, bool enabled)
+	{
+		if (auto* table = m_table["wouff_features"].as_table())
+		{
+			table->insert_or_assign(feature_key, enabled);
+			save_pref();
+		}
+	}
+
+	void gui::save_pref() const
+	{
+		std::ofstream file_stream(m_file_path, std::ios::out | std::ios::trunc);
+		if (file_stream.is_open())
+		{
+			file_stream << m_table;
+		}
+		else
+		{
+			LOG(WARNING) << "Failed to save pref.";
+		}
+	}
+} // namespace big

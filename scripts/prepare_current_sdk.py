@@ -1,0 +1,33 @@
+"""Reconstruct the owner-provided current generated SDK from reviewed delta.
+No cooked game assets or original executable are shipped.
+"""
+from pathlib import Path
+import hashlib,io,shutil,subprocess,tarfile,tempfile
+root=Path('w0uFF-Together')
+sdk=next((root/'src').glob('Dumper-*'))/'CppSDK'
+def hash_file(path):
+    with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+delta=Path('next/current-sdk.zst')
+assert hash_file(delta)=='04f85d7aab10b54c3fc7ff6beadc607c4fce22739920cdbedc3ee9cbe668546c'
+with tempfile.TemporaryDirectory() as temp:
+    temp=Path(temp);old=temp/'old.tar';new=temp/'new.tar';staged=temp/'staged';staged.mkdir()
+    with tarfile.open(old,'w',format=tarfile.GNU_FORMAT) as tar:
+        for p in sorted(sdk.rglob('*')):
+            if not p.is_file():continue
+            data=p.read_bytes().replace(b'\r\n',b'\n')
+            info=tarfile.TarInfo(p.relative_to(sdk).as_posix());info.size=len(data);info.mode=0o644
+            tar.addfile(info,io.BytesIO(data))
+    assert hash_file(old)=='6805047ec93c7ad562b1228fe743e68bd5e5263af5939ae1340f7f5fa902c5e3','Unexpected SDK base'
+    subprocess.run(['zstd','-qd',f'--patch-from={old}',str(delta),'-o',str(new)],check=True)
+    assert hash_file(new)=='b327623157c8df8e5a1dfd568f8d218c8dc871383418adb85475ab6ad59bb7e3'
+    with tarfile.open(new,'r') as tar:
+        for item in tar.getmembers():
+            path=Path(item.name)
+            assert item.isfile() and not path.is_absolute() and '..' not in path.parts
+            target=staged/path;target.parent.mkdir(parents=True,exist_ok=True)
+            data=tar.extractfile(item);assert data is not None
+            target.write_bytes(data.read())
+    assert (staged/'SDK/Basic.hpp').is_file()
+    shutil.rmtree(sdk);shutil.copytree(staged,sdk)
+shutil.copytree('next/overlay',root,dirs_exist_ok=True)
+print('Current SDK reconstructed and verified; runtime overlay applied.')

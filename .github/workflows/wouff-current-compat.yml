@@ -1,0 +1,86 @@
+name: Wouff Together - current SDK compatibility
+on:
+  push:
+    branches: ['dev/current-sdk-race-controls']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Reconstruct baseline and current SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -q wouff-source-v042.zip
+          python -c "import pathlib,base64,gzip; pathlib.Path('runtime-v043.patch').write_bytes(gzip.decompress(base64.b64decode(pathlib.Path('patches/runtime-v043.patch.gz.b64').read_bytes())))"
+          echo "9b8e20da517a24a07c2fc0e433495c0867ef4a6f5b7a6136f4c2e40267490dc6  runtime-v043.patch" | sha256sum -c -
+          git apply --check runtime-v043.patch
+          git apply runtime-v043.patch
+          git apply --check patches/v043-msvc-build-fix.patch
+          git apply patches/v043-msvc-build-fix.patch
+          for script in instrument_player_resolver_v044 resolve_reference_world_v045 patch_gobjects_v046 polish_hud_console_v047 integrate_duel_lobby_v048 improve_fly_teleport_v049 unlock_native_race_v050 harden_native_race_unlock_v051; do python scripts/$script.py; done
+          if ! command -v zstd >/dev/null; then sudo apt-get update && sudo apt-get install -y zstd; fi
+          python scripts/prepare_current_sdk.py
+      - name: Portable tests
+        run: |
+          cmake -S w0uFF-Together -B build-tests -DWOUFF_TESTS_ONLY=ON
+          cmake --build build-tests --parallel 2
+          ctest --test-dir build-tests --output-on-failure
+      - name: Archive source
+        run: zip -qr rebuilt-source.zip w0uFF-Together
+      - uses: actions/upload-artifact@v4
+        with:
+          name: current-sdk-source
+          path: rebuilt-source.zip
+          if-no-files-found: error
+  windows:
+    needs: portable
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-source
+      - name: Extract source and pinned dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($part in @('rebuilt-source.zip','wouff-vendor-1.zip','wouff-vendor-2.zip')) {
+            Expand-Archive -Path $part -DestinationPath '.' -Force
+          }
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Configure and compile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S w0uFF-Together -B check-deps -DWOUFF_VALIDATE_DEPS_ONLY=ON -DWOUFF_USE_VENDORED_DEPS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency check failed' }
+          cmake -S w0uFF-Together -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFINAL=YES -DWOUFF_USE_VENDORED_DEPS=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DLUA_USE_LUAJIT=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build build --config RelWithDebInfo --target w0uFFTogether
+          if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
+      - name: Verify PE and package candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll='build/d3d12_.dll'
+          if (!(Test-Path $dll)) { throw 'Missing DLL' }
+          $exports=(& dumpbin /exports $dll | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $exports -notmatch 'D3D12CreateDevice') { throw 'Invalid proxy' }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item $dll dist/d3d12.dll
+          Copy-Item rebuilt-source.zip dist/rebuilt-source.zip
+          Get-FileHash dist/d3d12.dll -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          path: dist/
+          if-no-files-found: error
