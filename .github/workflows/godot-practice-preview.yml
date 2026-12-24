@@ -115,13 +115,20 @@ jobs:
           $out|Write-Host
           $hashes=@([regex]::Matches(($out -join [Environment]::NewLine),'OBSERVED_VERTICAL_SMOKE round=\d+ launch_m_s=8\.25[^\r\n]* hash=([0-9a-f]{64})') | ForEach-Object {$_.Groups[1].Value})
           if($LASTEXITCODE -ne 0 -or $hashes.Count -ne 2 -or @($hashes|Select-Object -Unique).Count -ne 1 -or ($out -join [Environment]::NewLine) -notmatch 'OBSERVED_MODEL_GHOST_ISOLATION_OK'){throw 'Observed vertical model or ghost isolation failed.'}
+      - name: Verify optional private audio loader without bundled assets
+        shell: pwsh
+        run: |
+          $root=Join-Path $PWD 'godot/project'
+          $out=& $env:GODOT_CONSOLE --headless --path $root -- --smoke-private-audio
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'PRIVATE_AUDIO_OPTIONAL_SMOKE_OK'){throw 'Optional private audio fixture failed.'}
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{
