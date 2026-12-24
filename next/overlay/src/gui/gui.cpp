@@ -196,6 +196,9 @@ namespace big
 	static std::atomic_bool g_wouff_fly_mode_state{false};
 	static hotkey g_wouff_fly_mode("wouff_fly_mode", 'N');
     // UI/input values are published atomically; only the game thread writes UE movement.
+    static constexpr float kFlyMinSpeed = 100.f;
+    static constexpr float kFlyQuickMaxSpeed = 3000.f;
+    static constexpr float kFlyMaxSpeed = 100000.f; // 1000 m/s; bounded to avoid unbounded physics input
     static std::atomic<float> g_fly_speed{600.f};
     static std::atomic<bool> g_fly_scroll_adjust{true};
     static std::atomic_bool g_fly_camera_pitch{true};
@@ -1462,7 +1465,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-6  |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-7  |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -1750,8 +1753,14 @@ static void snapshot_body()
                         if(ImGui::Button("Stop Fly"))g_wouff_fly_mode_state.store(false);
                         ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
                         float speed = g_fly_speed.load(std::memory_order_relaxed);
-                        if (ImGui::SliderFloat("Fly speed (cm/s)", &speed, 100.f, 3000.f, "%.0f"))
+                        float quick_speed=std::min(speed,kFlyQuickMaxSpeed);
+                        if (ImGui::SliderFloat("Quick Fly speed (cm/s)", &quick_speed, kFlyMinSpeed, kFlyQuickMaxSpeed, "%.0f")) {
+                            speed=quick_speed;
                             g_fly_speed.store(speed, std::memory_order_relaxed);
+                        }
+                        if (ImGui::InputFloat("Custom Fly speed (cm/s)",&speed,100.f,1000.f,"%.0f") && std::isfinite(speed))
+                            g_fly_speed.store(std::clamp(speed,kFlyMinSpeed,kFlyMaxSpeed),std::memory_order_relaxed);
+                        ImGui::TextDisabled("Current base speed: %.0f cm/s | maximum %.0f",g_fly_speed.load(),kFlyMaxSpeed);
                         bool scroll = g_fly_scroll_adjust.load(std::memory_order_relaxed);
                         if (ImGui::Checkbox("Mouse wheel changes Fly speed", &scroll))
                             g_fly_scroll_adjust.store(scroll, std::memory_order_relaxed);
@@ -2207,7 +2216,8 @@ static void snapshot_body()
         {
             const float delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA;
             const float speed = g_fly_speed.load(std::memory_order_relaxed);
-            g_fly_speed.store(std::clamp(speed + delta * 100.f, 100.f, 3000.f),
+            const float step=std::max(100.f,speed*0.025f);
+            g_fly_speed.store(std::clamp(speed + delta * step, kFlyMinSpeed, kFlyMaxSpeed),
                 std::memory_order_relaxed);
             return;
         }
