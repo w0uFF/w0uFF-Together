@@ -4,14 +4,16 @@
 
 w0uFF Together includes a **Practice Studio** for practicing cuts, moving around the map and exploring experimental 1v1 Race features.
 
-**Platform:** Windows x64 · DirectX 12 [NOT UPDATED FOR LATEST PATCH WITH THE NEW MAP. I want to finish map with my friends first]
+**Platform:** Windows x64 · DirectX 12
+
+**Latest development build:** [dev-36-1](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-1), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
 > This mod is in active development. Some features, especially multiplayer Race mode, are experimental and are not yet fully playable.
 
 ## Installation
 
 1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
-   **Direct download (dev-35-1):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-35-1/d3d12.dll)
+   **Direct download (dev-36-1):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-1/d3d12.dll) · [Previous dev-35-1 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-35-1)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -22,7 +24,7 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 5. Press **`INSERT`** in-game to open the w0uFF Together menu.
 
 > [!NOTE]
-> This direct download is automatically updated after each successful development Release. Previous builds remain available from the [Releases page](https://github.com/w0uFF/w0uFF-Together/releases).
+> Close the game before replacing the DLL. Previous builds remain available from the [Releases page](https://github.com/w0uFF/w0uFF-Together/releases).
 
 ## Features
 
@@ -33,6 +35,18 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 - The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
+
+## dev-36-1 development update
+
+- Current SDK compatibility: Windows x64 binary compiles; in-game Fly and other runtime paths require verification.
+- Race 1–4: private lobby host readiness for real selected players. Standalone Race PAK was tested in 1v1; the DLL integration is not yet verified in-game.
+- B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Profile installation and authenticated peer compatibility are still being integrated; modified Race launches remain locked.
+- Character CSV telemetry: opt-in, bounded capture of local position, velocity, acceleration, jump, wing, and ground-contact observations. Inferred events are not a full engine trace.
+- **Experimental:** Unchained and configurable initial Race countdown (1–120 minutes), pending runtime verification.
+
+All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
+
+[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-1) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51476400811) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
 
 ## Controls
 
@@ -59,7 +73,7 @@ Windows development builds are published through **[GitHub Releases](https://git
 
 w0uFF Together is based on **[UnchainedTogether](https://github.com/xiaoxiao921/UnchainedTogether)**, originally created by **xiaoxiao921**. Thanks to the original author for making this project possible.
 
-w0uFF Together retains and extends GPL-licensed code from the original project and includes additional work by w0uFF. See the repository's `LICENSE` and `NOTICE.md` for the GPL-3.0 terms, attribution and notices for included third-party components.
+w0uFF Together retains and extends GPL-licensed code from the original project and includes additional work by w0uFF. The alternative B-Hop approach is credited to **JnkProd (Claude)**. See the repository's `LICENSE` and `NOTICE.md` for the GPL-3.0 terms, attribution and notices for included third-party components.
 
 ## Feedback and issues
 
