@@ -1,0 +1,20 @@
+# Godot Practice Simulator & TAS Lab
+
+An independent, original-art training simulator for the Chained Together course shape and mechanics. Development branch: `dev/godot-practice-simulator`. Do not include proprietary UE game packages, raw exported level JSON, original meshes or other licensed assets in the public repository. Private input files remain separate. Use owner-authorized or properly licensed assets; user provided a private Audio.zip to review before use.
+
+## Goals
+- Recover a geometry/collision and actor index from the owner's vanilla level extracts, preserving absolute transformations, streaming-level placements, map origin and units (UE Z-up centimeters to Godot Y-up meters). The main map file L_Game02 contains 104,160 object entries, 1,855 BodySetup entries (1,790 AggGeom) and 239 rescue actors. Twenty sublevels are available. Main-map Height0 is Z=2,790 cm; the user's coordinate sample corroborates displayed altitude. Find Return to Hell independently and avoid assuming the maps share an origin.
+- Reconstruct plausible walkable course using verified collision geometry (convex/body setup, boxes, mesh-dependent geometry and complex collision), obstacle phases and pad forces. Reconstruct the course research model locally, with original visual direction via approved asset packs, not a public clone of proprietary content. No fabricated geometry claimed exact.
+- Calibrate against original character movement and telemetry (B-Hop, air strafing, gravity, jump, pad impulse timing, wings, chains, contact/landing state). Blueprint code is evidence; Chaos behavior differs from Godot, calibration required. Pad sets velocity to zero, then delayed impulse; normal jump resets Z. Compare actual sequences against vanilla runtime.
+- TAS is a deterministic scripted input player, **not an autonomous AI**. Dot will analyze terrain/physics and program/optimize sequences with offline search and simulation. Start without known community cuts. Use fixed ticks, frame stepping, inputs (W/A/S/D, jump, mouse yaw/pitch), seeded/reproducible state, replay hashes and snapshots. No Fly/TP in measured runs. Validate in the actual game before claiming time; record provides benchmark after discovery, not input to route selection.
+- Replay overlay must show the exact scripted inputs per tick, movement/camera direction, velocity, contact, pad impulse timing and splits. Scrub/frame-step/slow-mo. Compare TAS, world record and owner's human runs after independent route search. Faster than WR is a goal, not a guarantee.
+- One permanent Wouff-Godot-Test.bat: automatically fetch latest verified test package from this branch's build pipeline, validate checksums, preserve user saves, run directly; do not require new BAT each build. Deliver after the first actual tested runnable build. 
+- Godot original style and audio, source structure modular. Keep 3D original art independent of collision reconstruction. QWERTY and rebindable controls. Ghost races: up to ten own runs or TAS reference, colored collisionless ghosts with replay progress, minimap, timestamps and splits.
+- Only compare compatible map/version/rules. No official records from TAS or assisted runs. Owner can use discoveries for manually reproduced vanilla cuts subject to rules.
+
+## Implementation stages
+1. Private level inventory & transform resolution; height/rescue/obstacle/pad catalogue, collision coverage audit and missing dependency export list. 
+2. Small representative course segment and minimal deterministic movement harness, verify against original traces. Build executable and first permanent Windows test launcher.
+3. Full map-as-research collision scene, dynamic obstacles and checkpoint browser; identify gaps instead of inventing imported surfaces. 
+4. Scripted TAS and input overlay, route search via offline maths/simulation. Compare to vanilla physics and real times.
+5. Ghost racing/HUD/minimap/interactive checkpoint catalogue. Original visual/sound design; expand only after gameplay calibration.
