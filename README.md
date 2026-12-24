@@ -11,7 +11,7 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 ## Installation
 
-1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
+1. **Download `d3d12.dll`** from the [current native development release (DEV-36-21)](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-21).  
    **Direct download (dev-36-21):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-21/d3d12.dll)
 2. Open your Chained Together game folder:
    ```text
