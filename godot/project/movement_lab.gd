@@ -1,6 +1,7 @@
 extends Node3D
 ## Original primitive sandbox to calibrate movement, not a reconstruction of Chaos.
 ## Distances in metres. Only gravity/jump/pad timing come from decoded vanilla data.
+const GhostArchive = preload("res://ghost_archive.gd")
 const TICK_HZ := 240
 const GRAVITY := 26.0
 const JUMP_DELTA_V := 12.75
@@ -38,11 +39,25 @@ var smoke_duration := 900
 var warmup_ticks := 0
 var smoke_round := 0
 var smoke_first_hash := ""
+var ghost_frames: Array = []
+var ghost_runs: Array[Dictionary] = []
+var ghost_nodes: Array[MeshInstance3D] = []
+var ghost_label: Label
+var ghost_enabled := true
+var ghost_limit := 10
+var ghost_status := ""
+var ghost_smoke := false
+var ghost_test_directory := ""
+
 
 func _ready() -> void:
 	Engine.physics_ticks_per_second=TICK_HZ
-	smoke="--smoke-lab" in OS.get_cmdline_user_args()
+	ghost_smoke="--smoke-ghosts" in OS.get_cmdline_user_args()
+	smoke="--smoke-lab" in OS.get_cmdline_user_args() or ghost_smoke
+	if ghost_smoke:
+		ghost_test_directory="user://ghost_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
 	build_scene()
+	if not smoke: refresh_ghosts()
 	reset_run()
 	if smoke:
 		mode="SCRIPTED SMOKE"
@@ -74,7 +89,8 @@ func build_scene() -> void:
 	panel.add_child(margin);var content:=VBoxContainer.new();margin.add_child(content)
 	mode_label=Label.new();mode_label.add_theme_font_size_override("font_size",22);content.add_child(mode_label)
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 start/finish recording  •  F6 replay last recording\nEsc release cursor  •  F2 return to browser\nResearch approximation — not an official TAS run";content.add_child(help)
+	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor  •  F2 return to browser\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -100,12 +116,23 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_ESCAPE:Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
-			KEY_R:mode="MANUAL";reset_run()
+			KEY_R:
+				if mode=="RECORDING":ghost_status="Recording discarded (reset)."
+				mode="MANUAL";reset_run()
+			KEY_F7:
+				ghost_enabled=not ghost_enabled
+				ghost_status="Ghosts on." if ghost_enabled else "Ghosts off."
+			KEY_F8:
+				var counts := [1,3,5,10]
+				ghost_limit=counts[(counts.find(ghost_limit)+1)%counts.size()]
+				ghost_status="Show up to %d ghosts." % ghost_limit
+				refresh_ghosts()
 			KEY_F2:Input.mouse_mode=Input.MOUSE_MODE_VISIBLE;get_tree().change_scene_to_file("res://Main.tscn")
 			KEY_F5:
 				if mode=="RECORDING":mode="MANUAL";save_recording()
-				else:recording.clear();reset_run();mode="RECORDING"
+				else:recording.clear();ghost_frames.clear();reset_run();mode="RECORDING";ghost_status="Recording a new run."
 			KEY_F6:
+				if mode=="RECORDING":ghost_status="Save or reset the active recording first.";return
 				load_recording()
 				if not replay.is_empty():
 					reset_run()
@@ -124,6 +151,7 @@ func _physics_process(delta: float) -> void:
 		warmup_ticks-=1
 		pending_mouse=Vector2.ZERO
 		mode_label.text="WOUFF / MOVEMENT LAB — settling start"
+		for ghost in ghost_nodes:ghost.visible=false
 		return
 	var row:Dictionary
 	if mode=="SCRIPTED SMOKE" or mode=="REPLAY":
@@ -133,8 +161,29 @@ func _physics_process(delta: float) -> void:
 				print("MOVEMENT_LAB_SMOKE ","round=",smoke_round," pad_contacts=",pad_contacts," pad_impulses=",pad_impulses," apex_m=",max_altitude," replay_sha256=",digest)
 				if pad_contacts<1 or pad_impulses<1 or max_altitude<3.0:
 					get_tree().quit(2);return
+				if ghost_smoke:
+					if GhostArchive.save(ghost_frames,ghost_test_directory).is_empty():get_tree().quit(4);return
+					ghost_frames.clear()
 				if smoke_round==0:
 					smoke_first_hash=digest;smoke_round=1;reset_run();return
+				if ghost_smoke:
+					var runs:=GhostArchive.load_recent(ghost_test_directory)
+					if runs.size()!=2:get_tree().quit(5);return
+					if runs[0].frames!=runs[1].frames:get_tree().quit(6);return
+					var points:Array=runs[0].frames
+					var middle:=GhostArchive.sample(points,4)
+					if not middle.is_equal_approx(GhostArchive.sample(points,0).lerp(GhostArchive.sample(points,8),0.5)):get_tree().quit(7);return
+					refresh_ghosts(ghost_test_directory)
+					tick=4
+					update_ghosts()
+					if ghost_nodes.size()!=2 or not ghost_nodes[0].visible or ghost_nodes[0].get_child_count()!=0:get_tree().quit(8);return
+					if not GhostArchive.decode('{"version":1}').is_empty() or GhostArchive.valid_frames([[0,0,0,0],[9,0,0,0]]) or GhostArchive.valid_frames([[0,0,20000,0]]):get_tree().quit(9);return
+					if not GhostArchive.save([[0,0,0]],ghost_test_directory).is_empty():get_tree().quit(10);return
+					if GhostArchive.load_recent(ghost_test_directory,1).size()!=1:get_tree().quit(11);return
+					ghost_enabled=false
+					update_ghosts()
+					if ghost_nodes[0].visible:get_tree().quit(12);return
+					print("GHOST_LAB_SMOKE runs=",runs.size()," samples=",points.size()," collisionless=",ghost_nodes[0] is MeshInstance3D," validation=passed")
 				get_tree().quit(0 if smoke_first_hash==digest else 3);return
 			mode="MANUAL";return
 		row=replay[replay_index];replay_index+=1
@@ -158,7 +207,16 @@ func _physics_process(delta: float) -> void:
 	if not grounded or player.velocity.y>0:player.velocity.y=maxf(-MAX_FALL,player.velocity.y-GRAVITY*delta)
 	player.move_and_slide();max_altitude=maxf(max_altitude,player.global_position.y)
 	if smoke or mode=="REPLAY":digest_rows.append("%d|%.6f|%.6f|%.6f|%.6f|%.6f|%.6f|%s"%[tick,player.position.x,player.position.y,player.position.z,player.velocity.x,player.velocity.y,player.velocity.z,event_name])
-	if player.position.y < -15 and not smoke:reset_run()
+	if mode=="RECORDING" or ghost_smoke:
+		if tick%GhostArchive.STRIDE==0 and ghost_frames.size()<GhostArchive.MAX_SAMPLES:
+			ghost_frames.append([tick,player.position.x,player.position.y,player.position.z])
+		elif mode=="RECORDING" and ghost_frames.size()>=GhostArchive.MAX_SAMPLES:
+			mode="MANUAL";save_recording();ghost_status="20-minute ghost limit reached. Run saved."
+	if player.position.y < -15 and not smoke:
+		if mode=="RECORDING":mode="MANUAL";save_recording();ghost_status="Fall detected. Run saved; reset to start."
+		reset_run()
+		return
+	update_ghosts()
 	var look:=Vector3(0,0,-1).rotated(Vector3.UP,yaw)
 	camera.position=player.position-look*6+Vector3(0,3.0,0);camera.look_at(player.position+look*2+Vector3(0,1.0+pitch*3,0))
 	mode_label.text="WOUFF  /  MOVEMENT LAB    —    "+mode
@@ -166,8 +224,63 @@ func _physics_process(delta: float) -> void:
 	tick+=1
 
 func save_recording() -> void:
+	if recording.is_empty():
+		ghost_status="Nothing recorded."
+		return
 	var f:=FileAccess.open("user://movement_lab_replay.json",FileAccess.WRITE)
-	if f:f.store_string(JSON.stringify({"version":1,"tick_hz":TICK_HZ,"map":"primitive_lab","inputs":recording}))
+	if f:
+		f.store_string(JSON.stringify({"version":1,"tick_hz":TICK_HZ,"map":"primitive_lab","inputs":recording}))
+		f.close()
+	else:
+		ghost_status="Could not save input replay."
+		return
+	if GhostArchive.save(ghost_frames).is_empty():
+		ghost_status="Input replay saved; no valid ghost poses."
+	else:
+		ghost_status="Run saved. Reset (R) to race your recent ghosts."
+		refresh_ghosts()
+
+func refresh_ghosts(directory: String = GhostArchive.DIRECTORY) -> void:
+	for node in ghost_nodes:
+		remove_child(node)
+		node.queue_free()
+	ghost_nodes.clear()
+	ghost_runs=GhostArchive.load_recent(directory,ghost_limit)
+	for i in ghost_runs.size():
+		var ghost:=MeshInstance3D.new()
+		var mesh:=CapsuleMesh.new()
+		mesh.height=1.85
+		mesh.radius=0.34
+		ghost.mesh=mesh
+		var material:=StandardMaterial3D.new()
+		material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		var colour:=Color(GhostArchive.COLOURS[i])
+		colour.a=0.56
+		material.albedo_color=colour
+		ghost.material_override=material
+		ghost.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ghost.visible=false
+		add_child(ghost)
+		ghost_nodes.append(ghost)
+
+func update_ghosts() -> void:
+	var lines:=PackedStringArray()
+	var deltas:=PackedStringArray()
+	lines.append("GHOSTS %s • %d saved • %.2f s" % ["ON" if ghost_enabled else "OFF",ghost_runs.size(),float(tick)/TICK_HZ])
+	for i in ghost_nodes.size():
+		var ghost:=ghost_nodes[i]
+		var frames:Array=ghost_runs[i].frames
+		var final_tick:=int(frames[-1][0])
+		ghost.visible=ghost_enabled and mode!="REPLAY" and tick<=final_tick
+		if not ghost.visible:
+			continue
+		ghost.position=GhostArchive.sample(frames,tick)
+		deltas.append("#%d %+.2f m" %[i+1,ghost.position.y-player.position.y])
+	for j in range(0,deltas.size(),2):
+		lines.append(deltas[j]+("    "+deltas[j+1] if j+1<deltas.size() else ""))
+	if not ghost_status.is_empty():lines.append(ghost_status)
+	ghost_label.text="\n".join(lines)
 
 func load_recording() -> void:
 	replay.clear();if not FileAccess.file_exists("user://movement_lab_replay.json"):return
