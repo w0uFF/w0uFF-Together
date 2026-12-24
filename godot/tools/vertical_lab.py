@@ -4,7 +4,9 @@
 This is not Chaos, the full character controller, or a valid TAS. It isolates
 Blueprint default values (Sphere AddForce acceleration-change and AddImpulse
 velocity-change). It omits constraints, floor-normal changes, JumpForceFix,
-wing forces, collision/contact gating, damping and engine frame scheduling.
+wing forces, actual collision tracing, damping and engine frame scheduling.
+The optional fall-probe event requires a separately supplied interface-returned
+force, not the landscape actor override; do not treat its apex as observed.
 Explicit contact/jump events are supplied by the experimenter (never a run).
 """
 from dataclasses import dataclass
@@ -22,12 +24,26 @@ class Params:
     pad_delay_s: float = 0.01
     pad_cooldown_s: float = 0.3
     tick_hz: int = 240
+    trace_query_force_cm_s: float | None = None
+    trace_velocity_threshold_cm_s: float = -200.0
+    trace_force_multiplier: float = 3.0
+    max_walkable_normal_z: float = 0.699999988079071
 
 
 @dataclass(frozen=True)
 class Event:
     tick: int
     kind: str
+
+
+def should_probe_trampoline(vz_cm_s, *, locally_controlled, dead=False, climbing=False, params=Params()):
+    """Observed gate before the downward native sphere query; it does not certify a hit."""
+    return locally_controlled and not dead and not climbing and vz_cm_s < params.trace_velocity_threshold_cm_s
+
+
+def jump_trace_accepts(*, blocking, initial_overlap, impact_normal_z, params=Params()):
+    """Observed positive ground-trace condition; normal is the native hit normal."""
+    return blocking and not initial_overlap and impact_normal_z > params.max_walkable_normal_z
 
 
 def simulate(events, params=Params(), seconds=3.0):
@@ -38,7 +54,9 @@ def simulate(events, params=Params(), seconds=3.0):
     cooldown=math.ceil(params.pad_cooldown_s*params.tick_hz)
     by_tick={}
     for ev in events:
-        if ev.tick<0 or ev.kind not in {'pad_contact','jump'}:raise ValueError('invalid event')
+        if ev.tick<0 or ev.kind not in {'pad_contact','trace_pad_contact','jump'}:raise ValueError('invalid event')
+        if ev.kind=='trace_pad_contact' and (params.trace_query_force_cm_s is None or not math.isfinite(params.trace_query_force_cm_s) or params.trace_query_force_cm_s <= 0):
+            raise ValueError('fall-probe simulation needs the independently supplied interface return')
         by_tick.setdefault(ev.tick,[]).append(ev.kind)
     pending=[];next_pad=0;z=0.0;v=0.0;data=[]
     for tick in range(math.ceil(seconds*params.tick_hz)):
@@ -48,10 +66,17 @@ def simulate(events, params=Params(), seconds=3.0):
                 # Observed Jump explicitly zeroes vertical velocity before impulse.
                 v=params.jump_delta_v_cm_s;labels.append('jump_impulse')
             elif tick>=next_pad:
-                # Observed pad resets both body velocities before delayed impulse.
-                v=0.0;pending.append(tick+delay);next_pad=tick+cooldown;labels.append('pad_reset')
-        if tick in pending:
-            v+=params.pad_delta_v_cm_s;pending.remove(tick);labels.append('pad_impulse')
+                if kind=='trace_pad_contact' and not should_probe_trampoline(v, locally_controlled=True, params=params):
+                    labels.append('trace_rejected')
+                    continue
+                # A trace event means the experimenter supplied a successful native-like pad hit.
+                # The interface return is explicitly independent of map property override.
+                force=params.pad_delta_v_cm_s if kind=='pad_contact' else params.trace_query_force_cm_s*params.trace_force_multiplier
+                v=0.0;pending.append((tick+delay,force));next_pad=tick+cooldown
+                labels.append('pad_reset' if kind=='pad_contact' else 'trace_pad_reset')
+        for due,force in list(pending):
+            if tick==due:
+                v+=force;pending.remove((due,force));labels.append('pad_impulse')
         data.append((tick,tick*dt,z,v,'+'.join(labels)))
         # Semi-implicit isolated ballistic approximation, not the native solver.
         v -= params.gravity_cm_s2*dt;z += v*dt
