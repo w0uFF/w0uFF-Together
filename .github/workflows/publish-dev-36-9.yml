@@ -1,0 +1,54 @@
+name: Publish dev-36-9 test build
+on:
+  push:
+    branches: ['release/dev-36-9']
+    paths: ['.github/workflows/publish-dev-36-9.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51515148078
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '8448d3f1284c1d467987bd5f17d6adb72a351986e84dcd12ba63c5fcdd920926  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-9 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — Experimental checked rescue teleport
+
+          Windows x64 DLL and portable tests passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51515148078).
+
+          - Training > Checkpoint Browser now offers an explicit Check & Teleport action for a selected native rescue point only.
+          - The game thread re-resolves the selected actor in the current world, checks player authority, non-Race context, checkpoints enabled and Fly off, obtains the native capsule destination from the rescue sphere and arrow, then runs floor and capsule-clearance checks before attempting local-player relocation.
+          - Status distinguishes blocked, stale, invalid floor/clearance and the observed relocation result. Visible checkpoints without a resolved rescue destination are not eligible.
+          - Runtime safety and exact map coverage still require local in-game testing. Existing saved-position TP and other features are unchanged.
+
+          ### Testing
+          Install the verified DLL with the game closed, launch DX12 and press INSERT. Check DEV-36-9. In solo local practice, enable checkpoints, turn Fly off, open Checkpoint Browser, refresh, select a nearby native rescue and use Check & Teleport. Check the resulting position and status; a rejected target must leave the character in place. Do not use a modified run for a leaderboard.
+
+          Automatic launcher, live B-Hop switching, full map reset, Race ghost HUD and full TAS simulation remain future work.
+          EOF
+          gh release create dev-36-9 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target 904d4c4250529274bdccf0f4b7dfafd83a69831b --title 'dev-36-9 — Experimental checked rescue teleport' --notes-file notes.md --prerelease --latest=false
