@@ -8,6 +8,7 @@ const JUMP_DELTA_V := 12.75
 const PAD_DELTA_V := 30.0
 const PAD_DELAY_TICKS := 3 # ceil(0.01 * 240); actual UE frame placement needs calibration.
 const PAD_COOLDOWN_TICKS := 72
+const LAB_DEMO_JUMP_TICK := 321 # Measured synthetic lab sequence; NOT a native-game timing.
 const MAX_FALL := 35.0
 const START := Vector3(0, 0.96, 3.0)
 const PAD_CENTER := Vector3(0, 0, -7.0)
@@ -46,14 +47,20 @@ var ghost_label: Label
 var ghost_enabled := true
 var ghost_limit := 10
 var ghost_status := ""
+var sweep_mode := false
+var sweep_results: Array[Dictionary] = []
+var sweep_offset := -1000 # baseline without jump
+var sweep_base_tick := -1
+var first_contact_tick := -1
 var ghost_smoke := false
 var ghost_test_directory := ""
 
 
 func _ready() -> void:
 	Engine.physics_ticks_per_second=TICK_HZ
+	sweep_mode="--pad-sweep" in OS.get_cmdline_user_args()
 	ghost_smoke="--smoke-ghosts" in OS.get_cmdline_user_args()
-	smoke="--smoke-lab" in OS.get_cmdline_user_args() or ghost_smoke
+	smoke="--smoke-lab" in OS.get_cmdline_user_args() or ghost_smoke or sweep_mode
 	if ghost_smoke:
 		ghost_test_directory="user://ghost_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
 	build_scene()
@@ -61,8 +68,31 @@ func _ready() -> void:
 	reset_run()
 	if smoke:
 		mode="SCRIPTED SMOKE"
-		for i in range(smoke_duration):
-			replay.append({"move_x":0.0,"move_y":1.0 if i<480 else 0.0,"jump":false,"mouse_x":0.0,"mouse_y":0.0})
+		load_pad_trial(-1)
+
+func load_pad_trial(jump_tick: int) -> void:
+	replay.clear()
+	for i in range(smoke_duration):
+		replay.append({"move_x":0.0,"move_y":1.0 if i<480 else 0.0,"jump":i==jump_tick,"mouse_x":0.0,"mouse_y":0.0})
+
+func finish_sweep_trial(digest: String) -> void:
+	sweep_results.append({"offset":sweep_offset,"contact":first_contact_tick,"contacts":pad_contacts,"impulses":pad_impulses,"apex":max_altitude,"digest":digest})
+	print("PAD_SWEEP_TRIAL offset=",sweep_offset," contact_tick=",first_contact_tick," impulses=",pad_impulses," apex_m=",max_altitude," hash=",digest)
+	if sweep_offset==-1000:
+		if pad_impulses<1 or first_contact_tick<0:get_tree().quit(13);return
+		sweep_base_tick=first_contact_tick
+		sweep_offset=-8
+	elif sweep_offset<8:
+		sweep_offset+=1
+	else:
+		var best:Dictionary=sweep_results[0]
+		for result in sweep_results:
+			if int(result.impulses)>0 and float(result.apex)>float(best.apex):best=result
+		print("PAD_SWEEP_RESULT trials=",sweep_results.size()," baseline_contact=",sweep_base_tick," best_offset=",best.offset," best_apex_m=",best.apex," baseline_apex_m=",sweep_results[0].apex," sequence_sha256=",best.digest)
+		get_tree().quit(0 if sweep_results.size()==18 else 14)
+		return
+	reset_run()
+	load_pad_trial(sweep_base_tick+sweep_offset)
 
 func make_box(pos: Vector3, dimensions: Vector3, color: Color, solid: bool) -> void:
 	var mesh:=BoxMesh.new();mesh.size=dimensions
@@ -90,7 +120,7 @@ func build_scene() -> void:
 	mode_label=Label.new();mode_label.add_theme_font_size_override("font_size",22);content.add_child(mode_label)
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor  •  F2 return to browser\nResearch approximation — not an official TAS run";content.add_child(help)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F2 browser\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -107,7 +137,7 @@ func reset_run() -> void:
 		player.queue_free()
 	create_player()
 	player.global_position=START;player.velocity=Vector3.ZERO
-	tick=0;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
+	tick=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
 
 func _unhandled_input(event: InputEvent) -> void:
 	if smoke:return
@@ -131,6 +161,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F5:
 				if mode=="RECORDING":mode="MANUAL";save_recording()
 				else:recording.clear();ghost_frames.clear();reset_run();mode="RECORDING";ghost_status="Recording a new run."
+			KEY_F9,KEY_F10:
+				if mode=="RECORDING":ghost_status="Save or reset the active recording first.";return
+				reset_run()
+				load_pad_trial(LAB_DEMO_JUMP_TICK if event.physical_keycode==KEY_F9 else -1)
+				mode="SCRIPTED LAB DEMO" if event.physical_keycode==KEY_F9 else "SCRIPTED BASELINE"
 			KEY_F6:
 				if mode=="RECORDING":ghost_status="Save or reset the active recording first.";return
 				load_recording()
@@ -154,10 +189,11 @@ func _physics_process(delta: float) -> void:
 		for ghost in ghost_nodes:ghost.visible=false
 		return
 	var row:Dictionary
-	if mode=="SCRIPTED SMOKE" or mode=="REPLAY":
+	if mode in ["SCRIPTED SMOKE","REPLAY","SCRIPTED LAB DEMO","SCRIPTED BASELINE"]:
 		if replay_index>=replay.size():
 			if smoke:
 				var digest:=str("\n".join(digest_rows)).sha256_text()
+				if sweep_mode:finish_sweep_trial(digest);return
 				print("MOVEMENT_LAB_SMOKE ","round=",smoke_round," pad_contacts=",pad_contacts," pad_impulses=",pad_impulses," apex_m=",max_altitude," replay_sha256=",digest)
 				if pad_contacts<1 or pad_impulses<1 or max_altitude<3.0:
 					get_tree().quit(2);return
@@ -199,6 +235,7 @@ func _physics_process(delta: float) -> void:
 	var event_name:=""
 	if on_pad and not touching_pad and tick>=pad_ready:
 		player.velocity=Vector3.ZERO;pad_due=tick+PAD_DELAY_TICKS;pad_ready=tick+PAD_COOLDOWN_TICKS;pad_contacts+=1;event_name="pad reset"
+		if first_contact_tick<0:first_contact_tick=tick
 	touching_pad=on_pad
 	var accel:=calibration_ground_acceleration if grounded else calibration_air_acceleration
 	player.velocity.x=move_toward(player.velocity.x,desired.x,accel*delta);player.velocity.z=move_toward(player.velocity.z,desired.z,accel*delta)
@@ -272,7 +309,7 @@ func update_ghosts() -> void:
 		var ghost:=ghost_nodes[i]
 		var frames:Array=ghost_runs[i].frames
 		var final_tick:=int(frames[-1][0])
-		ghost.visible=ghost_enabled and mode!="REPLAY" and tick<=final_tick
+		ghost.visible=ghost_enabled and mode not in ["REPLAY","SCRIPTED LAB DEMO","SCRIPTED BASELINE"] and tick<=final_tick
 		if not ghost.visible:
 			continue
 		ghost.position=GhostArchive.sample(frames,tick)
