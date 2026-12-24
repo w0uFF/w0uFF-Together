@@ -2,8 +2,8 @@
 
 ## Verified releases and current candidate
 
-- Latest published native preview: [dev-36-14](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-14), exact Windows x64 build and source checksums verified. Native runtime acceptance is separate.
-- Current dev-36-16 candidate combines LiveSplit import/editing and opt-in detailed calibration capture. The dev-36-15 build was not published because the existing overlay precompiled header removes the Windows COM `interface` macro; scoped include fixes are under complete Windows build validation. Do not install an unverified candidate.
+- Latest published native preview: [dev-36-16](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-16), exact Windows x64 build and source checksums verified. Native runtime acceptance is separate.
+- Dev-36-16 combines LiveSplit import/editing and opt-in detailed calibration capture. Dev-36-15 was not published because the existing overlay precompiled header removes the Windows COM `interface` macro; scoped include fixes passed complete Windows build validation. Actual in-game import, split editing and telemetry remain unverified.
 - Owner-confirmed native Fly activation and Race/B-Hop tab separation in earlier builds. The later Fly speed, checkpoint browser/checked teleport, launch profile, input overlay, minimap, ghost pose history and speedrun timer still require owner in-game testing. No claim of animated native ghosts or official IGT replacement.
 - Fly is host/local-character practice only. Teleport and other practice features preserve explicit checks. Modified Race B-Hop requires verified matching player profiles; no unverified multiplayer capability inference.
 - Startup Launcher selects known PAK profiles, supports Remember My Choice and explicit Restart with Launcher. Actual Steam Play automatic wrapper, live Unchained and fresh in-game session restart remain unverified; use the validated startup workflow rather than replacing original game files.
