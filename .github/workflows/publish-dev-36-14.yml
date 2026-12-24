@@ -1,0 +1,52 @@
+name: Publish dev-36-14 test build
+on:
+  push:
+    branches: ['release/dev-36-14']
+    paths: ['.github/workflows/publish-dev-36-14.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51522416715
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '352a8518444af9c27a293c216cc1ed37708fb08385c48a3796468b1560788764  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-14 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — Speedrun practice timer
+
+          Windows x64 DLL and portable tests passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51522416715), including split timing, plan serialization, comparisons and LSS export structure.
+
+          - Separate Speedrun tab with optional local practice RTA timer, F9 start/split and F10 reset (rebindable and protected against conflicts); arm on first observed movement or split manually.
+          - Custom named segments, manual, altitude and location radius gates captured from your current local position. Current times, practice PB, best segments and comparison HUD, local map-specific plan saves and prior-version backups. Session changes, Fly, teleport and discontinuities cancel attempts.
+          - Classic reference gates are explicitly a legacy preset based on the [published wRadion/xiaoxiao921 v2.3 autosplitter](https://gist.github.com/wRadion/6a015c7373e54c6dcd48f978a3ab6378), not verified for this SDK build or a route seed for TAS.
+          - Observed native IGT seconds displayed separately where available. Export standard LiveSplit LSS with practice real-time comparison, not invented official IGT. Actual LiveSplit UI import and live native gate behavior require user verification. LSS import into the mod is pending.
+          - Previous personal ghosts, input overlay, checked checkpoint browser and launcher handoff are retained.
+
+          Practice privately. Official full-game runs use native category timing and are not submitted from this practice recorder. See the current competition rules.
+          EOF
+          gh release create dev-36-14 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target 774ddc5fbdfde08da7673c5ef96a5d59637f5b33 --title 'dev-36-14 — Speedrun practice timer' --notes-file notes.md --prerelease --latest=false
