@@ -21,6 +21,14 @@ jobs:
         run: |
           python -m unittest discover -s godot/tools -p 'test_*.py' -v
           if ($LASTEXITCODE -ne 0) { throw 'Python tests failed.' }
+      - name: Validate permanent BAT bootstrap
+        shell: pwsh
+        run: |
+          $env:WOUFF_LAUNCHER_SELFTEST='1'
+          $result = & cmd.exe /d /c godot\Wouff-Godot-Test.bat
+          $result | Write-Host
+          if ($LASTEXITCODE -ne 0 -or ($result -join "`n") -notmatch 'LAUNCHER_BOOTSTRAP_OK') { throw 'BAT bootstrap failed.' }
+          Remove-Item Env:WOUFF_LAUNCHER_SELFTEST
       - name: Fetch and verify official Godot 4.8 Windows engine
         shell: pwsh
         run: |
@@ -82,3 +90,4 @@ jobs:
           path: |
             Wouff-Godot-Project.zip
             SHA256SUMS.txt
+            godot/Wouff-Godot-Test.bat
