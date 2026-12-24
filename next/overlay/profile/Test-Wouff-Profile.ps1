@@ -52,6 +52,42 @@ try{
   [IO.File]::AppendAllText($installedBat,"changed")
   $failed=$false;try{& $start -GameRoot $game -StageOnly -RegisterForRestart}catch{$failed=$true}
   Check ($failed -and (Get-Content -Raw -LiteralPath $installedBat).EndsWith('changed')) 'Changed registration refused without overwriting'
+  # An actual child PowerShell proves the native readiness protocol. No real game is running.
+  $engine=(Get-Process -Id $PID).Path
+  function New-Ticket {
+    for($i=0;$i -lt 100;$i++){
+      $file=Join-Path ([IO.Path]::GetTempPath()) ('WPF{0:X4}.tmp' -f (Get-Random -Minimum 0 -Maximum 65536))
+      try{$handle=[IO.File]::Open($file,[IO.FileMode]::CreateNew);$handle.Dispose();return $file}catch [IO.IOException]{}
+    }
+    throw 'Unable to create fixture ticket.'
+  }
+  function Wait-Ready($proc,[string]$ticket){
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while($clock.Elapsed.TotalSeconds -lt 7 -and -not $proc.HasExited){
+      try{if([IO.File]::ReadAllText($ticket) -ceq "READY:$($proc.Id)"){return $true}}catch [IO.IOException]{}
+      Start-Sleep -Milliseconds 100
+    }
+    return $false
+  }
+  $ticket=New-Ticket
+  $childArgs=@('-NoLogo','-NoProfile','-NonInteractive','-File',('"{0}"' -f $start),'-GameRoot',('"{0}"' -f $game),'-StageOnly','-Selection','"0 1 0"','-WaitForGameExit','-ReadyFile',('"{0}"' -f $ticket))
+  $child=Start-Process -FilePath $engine -ArgumentList $childArgs -PassThru -RedirectStandardOutput (Join-Path $root 'child-out.txt') -RedirectStandardError (Join-Path $root 'child-err.txt')
+  try{
+    Check (Wait-Ready $child $ticket) 'Child script sends readiness ticket'
+    Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'No PAK staging before acknowledgement'
+    [IO.File]::WriteAllText($ticket,"GO:$($child.Id)")
+    Check ($child.WaitForExit(15000) -and $child.ExitCode -eq 0) 'Child applies profile after acknowledged restart'
+    Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 1 0' -and -not(Test-Path -LiteralPath $ticket)) 'Acknowledged profile and ticket cleanup'
+  }finally{if(Test-Path -LiteralPath $ticket){Remove-Item -LiteralPath $ticket -Force};if(-not $child.HasExited){$child.WaitForExit(15000)|Out-Null}}
+  & $start -GameRoot $game -StageOnly -Selection '0 0 0' -RememberChoice
+  $ticket=New-Ticket
+  $childArgs[-1]=('"{0}"' -f $ticket)
+  $child=Start-Process -FilePath $engine -ArgumentList $childArgs -PassThru -RedirectStandardOutput (Join-Path $root 'child-cancel-out.txt') -RedirectStandardError (Join-Path $root 'child-cancel-err.txt')
+  try{
+    Check (Wait-Ready $child $ticket) 'Cancellation child reaches readiness'
+    Remove-Item -LiteralPath $ticket -Force
+    Check ($child.WaitForExit(15000) -and $child.ExitCode -ne 0 -and (Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'Cancelled restart never stages a profile'
+  }finally{if(Test-Path -LiteralPath $ticket){Remove-Item -LiteralPath $ticket -Force};if(-not $child.HasExited){$child.WaitForExit(15000)|Out-Null}}
   & $start -GameRoot $game -StageOnly -Selection '0 1 0' -RememberChoice
   Check (Test-Path -LiteralPath (Join-Path $paks 'Wouff_gpt_P.pak')) 'GPT stage selected exact hash'
   Check (-not(Test-Path -LiteralPath (Join-Path $paks 'Wouff_jnkprod_P.pak'))) 'No other B-Hop profile active'
