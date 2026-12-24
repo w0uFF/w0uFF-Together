@@ -11,8 +11,8 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 ## Installation
 
-1. **Download `d3d12.dll`** from the [current native development release (DEV-36-22)](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-22).  
-   **Direct download (dev-36-22):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-22/d3d12.dll)
+1. **Download `d3d12.dll`** from the [current native development release (DEV-36-24)](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-24).  
+   **Direct download (dev-36-24):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-24/d3d12.dll)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -37,7 +37,8 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 - **B-Hop profiles:** Vanilla, GPT Strict Revert and JnkProd (Claude). Use the startup selector with the private profile support kit, or B-Hop → Apply & Restart. Remember My Choice skips the selector, and Show Launcher on Next Launch reopens it. Steam Play integration requires a one-time launch option and real Steam verification. Live profile switching is not implemented.
 - **Personal Ghost Practice:** Compare up to ten saved local runs as visual markers.
-- **Speedrun:** Independent practice stopwatch with automatic native-start detection; optional manual or positional splits, personal comparisons and LiveSplit import/export.
+- **Speedrun:** Independent stopwatch synchronized to the native start, including Race countdown. Optional automatic map-specific positional splits, personal comparisons and LiveSplit import/export.
+- **Settings profiles:** Load Default or Speedrun Training, save your own named settings, and choose a profile to restore at startup.
 - **Visuals:** Optional input overlay and customizable HUD positioning.
 
 Features may vary by release. Read the [release notes](https://github.com/w0uFF/w0uFF-Together/releases) for available features. Use local or private consenting practice only; official runs must follow the category rules.
