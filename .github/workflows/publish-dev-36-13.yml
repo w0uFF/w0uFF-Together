@@ -1,0 +1,54 @@
+name: Publish dev-36-13 test build
+on:
+  push:
+    branches: ['release/dev-36-13']
+    paths: ['.github/workflows/publish-dev-36-13.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51521464112
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo 'b86d41ac14033083639e7b9189ff88ae560279017aabd688ca9548ba31327ea6  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-13 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — Local personal practice ghosts
+
+          Windows x64 DLL and portable tests passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51521464112), including the ghost file parser mutation tests and practice session lifecycle.
+
+          - Training and Race > Personal Ghost Practice: arm a new recording and compatible ghosts (or playback only), close the menu and start moving. Stop & save creates a local pose archive. Up to ten recent compatible ghosts can be selected.
+          - Read-only projected ghost markers and elapsed-time/height comparisons; Race height minimap shows small separate ghost markers. No Unreal ghost actors, collision, network participants, synthetic input or score changes.
+          - Map / SDK / start position (within 2 m) must match; profile physics is not verified. Recording stops on Fly, teleport, world/pawn change, large discontinuity or sampling gaps. Includes bounded parser, two-hour duration limit and local archive storage without overwriting existing names.
+          - Prior native rescue browser, Fly, Input Overlay and verified launcher handoff are retained.
+
+          ### Testing
+          Install the verified DEV-36-13 DLL with the game closed. In solo local practice with Fly off, open Personal Ghost Practice, arm, close menu, move for a few seconds, then Stop & save. Return manually to the same start, arm ghosts only or a new recording; confirm playback markers, local visual-only behavior and automatic archive reload after restart. In a private consenting Race hosted by you, test the separate markers on the height minimap. Do not rely on these as official timing or rank. Native recording, rendering and actual lifecycle need manual verification.
+
+          This is a research overlay, not a fully animated ghost character or competitive TAS.
+          EOF
+          gh release create dev-36-13 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target fc095b7fa29806ad9537e702e6b16a46b9176d90 --title 'dev-36-13 — Local personal practice ghosts' --notes-file notes.md --prerelease --latest=false
