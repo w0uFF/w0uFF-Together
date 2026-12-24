@@ -76,7 +76,8 @@ try{
     Check (Wait-Ready $child $ticket) 'Child script sends readiness ticket'
     Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'No PAK staging before acknowledgement'
     [IO.File]::WriteAllText($ticket,"GO:$($child.Id)")
-    Check ($child.WaitForExit(15000) -and $child.ExitCode -eq 0) 'Child applies profile after acknowledged restart'
+    $finished=$child.WaitForExit(15000);$child.Refresh();Write-Host "Child exit: $finished code=$($child.ExitCode)";Get-Content -LiteralPath (Join-Path $root 'child-out.txt')|Write-Host;Get-Content -LiteralPath (Join-Path $root 'child-err.txt')|Write-Host
+    Check ($finished -and $child.ExitCode -eq 0) 'Child applies profile after acknowledged restart'
     Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 1 0' -and -not(Test-Path -LiteralPath $ticket)) 'Acknowledged profile and ticket cleanup'
   }finally{if(Test-Path -LiteralPath $ticket){Remove-Item -LiteralPath $ticket -Force};if(-not $child.HasExited){$child.WaitForExit(15000)|Out-Null}}
   & $start -GameRoot $game -StageOnly -Selection '0 0 0' -RememberChoice
