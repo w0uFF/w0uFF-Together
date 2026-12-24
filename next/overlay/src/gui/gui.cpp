@@ -15,6 +15,7 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_Character_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CustomGI_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GS_Game_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Lobby_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Basic.hpp"
 
@@ -116,6 +117,8 @@ namespace big
     static std::atomic_int g_race_timer_status{0};
     static std::atomic_int g_current_race_seconds{1800};
     static std::atomic_bool g_unchained_requested{false};
+    static std::atomic_int g_fly_runtime_status{0}; // 0 off, 1 active, 2 blocked, 3 no pawn/controller, 4 request not reflected
+    static std::atomic_int g_tp_runtime_status{0}; // 0 idle, 1 arrived, 2 blocked, 3 no components, 4 location not reached
 
 
     // All snapshot reads and writes hold the same mutex; volatile alone
@@ -372,8 +375,16 @@ namespace big
 	static void SetPlayerPosition(SDK::ABP_Character_C* Pawn, SDK::FVector& new_position)
 	{
         SDK::FHitResult sweep_hit{};
-        const SDK::FRotator current_rotation = Pawn->K2_GetActorRotation();
+        if (!Pawn || !Pawn->Capsule || !Pawn->Sphere) { g_tp_runtime_status.store(3); return; }
+        // The current Blueprint moves Capsule to NewLocation and Sphere to NewLocation - (0,0,65).
+        // Its return flag is hard-coded false; confirm actual capsule position instead.
+        const SDK::FRotator current_rotation = Pawn->Capsule->K2_GetComponentRotation();
+        Pawn->SetCharacterVelocity(SDK::FVector{0,0,0},true,true);
         Pawn->SetActorLocationAndRotation_UpdateTarget_(new_position, current_rotation, false, true, &sweep_hit);
+        Pawn->SetCharacterVelocity(SDK::FVector{0,0,0},true,true);
+        const auto actual=Pawn->Capsule->K2_GetComponentLocation();
+        const auto dx=actual.X-new_position.X,dy=actual.Y-new_position.Y,dz=actual.Z-new_position.Z;
+        g_tp_runtime_status.store(dx*dx+dy*dy+dz*dz<=100.0?1:4);
 	}
 
 	static void SetPlayerPosition(SDK::ABP_Character_C* Pawn, SDK::FVector3f& new_position)
@@ -1029,21 +1040,24 @@ static void snapshot_body()
             g_pawn = resolve_local_pawn(World, Level, playerController, &g_snap.pawn_source);
 
 			// ---- 写请求：传送（渲染/消息线程发起，这里执行；角色不在就丢弃）----
-            if (const auto pending = g_teleports.consume();
-                pending && g_pawn &&
-                wouff::feature_registry::enabled(wouff::feature_id::teleport))
+            // The replicated GameState mode is authoritative during gameplay, not the lobby's GI selection.
+            auto* active_gs = World->GameState;
+            auto* active_game = active_gs && active_gs->IsA(SDK::AGS_Game_C::StaticClass()) ? static_cast<SDK::AGS_Game_C*>(active_gs) : nullptr;
+            const int active_mode = active_game ? static_cast<int>(active_game->Selected_Game_Mode) : -1;
+            const bool practice_mode = active_mode>=0 && active_mode<5 && g_snap.selected_game_mode!=5;
+            const bool authorized_practice = active_game && active_game->HasAuthority() && practice_mode &&
+                (g_snap.standalone_verified || (g_snap.session_gi_valid && g_snap.hosting_online_session &&
+                    (g_snap.gamestate_player_states==1 || g_private_practice_confirmed.load())));
+            if (const auto pending = g_teleports.consume(); pending)
             {
-                SDK::FVector target{pending->x, pending->y, pending->z};
-                // Do not retain pre-teleport momentum across repeated cut practice.
-                // Only the local resolved character is touched, on the game thread.
-                if ((g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr))
-                {
-                    (g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr)->StopMovementImmediately();
-                    (g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr)->PendingLaunchVelocity = SDK::FVector{0,0,0};
+                if (!authorized_practice || !wouff::feature_registry::enabled(wouff::feature_id::teleport))
+                    g_tp_runtime_status.store(2);
+                else if (!g_pawn || !g_pawn->HasAuthority() || !g_pawn->Capsule || !g_pawn->Sphere)
+                    g_tp_runtime_status.store(3);
+                else {
+                    SDK::FVector target{pending->x,pending->y,pending->z};
+                    SetPlayerPosition(g_pawn,target);
                 }
-                SetPlayerPosition(g_pawn, target);
-                if ((g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr))
-                    (g_pawn->GetMovementComponent() && g_pawn->GetMovementComponent()->IsA(SDK::UCharacterMovementComponent::StaticClass()) ? static_cast<SDK::UCharacterMovementComponent*>(g_pawn->GetMovementComponent()) : nullptr)->StopMovementImmediately();
             }
 
 			// ---- 写请求：自由视角 ----
@@ -1062,27 +1076,33 @@ static void snapshot_body()
 
 			}
 
-			// ---- 飞行模式：F7/勾选只切状态；角色就绪或状态变化时立即应用 ----
-			static SDK::ABP_Character_C* s_last_fly_pawn = nullptr;
-			static bool s_last_fly_state                 = false;
-            const bool effective_fly = 
-                wouff::feature_registry::enabled(wouff::feature_id::fly_mode) &&
-                g_snap.standalone_verified && g_snap.selected_game_mode != 5 &&
+            // PC_Game::SetFlyMode uses the game's own BPI_Character broadcast.
+            // BP_Character::SetFlyMode is authority-only and replicates the FlyMode flag.
+            static SDK::UWorld* fly_world=nullptr;
+            static SDK::ABP_Character_C* fly_pawn=nullptr;
+            static bool fly_applied=false;
+            static bool vertical_active=false;
+            if(fly_world!=World){fly_world=World;fly_pawn=nullptr;fly_applied=false;vertical_active=false;}
+            const bool requested=wouff::feature_registry::enabled(wouff::feature_id::fly_mode) &&
                 g_wouff_fly_mode_state.load(std::memory_order_acquire);
-			if (g_pawn && g_pawn->IsA(SDK::ABP_Character_C::StaticClass())
-				    && ((effective_fly && (g_pawn != s_last_fly_pawn || !s_last_fly_state)) || (!effective_fly && s_last_fly_pawn == g_pawn && s_last_fly_state)))
-			{
-				s_last_fly_pawn  = g_pawn;
-				s_last_fly_state = effective_fly;
-				g_pawn->SetFlyMode(effective_fly);
-			}
-            // The current game uses a simulated physics capsule, not CharacterMovement max speed.
-            // Keep native horizontal controls and constrain velocity only while standalone Fly is active.
-            static bool s_vertical_active=false;
-            static SDK::ABP_Character_C* s_vertical_pawn=nullptr;
-            if (effective_fly && g_pawn && g_pawn->FlyMode && g_pawn->Capsule)
-            {
-                if(s_vertical_pawn!=g_pawn){s_vertical_pawn=g_pawn;s_vertical_active=false;}
+            auto* fly_pc=playerController && playerController->IsA(SDK::APC_Game_C::StaticClass()) &&
+                playerController->IsLocalPlayerController() && playerController->HasAuthority()
+                ? static_cast<SDK::APC_Game_C*>(playerController) : nullptr;
+            const bool effective_fly=requested && authorized_practice && fly_pc && g_pawn && g_pawn->HasAuthority();
+            if(effective_fly && (!fly_applied || fly_pawn!=g_pawn)){
+                fly_pc->SetFlyMode(true);
+                fly_applied=true;fly_pawn=g_pawn;vertical_active=false;
+            } else if(!effective_fly && fly_applied && fly_pc){
+                fly_pc->SetFlyMode(false);
+                fly_applied=false;fly_pawn=nullptr;vertical_active=false;
+            }
+            if(!requested)g_fly_runtime_status.store(0);
+            else if(!authorized_practice)g_fly_runtime_status.store(2);
+            else if(!fly_pc||!g_pawn||!g_pawn->Capsule||!g_pawn->Sphere)g_fly_runtime_status.store(3);
+            else if(!g_pawn->FlyMode)g_fly_runtime_status.store(4);
+            else g_fly_runtime_status.store(1);
+
+            if(effective_fly && g_pawn->FlyMode && g_pawn->Capsule && g_pawn->Sphere){
                 auto v=g_pawn->Capsule->GetPhysicsLinearVelocity(SDK::FName{});
                 const auto speed=static_cast<double>(g_fly_speed.load(std::memory_order_relaxed));
                 const auto horizontal=std::sqrt(v.X*v.X+v.Y*v.Y);
@@ -1090,18 +1110,17 @@ static void snapshot_body()
                 if(horizontal>speed && std::isfinite(horizontal)){v.X*=speed/horizontal;v.Y*=speed/horizontal;changed=true;}
                 const bool up=(::GetAsyncKeyState(VK_SPACE)&0x8000)!=0;
                 const bool down=(::GetAsyncKeyState(VK_CONTROL)&0x8000)!=0;
-                if(up!=down){v.Z=up?speed:-speed;s_vertical_active=true;changed=true;}
-                else if(s_vertical_active){v.Z=0;s_vertical_active=false;changed=true;}
-                if(changed)g_pawn->Capsule->SetPhysicsLinearVelocity(v,false,SDK::FName{});
-            }
-            else {s_vertical_pawn=nullptr;s_vertical_active=false;}
+                if(up!=down){v.Z=up?speed:-speed;vertical_active=true;changed=true;}
+                else if(vertical_active){v.Z=0;vertical_active=false;changed=true;}
+                if(changed)g_pawn->SetCharacterVelocity(v,true,true);
+            } else vertical_active=false;
 
 			// ---- 快照：pawn 状态 ----
 			g_snap.pawn_valid              = g_pawn != nullptr;
 			g_snap.player_controller_valid = g_player_controller != nullptr;
 			if (g_pawn)
 			{
-				g_snap.pawn_translation = g_pawn->GetTransform().Translation;
+				g_snap.pawn_translation = g_pawn->Capsule ? g_pawn->Capsule->K2_GetComponentLocation() : g_pawn->GetTransform().Translation;
 				g_snap.pawn_location    = g_pawn->K2_GetActorLocation();
 			}
 
@@ -1603,7 +1622,15 @@ static void snapshot_body()
                     else if (selected_tab==1)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "FLIGHT / FREE CAMERA");
-                        ImGui::TextDisabled("Fly is optional; current compatibility build enables it in standalone practice only.");
+                        ImGui::TextDisabled("Fly: host/local practice only; disabled in Race.");
+                        if (s_snap.hosting_online_session && s_snap.gamestate_player_states>1) {
+                            bool consent=g_private_practice_confirmed.load();
+                            if(ImGui::Checkbox("Private co-op: all players consent to practice tools",&consent))
+                                g_private_practice_confirmed.store(consent);
+                        }
+                        const char* fly_states[]={"Off","Active (native flag verified)","Blocked: Race or non-authoritative session","Player/controller not ready","Native Fly request not reflected"};
+                        const auto fly_status=g_fly_runtime_status.load();
+                        ImGui::Text("Fly status: %s",fly_states[fly_status>=0&&fly_status<=4?fly_status:3]);
                         bool fly_enabled = wouff::feature_registry::enabled(wouff::feature_id::fly_mode) && g_wouff_fly_mode_state.load();
                         if (ImGui::Checkbox("Fly enabled", &fly_enabled)) {
                             wouff::feature_registry::set(wouff::feature_id::fly_mode, fly_enabled);
@@ -1627,8 +1654,14 @@ static void snapshot_body()
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CUT PRACTICE / CHECKPOINTS");
                         ImGui::TextWrapped("20 practice slots. Capture a safe start point, then use F8 to repeat it.");
                         ImGui::TextWrapped("Co-op worked in the previous working DLL. This build still needs a multiplayer test; checkpoints target your character.");
-                        if (!wouff::feature_registry::enabled(wouff::feature_id::teleport))
-                            ImGui::TextWrapped("Enable the Teleport module in Settings first.");
+                        bool tp_enabled=wouff::feature_registry::enabled(wouff::feature_id::teleport);
+                        if(ImGui::Checkbox("Enable checkpoints",&tp_enabled))
+                            wouff::feature_registry::set(wouff::feature_id::teleport,tp_enabled);
+                        const char* tp_states[]={"Idle","Arrived at capsule target","Blocked: host practice only; disabled in Race","Player physics components not ready","Native teleport did not reach target"};
+                        int tp_status=g_tp_runtime_status.load();
+                        ImGui::Text("Teleport status: %s",tp_states[tp_status>=0&&tp_status<=4?tp_status:3]);
+                        if (!tp_enabled)
+                            ImGui::TextWrapped("Enable checkpoints to save and teleport.");
                         else
                         {
                             ImGui::Hotkey("Save current position", g_wouff_save_current_position);
