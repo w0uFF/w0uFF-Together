@@ -56,6 +56,9 @@ try{
   [IO.File]::WriteAllText($gpt,'corrupted fixture')
   $failed=$false;try{& $start -GameRoot $game -StageOnly -Selection '0 1 0'}catch{$failed=$true}
   Check $failed 'Incorrect source PAK hash rejected'
-  Check ((Get-Content -Raw -LiteralPath $managed).Trim() -eq '[]') 'Managed profile stays Vanilla'
+  $rawManaged=Get-Content -Raw -LiteralPath $managed
+  $installed=@(Get-ChildItem -LiteralPath $paks -Filter 'Wouff_*_P.pak' -File)
+  Write-Host "Managed manifest: $rawManaged, installed owned PAK count: $($installed.Count)"
+  Check ((($rawManaged -replace '\s','') -eq '[]') -and $installed.Count -eq 0) 'Managed profile stays Vanilla'
   Write-Host "PROFILE_LAUNCHER_TESTS_OK checks=$checks"
 }finally{Remove-Item -LiteralPath $root -Recurse -Force}
