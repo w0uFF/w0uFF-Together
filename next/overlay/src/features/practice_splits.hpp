@@ -38,7 +38,7 @@ struct split_view {
     std::vector<int64_t> current;
     int64_t elapsed_ms=0;
     int observed_igt_s=-1;
-    uint64_t revision=0;
+    uint64_t revision=0,completion_revision=0;
 };
 inline bool valid_split_map(std::string_view s){
     return !s.empty()&&s.size()<=96&&std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'||c=='-';});
@@ -171,7 +171,8 @@ class practice_timer {
     split_state state_=split_state::idle;
     split_context identity_;
     split_point previous_{};
-    uint64_t start_=0,last_=0,revision_=0;
+    uint64_t start_=0,last_=0,revision_=0,completion_revision_=0;
+    std::optional<split_plan> latest_completed_;
     int64_t elapsed_=0;
     int observed_igt_=-1;
     std::vector<int64_t> current_;
@@ -189,11 +190,12 @@ class practice_timer {
         if(current_.size()==plan_.segments.size()){
             if(plan_.segments.back().pb_ms<0||elapsed_<plan_.segments.back().pb_ms)
                 for(size_t i=0;i<current_.size();++i)plan_.segments[i].pb_ms=current_[i];
-            state_=split_state::complete;
+            state_=split_state::complete;latest_completed_=plan_;completion_revision_=revision_;
         }
     }
 public:
-    split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_};}
+    split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_,completion_revision_};}
+    std::optional<std::pair<split_plan,uint64_t>> completed_plan() const {std::lock_guard lock(mutex_);if(!latest_completed_)return {};return std::pair{*latest_completed_,completion_revision_};}
     bool replace_plan(split_plan plan){std::lock_guard lock(mutex_);if(active()||!valid_split_plan(plan))return false;plan_=std::move(plan);state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;}
     bool add_segment(std::string map,practice_segment item){
         std::lock_guard lock(mutex_);if(active()||!valid_split_map(map)||!valid_segment(item)||plan_.segments.size()>=split_max_segments)return false;
@@ -206,7 +208,7 @@ public:
         identity_=ctx;state_=split_state::armed;elapsed_=0;current_.clear();return true;
     }
     void reset(){std::lock_guard lock(mutex_);state_=split_state::idle;elapsed_=0;current_.clear();}
-    void cancel(){std::lock_guard lock(mutex_);if(active())state_=split_state::cancelled;}
+    void cancel(){std::lock_guard lock(mutex_);if(active())state_=split_state::cancelled;observed_igt_=-1;}
     // manual_action begins an armed/idle practice attempt or marks the next split.
     // Movement arms the timer without requiring the menu to be clicked mid-run.
     void observe(const split_context& ctx,uint64_t now,bool movement,bool manual_action,bool discontinuity=false){
