@@ -162,7 +162,7 @@ if($ReadyFile){
   try{
     while($deadline.Elapsed.TotalSeconds -lt 12){
       if(-not(Test-Path -LiteralPath $ticket -PathType Leaf)){break}
-      if([IO.File]::ReadAllText($ticket) -ceq "GO:$PID"){$approved=$true;break}
+      try{if([IO.File]::ReadAllText($ticket) -ceq "GO:$PID"){$approved=$true;break}}catch [IO.IOException]{}
       Start-Sleep -Milliseconds 100
     }
   }finally{if(Test-Path -LiteralPath $ticket -PathType Leaf){Remove-Item -LiteralPath $ticket -Force}}
