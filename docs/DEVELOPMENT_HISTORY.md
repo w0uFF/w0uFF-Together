@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## dev-36-20 development update
+
+- Mode-independent local authoritative Fly and TP, independent browser clicks, installed B-Hop hash detection, direct Apply & Restart, next-launch chooser, and startup wrapper. Private owner profile support package delivered separately; actual Steam/playtest required. Fresh Run and live switching deferred.
+- [Windows / portable checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51573378476) · [23 profile fixture checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51573378586) · [LiveSplit](https://github.com/w0uFF/w0uFF-Together/actions/runs/51573378521) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-20).
+
 ## dev-36-19 development update
 
 - **Local chain state (read-only):** Settings → Runtime diagnostics optionally shows bounded initial, replicated and connected reference counts, null/repeated/self references, local/game authority and observed attachment flags. The same observations are included when the owner explicitly copies loaded-build diagnostics. No raw object addresses or player identities are copied; no chain actors are spawned, destroyed or mutated. These observations will support reversible Unchained lifecycle research and are not proof of actual physical constraints.
