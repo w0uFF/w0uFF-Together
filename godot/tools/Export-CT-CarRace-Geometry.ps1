@@ -50,7 +50,7 @@ if (-not $paks) {
 if (-not $paks) { throw 'Could not locate any original game PAK. No files changed.' }
 Write-Host "Reading original PAKs only: $paks"
 if(-not $PathsFile){$PathsFile=Join-Path $PSScriptRoot 'CarRace-397m-mesh-paths.txt'}
-$requested=@(Get-Content -LiteralPath $PathsFile)
+$requested=@([IO.File]::ReadAllLines([IO.Path]::GetFullPath($PathsFile)))
 if($requested.Count -ne 18 -or @($requested|Select-Object -Unique).Count -ne 18 -or @($requested|Where-Object {$_ -notmatch '^(ChainedTogether|Engine)/Content/[A-Za-z0-9_ /.-]+$' -or $_ -match '(^|/)\.\.(/|$)'}).Count -ne 0){throw 'Expected 18 unique selected local mesh packages. No game files changed.'}
 $stage=Join-Path ([IO.Path]::GetTempPath()) ('CT-Wouff-Region-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage|Out-Null
