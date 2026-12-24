@@ -164,13 +164,23 @@ jobs:
             $out|Write-Host
             if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch "REPLAY_CLOCK_SMOKE PASS mode=$mode exact_digest=true"){throw 'Fixed-input playback timing changed.'}
           }
+      - name: Verify preserved replay history, CSV export and exact saved-input playback
+        shell: pwsh
+        run: |
+          $root=Join-Path $PWD 'godot/project'
+          $out=& $env:GODOT_CONSOLE --headless --path $root -- --smoke-replay-history
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'REPLAY_ARCHIVE_SMOKE PASS files=2 reference_ticks=712 preserved_existing=true legacy_compatible=true'){throw 'Input archive or CSV export failed.'}
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-personal-replay
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'PERSONAL_REPLAY_SMOKE PASS exact_digest=true'){throw 'Saved input history replay changed.'}
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd','replay_clock.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json','catalogue_data.gd','replay_clock.gd','replay_archive.gd')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{
