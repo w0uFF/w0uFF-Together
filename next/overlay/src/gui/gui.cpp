@@ -11,6 +11,7 @@
 #include "features/livesplit_import.hpp"
 #include "features/hud_placement.hpp"
 #include "features/settings_profiles.hpp"
+#include "features/frame_metrics.hpp"
 
 //Include just the files needed for faster compilation
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_structs.hpp"
@@ -75,7 +76,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-27";
+    static constexpr char wouff_build_id[]="DEV-36-28";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -344,6 +345,12 @@ namespace big
         return true;
     }
 
+    static bool snapshot_try_read(game_snapshot_t* out){
+        std::unique_lock lock(g_snapshot_mutex,std::try_to_lock);
+        if(!lock.owns_lock()){wouff::stale_snapshot_reads.fetch_add(1,std::memory_order_relaxed);return false;}
+        *out=g_snap;return true;
+    }
+
     static void snapshot_write_begin() { g_snapshot_mutex.lock(); }
     static void snapshot_write_end() { g_snapshot_mutex.unlock(); }
 
@@ -600,7 +607,9 @@ namespace big
 		big::g_hooking->get_original<hook_UEngine_UpdateTimeAndHandleMaxTickRate>()(this_);
 
 		g_tick_calls.fetch_add(1, std::memory_order_relaxed);
+        const auto start=wouff::perf_clock::now();
 		snapshot_on_game_thread();
+        wouff::record_snapshot_cpu(start);
 	}
 
 	static void hook_srand(unsigned int seed)
@@ -3080,7 +3089,8 @@ static void snapshot_body()
     }
 
     static void draw_speedrun_hud(const game_snapshot_t& snapshot){
-        const auto view=g_practice_timer.view();
+        if(!g_speedrun_enabled.load())return;
+        const auto view=g_speedrun_splits_enabled.load()?g_practice_timer.view():wouff::split_view{};
         if(view.completion_revision>g_split_saved_revision&&view.completion_revision!=g_split_attempted_revision){
             const auto complete=g_practice_timer.completed_plan();
             if(complete){
@@ -3221,9 +3231,8 @@ static void snapshot_body()
         static float level[11]{};
         const auto key=[&](const char* label,unsigned bit,float x,float y,float w){
             const bool down=(snapshot.input_keys&(1u<<bit))!=0;
-            const float target=down?1.f:0.f;
             const float dt=std::clamp(ImGui::GetIO().DeltaTime,0.f,.1f);
-            level[bit]+=(target-level[bit])*std::min(1.f,dt*(down?45.f:13.f));
+            level[bit]=down?1.f:level[bit]*std::max(0.f,1.f-dt*32.f);
             const float a=std::clamp(level[bit],0.f,1.f);
             const auto v=[](int from,int to,float f){return static_cast<int>(from+(to-from)*f);};
             const ImVec2 p{origin.x+x,origin.y+y},q{p.x+w,p.y+31.f};
@@ -3257,8 +3266,9 @@ static void snapshot_body()
         const bool raw=raw_last&&now-raw_last<5000;
         const float tx=raw?static_cast<float>(std::clamp(dx,-128,128))/32.f:static_cast<float>(yaw_delta)/4.f;
         const float ty=raw?static_cast<float>(std::clamp(dy,-128,128))/32.f:static_cast<float>(-pitch_delta)/4.f;
-        const float decay=std::max(0.f,1.f-std::clamp(ImGui::GetIO().DeltaTime,0.f,.1f)*12.f);
-        mx=std::clamp(mx*decay+tx,-1.f,1.f);my=std::clamp(my*decay+ty,-1.f,1.f);
+        const float decay=std::exp(-std::clamp(ImGui::GetIO().DeltaTime,0.f,.1f)*26.f);
+        if(std::hypot(tx,ty)>.001f){mx=std::clamp(tx,-1.f,1.f);my=std::clamp(ty,-1.f,1.f);}
+        else{mx*=decay;my*=decay;}
         const float length=std::sqrt(mx*mx+my*my);
         const float divisor=std::max(1.f,length);
         const ImVec2 centre{origin.x+239.f,origin.y+214.f};
@@ -3338,7 +3348,7 @@ static void snapshot_body()
 		static game_snapshot_t s_snap{};
 		    static bool s_snap_valid = false;
         static bool checkpoint_browser_open=false;
-		if (snapshot_read(&s_snap))
+		if (snapshot_try_read(&s_snap))
 		{
 			s_snap_valid = true;
 		}
@@ -3653,6 +3663,29 @@ static void snapshot_body()
                             ImGui::TextDisabled("%s", feature.description);
                             ImGui::PopID();
                         }
+                        ImGui::SeparatorText("Frame pacing diagnostics");
+                        const auto perf_row=[](const char* title,const wouff::perf_metrics& m){
+                            if(!m.count.load()){ImGui::TextDisabled("%s: collecting...",title);return;}
+                            ImGui::Text("%s: mean %.2f ms | p95 %.2f | p99 %.2f | peak %.2f",
+                                title,m.mean_us.load()/1000.,m.p95_us.load()/1000.,m.p99_us.load()/1000.,m.max_us.load()/1000.);
+                        };
+                        perf_row("Present interval",wouff::present_perf);perf_row("HUD CPU",wouff::overlay_perf);perf_row("Game snapshot CPU",wouff::snapshot_perf);
+                        ImGui::TextDisabled("Skipped stale reads: %llu | GPU busy: %llu | Empty HUD: %llu | Nested Present: %llu",
+                            static_cast<unsigned long long>(wouff::stale_snapshot_reads.load()),
+                            static_cast<unsigned long long>(wouff::busy_overlay_frames.load()),
+                            static_cast<unsigned long long>(wouff::empty_overlay_frames.load()),
+                            static_cast<unsigned long long>(wouff::nested_present_calls.load()));
+                        if(ImGui::Button("Copy frame pacing diagnostics")){
+                            char report[768]{};
+                            std::snprintf(report,sizeof(report),"Present mean %.2f ms p95 %.2f p99 %.2f peak %.2f; HUD CPU mean %.2f p95 %.2f peak %.2f; Snapshot CPU mean %.2f p95 %.2f peak %.2f; stale %llu busy %llu empty %llu nested %llu",
+                                wouff::present_perf.mean_us.load()/1000.,wouff::present_perf.p95_us.load()/1000.,wouff::present_perf.p99_us.load()/1000.,wouff::present_perf.max_us.load()/1000.,
+                                wouff::overlay_perf.mean_us.load()/1000.,wouff::overlay_perf.p95_us.load()/1000.,wouff::overlay_perf.max_us.load()/1000.,
+                                wouff::snapshot_perf.mean_us.load()/1000.,wouff::snapshot_perf.p95_us.load()/1000.,wouff::snapshot_perf.max_us.load()/1000.,
+                                static_cast<unsigned long long>(wouff::stale_snapshot_reads.load()),static_cast<unsigned long long>(wouff::busy_overlay_frames.load()),
+                                static_cast<unsigned long long>(wouff::empty_overlay_frames.load()),static_cast<unsigned long long>(wouff::nested_present_calls.load()));
+                            ImGui::SetClipboardText(report);
+                        }
+                        ImGui::TextDisabled("Last 144 samples. CPU timings exclude GPU execution.");
                         ImGui::SeparatorText("Runtime diagnostics");
                         DWORD console_pids[2]{};
                         const HWND diagnostic_console=::GetConsoleWindow();

@@ -1,6 +1,7 @@
 #include "features/practice_splits.hpp"
 #include "features/settings_profiles.hpp"
 #include "features/passive_ui_input.hpp"
+#include "features/frame_metrics.hpp"
 #include <cassert>
 #include <sstream>
 using namespace wouff;
@@ -42,6 +43,18 @@ int main(){
     c.position.z=110;
     automatic.observe(c,1100,false,false);
     assert(automatic.view().state==split_state::complete&&automatic.view().current[0]==350);
+    perf_metrics metrics;perf_window stats;
+    assert(!stats.record(6900,metrics,4));
+    assert(!stats.record(7100,metrics,4));
+    assert(!stats.record(7000,metrics,4));
+    assert(stats.record(22000,metrics,4));
+    assert(metrics.count.load()==4&&metrics.mean_us.load()==10750&&metrics.max_us.load()==22000);
+    assert(metrics.p95_us.load()>=22000&&metrics.p99_us.load()>=22000);
+    assert(overlay_slot_ready(5,5)&&!overlay_slot_ready(4,5));
+    assert(!overlay_slot_ready(std::numeric_limits<uint64_t>::max(),0));
+    bool presenting=false;
+    {present_scope a(presenting);assert(a.owner());{present_scope b(presenting);assert(!b.owner());}assert(presenting);}
+    assert(!presenting);
     passive_ui_input route;
     assert(!route.route(false,false,ui_input_edge::pointer_down,1));
     assert(!route.route(false,false,ui_input_edge::pointer_up,1));

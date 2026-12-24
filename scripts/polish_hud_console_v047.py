@@ -110,3 +110,142 @@ assert src.count(old) == 1, "Native/ImGui dispatch marker changed"
 assert src.count("return CallWindowProcW(g_renderer->m_og_wndproc, hwnd, msg, wparam, lparam);")==1
 renderer.write_text(src.replace(old,new), encoding="utf-8")
 print("Passive HUD input: only open ImGui receives pointer presses; native WndProc always receives input.")
+
+# Frame pacing: do not wait on the game thread from presentation, do not
+# draw twice during nested Present/Present1, and fence allocator reuse.
+src = renderer.read_text(encoding="utf-8")
+def once(old, new):
+    global src
+    assert src.count(old)==1, "Renderer marker changed: "+old[:100]
+    src=src.replace(old,new)
+once('#include "features/passive_ui_input.hpp"', '#include "features/passive_ui_input.hpp"\n#include "features/frame_metrics.hpp"')
+once('static ID3D12CommandQueue* m_command_queue = nullptr;', '''static ID3D12CommandQueue* m_command_queue = nullptr;
+static ID3D12Fence* g_overlayFence=nullptr;
+static HANDLE g_overlayFenceEvent=nullptr;
+static ID3D12CommandQueue* g_overlayQueue=nullptr;
+static std::vector<UINT64> g_overlayFenceValues;
+static UINT64 g_overlayFenceCounter=0,g_overlaySubmitCount=0;
+static bool g_overlayFenceFailed=false;
+static thread_local bool g_insidePresent=false;
+
+static bool wait_overlay_idle(){
+    if(!g_overlayFence||!g_overlayFenceCounter)return true;
+    const auto completed=g_overlayFence->GetCompletedValue();
+    if(completed==UINT64_MAX||completed>=g_overlayFenceCounter)return true;
+    if(!g_overlayFenceEvent||FAILED(g_overlayFence->SetEventOnCompletion(g_overlayFenceCounter,g_overlayFenceEvent)))return false;
+    return WaitForSingleObject(g_overlayFenceEvent,2000)==WAIT_OBJECT_0;
+}''')
+once('''static void create_render_target(IDXGISwapChain* pSwapChain, int buffer_count)
+{
+\tgCommandAllocators.resize(buffer_count);''','''static void create_render_target(IDXGISwapChain* pSwapChain, int buffer_count)
+{
+    // Descriptor heap and ImGui frame resources were allocated for the original
+    // buffer count. Never index a new count through stale descriptors.
+    if(buffer_count<=0||static_cast<size_t>(buffer_count)!=gCommandAllocators.size())return;''')
+once('''static void release_render_target_resources()
+{
+\tfor (auto& resource : gMainRenderTargetResource)''','''static bool release_render_target_resources()
+{
+    // A resize is not the normal presentation path. Wait only here before
+    // releasing backbuffer references used by submitted HUD commands.
+    if(!wait_overlay_idle())return false;
+\tfor (auto& resource : gMainRenderTargetResource)''')
+once('''\t}
+}
+
+static void CleanupDeviceD3D12()
+{
+\trelease_render_target_resources();''','''\t}
+    return true;
+}
+
+static void CleanupDeviceD3D12()
+{
+    if(!release_render_target_resources())return;
+    if(g_overlayFence){g_overlayFence->Release();g_overlayFence=nullptr;}
+    if(g_overlayFenceEvent){CloseHandle(g_overlayFenceEvent);g_overlayFenceEvent=nullptr;}
+    g_overlayFenceValues.clear();g_overlayFenceCounter=0;g_overlaySubmitCount=0;
+    g_overlayQueue=nullptr;g_overlayFenceFailed=false;''')
+once('''\t\tImGui_ImplDX12_Init(gPd3DDevice,''','''        if(!g_overlayFence){
+            if(FAILED(gPd3DDevice->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&g_overlayFence)))){
+                g_overlayFenceFailed=true;return;
+            }
+            g_overlayFenceEvent=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+            g_overlayFenceValues.assign(buffer_count,0);
+            g_overlayFenceCounter=0;g_overlaySubmitCount=0;g_overlayQueue=nullptr;
+            if(!g_overlayFenceEvent){g_overlayFenceFailed=true;return;}
+        }
+\t\tImGui_ImplDX12_Init(gPd3DDevice,''')
+once('''\tif (((Flags & (UINT)DXGI_PRESENT_TEST) != (UINT)DXGI_PRESENT_TEST))
+\t{
+\t\tbig::g_renderer->render_imgui(pSwapChain);
+\t}
+
+\tconst auto res = big::g_hooking->get_original<hook_Present>()''','''    wouff::present_scope guard(g_insidePresent);
+    if(guard.owner()&&((Flags & (UINT)DXGI_PRESENT_TEST)==0)){
+        wouff::record_present_interval();
+        const auto start=wouff::perf_clock::now();
+        big::g_renderer->render_imgui(pSwapChain);
+        wouff::record_overlay_cpu(start);
+    }else if(!guard.owner())wouff::nested_present_calls.fetch_add(1,std::memory_order_relaxed);
+
+\tconst auto res = big::g_hooking->get_original<hook_Present>()''')
+once('''\tif (((PresentFlags & (UINT)DXGI_PRESENT_TEST) != (UINT)DXGI_PRESENT_TEST))
+\t{
+\t\tbig::g_renderer->render_imgui(pSwapChain);
+\t}
+
+\tconst auto res = big::g_hooking->get_original<hook_Present1>()''','''    wouff::present_scope guard(g_insidePresent);
+    if(guard.owner()&&((PresentFlags & (UINT)DXGI_PRESENT_TEST)==0)){
+        wouff::record_present_interval();
+        const auto start=wouff::perf_clock::now();
+        big::g_renderer->render_imgui(pSwapChain);
+        wouff::record_overlay_cpu(start);
+    }else if(!guard.owner())wouff::nested_present_calls.fetch_add(1,std::memory_order_relaxed);
+
+\tconst auto res = big::g_hooking->get_original<hook_Present1>()''')
+once('''\t\tif (!ImGui::GetIO().BackendRendererUserData)
+\t\t{''','''        if(g_overlayFenceFailed)return;
+\t\tif (!ImGui::GetIO().BackendRendererUserData)
+\t\t{''')
+once('''\t\tif (!gMainRenderTargetResource[0])
+\t\t{''','''        if(g_overlayFenceFailed||!ImGui::GetIO().BackendRendererUserData||!g_overlayFence||g_overlayFenceValues.empty()||gMainRenderTargetResource.empty())return;
+\t\tif (!gMainRenderTargetResource[0])
+\t\t{''')
+once('''\t\t\tImGui::Render();
+
+\t\t\tUINT backBufferIdx                       = pSwapChain->GetCurrentBackBufferIndex();
+\t\t\tID3D12CommandAllocator* commandAllocator = gCommandAllocators[backBufferIdx];
+\t\t\tcommandAllocator->Reset();''','''\t\t\tImGui::Render();
+            const auto* draw=ImGui::GetDrawData();
+            if(!draw||draw->TotalVtxCount<=0||draw->CmdListsCount<=0){
+                wouff::empty_overlay_frames.fetch_add(1,std::memory_order_relaxed);return;
+            }
+            const UINT backBufferIdx=pSwapChain->GetCurrentBackBufferIndex();
+            if(backBufferIdx>=gMainRenderTargetResource.size()||backBufferIdx>=gMainRenderTargetDescriptor.size()||
+               !gMainRenderTargetResource[backBufferIdx])return;
+            // Keep the command allocator ring in the same submission order as
+            // ImGui's backend vertex/index buffer ring, even if a frame skips.
+            const size_t slot=static_cast<size_t>(g_overlaySubmitCount%g_overlayFenceValues.size());
+            const auto completed=g_overlayFence->GetCompletedValue();
+            if((g_overlayQueue&&g_overlayQueue!=m_command_queue&&completed<g_overlayFenceCounter)||
+               !wouff::overlay_slot_ready(completed,g_overlayFenceValues[slot])){
+                wouff::busy_overlay_frames.fetch_add(1,std::memory_order_relaxed);return;
+            }
+            g_overlayQueue=m_command_queue;
+            if(slot>=gCommandAllocators.size()||!gCommandAllocators[slot])return;
+            ID3D12CommandAllocator* commandAllocator=gCommandAllocators[slot];
+            if(FAILED(commandAllocator->Reset())){g_overlayFenceFailed=true;return;}''')
+once('''\t\t\tgPd3DCommandList->Reset(commandAllocator, nullptr);''','''            if(FAILED(gPd3DCommandList->Reset(commandAllocator,nullptr))){g_overlayFenceFailed=true;return;}''')
+once('''\t\t\tImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), gPd3DCommandList);''','''\t\t\tImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), gPd3DCommandList);
+            ++g_overlaySubmitCount;''')
+once('''\t\t\tgPd3DCommandList->Close();
+
+\t\t\tm_command_queue->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList* const*>(&gPd3DCommandList));''','''            if(FAILED(gPd3DCommandList->Close())){g_overlayFenceFailed=true;return;}
+
+\t\t\tm_command_queue->ExecuteCommandLists(1, reinterpret_cast<ID3D12CommandList* const*>(&gPd3DCommandList));
+            const auto value=++g_overlayFenceCounter;
+            g_overlayFenceValues[slot]=value;
+            if(FAILED(m_command_queue->Signal(g_overlayFence,value)))g_overlayFenceFailed=true;''')
+renderer.write_text(src,encoding="utf-8")
+print("HUD frame metrics, nonblocking allocator fence, nested Present guard and empty-frame skip.")
