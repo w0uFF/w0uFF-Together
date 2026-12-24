@@ -1,0 +1,54 @@
+name: Publish dev-36-8 test build
+on:
+  push:
+    branches: ['release/dev-36-8']
+    paths: ['.github/workflows/publish-dev-36-8.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51511372435
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '020f08816fb55a1cec7d94f64574d4b51fcc74327ede9873836c1a0997c0078b  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-8 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — Experimental native checkpoint browser
+
+          Windows x64 DLL and portable tests passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51511372435).
+
+          - Training now offers a separate Checkpoint Browser window. Explicit, bounded, read-only game-thread scan discovers native rescue and visible checkpoint actors in currently loaded levels; no hardcoded map coordinates.
+          - Vertical X/Z profile, native landmark filters, search by altitude/ID, current-player marker and explicit refresh. Native rescue input candidates are shown when sphere/arrow information is available.
+          - **Research preview only.** Candidate coordinates are not verified capsule destinations. The viewer does not teleport or alter the roster. A map origin is shown only when uniquely resolved; loaded levels may be incomplete.
+          - Existing Fly controls, Race/B-Hop tabs, checkpoint save/recall, speed input and telemetry are unchanged. DEV-36-8 badge.
+
+          ### Testing
+          Install the verified DLL with the game closed, launch DX12 and press INSERT. Check DEV-36-8. In local/private practice open Training > Open Checkpoint Browser, refresh in each map, inspect point counts and altitude and confirm that the menu remains responsive. Do not copy candidate coordinates into teleport until calibration is verified. Existing native saved-position TP is unchanged.
+
+          Live B-Hop switching, automatic launcher, full map reset, ghost race, teleport from the browser and the full TAS simulation remain future work.
+          EOF
+          gh release create dev-36-8 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target 615f90189c9cdeb8fcf2026d50d2df820c010af6 --title 'dev-36-8 — Experimental native checkpoint browser' --notes-file notes.md --prerelease --latest=false
