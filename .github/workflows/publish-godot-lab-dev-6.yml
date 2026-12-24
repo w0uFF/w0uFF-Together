@@ -1,0 +1,63 @@
+name: Publish Godot Practice Lab dev 6
+on:
+  push:
+    branches: ['release/godot-lab-dev-6']
+    paths: ['.github/workflows/publish-godot-lab-dev-6.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51523493046
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '5fe24003da3d8bd0914f93f2d197d467a9d05c55bbba8ce80b9a31822ca5fc73  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find . -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-6 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — dev 6 / projected air force research
+
+          [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51523493046) passed 32 Python tests, browser/collision/ghost/pad regressions and two projected-air traces. Both Linux and Windows measured 127 acceleration ticks, 176 blocked ticks, and 7.81361 m/s peak horizontal speed. Exact raw floating-point digests differ across platforms but repeat within each platform; millimetre-quantized position/velocity sequence SHA-256 matched across platforms: 5347aeaa6637e0257fca3ecb3c4c36961add4245415b45df972eb2a4e1f2975b.
+
+          - F11 toggles the optional projected-air research model in the Movement Lab. It uses isolated observed direction-projection gating, vertical-speed-dependent threshold and horizontal force while airborne, preserving existing horizontal momentum.
+          - Ground acceleration, native rolling-sphere/capsule constraints, actual contacts, shuffle triggers and Chaos remain uncalibrated. This is not a full native B-Hop or confirmed AirStrafe replica.
+          - Input replays record model identity; ghost history filters by compatible model. Previous version-one records default to the legacy model and are preserved.
+          - F9 and F10 still run the original legacy synthetic boost and baseline, whose exact digest is unchanged. The permanent BAT updates this source-only preview.
+
+          Native geometry and physical calibration are required for valid full-map TAS.
+          EOF
+          gh release create godot-lab-dev-6 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target da0c89058489c728bef90973c659d9c4585ad83d --title 'Godot Practice Lab — dev 6' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-6/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-6'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
