@@ -949,7 +949,7 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
             if(game->GameBegun || game->CharactersAreAttached){g_race_timer_status.store(2);return;}
             int duration=g_requested_race_seconds.load();
             if(!duration)return; // opt-in only
-            if(duration<60||duration>7200)return;
+            if(duration<60)return; // positive whole minutes; UI checks int32 conversion before storing
             game->InitialCountdown=duration; // native SetTimer reads this field later
             g_current_race_seconds.store(duration);
             g_race_timer_status.store(1);
@@ -1459,7 +1459,12 @@ static void snapshot_body()
                         bool custom=duration!=0;
                         if(ImGui::Checkbox("Custom Race countdown",&custom))g_requested_race_seconds.store(custom?1800:0);
                         if(custom){int minutes=duration>0?duration/60:30;
-                            if(ImGui::SliderInt("Race minutes",&minutes,1,120))g_requested_race_seconds.store(minutes*60);}
+                            if(ImGui::InputInt("Race minutes",&minutes,1,60)) {
+                                constexpr int max_minutes=2147483647/60;
+                                if(minutes<1)minutes=1;
+                                if(minutes>max_minutes)minutes=max_minutes;
+                                g_requested_race_seconds.store(minutes*60);
+                            }}
                         ImGui::Text("Current initial duration: %d seconds",g_current_race_seconds.load());
                         const auto status=g_race_timer_status.load();
                         if(status==1) ImGui::TextDisabled("Applied on host before starting.");
