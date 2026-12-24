@@ -6,14 +6,14 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 **Platform:** Windows x64 · DirectX 12
 
-**Latest development build:** [dev-36-5](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-5), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
+**Latest development build:** [dev-36-6](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-6), compiled against the current game SDK. Windows compilation and portable tests passed; in-game verification is pending.
 > [!IMPORTANT]
 > This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
 
 ## Installation
 
 1. **Download `d3d12.dll`** from the [latest GitHub Release](https://github.com/w0uFF/w0uFF-Together/releases).  
-   **Direct download (dev-36-5):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-5/d3d12.dll) · [Previous dev-36-4 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-4)
+   **Direct download (dev-36-6):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-6/d3d12.dll) · [Previous dev-36-5 build](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-5)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -31,24 +31,24 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 - **Practice / checkpoints:** Save positions and teleport back to practice difficult cuts. Development builds also include work on custom checkpoint management.
 - **Fly mode:** Enable Fly in Flight, choose Toggle or Hold, then use **`N`** by default. Camera-relative movement, adjustable speed, **`Space`** up / **`Ctrl`** down, mouse-wheel speed. Native Fly activation and vertical controls were confirmed in dev-36-3; the new movement and stop controls require in-game testing. Host-owned character only in local or private practice, including Race practice. Non-host activation is blocked. Shift temporarily multiplies Fly speed by 1.5 without changing the configured base speed. Modified practice runs are not official records.
 - **Free camera and visuals:** Free Camera has its own Flight toggle and default **`F7`** shortcut, with a binding conflict guard. Visuals contains Hitbox Debug and Coordinates HUD toggles.
-- **Native Race Mode unlock:** The stock game keeps the lobby Start button greyed out in a Race lobby until four players have joined. The detected host can enable **Race & B-Hop → Race 1–4 (vanilla B-Hop)** without an extra confirmation checkbox; lobbies with 1–4 players can then start natively — solo time trials and 1v1 races use the game's own scoring, countdown and end screen.
+- **Native Race Mode unlock:** The stock game keeps the lobby Start button greyed out in a Race lobby until four players have joined. The detected host can enable **Race → Race 1–4 (vanilla B-Hop)** without an extra confirmation checkbox; lobbies with 1–4 players can then start natively — solo time trials and 1v1 races use the game's own scoring, countdown and end screen.
 - The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
 
 Features may vary by development release. Check the release notes and verify new controls in-game before relying on them.
 
-## dev-36-5 development update
+## dev-36-6 development update
 
-- Current SDK compatibility: Windows x64 binary compiled and verified. Native Fly host activation and vertical movement are user-confirmed; dev-36-5 checks actual game mode and local host authority, and keeps Fly local to the host-owned character. Camera-relative movement, stop controls, current-mode eligibility and capsule-coordinate teleport still require in-game verification.
+- Current SDK compatibility: Windows x64 binary compiled and verified. Native Fly host activation and vertical movement are user-confirmed; dev-36-5 checks actual game mode and local host authority, and keeps Fly local to the host-owned character. dev-36-6 corrects the reversed lateral movement axis reported by w0uFF. Camera-relative movement, stop controls, current-mode eligibility and capsule-coordinate teleport still require in-game verification.
 - Race 1–4: private lobby host readiness for real selected players. Solo Race, 1v1 Race and the custom countdown have been confirmed working in-game by w0uFF. The standalone B-Hop/Race PAK combination is confirmed working in solo Race; the integrated DLL peer compatibility checks are still under development. Three- and four-player combinations need additional verification.
-- B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Profile installation and authenticated peer compatibility are still being integrated; modified Race launches remain locked.
+- B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Race host profile and normal B-Hop preferences have separate tabs and requested state. The cooked PAK is still global until restart with the profile launcher. Automatic launcher integration, live mode-specific application and authenticated peer compatibility remain pending; modified Race launches remain locked.
 - Character CSV telemetry: opt-in, bounded capture of local position, velocity, acceleration, jump, wing, and ground-contact observations. Inferred events are not a full engine trace.
-- Race countdown: confirmed working in-game by w0uFF at two hours. Now first in the Race host settings, with a quick slider, typed minutes and a maximum-duration button. Input saturates at 60–2,147,483,647 seconds; huge numeric input cannot wrap to the minimum. Race settings can be edited only by the detected host.
+- Race countdown: confirmed working in-game by w0uFF at two hours. Now first in the Race host settings, with a quick slider, typed minutes and a maximum-duration button. Input saturates at 60–2,147,483,647 seconds; huge numeric input cannot wrap to the minimum. Race settings can be edited only by the detected host. Active player records exclude inactive, spectator, bot and repeated pointer entries; raw records remain visible. Exact real-player count still requires in-game verification.
 - Checkpoints: direct Enable checkpoints in Training, native capsule/sphere placement and velocity reset. Existing saved locations may require recalibration; the status reports observed arrival.
 - **Experimental:** Unchained, pending runtime verification.
 
 All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
 
-[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-5) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51498243958) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
+[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-6) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51506196755) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
 
 ## Controls
 
@@ -65,7 +65,7 @@ All releases remain development builds. Use a private, consenting lobby or local
 | `Shift` | Temporary Fly speed boost (1.5×) |
 | Mouse wheel | Adjust Fly base speed |
 
-Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, or **Race & B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-5). Existing custom keybindings may override defaults.
+Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, or **B-Hop**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier (DEV-36-6). Existing custom keybindings may override defaults.
 
 ## Builds and downloads
 
