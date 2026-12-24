@@ -65,7 +65,7 @@ Features may vary by development release. Check the release notes and verify new
 
 All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
 
-[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-13) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51521464112) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/release/current-sdk-preview/next/STATUS.md).
+[Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-13) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51521464112) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/dev/current-sdk-race-controls/next/STATUS.md).
 
 ## Controls
 
