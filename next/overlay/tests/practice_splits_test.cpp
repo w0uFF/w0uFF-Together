@@ -13,13 +13,14 @@ int main(){
  assert(t.view().current==std::vector<int64_t>{450});
  c.position={300,0,150};t.observe(c,1900,true,false);
  auto v=t.view();assert(v.state==split_state::complete&&v.current==std::vector<int64_t>({450,800})&&v.plan.segments[1].pb_ms==800&&v.plan.segments[1].best_ms==350);
- assert(v.observed_igt_s==1);
+ assert(v.observed_igt_s==1&&v.completion_revision>0);
+ auto completed=t.completed_plan();assert(completed&&completed->first.segments[1].pb_ms==800);
  std::stringstream file;assert(write_split_plan(file,v.plan));auto roundtrip=read_split_plan(file);assert(roundtrip&&roundtrip->segments[1].pb_ms==800);
  std::stringstream xml;assert(export_practice_lss(xml,*roundtrip));assert(xml.str().find("<RealTime>00:00:00.800</RealTime>")!=std::string::npos);
  assert(xml_escape_split("<&\"")=="&lt;&amp;&quot;");
  assert(valid_split_name("Départ")&&!valid_split_name(std::string("Bad\xff")));
  assert(split_time_text(3723456)=="01:02:03.456");
- t.reset();c.position={0,0,0};t.observe(c,3000,false,true);c.position.z=120;t.observe(c,3500,true,false);
+ t.reset();assert(t.completed_plan()->first.segments[1].pb_ms==800);c.position={0,0,0};t.observe(c,3000,false,true);c.position.z=120;t.observe(c,3500,true,false);
  c.position={300,0,150};t.observe(c,3900,true,false);v=t.view();assert(v.plan.segments[1].pb_ms==800);
  t.reset();c.position={0,0,0};t.observe(c,4000,false,true);c.position.z=110;t.observe(c,4100,true,false,true);assert(t.view().state==split_state::cancelled&&t.view().plan.segments[1].pb_ms==800);
  auto preset=classic_reference_plan();assert(valid_split_plan(preset)&&preset.segments.size()==14);
