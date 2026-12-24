@@ -42,7 +42,8 @@ Features may vary by development release. Check the release notes and verify new
 - Race 1–4: private lobby host readiness for real selected players. Standalone Race PAK was tested in 1v1; the DLL integration is not yet verified in-game.
 - B-Hop profiles: Vanilla (off), GPT Strict Revert, and JnkProd (Claude). Profile installation and authenticated peer compatibility are still being integrated; modified Race launches remain locked.
 - Character CSV telemetry: opt-in, bounded capture of local position, velocity, acceleration, jump, wing, and ground-contact observations. Inferred events are not a full engine trace.
-- **Experimental:** Unchained and configurable initial Race countdown (1–120 minutes), pending runtime verification.
+- Race countdown (1–120 minutes): confirmed working in-game by w0uFF; the next development build moves the setting into Race & B-Hop.
+- **Experimental:** Unchained, pending runtime verification.
 
 All releases remain development builds. Use a private, consenting lobby or local practice only; official competitive or leaderboard use requires approval from the relevant moderators.
 
