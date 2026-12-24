@@ -2,7 +2,7 @@ name: Windows LiveSplit import fixture
 on:
   push:
     branches: ['dev/current-sdk-race-controls']
-    paths: ['next/overlay/src/features/livesplit_import.hpp','next/overlay/tests/livesplit_import_test.cpp','.github/workflows/livesplit-import-fixture.yml']
+    paths: ['next/overlay/src/features/livesplit_import.hpp','next/overlay/tests/livesplit_import_test.cpp','next/overlay/src/gui/gui.cpp','.github/workflows/livesplit-import-fixture.yml']
   workflow_dispatch:
 permissions:
   contents: read
