@@ -86,7 +86,7 @@ try {
     $new+=$name
   }
   [IO.File]::WriteAllText($managedTemp,(ConvertTo-Json -InputObject @($new)),[Text.UTF8Encoding]::new($false))
-  if(Test-Path -LiteralPath $managed){[IO.File]::Replace($managedTemp,$managed,$null)}
+  if(Test-Path -LiteralPath $managed){[IO.File]::Replace($managedTemp,$managed,(Join-Path $backup 'previous-managed.json'))}
   else{[IO.File]::Move($managedTemp,$managed)}
 }catch{
   foreach($name in $new){$file=Join-Path $Paks $name;if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}}
