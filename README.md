@@ -11,8 +11,8 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 
 ## Installation
 
-1. **Download `d3d12.dll`** from the [current native development release (DEV-36-24)](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-24).  
-   **Direct download (dev-36-24):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-24/d3d12.dll)
+1. **Download `d3d12.dll`** from the [current native development release (DEV-36-26)](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-26).  
+   **Direct download (dev-36-26):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/d3d12.dll)
 2. Open your Chained Together game folder:
    ```text
    Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
@@ -32,11 +32,11 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 - **Practice / checkpoints:** Save positions and teleport back to practice difficult cuts. In Training, open the Checkpoint Browser to search native rescue points and choose a destination. Explicit checkpoint browser clicks do not require arming the checkpoint hotkeys.
 - **Fly mode:** Enable Fly in Flight, choose Toggle or Hold, then use **`N`** by default. Camera-relative movement, adjustable speed (quick slider 100–3,000 cm/s; custom numeric field 100–100,000 cm/s), **`Space`** up / **`Ctrl`** down, mouse-wheel speed. Host-owned character only in local or private practice, including Race practice. Non-host activation is blocked. Shift temporarily multiplies Fly speed by 1.5 without changing the configured base speed. Modified practice runs are not official records.
 - **Free camera and visuals:** Free Camera has its own Flight toggle and default **`F7`** shortcut, with a binding conflict guard. Visuals contains Hitbox Debug and Coordinates HUD toggles.
-- **Native Race Mode unlock:** The stock game keeps the lobby Start button greyed out in a Race lobby until four players have joined. The detected host can enable **Race → Race 1–4** without an extra confirmation checkbox; lobbies with 1–4 players can then start natively — solo time trials and 1v1 races use the game's own scoring, countdown and end screen.
+- **Race:** Private 1–4 player races use the native game scoring, countdown and end screen. Select the Race startup profile if needed for smaller multiplayer lobbies. DEV-36-26 adds a native **Solo Mode → Race Mode** candidate; direct solo launch still needs in-game validation.
 - The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
 
 - **B-Hop profiles:** Vanilla, GPT Strict Revert and JnkProd (Claude). Use the startup selector with the private profile support kit, or B-Hop → Apply & Restart. Remember My Choice skips the selector, and Show Launcher on Next Launch reopens it. Steam Play integration requires a one-time launch option and real Steam verification. Live profile switching is not implemented.
-- **Personal Ghost Practice:** Compare up to ten saved local runs as visual markers.
+- **Personal Ghost Practice:** Prepare **Record next run + ghosts** or **Play ghosts next run** before starting. Compare up to ten compatible saved local runs as visual markers, matched to the actual map and start position.
 - **Speedrun:** Independent stopwatch synchronized to the native start, including Race countdown. Optional automatic map-specific positional splits, personal comparisons and LiveSplit import/export.
 - **Settings profiles:** Load Default or Speedrun Training, save your own named settings, and choose a profile to restore at startup.
 - **Visuals:** Optional input overlay and customizable HUD positioning. In OBS Game Capture properties, enable **Capture third-party overlays (such as Steam)** to include Wouff Together HUDs in recordings.
