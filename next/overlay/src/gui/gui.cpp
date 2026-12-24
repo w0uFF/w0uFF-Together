@@ -33,7 +33,13 @@
 
 #include <codecvt>
 #include <bcrypt.h>
+// The existing PCH removes the COM 'interface' macro; common-dialog
+// declarations also require it. Scope the SDK spelling to this include.
+#pragma push_macro("interface")
+#undef interface
+#define interface struct
 #include <commdlg.h>
+#pragma pop_macro("interface")
 #pragma comment(lib, "comdlg32.lib")
 #include <cstdio>
 #pragma comment(lib, "bcrypt.lib")
