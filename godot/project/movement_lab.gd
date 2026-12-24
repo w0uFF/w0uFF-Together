@@ -3,6 +3,7 @@ extends Node3D
 ## Distances in metres. Only gravity/jump/pad timing come from decoded vanilla data.
 const GhostArchive = preload("res://ghost_archive.gd")
 const InputOverlay = preload("res://input_overlay.gd")
+const PracticeMinimap = preload("res://practice_minimap.gd")
 const AirControl = preload("res://air_control.gd")
 const PrivateAudio = preload("res://private_audio.gd")
 const RouteSearch = preload("res://route_search.gd")
@@ -115,6 +116,9 @@ var chosen_ghost_names:=PackedStringArray()
 var chosen_ghost_model: String=""
 var playback_status: Label
 var input_overlay: InputOverlay
+var practice_minimap: PracticeMinimap
+var minimap_smoke:=false
+var minimap_reference_seen:=false
 var slow_reference_smoke:=false
 var personal_replay_smoke:=false
 var input_overlay_smoke:=false
@@ -140,7 +144,8 @@ func _ready() -> void:
 	step_reference_smoke="--smoke-step-reference" in OS.get_cmdline_user_args()
 	personal_replay_smoke="--smoke-personal-replay" in OS.get_cmdline_user_args()
 	input_overlay_smoke="--smoke-input-overlay" in OS.get_cmdline_user_args()
-	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args() or slow_reference_smoke or step_reference_smoke or personal_replay_smoke or input_overlay_smoke
+	minimap_smoke="--smoke-practice-minimap" in OS.get_cmdline_user_args()
+	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args() or slow_reference_smoke or step_reference_smoke or personal_replay_smoke or input_overlay_smoke or minimap_smoke
 	if route_reference_smoke:smoke_duration=RouteSearch.DURATION
 	route_ghost_smoke="--smoke-route-ghost" in OS.get_cmdline_user_args()
 	route_comparison_smoke="--smoke-route-comparison" in OS.get_cmdline_user_args()
@@ -283,14 +288,23 @@ func make_box(pos: Vector3, dimensions: Vector3, color: Color, solid: bool) -> S
 func build_scene() -> void:
 	var env:=WorldEnvironment.new();env.environment=Environment.new();env.environment.background_mode=Environment.BG_COLOR;env.environment.background_color=Color("71879d");env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;env.environment.ambient_light_color=Color("ccd9e9");env.environment.ambient_light_energy=0.6;add_child(env)
 	var sun:=DirectionalLight3D.new();sun.rotation_degrees=Vector3(-50,-32,0);sun.light_energy=1.1;sun.shadow_enabled=true;add_child(sun)
-	make_box(Vector3(0,-0.5,-4),Vector3(24,1,32),Color("3a495a"),true)
+	var arena_centre:=Vector3(0,-0.5,-4);var arena_size:=Vector3(24,1,32)
+	var pad_centre:=PAD_CENTER+Vector3(0,0.022,0);var pad_size:=Vector3(3.2,0.04,3.2)
+	var upper_centre:=Vector3(0,8,-17);var upper_size:=Vector3(6,0.6,4)
+	var target_centre:=Vector3(8,14,-10);var target_size:=Vector3(5,0.6,5)
+	make_box(arena_centre,arena_size,Color("3a495a"),true)
 	for z in range(-18,10,2):make_box(Vector3(0,0.008,z),Vector3(22,0.01,0.025),Color("657583"),false)
-	make_box(PAD_CENTER+Vector3(0,0.022,0),Vector3(3.2,0.04,3.2),Color("ecaf57"),false)
-	make_box(Vector3(0,8,-17),Vector3(6,0.6,4),Color("4cb9b3"),true)
-	route_goal_body=make_box(Vector3(8,14,-10),Vector3(5,0.6,5),Color("4cb9b3"),true)
+	make_box(pad_centre,pad_size,Color("ecaf57"),false)
+	make_box(upper_centre,upper_size,Color("4cb9b3"),true)
+	route_goal_body=make_box(target_centre,target_size,Color("4cb9b3"),true)
 	camera=Camera3D.new();camera.fov=85;camera.current=true;add_child(camera)
 	var canvas:=CanvasLayer.new();add_child(canvas)
 	input_overlay=InputOverlay.new();canvas.add_child(input_overlay)
+	practice_minimap=PracticeMinimap.new();canvas.add_child(practice_minimap)
+	practice_minimap.configure(arena_centre,arena_size,[
+		{"centre":pad_centre,"size":pad_size,"colour":Color("ecaf57"),"label":"PAD"},
+		{"centre":upper_centre,"size":upper_size,"colour":Color("4cb9b3"),"label":"%.1fm" % (upper_centre.y+upper_size.y/2)},
+		{"centre":target_centre,"size":target_size,"colour":Color("75ddd5"),"label":"GOAL"}])
 	var panel:=PanelContainer.new();panel.position=Vector2(20,20);panel.custom_minimum_size=Vector2(460,0);canvas.add_child(panel)
 	var margin:=MarginContainer.new();for k in ["margin_top","margin_bottom","margin_left","margin_right"]:margin.add_theme_constant_override(k,12)
 	panel.add_child(margin);var content:=VBoxContainer.new();margin.add_child(content)
@@ -298,7 +312,7 @@ func build_scene() -> void:
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
 	playback_status=Label.new();playback_status.add_theme_font_size_override("font_size",14);content.add_child(playback_status)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 automatic ghosts (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects  •  I input overlay\nScripted playback: [ / ] speed  •  P pause  •  . single tick\nResearch approximation — not an official TAS run";content.add_child(help)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 automatic ghosts (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects  •  I input overlay  •  V map\nScripted playback: [ / ] speed  •  P pause  •  . single tick\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -316,6 +330,7 @@ func reset_run() -> void:
 		player.queue_free()
 	create_player()
 	player.global_position=START;player.velocity=Vector3.ZERO
+	if is_instance_valid(practice_minimap):practice_minimap.set_frame(START,0.0,[],{})
 	tick=0;replay_clock.reset();step_fixture_callbacks=0;route_pose_frames.clear();route_ghost_tick=0;route_player_elapsed=0;route_player_finish=-1;route_gap_observation.clear();route_ghost_started=false;route_landing_tick=-1;route_failed=false;route_landing_error=INF;route_initial_contact_position=Vector3.ZERO;foot_distance=0;observed_jumps=0;observed_launch_v=0;observed_start_y=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -363,6 +378,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_PERIOD:
 				if scripted_playback():replay_clock.single_step()
 			KEY_I:input_overlay.visible=not input_overlay.visible
+			KEY_V:practice_minimap.visible=not practice_minimap.visible
 			KEY_M:
 				local_audio_enabled=not local_audio_enabled
 				if not local_audio_enabled:
@@ -414,7 +430,9 @@ func _physics_process(delta: float) -> void:
 	var row:Dictionary
 	if route_comparison_smoke and route_player_finish>=0:
 		var expected:=int(route_reference.landing_tick)+1
-		var ok:=route_player_finish==expected
+		var map_reference_ok: bool=not practice_minimap.tas.is_empty() and practice_minimap.tas.pos==route_ghost.position and practice_minimap.player_pos==player.position
+		var ok:=route_player_finish==expected and map_reference_ok
+		print("PRACTICE_MINIMAP_REFERENCE ","PASS" if map_reference_ok else "FAIL")
 		print("ROUTE_COMPARISON_SMOKE ", "PASS" if ok else "FAIL"," player_ticks=",route_player_finish," reference_ticks=",expected," gap_ticks=",route_player_finish-expected)
 		get_tree().quit(0 if ok else 33);return
 	if mode=="SCRIPTED ROUTE DEMO" and (route_landing_tick>=0 or replay_index>=replay.size()):
@@ -477,12 +495,17 @@ func _physics_process(delta: float) -> void:
 					tick=4
 					update_ghosts()
 					if ghost_nodes.size()!=2 or not ghost_nodes[0].visible or ghost_nodes[0].get_child_count()!=0:get_tree().quit(8);return
+					update_practice_minimap()
+					if practice_minimap.ghosts.size()!=2 or practice_minimap.ghosts[0].pos!=ghost_nodes[0].position:get_tree().quit(52);return
 					if not GhostArchive.decode('{"version":1}').is_empty() or GhostArchive.valid_frames([[0,0,0,0],[9,0,0,0]]) or GhostArchive.valid_frames([[0,0,20000,0]]):get_tree().quit(9);return
 					if not GhostArchive.save([[0,0,0]],ghost_test_directory).is_empty():get_tree().quit(10);return
 					if GhostArchive.load_recent(ghost_test_directory,1).size()!=1:get_tree().quit(11);return
 					ghost_enabled=false
 					update_ghosts()
 					if ghost_nodes[0].visible:get_tree().quit(12);return
+					update_practice_minimap()
+					if not practice_minimap.ghosts.is_empty():get_tree().quit(53);return
+					print("PRACTICE_MINIMAP_GHOSTS PASS visible_pose=true hidden_removed=true")
 					print("GHOST_LAB_SMOKE runs=",runs.size()," samples=",points.size()," collisionless=",ghost_nodes[0] is MeshInstance3D," validation=passed")
 					chosen_ghost_names=PackedStringArray([str(runs[1].name)])
 					chosen_ghost_model="legacy";ghost_enabled=true;refresh_ghosts(ghost_test_directory);update_ghosts()
@@ -577,6 +600,9 @@ func _physics_process(delta: float) -> void:
 		return
 	update_ghosts()
 	if not smoke or route_comparison_smoke:update_route_ghost(movement,bool(row.jump))
+	if practice_minimap.visible:update_practice_minimap()
+	if minimap_smoke and replay_index==319:
+		minimap_reference_seen=practice_minimap.player_pos==player.position and is_equal_approx(practice_minimap.player_yaw,yaw)
 	var look:=Vector3(0,0,-1).rotated(Vector3.UP,yaw)
 	camera.position=player.position-look*6+Vector3(0,3.0,0);camera.look_at(player.position+look*2+Vector3(0,1.0+pitch*3,0))
 	mode_label.text="WOUFF  /  MOVEMENT LAB    —    "+mode
@@ -615,6 +641,21 @@ func finish_route_demo() -> void:
 			var bounded:=get_viewport().get_visible_rect().encloses(overlay_rect) and get_viewport().get_visible_rect().encloses(panel_rect) and overlay_rect.size.x>=280 and overlay_rect.size.y>=160
 			success=success and digest==route_reference.digest and input_overlay_turn_seen and highlighted and cleared and bounded
 			print("INPUT_OVERLAY_SMOKE ","PASS" if success else "FAIL"," replay_mouse_455=",input_overlay_turn_seen," highlight=",highlighted," reset=",cleared," within_viewport=",bounded)
+		if minimap_smoke:
+			var r:=practice_minimap.map_rect()
+			var origin_projection:=practice_minimap.project(Vector3.ZERO)
+			var corner_projection:=practice_minimap.project(Vector3(-12,0,-20))
+			var outside_projection:=practice_minimap.project(Vector3(90,0,-100))
+			var projection_ok: bool=not origin_projection.outside and not corner_projection.outside and corner_projection.pixel.is_equal_approx(r.position) and outside_projection.outside and outside_projection.pixel.is_equal_approx(r.position+Vector2(r.size.x,0))
+			var own: Array[Dictionary]=[]
+			for i in 11:own.append({"pos":Vector3(i,2+i,0),"colour":Color(GhostArchive.COLOURS[i%10])})
+			practice_minimap.set_frame(player.position,yaw,own,{"pos":Vector3(5,12,6)})
+			var markers_ok: bool=practice_minimap.ghosts.size()==10 and practice_minimap.ghosts[0].pos==Vector3(0,2,0) and practice_minimap.tas.pos==Vector3(5,12,6)
+			var bounds_ok:=get_viewport().get_visible_rect().encloses(practice_minimap.get_global_rect()) and not practice_minimap.get_global_rect().intersects(input_overlay.get_global_rect())
+			practice_minimap.set_frame(START,0,[],{})
+			var reset_ok:=practice_minimap.ghosts.is_empty() and practice_minimap.tas.is_empty() and practice_minimap.player_pos==START
+			success=success and digest==route_reference.digest and minimap_reference_seen and projection_ok and markers_ok and bounds_ok and reset_ok
+			print("PRACTICE_MINIMAP_SMOKE ","PASS" if success else "FAIL"," actual_player=",minimap_reference_seen," projection=",projection_ok," markers=",markers_ok," bounds=",bounds_ok," reset=",reset_ok)
 		if personal_replay_smoke:
 			success=success and digest==route_reference.digest
 			print("PERSONAL_REPLAY_SMOKE ", "PASS" if success else "FAIL"," exact_digest=",digest==route_reference.digest)
@@ -727,6 +768,16 @@ func refresh_ghosts(directory: String = GhostArchive.DIRECTORY) -> void:
 		ghost.visible=false
 		add_child(ghost)
 		ghost_nodes.append(ghost)
+
+func update_practice_minimap() -> void:
+	var personal: Array[Dictionary]=[]
+	for i in ghost_nodes.size():
+		var marker:=ghost_nodes[i]
+		if marker.visible:
+			personal.append({"pos":marker.position,"colour":Color(GhostArchive.COLOURS[i])})
+	var reference: Dictionary={}
+	if is_instance_valid(route_ghost) and route_ghost.visible:reference={"pos":route_ghost.position}
+	practice_minimap.set_frame(player.position,yaw,personal,reference)
 
 func update_ghosts() -> void:
 	var lines:=PackedStringArray()
