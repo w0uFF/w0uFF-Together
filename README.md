@@ -20,6 +20,8 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
    ```
    In Steam, you can find the game directory via **Chained Together → Properties → Installed Files → Browse**.
 3. **Copy `d3d12.dll` into the `Win64` folder.** If the file already exists, back it up before replacing it.
+
+   Completely close the game before replacing the DLL. In PowerShell opened in that exact `Win64` folder, run `Get-FileHash -LiteralPath .\d3d12.dll -Algorithm SHA256` and compare it with the release's `SHA256SUMS.txt`. After launching, verify the `DEV-...` identifier in Wouff Together. A matching checksum confirms file integrity, not a reason to ignore a security warning.
 4. Launch the game with dx12 through Steam.
 5. Press **`INSERT`** in-game to open the w0uFF Together menu.
 
@@ -96,7 +98,7 @@ Windows development builds are published through **[GitHub Releases](https://git
 
 ## Separate Godot Practice Lab / TAS research
 
-The [Godot branch](https://github.com/w0uFF/w0uFF-Together/tree/dev/godot-practice-simulator/godot) is an independent research preview with a private-catalogue checkpoint browser and a primitive movement calibration lab. It is not a full reproduction of the commercial game. Do not mix it into the DLL installation. Current verified preview: [Godot Lab dev 8](https://github.com/w0uFF/w0uFF-Together/releases/tag/godot-lab-dev-8), including the coupled-body diagnostic and optional historical-session fit. Keep the existing permanent BAT. The native win32 DLL and Godot preview have separate test and release paths. See the [Godot README](https://github.com/w0uFF/w0uFF-Together/blob/dev/godot-practice-simulator/godot/README.md).
+The [Godot branch](https://github.com/w0uFF/w0uFF-Together/tree/dev/godot-practice-simulator/godot) is an independent research preview with a private-catalogue checkpoint browser and a primitive movement calibration lab. It is not a full reproduction of the commercial game. Do not mix it into the DLL installation. Current verified preview: [Godot Lab dev 8](https://github.com/w0uFF/w0uFF-Together/releases/tag/godot-lab-dev-8), including the coupled-body diagnostic and optional historical-session fit. Keep the existing permanent BAT. The native Windows x64 DLL and Godot preview have separate test and release paths. See the [Godot README](https://github.com/w0uFF/w0uFF-Together/blob/dev/godot-practice-simulator/godot/README.md).
 
 ## Credits and licensing
 
