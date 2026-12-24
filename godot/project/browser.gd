@@ -122,13 +122,16 @@ func build_ui() -> void:
 	filters=OptionButton.new();for opt in ["All","Rescue points","Pads","Checkpoints"]:filters.add_item(opt)
 	filters.item_selected.connect(func(i):category=filters.get_item_text(i);refresh());controls.add_child(filters)
 	var reset:=Button.new();reset.text="Reset zoom";reset.pressed.connect(func():span_low=0;span_high=maxf(3600,float(rows[-1].altitude_m)+100);plot.queue_redraw());controls.add_child(reset)
-	var lab:=Button.new();lab.text="Movement Lab";lab.pressed.connect(func():get_tree().change_scene_to_file("res://Lab.tscn"));controls.add_child(lab)
+	var tools_row:=HBoxContainer.new();tools_row.add_theme_constant_override("separation",10);outer.add_child(tools_row)
+	tools_row.add_child(label("PRACTICE TOOLS",14,MUTED))
+	var lab:=Button.new();lab.text="Movement Lab";lab.pressed.connect(func():get_tree().change_scene_to_file("res://Lab.tscn"));tools_row.add_child(lab)
 	var geometry:=Button.new();geometry.text="Inspect nearby 3D";geometry.pressed.connect(func():
 		if not selected.is_empty():
 			var p: Array=selected.actor_origin_cm
 			get_tree().set_meta("collision_focus_cm",Vector3(float(p[0]),float(p[1]),float(p[2])))
 			get_tree().change_scene_to_file("res://CollisionPreview.tscn"))
-	controls.add_child(geometry)
+	tools_row.add_child(geometry)
+	var physics:=Button.new();physics.text="Rigid-body diagnostic";physics.pressed.connect(func():get_tree().change_scene_to_file("res://RigidLab.tscn"));tools_row.add_child(physics)
 	var body:=HBoxContainer.new();body.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_theme_constant_override("separation",14);outer.add_child(body)
 	plot=MapPlot.new();plot.owner_browser=self;plot.size_flags_horizontal=Control.SIZE_EXPAND_FILL;plot.custom_minimum_size=Vector2(580,450);body.add_child(plot)
 	var right:=VBoxContainer.new();right.custom_minimum_size.x=420;right.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_child(right);right.add_child(label("LANDMARKS   /   INSPECT",16,MUTED))
