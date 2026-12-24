@@ -107,6 +107,14 @@ jobs:
           if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'RIGID_LAB_CHECK PASS rounds=2'){throw 'Coupled rigid-body diagnostic failed.'}
           $results=@($out | Where-Object {$_ -match 'RIGID_LAB_RESULT'})
           if($results.Count -ne 2){throw 'Expected two isolated diagnostic trials.'}
+      - name: Verify historical vertical fit and ghost isolation
+        shell: pwsh
+        run: |
+          $root=Join-Path $PWD 'godot/project'
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-observed
+          $out|Write-Host
+          $hashes=@([regex]::Matches(($out -join [Environment]::NewLine),'OBSERVED_VERTICAL_SMOKE round=\d+ launch_m_s=8\.25[^\r\n]* hash=([0-9a-f]{64})') | ForEach-Object {$_.Groups[1].Value})
+          if($LASTEXITCODE -ne 0 -or $hashes.Count -ne 2 -or @($hashes|Select-Object -Unique).Count -ne 1 -or ($out -join [Environment]::NewLine) -notmatch 'OBSERVED_MODEL_GHOST_ISOLATION_OK'){throw 'Observed vertical model or ghost isolation failed.'}
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
