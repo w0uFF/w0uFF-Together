@@ -7,6 +7,7 @@ const PrivateAudio = preload("res://private_audio.gd")
 const RouteSearch = preload("res://route_search.gd")
 const RouteReference = preload("res://route_reference.gd")
 const ReplayClock = preload("res://replay_clock.gd")
+const ReplayArchive = preload("res://replay_archive.gd")
 const TICK_HZ := 240
 const GRAVITY := 26.0
 const JUMP_DELTA_V := 12.75
@@ -111,6 +112,7 @@ var route_gap_observation: Dictionary={}
 var replay_clock:=ReplayClock.new()
 var playback_status: Label
 var slow_reference_smoke:=false
+var personal_replay_smoke:=false
 var step_reference_smoke:=false
 var step_fixture_callbacks:=0
 
@@ -130,7 +132,8 @@ func _ready() -> void:
 			if arg.begins_with("--route-export="):route_export_path=arg.trim_prefix("--route-export=")
 	slow_reference_smoke="--smoke-slow-reference" in OS.get_cmdline_user_args()
 	step_reference_smoke="--smoke-step-reference" in OS.get_cmdline_user_args()
-	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args() or slow_reference_smoke or step_reference_smoke
+	personal_replay_smoke="--smoke-personal-replay" in OS.get_cmdline_user_args()
+	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args() or slow_reference_smoke or step_reference_smoke or personal_replay_smoke
 	if route_reference_smoke:smoke_duration=RouteSearch.DURATION
 	route_ghost_smoke="--smoke-route-ghost" in OS.get_cmdline_user_args()
 	route_comparison_smoke="--smoke-route-comparison" in OS.get_cmdline_user_args()
@@ -148,13 +151,24 @@ func _ready() -> void:
 		foot_player=AudioStreamPlayer3D.new();foot_player.volume_db=-15;add_child(foot_player)
 		create_route_ghost()
 	reset_run()
+	if not smoke:
+		var selected_path: String=str(get_tree().get_meta("selected_replay_path",""))
+		get_tree().remove_meta("selected_replay_path")
+		if not selected_path.is_empty():
+			if load_recording(selected_path):reset_run();mode="REPLAY"
+			else:ghost_status="Selected replay could not be validated."
 	if route_ghost_smoke:run_route_ghost_smoke();return
 	if route_comparison_smoke:
 		create_route_ghost();route_ghost_on=true;mode="MANUAL";load_route_reference();return
 	if smoke:
 		mode="SCRIPTED SMOKE"
 		if route_reference_smoke:
-			mode="SCRIPTED ROUTE DEMO";load_route_reference()
+			mode="SCRIPTED ROUTE DEMO"
+			if personal_replay_smoke:
+				var data:=ReplayArchive.synthetic_reference_data()
+				var path:=ReplayArchive.save(data.inputs,"legacy","user://replay_fixture_%d"%Time.get_ticks_usec())
+				if path.is_empty() or not load_recording(path):get_tree().quit(35);return
+			else:load_route_reference()
 			if slow_reference_smoke:replay_clock.stride=4
 			if step_reference_smoke:replay_clock.paused=true
 		elif air_smoke:load_air_trial()
@@ -564,6 +578,9 @@ func finish_route_demo() -> void:
 		if slow_reference_smoke or step_reference_smoke:
 			print("REPLAY_CLOCK_SMOKE ", "PASS" if success and digest==route_reference.digest else "FAIL"," mode=","slow" if slow_reference_smoke else "step"," exact_digest=",digest==route_reference.digest)
 			success=success and digest==route_reference.digest
+		if personal_replay_smoke:
+			success=success and digest==route_reference.digest
+			print("PERSONAL_REPLAY_SMOKE ", "PASS" if success else "FAIL"," exact_digest=",digest==route_reference.digest)
 		get_tree().quit(0 if success else 31);return
 	ghost_status="Synthetic target reached in %.3f s; R to retry." % (float(route_landing_tick+1)/TICK_HZ) if success else "Reference playback deviated; try R then F3."
 	mode="MANUAL"
@@ -635,17 +652,14 @@ func save_recording() -> void:
 	if recording.is_empty():
 		ghost_status="Nothing recorded."
 		return
-	var f:=FileAccess.open("user://movement_lab_replay.json",FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify({"version":1,"tick_hz":TICK_HZ,"map":"primitive_lab","model":movement_model,"inputs":recording}))
-		f.close()
-	else:
-		ghost_status="Could not save input replay."
+	var path:=ReplayArchive.save(recording,movement_model)
+	if path.is_empty():
+		ghost_status="Could not save replay; previous runs retained."
 		return
 	if GhostArchive.save(ghost_frames,GhostArchive.DIRECTORY,movement_model).is_empty():
-		ghost_status="Input replay saved; no valid ghost poses."
+		ghost_status="Input history saved; no valid ghost poses."
 	else:
-		ghost_status="Run saved. Reset (R) to race your recent ghosts."
+		ghost_status="Run and input history saved. R to race recent ghosts; F2 for replay history."
 		refresh_ghosts()
 
 func refresh_ghosts(directory: String = GhostArchive.DIRECTORY) -> void:
@@ -690,19 +704,12 @@ func update_ghosts() -> void:
 	if not ghost_status.is_empty():lines.append(ghost_status)
 	ghost_label.text="\n".join(lines)
 
-func load_recording() -> void:
-	replay.clear();if not FileAccess.file_exists("user://movement_lab_replay.json"):return
-	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string("user://movement_lab_replay.json"))
-	if not data is Dictionary or data.get("version")!=1 or data.get("tick_hz")!=TICK_HZ or data.get("map")!="primitive_lab":return
-	var saved_model:Variant=data.get("model","legacy")
-	if saved_model not in GhostArchive.MODELS:return
-	var frames:Variant=data.get("inputs",[])
-	if not frames is Array or frames.size()>TICK_HZ*7200:return
-	for f in frames:
-		if not f is Dictionary or not f.has_all(["move_x","move_y","jump","mouse_x","mouse_y"]):replay.clear();return
-		if not f.jump is bool:replay.clear();return
-		for k in ["move_x","move_y","mouse_x","mouse_y"]:
-			if not (f[k] is float or f[k] is int) or not is_finite(float(f[k])):replay.clear();return
-		if absf(float(f.move_x))>1 or absf(float(f.move_y))>1 or absf(float(f.mouse_x))>100000 or absf(float(f.mouse_y))>100000:replay.clear();return
-		replay.append(f)
-	if not replay.is_empty():movement_model=saved_model;refresh_ghosts()
+func load_recording(path: String="") -> bool:
+	replay.clear()
+	var data:=ReplayArchive.load_latest() if path.is_empty() else ReplayArchive.read(path)
+	if data.is_empty():return false
+	for row in data.inputs:replay.append(row)
+	if replay.is_empty():return false
+	movement_model=data.model
+	if not smoke:refresh_ghosts()
+	return true
