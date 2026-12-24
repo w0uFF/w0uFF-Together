@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## dev-36-21 development update
+
+- Input overlay restyled with wheel pulses, circular mouse-motion display (raw input or explicitly labelled camera fallback), correct Jump Held indicator and default bottom-right placement. HUD headers draggable with saved normalized positions. Height minimap preactivable, duplicated Race startup controls removed, console hidden by default, telemetry simplified with Explorer reveal. Existing profile launcher remains compatible.
+- [Windows and portable checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51580972456) · [23 profile checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51580972441) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51580972478) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-21). Independent auto-start stopwatch is not in this release.
+
 ## dev-36-20 development update
 
 - Mode-independent local authoritative Fly and TP, independent browser clicks, installed B-Hop hash detection, direct Apply & Restart, next-launch chooser, and startup wrapper. Private owner profile support package delivered separately; actual Steam/playtest required. Fresh Run and live switching deferred.
