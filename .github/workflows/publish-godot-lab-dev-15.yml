@@ -1,0 +1,62 @@
+name: Publish Godot Practice Lab dev 15
+on:
+  push:
+    branches: ['release/godot-lab-dev-15']
+    paths: ['.github/workflows/publish-godot-lab-dev-15.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51537497601
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '900560119b3b5842ef559d31a57f81299fcaa00a73612f52dbea0a14dfc86101  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find . -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-15 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — dev 15 / race selected personal ghosts
+
+          [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51537497601) passed 61 Python tests, real Godot archive selection, model isolation, unchanged ghost recording and exact replay regressions.
+
+          - Open Race saved ghosts in the browser, choose the movement model and select one to ten local pose archives. Dates and observed sample duration distinguish recent runs. The lab starts at its normal shared start with the selected model and collisionless opponents.
+          - Archives are revalidated on selection and again when the lab loads; stale or incompatible archives are not played. F8 returns to the automatic recent-ghost count. No files are removed.
+          - Prior input history, CSV export and synthetic TAS ghost remain. Same permanent BAT.
+          - These are original primitive lab runs, not certified native Chained Together routes.
+
+          EOF
+          gh release create godot-lab-dev-15 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target 657a7f9d5181a5f44c3f68243aba659cec7cd7ff --title 'Godot Practice Lab — dev 15' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-15/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-15'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
