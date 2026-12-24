@@ -50,5 +50,21 @@ int main(){
     basic.observe(false,5,true,false,1,3500);
     assert(basic.view().elapsed_ms==0);
     assert(!basic.observe(true,6,true,false,12,4000)); // mid-run enable never claims synchronized
+    basic_practice_timer race;
+    assert(!race.observe(true,-1,false,false,-1,100));
+    // GameBegun is already true while chained characters are not yet attached.
+    assert(!race.observe(true,10,practice_native_running(5,true,false,1800,false),false,-1,200,0,1800));
+    assert(!race.observe(true,10,practice_native_running(5,true,true,0,false),false,-1,250,0,0));
+    assert(race.observe(true,10,practice_native_running(5,true,true,1799,false),false,-1,300,0,1799));
+    assert(race.view().matched_native_start&&race.view().observed_countdown_s==1799);
+    race.observe(true,10,practice_native_running(5,true,true,1798,false),false,-1,1300,0,1798);
+    assert(race.view().elapsed_ms==1000&&race.view().observed_igt_s==-1);
+    race.observe(true,10,practice_native_running(5,true,true,0,true),true,-1,2300,0,0);
+    assert(race.view().phase==basic_timer_phase::stopped);
+    race.observe(true,-1,false,false,-1,2500);
+    assert(race.view().phase==basic_timer_phase::stopped);
+    assert(!race.observe(true,11,practice_native_running(5,false,false,0,false),false,-1,2600,0,0));
+    assert(race.observe(true,11,practice_native_running(5,false,true,1799,false),false,-1,2800,0,1799));
+    assert(race.view().elapsed_ms==0);
 
 }

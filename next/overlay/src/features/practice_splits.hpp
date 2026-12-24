@@ -252,7 +252,13 @@ struct basic_timer_view {
     std::uint64_t elapsed_ms=0;
     bool matched_native_start=false;
     int observed_igt_s=-1;
+    int observed_countdown_s=-1;
 };
+// Race uses the replicated countdown, started when characters attach, not
+// the earlier GameBegun flag. No game state is written by this predicate.
+inline bool practice_native_running(int mode,bool begun,bool attached,int timer,bool finished)noexcept{
+    return mode==5 ? attached&&timer>0&&!finished : begun;
+}
 class basic_practice_timer {
     basic_timer_view state_{};
     bool enabled_=false,seen_wait_=false,previous_begun_=false;
@@ -263,7 +269,7 @@ public:
     // A native start edge arms a monotonic real-world clock. The IGT is
     // displayed only as a separate observation; it never drives elapsed_ms.
     bool observe(bool enabled,int world,bool begun,bool finished,int native_s,
-                 std::uint64_t now,int action=0) noexcept {
+                 std::uint64_t now,int action=0,int countdown_s=-1) noexcept {
         if(!enabled){*this=basic_practice_timer{};return false;}
         if(!enabled_){enabled_=true;state_={};world_=-1;seen_wait_=false;previous_begun_=false;}
         if(world<0){if(state_.phase==basic_timer_phase::running)state_.phase=basic_timer_phase::stopped;
@@ -273,6 +279,7 @@ public:
             world_=world;state_={};previous_begun_=false;seen_wait_=waiting_before||!begun;
         }
         state_.observed_igt_s=native_s;
+        state_.observed_countdown_s=countdown_s;
         if(!begun){seen_wait_=true;if(state_.phase==basic_timer_phase::running)state_.phase=basic_timer_phase::stopped;}
         if(action==2||action==3){state_.phase=basic_timer_phase::waiting;state_.elapsed_ms=0;state_.matched_native_start=false;previous_begun_=begun;return false;}
         const bool start_edge=begun&&!previous_begun_&&seen_wait_&&!finished;

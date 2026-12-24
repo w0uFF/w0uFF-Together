@@ -69,7 +69,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-22";
+    static constexpr char wouff_build_id[]="DEV-36-23";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -1576,15 +1576,22 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const bool enabled=g_speedrun_enabled.load();
             const bool splits=g_speedrun_splits_enabled.load();
             const bool menu_open=g_gui&&g_gui->is_open();
-            const bool local=world&&game&&pawn&&controller&&pawn->IsLocallyControlled();
-            const int native_s=local&&static_cast<int>(game->Selected_Game_Mode)!=5?game->Timer:-1;
-            const bool started=g_basic_timer.observe(enabled,local?world->Index:-1,local&&game->GameBegun,
-                local&&game->IsRaceScoreFinalised,native_s,::GetTickCount64(),splits&&action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running?0:action);
+            // GameState exists before a pawn is possessed; observe the waiting
+            // phase there so a fast local race start cannot be missed.
+            const bool has_game=world&&game;
+            const int mode=has_game?static_cast<int>(game->Selected_Game_Mode):-1;
+            const bool race=mode==5;
+            const int native_s=has_game&&!race?game->Timer:-1;
+            const int countdown_s=has_game&&race?game->Timer:-1;
+            const bool finished=has_game&&race&&game->IsRaceScoreFinalised;
+            const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished);
+            const bool started=g_basic_timer.observe(enabled,has_game?world->Index:-1,native_running,
+                finished,native_s,::GetTickCount64(),splits&&action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running?0:action,countdown_s);
             g_snap.basic_timer=g_basic_timer.view();
             if(!enabled&&!menu_open){g_practice_timer.cancel();return;}
             wouff::split_context ctx;
             if(world&&game&&pawn&&controller&&game->HasAuthority()&&pawn->HasAuthority()&&pawn->IsLocallyControlled()&&
-               game->GameBegun&&!game->IsRaceScoreFinalised&&!pawn->FlyMode){
+               native_running&&!finished&&!pawn->FlyMode){
                 static SDK::UWorld* world_cache=nullptr;
                 static int world_index=-1;
                 static std::string map;
@@ -1867,7 +1874,7 @@ static void snapshot_body()
 		{
 			// 主菜单/换关卡：清空快照有效位
             g_ghost_command.store(0);g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
-            g_speedrun_action.store(0);g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';
+            snapshot_practice_timer(nullptr,nullptr,nullptr,nullptr,false);
 			g_snap.pawn_valid              = false;
 			g_snap.player_controller_valid = false;
             g_snap.controller_source = 0;
@@ -2705,7 +2712,8 @@ static void snapshot_body()
         const bool active=split_running(view.state);
         const auto basic=snapshot.basic_timer;
         ImGui::Text("%s | %s",basic.phase==wouff::basic_timer_phase::running?"RUNNING":basic.phase==wouff::basic_timer_phase::stopped?"STOPPED":"READY",wouff::split_time_text(static_cast<int64_t>(basic.elapsed_ms)).c_str());
-        if(basic.observed_igt_s>=0)ImGui::Text("Observed native IGT: %d s",basic.observed_igt_s);
+        if(basic.observed_countdown_s>=0)ImGui::Text("Race remaining: %d:%02d",basic.observed_countdown_s/60,basic.observed_countdown_s%60);
+        else if(basic.observed_igt_s>=0)ImGui::Text("Observed native IGT: %d s",basic.observed_igt_s);
         if(ImGui::Button("Arm for next game start"))g_speedrun_action.store(2);
         ImGui::SameLine();if(ImGui::Button(advanced?"Start / split now":"Start / stop now"))g_speedrun_action.store(1);
         ImGui::SameLine();if(ImGui::Button("Reset attempt"))g_speedrun_action.store(3);
@@ -2809,7 +2817,10 @@ static void snapshot_body()
         draw->AddText(ImVec2{origin.x+12,origin.y+7},IM_COL32(211,224,242,255),"PRACTICE TIMER / RTA");
         const auto current=wouff::split_time_text(static_cast<int64_t>(snapshot.basic_timer.elapsed_ms));
         draw->AddText(ImGui::GetFont(),26,ImVec2{origin.x+12,origin.y+27},IM_COL32(104,224,182,255),current.c_str());
-        char igt[96]{};if(snapshot.basic_timer.observed_igt_s>=0&&snapshot.basic_timer.matched_native_start)
+        char igt[96]{};
+        if(snapshot.basic_timer.observed_countdown_s>=0&&snapshot.basic_timer.phase!=wouff::basic_timer_phase::waiting)
+            std::snprintf(igt,sizeof(igt),"Race remaining %d:%02d",snapshot.basic_timer.observed_countdown_s/60,snapshot.basic_timer.observed_countdown_s%60);
+        else if(snapshot.basic_timer.observed_igt_s>=0&&snapshot.basic_timer.matched_native_start)
             std::snprintf(igt,sizeof(igt),"IGT %d s  |  Delta %+.2f s",snapshot.basic_timer.observed_igt_s,snapshot.basic_timer.elapsed_ms/1000.-snapshot.basic_timer.observed_igt_s);
         else if(snapshot.basic_timer.phase==wouff::basic_timer_phase::waiting)std::snprintf(igt,sizeof(igt),"Ready - auto start with game");
         else if(snapshot.basic_timer.observed_igt_s>=0)std::snprintf(igt,sizeof(igt),"IGT %d s  |  manual start",snapshot.basic_timer.observed_igt_s);
@@ -3047,7 +3058,8 @@ static void snapshot_body()
 		}
 
         ensure_hud_layout_loaded();flush_hud_layout();
-        if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);draw_speedrun_hud(s_snap);}
+        if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);}
+        draw_speedrun_hud(s_snap);
 
         // Named cut presets: reliable only after the player captures coordinates.
         // This initialization runs even when the ImGui window is closed.
