@@ -143,5 +143,30 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
     if(!valid_split_plan(plan))return {};
     return plan;
 }
+inline std::string classic_split_key(std::string text){
+    for(char& c:text)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+    if(text.starts_with("the "))text.erase(0,4);
+    // Allow only the conventional parenthesized numeric metres suffix.
+    const auto suffix=text.rfind(" (");
+    if(suffix!=std::string::npos&&text.ends_with("m)")){
+        const auto numeric=std::string_view(text).substr(suffix+2,text.size()-suffix-4);
+        if(!numeric.empty()&&std::all_of(numeric.begin(),numeric.end(),[](char c){return c>='0'&&c<='9';}))
+            text.resize(suffix);
+    }
+    return text;
+}
+inline size_t attach_classic_reference_gates(split_plan& plan){
+    if(plan.map!="L_Game02")return 0;
+    const auto reference=classic_reference_plan();
+    size_t mapped=0;
+    for(auto& segment:plan.segments){
+        const auto key=classic_split_key(segment.name);
+        for(const auto& entry:reference.segments){
+            if(key!=classic_split_key(entry.name))continue;
+            segment.gate=entry.gate;segment.target=entry.target;segment.radius=entry.radius;++mapped;break;
+        }
+    }
+    return mapped;
+}
 }
 #endif
