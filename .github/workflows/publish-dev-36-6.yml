@@ -1,0 +1,54 @@
+name: Publish dev-36-6 test build
+on:
+  push:
+    branches: ['release/dev-36-6']
+    paths: ['.github/workflows/publish-dev-36-6.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51506196755
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo 'd0ad950ae5a8ec30cde378f6ce24e6dd3fa1aa465a7f8c074aa570c9bec1a7c8  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-6 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — Fly strafe and separate Race / B-Hop tabs
+
+          Windows x64 DLL and portable tests passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51506196755). The base Fly worked in-game for w0uFF on dev-36-5; runtime verification of these changes is required.
+
+          - Corrects the native lateral Fly axis sign (A and D were reversed). Other movement controls remain unchanged: N, W/S, Space/Ctrl, Shift 1.5x and scroll.
+          - Separate Race and B-Hop tabs with independent requested profiles. Race host settings remain host-controlled. Cooked PAK changes still require restarting with the profile launcher; true live mode-specific application and peer synchronization are not implemented.
+          - Displays filtered active PlayerState records, excluding inactive states, spectators, bots and repeated pointers. Raw GameState records remain visible for diagnosis. This is not yet a verified count of unique players; Race launch validation is unchanged.
+          - No redundant Private Practice checkbox in Race. The visible badge is DEV-36-6.
+
+          ### Testing
+          Close the game, replace d3d12.dll in ChainedTogether/Binaries/Win64, launch DX12 and press INSERT. Check the DEV-36-6 badge. Test A/D, all other Fly controls, Race and B-Hop tabs and the active player records in solo/private practice. Compare the count to the actual lobby. Modified runs are not official records.
+
+          Automatic profile launcher integration, live B-Hop switching, reversible Unchained, Mirror Duo, map restart, checkpoint import/export, input overlay and automatic splits remain future work.
+          EOF
+          gh release create dev-36-6 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target df210f06df67e786f8ed58341802bc895360985c --title 'dev-36-6 — Fly strafe and separate Race / B-Hop tabs' --notes-file notes.md --prerelease --latest=false
