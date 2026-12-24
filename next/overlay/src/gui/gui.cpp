@@ -1,5 +1,6 @@
 #include "gui.hpp"
 #include "features/feature_registry.hpp"
+#include "features/chain_probe.hpp"
 #include "features/practice_checkpoints.hpp"
 #include "features/teleport_mailbox.hpp"
 #include "features/custom_cut_panel.hpp"
@@ -68,7 +69,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-18";
+    static constexpr char wouff_build_id[]="DEV-36-19";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -229,6 +230,7 @@ namespace big
         int gi_players_in_session       = 0;
         int gamestate_player_states     = 0;
         int active_player_states        = -1;
+        wouff::chain_probe_snapshot chain{};
         int race_hud_world=-1;
         int race_height_count=0;
         bool race_height_visible=false;
@@ -1104,6 +1106,43 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
 
     // Read only already-replicated, active player pawns. A PlayerState alone
     // is not a racer. Names and coordinates are copied as bounded POD values.
+    template<class Array>
+    static wouff::chain_reference_counts read_chain_refs(const Array& array,const void* self) noexcept {
+        const int n=array.Num();
+        const auto* data=array.GetDataPtr();
+        if(!wouff::chain_array_header_valid(n,array.Max(),data!=nullptr))return {};
+        std::uintptr_t values[wouff::chain_probe_max_refs]{};
+        for(int i=0;i<n;++i)values[i]=reinterpret_cast<std::uintptr_t>(data[i]);
+        return wouff::count_chain_references(values,n,reinterpret_cast<std::uintptr_t>(self));
+    }
+
+    // Local read-only observations, sampled on the game thread. No chain actor
+    // dereference, no writes, no destroy/spawn/replication call and no identities.
+    static void snapshot_chain_probe(SDK::AGS_Game_C* game,SDK::ABP_Character_C* local) noexcept {
+        g_snap.chain={};
+        __try {
+            if(!game||!local||!local->IsLocallyControlled())return;
+            wouff::chain_probe_snapshot observed{};
+            observed.local_authority=local->HasAuthority();
+            observed.game_authority=game->HasAuthority();
+            observed.game_attached_flag=game->CharactersAreAttached;
+            observed.game_begun=game->GameBegun;
+            observed.pawn_chained_flag=local->Chained;
+            observed.recently_teleported=local->IsRecentlyTeleported;
+            observed.pulling_reference_present=local->PullingChain!=nullptr;
+            observed.primary_chain_reference_present=local->BP_NewChain!=nullptr;
+            observed.initial=read_chain_refs(local->InitialAttachedCharacters,local);
+            observed.replicated=read_chain_refs(local->Rep_Attached_Characters,local);
+            observed.connected=read_chain_refs(local->ConnectedChains,local);
+            const auto& locations=game->ChainLocations;
+            const int n=locations.Num();
+            if(wouff::chain_array_header_valid(n,locations.Max(),locations.GetDataPtr()!=nullptr,64))
+                observed.replicated_locations=n;
+            observed.available=true;
+            g_snap.chain=observed;
+        }__except(EXCEPTION_EXECUTE_HANDLER){g_snap.chain={};}
+    }
+
     static void snapshot_race_height(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* local) noexcept {
         __try {
             if(!world||!game||!local||!game->HasAuthority()||!local->HasAuthority()||
@@ -1555,6 +1594,7 @@ static void snapshot_body()
         g_snap.pawn_source = 0;
         g_snap.player_controller_valid = false;
         g_snap.pawn_valid = false;
+        g_snap.chain={};
         snapshot_session_state(World);
         scan_checkpoint_previews(World);
 
@@ -1590,6 +1630,7 @@ static void snapshot_body()
             auto* active_game = active_gs && active_gs->IsA(SDK::AGS_Game_C::StaticClass()) ? static_cast<SDK::AGS_Game_C*>(active_gs) : nullptr;
             const int active_mode = active_game ? static_cast<int>(active_game->Selected_Game_Mode) : -1;
             bool ghost_discontinuity=false;
+            snapshot_chain_probe(active_game,g_pawn);
             snapshot_race_height(World,active_game,g_pawn);
             snapshot_input_overlay(g_pawn,playerController);
             const bool host_authority=active_game && active_game->HasAuthority();
@@ -1919,6 +1960,28 @@ static void snapshot_body()
             text+="Player counts (session / states / active): "+std::to_string(snapshot.gi_players_in_session)+" / "+
                 std::to_string(snapshot.gamestate_player_states)+" / "+std::to_string(snapshot.active_player_states)+"\n";
             text+="Selected game mode: "+std::to_string(snapshot.selected_game_mode)+"\n";
+            const auto& chain=snapshot.chain;
+            if(chain.available){
+                text+="Chain observation: local/game authority "+std::to_string(chain.local_authority)+
+                    "/"+std::to_string(chain.game_authority)+", game begun "+std::to_string(chain.game_begun)+"\n";
+                text+="Chain flags (game attached / pawn Chained / recent TP): "+
+                    std::to_string(chain.game_attached_flag)+" / "+std::to_string(chain.pawn_chained_flag)+
+                    " / "+std::to_string(chain.recently_teleported)+"\n";
+                auto add_chain_counts=[&](const char* label,const wouff::chain_reference_counts& counts){
+                    text+=std::string(label)+": ";
+                    if(counts.valid)text+=std::to_string(counts.count)+" refs, "+std::to_string(counts.nulls)+
+                        " null, "+std::to_string(counts.duplicates)+" repeated, "+std::to_string(counts.self_refs)+" self\n";
+                    else text+="unavailable / out of bounds\n";
+                };
+                add_chain_counts("Initial attached",chain.initial);
+                add_chain_counts("Replicated attached",chain.replicated);
+                add_chain_counts("Connected chain",chain.connected);
+                text+="Chain locations count: "+std::to_string(chain.replicated_locations)+
+                    "; primary/pulling reference present: "+std::to_string(chain.primary_chain_reference_present)+
+                    "/"+std::to_string(chain.pulling_reference_present)+"\n";
+                text+="Counts and flags only; physical constraint state is not verified.\n";
+            }else text+="Chain observation: unavailable\n";
+
         }else text+="Current snapshot unavailable\n";
         return text;
     }
@@ -3178,6 +3241,24 @@ static void snapshot_body()
                         }
                         if(copied_build_report)ImGui::TextDisabled("Copied local DLL path/hash and diagnostic counts.");
                         ImGui::TextDisabled("Copy only when you want to share these local details.");
+                        if(ImGui::TreeNode("Local chain state (read-only)")){
+                            const auto& chain=s_snap.chain;
+                            if(!s_snap_valid||!chain.available)ImGui::TextDisabled("No local gameplay chain snapshot.");
+                            else{
+                                ImGui::Text("Authority (local / game): %s / %s",chain.local_authority?"yes":"no",chain.game_authority?"yes":"no");
+                                ImGui::Text("Flags: game attached %s | pawn Chained %s",chain.game_attached_flag?"yes":"no",chain.pawn_chained_flag?"yes":"no");
+                                auto row=[](const char* name,const wouff::chain_reference_counts& counts){
+                                    if(counts.valid)ImGui::Text("%s: %d refs | %d null | %d repeated | %d self",name,counts.count,counts.nulls,counts.duplicates,counts.self_refs);
+                                    else ImGui::TextDisabled("%s: unavailable / out of bounds",name);
+                                };
+                                row("Initial attached",chain.initial);row("Replicated attached",chain.replicated);
+                                row("Connected chain",chain.connected);
+                                ImGui::Text("Chain locations: %d",chain.replicated_locations);
+                                ImGui::TextDisabled("Reference counts and flags are not physical constraint validation.");
+                            }
+                            ImGui::TreePop();
+                        }
+
                         ImGui::Text("Unreal tick callbacks: %llu", static_cast<unsigned long long>(tick_calls));
                         ImGui::Text("Snapshot read failures: %llu", static_cast<unsigned long long>(g_snapshot_faults.load(std::memory_order_relaxed)));
                         ImGui::Text("Local resolver exceptions: %llu", static_cast<unsigned long long>(g_resolver_faults.load(std::memory_order_relaxed)));
