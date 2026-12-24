@@ -75,7 +75,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-25";
+    static constexpr char wouff_build_id[]="DEV-36-26";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -249,6 +249,9 @@ namespace big
     static std::atomic_bool g_speedrun_enabled{false};
     static std::atomic_int g_speedrun_action{0};
     static std::atomic_int g_ghost_command{0};
+    static wouff::ghost_prearm g_ghost_prearm;
+    static std::atomic_int g_ghost_pending{0};
+    static std::atomic_bool g_ghost_missed_start{false};
     static std::atomic_int g_ghost_limit{10};
     struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double gap_cm=0; SDK::FVector2D centre{},top{},bottom{}; bool body=false; };
     static std::atomic_bool g_race_height_enabled{false}; // Read-only local HUD; independent of game mode.
@@ -1733,12 +1736,16 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             using G=wouff::ghost_state;
             const auto prior=g_snap.ghost_status.state;
             const bool active=prior==G::armed_record||prior==G::armed_play||prior==G::running_record||prior==G::running_play;
-            // Do not sample additional game data while this feature is idle and the menu is closed.
-            if(!command&&!active&&!(g_gui&&g_gui->is_open()))return;
+            const bool finished=game&&static_cast<int>(game->Selected_Game_Mode)==5&&game->IsRaceScoreFinalised;
+            const bool live=world&&game&&wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished);
+            if(command==1||command==2)g_ghost_prearm.request(command,live);
+            if(command==4){g_ghost_prearm.cancel();g_ghost_session.cancel();}
+            if(command==3){g_ghost_prearm.cancel();g_ghost_session.stop();}
+            g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
+            if(!command&&!active&&!g_ghost_prearm.pending()&&!(g_gui&&g_gui->is_open()))return;
             wouff::ghost_context ctx;
             wouff::ghost_pose pose;
-            if(world&&game&&pawn&&controller&&game->HasAuthority()&&pawn->HasAuthority()&&
-               pawn->IsLocallyControlled()&&game->GameBegun&&!game->IsRaceScoreFinalised&&!pawn->FlyMode){
+            if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()&&!pawn->FlyMode){
                 static SDK::UWorld* cached_world=nullptr;
                 static int cached_index=-1;
                 static std::string map;
@@ -1748,32 +1755,27 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);
                 ctx.map=map;ctx.build="SDK_27499314";
                 const auto where=g_snap.pawn_location;
-                const double yaw=(command||active)?pawn->K2_GetActorRotation().Yaw:0.;
+                const double yaw=(command||active||g_ghost_prearm.pending())?pawn->K2_GetActorRotation().Yaw:0.;
                 pose={0,where.X,where.Y,where.Z,std::remainder(yaw,360.)};
                 ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_ghost_token(ctx.map)&&wouff::valid_ghost_pose(pose);
                 g_snap.ghost_eligible=ctx.allowed;
                 if(ctx.allowed)std::snprintf(g_snap.ghost_map,sizeof(g_snap.ghost_map),"%s",ctx.map.c_str());
             }
-            if(!ctx.allowed||discontinuity){
-                g_ghost_session.cancel();
-                g_snap.ghost_status=g_ghost_session.status();
-                return;
-            }
-            if(command==4)g_ghost_session.cancel();
-            if(command==3)g_ghost_session.stop();
-            if(command==1||command==2){
+            if(discontinuity){g_ghost_prearm.cancel();g_ghost_session.cancel();g_ghost_pending.store(0);g_snap.ghost_status=g_ghost_session.status();return;}
+            if(active&&game&&(finished||(!live&&ctx.allowed))){g_ghost_session.stop();g_snap.ghost_status=g_ghost_session.status();return;}
+            if(active&&!ctx.allowed){g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();}
+            const auto now=::GetTickCount64();
+            const int begin=g_ghost_prearm.observe(live,ctx.allowed,now);
+            g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
+            if(begin){
                 const auto wall=std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 static unsigned serial=0;
                 const std::string label="Run_"+std::to_string(wall)+"_"+std::to_string(++serial);
-                g_ghost_session.arm(ctx,command==1,label);
+                g_ghost_session.arm(ctx,begin==1,label);
             }
-            const bool menu_open=g_gui&&g_gui->is_open();
-            const bool jump=controller->IsA(SDK::APC_Game_C::StaticClass())&&
-                static_cast<SDK::APC_Game_C*>(controller)->IsPressingJump;
-            const bool begin=!menu_open&&(std::abs(pawn->MoveForwardAxis)>.05||std::abs(pawn->MoveRightAxis)>.05||jump);
-            g_snap.ghost_status=g_ghost_session.step(ctx,pose,::GetTickCount64(),begin,false,
-                wouff::ghost_max_active);
+            if(!ctx.allowed||!live){g_snap.ghost_status=g_ghost_session.status();return;}
+            g_snap.ghost_status=g_ghost_session.step(ctx,pose,now,begin!=0,false,wouff::ghost_max_active);
             const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
             for(size_t i=0;i<g_snap.ghost_status.visible;++i){
                 const auto& m=g_snap.ghost_status.ghosts[i];
@@ -1790,7 +1792,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 }
             }
         } catch(...) {
-            g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
+            g_ghost_prearm.cancel();g_ghost_pending.store(0);g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
             g_snap.ghost_projection_count=0;g_snap.ghost_eligible=false;
         }
     }
@@ -2139,7 +2141,7 @@ static void snapshot_body()
 		else
 		{
 			// 主菜单/换关卡：清空快照有效位
-            g_ghost_command.store(0);g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
+            snapshot_practice_ghosts(nullptr,nullptr,nullptr,nullptr,false);
             snapshot_practice_timer(nullptr,nullptr,nullptr,nullptr,false);
 			g_snap.pawn_valid              = false;
 			g_snap.player_controller_valid = false;
@@ -2168,7 +2170,7 @@ static void snapshot_body()
             g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
             g_snap.race_height_visible=false;g_snap.input_overlay_valid=false;
             g_snap.ghost_eligible=false;g_snap.ghost_projection_count=0;
-            g_ghost_command.store(0);g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
+            g_ghost_command.store(0);g_ghost_prearm.cancel();g_ghost_pending.store(0);g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
             g_speedrun_action.store(0);g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';
 			g_pawn              = nullptr;
 			g_player_controller = nullptr;
@@ -2558,8 +2560,7 @@ static void snapshot_body()
         return snapshot.ghost_eligible&&wouff::ghost_preview_compatible(candidate.preview,snapshot.ghost_map,
             "SDK_27499314",ghost_start_pose(snapshot));
     }
-    static bool prepare_ghost_bank(const game_snapshot_t& snapshot,bool recording){
-        if(!snapshot.ghost_eligible)return false;
+    static bool prepare_ghost_bank(const game_snapshot_t&,bool recording){
         const size_t previously_selected=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
             [](const auto& candidate){return candidate.selected;}));
         if(!scan_ghost_candidates(false))return false;
@@ -2569,16 +2570,18 @@ static void snapshot_body()
         }
         try{
             std::vector<wouff::ghost_run> selected;
-            const size_t limit=g_ghost_manual_pick?wouff::ghost_max_active:
-                static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,10));
+            const size_t per_map=static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,10));
+            const size_t limit=g_ghost_manual_pick?wouff::ghost_max_active:wouff::ghost_max_staged;
+            std::unordered_map<std::string,size_t> map_counts;
             for(const auto& candidate:g_ghost_candidates){
                 if(g_ghost_manual_pick&&!candidate.selected)continue;
-                if(!preview_matches_start(candidate,snapshot)){
+                if(candidate.preview.build_key!="SDK_27499314"){
                     if(g_ghost_manual_pick&&candidate.selected){
-                        g_ghost_archive_status="A selected ghost is not compatible with this map / SDK / start. Deselect or use automatic selection.";return false;
+                        g_ghost_archive_status="A selected ghost uses a different game SDK. Deselect it or use automatic selection.";return false;
                     }
                     continue;
                 }
+                if(!g_ghost_manual_pick&&map_counts[candidate.preview.map_key]>=per_map)continue;
                 if(selected.size()>=limit)break;
                 std::optional<wouff::ghost_run> run;
                 if(ghost_file_plain(candidate.path)){
@@ -2590,23 +2593,22 @@ static void snapshot_body()
                 }
                 if(!run||run->map_key!=candidate.preview.map_key||run->build_key!=candidate.preview.build_key||
                    run->label!=candidate.preview.label||run->poses.size()!=candidate.preview.pose_count||
-                   run->scripted_tas!=candidate.preview.scripted_tas||
-                   !wouff::ghost_compatible(*run,snapshot.ghost_map,"SDK_27499314",ghost_start_pose(snapshot))){
+                   run->scripted_tas!=candidate.preview.scripted_tas){
                     if(g_ghost_manual_pick){g_ghost_archive_status="A selected archive could not be fully validated. Refresh and choose again.";return false;}
                     continue;
                 }
                 const bool duplicate=std::any_of(selected.begin(),selected.end(),[&](const auto& item){
                     return item.map_key==run->map_key&&item.build_key==run->build_key&&item.label==run->label;});
                 if(duplicate){if(g_ghost_manual_pick){g_ghost_archive_status="Selected archive identifiers are duplicated.";return false;}continue;}
-                selected.push_back(std::move(*run));
+                ++map_counts[run->map_key];selected.push_back(std::move(*run));
             }
-            if(selected.empty()&&!recording){g_ghost_archive_status="No compatible validated ghost within 2 m of this start.";return false;}
+            if(selected.empty()&&!recording){g_ghost_archive_status="No validated ghost archives for this SDK.";return false;}
             const auto count=selected.size();
             std::reverse(selected.begin(),selected.end()); // bank is oldest to newest
             if(!g_ghost_session.replace_bank(std::move(selected))){
                 g_ghost_archive_status="Could not stage ghost selection; previous bank retained.";return false;
             }
-            g_ghost_archive_status="Staged "+std::to_string(count)+" compatible, fully validated ghosts.";
+            g_ghost_archive_status="Staged "+std::to_string(count)+" validated archives. Map and start position will be checked at GO.";
             return true;
         }catch(...){g_ghost_archive_status="Could not validate selected ghost files; previous bank retained.";return false;}
     }
@@ -2645,8 +2647,8 @@ static void snapshot_body()
     static const char* ghost_state_name(wouff::ghost_state state){
         using S=wouff::ghost_state;
         switch(state){
-            case S::armed_record:return "Armed: close menu and begin moving to record + race ghosts";
-            case S::armed_play:return "Armed: close menu and begin moving to play ghosts";
+            case S::armed_record:return "Armed: waiting for native start";
+            case S::armed_play:return "Armed: waiting for native start";
             case S::running_record:return "Recording local practice run";
             case S::running_play:return "Playing compatible practice ghosts";
             case S::saved:return "Run finished and archived";
@@ -2663,29 +2665,31 @@ static void snapshot_body()
         const auto state=snapshot.ghost_status.state;
         using S=wouff::ghost_state;
         const bool active=state==S::armed_record||state==S::armed_play||state==S::running_record||state==S::running_play;
-        ImGui::TextWrapped("Local visual-only recordings. Starts on the first observed movement after closing this menu; not an official Race timer.");
-        ImGui::TextWrapped("%s",ghost_state_name(state));
+        const bool pending=g_ghost_pending.load()!=0||g_ghost_command.load()==1||g_ghost_command.load()==2;
+        ImGui::TextWrapped("Prepare in the lobby. Recording and playback start automatically with the native run start.");
+        ImGui::TextWrapped("%s",pending?"Armed for next run":ghost_state_name(state));
+        if(g_ghost_missed_start.load())ImGui::TextDisabled("No local pose at the native start. Arm again for the next run.");
         size_t compatible=0;
         for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
         ImGui::Text("Archive headers: %zu | Compatible start: %zu | Playing: %zu | Samples: %zu",
                     g_ghost_candidates.size(),compatible,snapshot.ghost_status.selected,snapshot.ghost_status.recorded);
         draw_hud_placement_controls("Customize ghost HUD placement",ghost_hud_placement);
-        if(active)ImGui::BeginDisabled();
+        if(active||pending)ImGui::BeginDisabled();
         if(ImGui::Button("Refresh archive list"))scan_ghost_candidates();
         ImGui::SameLine();ImGui::Checkbox("Choose specific archives",&g_ghost_manual_pick);
         if(!g_ghost_manual_pick){
             int limit=g_ghost_limit.load();
             if(ImGui::SliderInt("Max automatic ghosts",&limit,1,10))g_ghost_limit.store(limit);
-            ImGui::TextDisabled("Newest compatible local files are checked automatically when armed.");
+            ImGui::TextDisabled("Newest archives for each map are staged before launch; up to ten matching ghosts play at GO.");
         }else{
-            ImGui::Checkbox("Compatible only",&g_ghost_compatible_only);
+            ImGui::Checkbox("Current SDK only",&g_ghost_compatible_only);
             if(ImGui::Button("Clear selection"))for(auto& candidate:g_ghost_candidates)candidate.selected=false;
             size_t count=0;for(const auto& candidate:g_ghost_candidates)if(candidate.selected)++count;
             ImGui::SameLine();ImGui::Text("%zu / 10 selected",count);
             if(ImGui::BeginChild("##ghost_archive_picker",ImVec2(0,160),true)){
                 for(size_t i=0;i<g_ghost_candidates.size();++i){
                     auto& candidate=g_ghost_candidates[i];
-                    const bool matches=preview_matches_start(candidate,snapshot);
+                    const bool matches=candidate.preview.build_key=="SDK_27499314";
                     if(g_ghost_compatible_only&&!matches&&!candidate.selected)continue;
                     ImGui::PushID(static_cast<int>(i));
                     const bool unavailable=!candidate.selected&&(!matches||count>=wouff::ghost_max_active);
@@ -2697,24 +2701,24 @@ static void snapshot_body()
                     if(unavailable)ImGui::EndDisabled();
                     ImGui::SameLine();
                     ImGui::TextDisabled("%zu poses%s%s",candidate.preview.pose_count,
-                        candidate.preview.scripted_tas?" / TAS":"",matches?"":" / different start");
+                        candidate.preview.scripted_tas?" / TAS":"",matches?"":" / different SDK");
                     ImGui::PopID();
                 }
             }
             ImGui::EndChild();
             ImGui::TextDisabled("Headers are previews; selected files are fully validated when armed.");
         }
-        if(active)ImGui::EndDisabled();
-        if(!snapshot.ghost_eligible||active)ImGui::BeginDisabled();
-        if(ImGui::Button("Arm new run + ghosts")&&prepare_ghost_bank(snapshot,true))g_ghost_command.store(1);
+        if(active||pending)ImGui::EndDisabled();
+        if(active||pending)ImGui::BeginDisabled();
+        if(ImGui::Button("Record next run + ghosts")&&prepare_ghost_bank(snapshot,true))g_ghost_command.store(1);
         ImGui::SameLine();
-        if(ImGui::Button("Arm ghosts only")&&prepare_ghost_bank(snapshot,false))g_ghost_command.store(2);
-        if(!snapshot.ghost_eligible||active)ImGui::EndDisabled();
+        if(ImGui::Button("Play ghosts next run")&&prepare_ghost_bank(snapshot,false))g_ghost_command.store(2);
+        if(active||pending)ImGui::EndDisabled();
         if(active){
             if(ImGui::Button("Stop & save run"))g_ghost_command.store(3);
-            ImGui::SameLine();if(ImGui::Button("Cancel ghost session"))g_ghost_command.store(4);
+            ImGui::SameLine();
         }
-        if(!snapshot.ghost_eligible)ImGui::TextDisabled("Available in active local/host practice, Fly off.");
+        if(active||pending)if(ImGui::Button("Cancel ghost session"))g_ghost_command.store(4);
         ImGui::TextDisabled("Map / SDK / start position must match; PAK physics may differ.");
         if(!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
         if(!active&&g_ghost_save_failed&&snapshot.ghost_status.completion>0&&ImGui::Button("Retry save last run"))save_completed_ghost(snapshot.ghost_status.completion,true);

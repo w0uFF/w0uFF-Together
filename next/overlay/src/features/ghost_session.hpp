@@ -18,6 +18,29 @@ struct ghost_frame {
     std::uint64_t elapsed_ms=0,completion=0;
     std::array<ghost_marker,ghost_max_active> ghosts{};
 };
+// A queued request survives the lobby; it cannot start halfway through an
+// already running attempt. Require a local pose close to the native start.
+class ghost_prearm {
+    int command_=0;bool saw_wait_=false,edge_=false,missed_=false;
+    std::uint64_t edge_ms_=0;
+public:
+    void request(int command,bool live) noexcept {
+        command_=command==1||command==2?command:0;saw_wait_=!live;edge_=false;missed_=false;
+    }
+    void cancel()noexcept{command_=0;saw_wait_=edge_=missed_=false;}
+    int pending()const noexcept{return command_;}
+    bool missed()const noexcept{return missed_;}
+    int observe(bool live,bool usable_pose,std::uint64_t now)noexcept{
+        if(!command_)return 0;
+        if(!live){saw_wait_=true;edge_=false;return 0;}
+        if(!saw_wait_)return 0;
+        if(!edge_){edge_=true;edge_ms_=now;}
+        if(now<edge_ms_||now-edge_ms_>50){command_=0;missed_=true;return 0;}
+        if(!usable_pose)return 0;
+        return std::exchange(command_,0);
+    }
+};
+inline constexpr std::size_t ghost_max_staged=40;
 class ghost_session {
     mutable std::mutex mutex_;
     std::vector<std::shared_ptr<const ghost_run>> bank_,playing_;
@@ -40,7 +63,7 @@ class ghost_session {
     bool remember(std::shared_ptr<const ghost_run> run) {
         if(!run||!valid_ghost_run(*run))return false;
         for(const auto& item:bank_)if(item->label==run->label&&item->map_key==run->map_key&&item->build_key==run->build_key)return false;
-        if(bank_.size()==ghost_max_active)bank_.erase(bank_.begin());
+        if(bank_.size()>=ghost_max_active)bank_.erase(bank_.begin());
         bank_.push_back(std::move(run));return true;
     }
     bool finish_recording() {
@@ -76,7 +99,7 @@ public:
     // Failed or incompatible archive loads cannot erase the previous selection.
     bool replace_bank(std::vector<ghost_run> runs) {
         std::lock_guard lock(mutex_);
-        if(active(state_)||runs.size()>ghost_max_active)return false;
+        if(active(state_)||runs.size()>ghost_max_staged)return false;
         std::vector<std::shared_ptr<const ghost_run>> staged;
         staged.reserve(runs.size());
         for(auto& run:runs){

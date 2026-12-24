@@ -2,6 +2,18 @@
 #include <cassert>
 using namespace wouff;
 int main(){
+    ghost_prearm waiting;
+    waiting.request(1,false);
+    assert(waiting.observe(false,false,100)==0&&waiting.pending()==1);
+    assert(waiting.observe(true,true,200)==1&&waiting.pending()==0);
+    waiting.request(2,true);
+    assert(waiting.observe(true,true,300)==0);
+    assert(waiting.observe(false,false,500)==0);
+    assert(waiting.observe(true,true,600)==2);
+    waiting.request(1,false);
+    assert(waiting.observe(true,false,700)==0);
+    assert(waiting.observe(true,false,751)==0&&waiting.missed()&&waiting.pending()==0);
+    waiting.request(1,false);waiting.cancel();assert(waiting.observe(true,true,800)==0);
     ghost_session s;
     ghost_context c{5,17,0,"Map","Build",true};
     ghost_pose p{0,0,0,100,0};
@@ -58,6 +70,11 @@ int main(){
     assert(selection.arm(c,false,"Selected"));
     auto selected=selection.step(c,{0,0,0,100,0},5000,true);
     assert(selected.selected==1&&selected.visible==1);
+    selection.cancel();
+    std::vector<ghost_run> staged;
+    for(int i=0;i<20;++i){auto item=*last;item.label="Staged_"+std::to_string(i);if(i<10)item.map_key="Another";staged.push_back(item);}
+    assert(selection.replace_bank(std::move(staged)));assert(selection.status().archived==20);
+    assert(selection.arm(c,false,"MultiMap"));assert(selection.step(c,{0,0,0,100,0},6000,true).selected==10);
     selection.cancel();assert(selection.replace_bank({}));
     assert(selection.status().archived==0);
 }
