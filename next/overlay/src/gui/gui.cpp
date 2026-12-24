@@ -195,9 +195,10 @@ namespace big
     // UI/input values are published atomically; only the game thread writes UE movement.
     static std::atomic<float> g_fly_speed{600.f};
     static std::atomic<bool> g_fly_scroll_adjust{true};
+    static std::atomic_bool g_fly_camera_pitch{true};
 	// w0uFF: automatic-jump hotkeys and synthetic input removed; native jump only.
 
-	static hotkey g_wouff_freecam_hotkey("wouff_freecam", VK_F6);
+	static hotkey g_wouff_freecam_hotkey("wouff_freecam", VK_F7);
 
 	struct shouldDrawActorInfo
 	{
@@ -1081,8 +1082,8 @@ static void snapshot_body()
             static SDK::UWorld* fly_world=nullptr;
             static SDK::ABP_Character_C* fly_pawn=nullptr;
             static bool fly_applied=false;
-            static bool vertical_active=false;
-            if(fly_world!=World){fly_world=World;fly_pawn=nullptr;fly_applied=false;vertical_active=false;}
+            static int stop_retry=0;
+            if(fly_world!=World){fly_world=World;fly_pawn=nullptr;fly_applied=false;stop_retry=0;}
             const bool requested=wouff::feature_registry::enabled(wouff::feature_id::fly_mode) &&
                 g_wouff_fly_mode_state.load(std::memory_order_acquire);
             auto* fly_pc=playerController && playerController->IsA(SDK::APC_Game_C::StaticClass()) &&
@@ -1091,29 +1092,45 @@ static void snapshot_body()
             const bool effective_fly=requested && authorized_practice && fly_pc && g_pawn && g_pawn->HasAuthority();
             if(effective_fly && (!fly_applied || fly_pawn!=g_pawn)){
                 fly_pc->SetFlyMode(true);
-                fly_applied=true;fly_pawn=g_pawn;vertical_active=false;
+                fly_applied=true;fly_pawn=g_pawn;stop_retry=0;
             } else if(!effective_fly && fly_applied && fly_pc){
-                fly_pc->SetFlyMode(false);
-                fly_applied=false;fly_pawn=nullptr;vertical_active=false;
+                // Stop must be confirmed by the native flag, not just the UI checkbox.
+                if(stop_retry<=0){fly_pc->SetFlyMode(false);stop_retry=15;}
+                else --stop_retry;
+                if(g_pawn && !g_pawn->FlyMode){fly_applied=false;fly_pawn=nullptr;stop_retry=0;}
             }
-            if(!requested)g_fly_runtime_status.store(0);
+            if(!requested)g_fly_runtime_status.store(fly_applied?5:0);
             else if(!authorized_practice)g_fly_runtime_status.store(2);
             else if(!fly_pc||!g_pawn||!g_pawn->Capsule||!g_pawn->Sphere)g_fly_runtime_status.store(3);
             else if(!g_pawn->FlyMode)g_fly_runtime_status.store(4);
             else g_fly_runtime_status.store(1);
 
             if(effective_fly && g_pawn->FlyMode && g_pawn->Capsule && g_pawn->Sphere){
-                auto v=g_pawn->Capsule->GetPhysicsLinearVelocity(SDK::FName{});
-                const auto speed=static_cast<double>(g_fly_speed.load(std::memory_order_relaxed));
-                const auto horizontal=std::sqrt(v.X*v.X+v.Y*v.Y);
-                bool changed=false;
-                if(horizontal>speed && std::isfinite(horizontal)){v.X*=speed/horizontal;v.Y*=speed/horizontal;changed=true;}
-                const bool up=(::GetAsyncKeyState(VK_SPACE)&0x8000)!=0;
-                const bool down=(::GetAsyncKeyState(VK_CONTROL)&0x8000)!=0;
-                if(up!=down){v.Z=up?speed:-speed;vertical_active=true;changed=true;}
-                else if(vertical_active){v.Z=0;vertical_active=false;changed=true;}
-                if(changed)g_pawn->SetCharacterVelocity(v,true,true);
-            } else vertical_active=false;
+                // Native movement-axis functions honor the game's bindings. Compute
+                // the camera-relative basis from yaw and optional pitch. World Z
+                // remains separately controllable by Space / Ctrl.
+                const bool menu_open=g_gui && g_gui->is_open();
+                double f=menu_open?0.0:static_cast<double>(g_pawn->SelectMoveForwardAxis());
+                double r=menu_open?0.0:static_cast<double>(g_pawn->SelectMoveRightAxis());
+                if(!std::isfinite(f)||!std::isfinite(r)){f=0;r=0;}
+                f=std::clamp(f,-1.0,1.0);r=std::clamp(r,-1.0,1.0);
+                const double norm=std::sqrt(f*f+r*r);
+                if(norm>1.0){f/=norm;r/=norm;}
+                constexpr double radians=3.14159265358979323846/180.0;
+                const auto rotation=fly_pc->GetControlRotation();
+                const double yaw=rotation.Yaw*radians;
+                const double pitch=g_fly_camera_pitch.load()?rotation.Pitch*radians:0.0;
+                const double speed=static_cast<double>(g_fly_speed.load(std::memory_order_relaxed));
+                if(std::isfinite(yaw)&&std::isfinite(pitch)){
+                    SDK::FVector v{speed*(f*std::cos(pitch)*std::cos(yaw)-r*std::sin(yaw)),
+                                   speed*(f*std::cos(pitch)*std::sin(yaw)+r*std::cos(yaw)),
+                                   speed*f*std::sin(pitch)};
+                    const bool up=!menu_open && (::GetAsyncKeyState(VK_SPACE)&0x8000)!=0;
+                    const bool down=!menu_open && (::GetAsyncKeyState(VK_CONTROL)&0x8000)!=0;
+                    if(up!=down)v.Z=up?speed:-speed;
+                    g_pawn->SetCharacterVelocity(v,true,true);
+                }
+            }
 
 			// ---- 快照：pawn 状态 ----
 			g_snap.pawn_valid              = g_pawn != nullptr;
@@ -1635,13 +1652,17 @@ static void snapshot_body()
                             if(ImGui::Checkbox("Private co-op: all players consent to practice tools",&consent))
                                 g_private_practice_confirmed.store(consent);
                         }
-                        const char* fly_states[]={"Off","Active (native flag verified)","Blocked: Race or non-authoritative session","Player/controller not ready","Native Fly request not reflected"};
+                        const char* fly_states[]={"Off","Active (native flag verified)","Blocked: Race or non-authoritative session","Player/controller not ready","Native Fly request not reflected","Stopping: awaiting native confirmation"};
                         const auto fly_status=g_fly_runtime_status.load();
-                        ImGui::Text("Fly status: %s",fly_states[fly_status>=0&&fly_status<=4?fly_status:3]);
+                        ImGui::Text("Fly status: %s",fly_states[fly_status>=0&&fly_status<=5?fly_status:3]);
                         bool fly_enabled = wouff::feature_registry::enabled(wouff::feature_id::fly_mode) && g_wouff_fly_mode_state.load();
                         if (ImGui::Checkbox("Fly enabled", &fly_enabled)) {
                             wouff::feature_registry::set(wouff::feature_id::fly_mode, fly_enabled);
                             g_wouff_fly_mode_state.store(fly_enabled);
+                        }
+                        if(ImGui::Button("Stop Fly")){
+                            wouff::feature_registry::set(wouff::feature_id::fly_mode,false);
+                            g_wouff_fly_mode_state.store(false);
                         }
                         ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
                         float speed = g_fly_speed.load(std::memory_order_relaxed);
@@ -1650,10 +1671,12 @@ static void snapshot_body()
                         bool scroll = g_fly_scroll_adjust.load(std::memory_order_relaxed);
                         if (ImGui::Checkbox("Mouse wheel changes Fly speed", &scroll))
                             g_fly_scroll_adjust.store(scroll, std::memory_order_relaxed);
-                        ImGui::TextDisabled("Space = world up | Ctrl = world down | N = default Fly toggle");
+                        bool use_pitch=g_fly_camera_pitch.load();
+                        if(ImGui::Checkbox("Follow camera pitch when flying forward",&use_pitch))g_fly_camera_pitch.store(use_pitch);
+                        ImGui::TextDisabled("W/A/S/D = camera-relative | Space/Ctrl = altitude | N = Fly");
                         ImGui::TextDisabled("Mouse wheel adjusts speed during Fly with the menu closed.");
                         ImGui::SeparatorText("FREE CAMERA");
-                        ImGui::TextDisabled("Camera only; does not move your character. F6 by default.");
+                        ImGui::TextDisabled("Camera only; does not move your character. F7 by default.");
                         bool freecam_enabled=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
                         if(ImGui::Checkbox("Enable Free Camera",&freecam_enabled))
                             wouff::feature_registry::set(wouff::feature_id::free_camera,freecam_enabled);
