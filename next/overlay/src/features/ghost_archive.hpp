@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <utility>
 
 namespace wouff {
 // Local practice-only pose archives. Not input automation or an official run.
@@ -64,24 +65,52 @@ inline bool ghost_read_line(std::istream& in,std::string& line,std::size_t limit
     }
     return !line.empty()&&in.eof();
 }
-inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
-    ghost_run r;
+// Header/first pose preview is intentionally not full validation. It lets the
+// UI choose compatible local files without loading every long pose history.
+struct ghost_preview {
+    std::string map_key,build_key,label;
+    bool scripted_tas=false;
+    std::size_t pose_count=0;
+    ghost_pose start{};
+};
+inline bool read_ghost_meta(std::istream& in,ghost_preview& p){
     std::string line,extra;
-    if(!ghost_read_line(in,line,32)||line!="WOUFF_GHOST_V1")return {};
-    if(!ghost_read_line(in,line,350))return {};
+    if(!ghost_read_line(in,line,32)||line!="WOUFF_GHOST_V1")return false;
+    if(!ghost_read_line(in,line,350))return false;
     std::istringstream meta(line);meta.imbue(std::locale::classic());
     unsigned scripted=0;
-    std::size_t count=0;
-    if(!(meta>>r.map_key>>r.build_key>>r.label>>scripted>>count)||meta>>extra||scripted>1||count==0||count>ghost_max_poses||
-       !valid_ghost_token(r.map_key)||!valid_ghost_token(r.build_key)||!valid_ghost_token(r.label))return {};
-    r.scripted_tas=scripted!=0;
-    r.poses.reserve(count);
-    for(std::size_t i=0;i<count;++i){
-        if(!ghost_read_line(in,line,256))return {};
-        std::istringstream row(line);row.imbue(std::locale::classic());
+    if(!(meta>>p.map_key>>p.build_key>>p.label>>scripted>>p.pose_count)||meta>>extra||scripted>1||
+       p.pose_count==0||p.pose_count>ghost_max_poses||!valid_ghost_token(p.map_key)||
+       !valid_ghost_token(p.build_key)||!valid_ghost_token(p.label))return false;
+    p.scripted_tas=scripted!=0;return true;
+}
+inline bool read_ghost_pose(std::istream& in,ghost_pose& p){
+    std::string line,extra;
+    if(!ghost_read_line(in,line,256))return false;
+    std::istringstream row(line);row.imbue(std::locale::classic());
+    return bool(row>>p.elapsed_ms>>p.x>>p.y>>p.z>>p.yaw)&&!(row>>extra)&&valid_ghost_pose(p);
+}
+inline std::optional<ghost_preview> read_ghost_preview(std::istream& in){
+    ghost_preview p;
+    if(!read_ghost_meta(in,p)||!read_ghost_pose(in,p.start)||p.start.elapsed_ms!=0)return {};
+    return p;
+}
+inline bool ghost_preview_compatible(const ghost_preview& p,std::string_view map,std::string_view build,
+                                     const ghost_pose& start,double tolerance_cm=200.){
+    return valid_ghost_token(p.map_key)&&valid_ghost_token(p.build_key)&&valid_ghost_token(p.label)&&
+        p.pose_count>0&&p.pose_count<=ghost_max_poses&&valid_ghost_pose(p.start)&&p.start.elapsed_ms==0&&
+        valid_ghost_pose(start)&&p.map_key==map&&p.build_key==build&&std::isfinite(tolerance_cm)&&tolerance_cm>=0.&&
+        std::hypot(p.start.x-start.x,p.start.y-start.y,p.start.z-start.z)<=tolerance_cm;
+}
+inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
+    ghost_preview preview;
+    if(!read_ghost_meta(in,preview))return {};
+    ghost_run r{std::move(preview.map_key),std::move(preview.build_key),std::move(preview.label),preview.scripted_tas,{}};
+    r.poses.reserve(preview.pose_count);
+    for(std::size_t i=0;i<preview.pose_count;++i){
         ghost_pose p;
-        if(!(row>>p.elapsed_ms>>p.x>>p.y>>p.z>>p.yaw)||row>>extra||!valid_ghost_pose(p))return {};
-        if(i&& (p.elapsed_ms<=r.poses.back().elapsed_ms||p.elapsed_ms-r.poses.back().elapsed_ms<40))return {};
+        if(!read_ghost_pose(in,p))return {};
+        if(i&&(p.elapsed_ms<=r.poses.back().elapsed_ms||p.elapsed_ms-r.poses.back().elapsed_ms<40))return {};
         r.poses.push_back(p);
     }
     // Permit only an ordinary trailing newline, not additional data/rows.
