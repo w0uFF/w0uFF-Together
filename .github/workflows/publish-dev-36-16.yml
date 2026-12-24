@@ -1,0 +1,51 @@
+name: Publish dev-36-16 test build
+on:
+  push:
+    branches: ['release/dev-36-16']
+    paths: ['.github/workflows/publish-dev-36-16.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51528054821
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '3e9a0beb38b9aa27a5bdca06420ef5d70fabcd21cc07abb304f0b5b457b2a84f  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-16 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — LiveSplit import and physics calibration
+
+          The exact Windows x64 DLL and portable tests passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51528054821). The independent [LiveSplit import fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51528054798) also passed. This supersedes the unpublished dev-36-15 candidate.
+
+          - Speedrun: import bounded local .lss practice splits, with optional explicitly selected Classic legacy reference-name mapping. The importer validates names and times, prohibits DTD, and uses RealTime comparisons only. Failed or cancelled imports leave the draft unchanged.
+          - Edit selected split name, manual/height/position trigger and coordinates, reorder or remove splits. Changes reset comparisons explicitly; no-op edits are disabled. The prior saved plan remains on disk until saved.
+          - Character Telemetry: Start calibration capture records local body mass, position, angular velocity and game delta with availability flags, plus native jump, axes, Bouncing, floor and gravity parameters. Raw Space is sampled only while the game is foreground. Existing CSV columns retain their order; detail columns are appended. Copy latest CSV path from the same tab.
+          - Existing native Fly, checkpoints, profile launcher handoff, Race minimap, input overlay, pose ghosts and practice timer retained.
+
+          Native runtime and actual LiveSplit GUI validation remain pending. The calibration capture is an observational frame trace, not exact Chaos substep instrumentation. Private practice only, not a way to submit modified or assisted runs.
+          EOF
+          gh release create dev-36-16 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target 48de172eb6dc6c83634de2b1c4e8efdbba3ce062 --title 'dev-36-16 — LiveSplit import and physics calibration' --notes-file notes.md --prerelease --latest=false
