@@ -135,7 +135,14 @@ jobs:
           if($LASTEXITCODE -ne 0 -or ($out -join [Environment]::NewLine) -notmatch 'ROUTE_REFERENCE_SMOKE PASS landing_tick=711'){throw 'TAS reference replay changed.'}
           $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-route-ghost
           $out|Write-Host
-          if($LASTEXITCODE -ne 0 -or ($out -join [Environment]::NewLine) -notmatch 'ROUTE_GHOST_SMOKE PASS movement_start=true noncolliding=true model_isolated=true'){throw 'TAS ghost smoke failed.'}
+          if($LASTEXITCODE -ne 0 -or ($out -join [Environment]::NewLine) -notmatch 'ROUTE_GHOST_SMOKE PASS movement_start=true noncolliding=true model_isolated=true progress_gap=true'){throw 'TAS ghost smoke failed.'}
+      - name: Verify identical manual-input TAS comparison has zero landing delta
+        shell: pwsh
+        run: |
+          $root=Join-Path $PWD 'godot/project'
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-route-comparison
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'ROUTE_COMPARISON_SMOKE PASS player_ticks=712 reference_ticks=712 gap_ticks=0'){throw 'TAS goal time comparison changed.'}
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
