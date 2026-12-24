@@ -67,3 +67,18 @@ All releases remain development builds. Use a private, consenting lobby or local
 
 [Exact compiled source and checksums](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-13) · [Build checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51521464112) · [Integration status](https://github.com/w0uFF/w0uFF-Together/blob/dev/current-sdk-race-controls/next/STATUS.md).
 
+
+## DEV-36-22 — Independent RTA (2026-12-24)
+- Exact source `aed594669ce78d2478fb1be2fd6a18b6f4d859c4`; [Windows/portable CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51585040573); DLL SHA-256 `651870c897b4b233226ccfbf3cc0ce665ccc621c2e743b5123dedd3211683f69`. Owner confirmed simple stopwatch usable, while positional splits still needed manual start.
+- Native IGT is read independently; it is integer-valued, not a subsecond reference clock.
+
+## DEV-36-24 — Named settings and automatic splits
+- Exact source `71d3302c593c06da8f2aa52a8e7c8431028bc7ab`; [Windows/portable CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51588394996); DLL SHA-256 `a5528fa2c8d1eabb832632536c8114b51dc958a44426bb3d4dcd9c6206e74caa`.
+- Explicit named settings files, Default and Speedrun Training, validated atomic writes, no transient movement/recording actions restored; automatic map-specific gate selection and native stopwatch origin. Race observes countdown separately. Menu preview and retained times are included. Owner in-game settings/splits validation remains pending.
+- Owner confirmed OBS Game Capture includes HUDs with Capture third-party overlays enabled. No capture-mode code change needed.
+
+## DEV-36-26 — Native menu and prearmed ghost candidate
+- Exact source `61099ca7a83807e3c2344899ed33b5bd2b50ff43`; [Windows/portable CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51590602903); DLL SHA-256 `f0449710220d9c5dcac9bef906572d66d9543dd7c9476ce71409fdb3876e3c31`.
+- Passive ImGui pointer routing, scoped native main-menu settings flag check and SoloPlay Race dropdown. Ghost archives staged before native start and filtered by map/SDK/pose, with explicit missed-start handling. Runtime menu, solo Race and ghost acceptance pending.
+- Fresh Run map reload is deferred by owner; no Reset Game modifications were introduced in these builds.
+- Current priority: correct native timer start in all modes, replace timer hotkey defaults with Page Up/Down, standalone installer, and frame-pacing investigation. No Godot or pad-boost expansion.
