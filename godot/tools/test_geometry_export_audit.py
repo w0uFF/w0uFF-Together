@@ -7,7 +7,7 @@ import unittest
 import warnings
 import zipfile
 
-from geometry_export_audit import audit, AuditError, SOURCE, read_expected
+from geometry_export_audit import audit, AuditError, SOURCE, read_expected, stage_export
 
 MESH = "ChainedTogether/Content/Fixture/Mesh"
 BP = "ChainedTogether/Content/Blueprint/BP_Fixture"
@@ -101,6 +101,10 @@ class GeometryAuditTest(unittest.TestCase):
         self.members["../unexpected.txt"] = b"bad"
         self.rejected()
 
+    def test_reserved_windows_device_path(self):
+        self.members["NUL.uasset"]=b"bad"
+        self.rejected()
+
     def test_mod_archive(self):
         self.manifest["Packages"][0]["Archive"] = "ChainedTogether-Windows_Mod_P.pak"
         self.rejected()
@@ -144,6 +148,29 @@ class GeometryAuditTest(unittest.TestCase):
             z.writestr("Map-Package-Inventory.txt", "")
         with self.assertRaises(AuditError):
             audit(self.path, EXPECTED)
+
+    def test_private_stage_canonical_paths_no_overwrite(self):
+        self.write(windows=True)
+        parent=Path(self.temp.name)/"private";parent.mkdir()
+        one=stage_export(self.path,EXPECTED,parent)
+        two=stage_export(self.path,EXPECTED,parent)
+        a,b=Path(one["private_stage"]),Path(two["private_stage"])
+        self.assertNotEqual(a,b)
+        assert a.parent==parent and b.parent==parent
+        for path,data in self.members.items():
+            if path.startswith(ROOT+"/"):
+                self.assertEqual((a/path[len(ROOT)+1:]).read_bytes(),data)
+        self.assertTrue((a/"audit-report.json").is_file())
+        self.assertFalse((a/(ENGINE+".uasset")).exists())
+        self.assertEqual(one["coverage"],"partial")
+
+    def test_failed_stage_rolls_back(self):
+        self.members[f"{ROOT}/{BP}.uasset"]=b"tamper"
+        self.write()
+        parent=Path(self.temp.name)/"private";parent.mkdir()
+        with self.assertRaises(AuditError):
+            stage_export(self.path,EXPECTED,parent)
+        self.assertEqual(list(parent.iterdir()),[])
 
     def test_request_files_with_bom(self):
         p = Path(self.temp.name) / "paths.txt"

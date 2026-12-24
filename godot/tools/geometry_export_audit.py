@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Verify a targeted, owner-supplied geometry export without extracting it.
+"""Verify a targeted, owner-supplied geometry export; optionally stage verified files privately.
 
 This confirms the exporter manifest, package coverage, sizes, and hashes. It
 cannot establish provenance of a self-reported Steam build, decode UE meshes,
-resolve collision channels, or certify walkability. No game files are written.
+resolve collision channels, or certify walkability. The default audit writes no files; optional staging creates
+a unique directory only and never modifies game files.
 """
 from __future__ import annotations
 
@@ -13,6 +14,9 @@ import json
 from pathlib import Path
 import re
 import stat
+import shutil
+import tempfile
+from contextlib import nullcontext
 import zipfile
 
 MAX_TOTAL_BYTES = 450 * 1024 * 1024
@@ -38,11 +42,13 @@ def require(condition, message):
 def normalized(value):
     require(isinstance(value, str) and 0 < len(value) <= 1024, 'invalid archive path')
     value = value.replace('\\', '/')
-    require(not value.startswith('/') and ':' not in value and '\x00' not in value,
+    require(not value.startswith('/') and ':' not in value and all(ord(ch)>=32 for ch in value),
             'absolute or unsafe archive path')
     parts = value.rstrip('/').split('/')
     require(all(p not in ('', '.', '..') and p == p.rstrip(' .') for p in parts),
             'invalid archive path segment')
+    require(all(re.fullmatch(r'(?i)(?:con|prn|aux|nul|com[1-9]|lpt[1-9])',p.split('.')[0]) is None for p in parts),
+            'reserved Windows path segment')
     return '/'.join(parts)
 
 
@@ -80,17 +86,18 @@ def unique_object(items):
     return result
 
 
-def audit(archive, expected):
+def audit(archive, expected, *, _stage=None):
     expected = unique_list(list(expected), 'expected packages')
     require(1 <= len(expected) <= MAX_PACKAGES, 'invalid expected package count')
-    expected_keys = {p.casefold() for p in expected}
+    expected_names = {p.casefold():p for p in expected}
+    expected_keys = set(expected_names)
     with zipfile.ZipFile(archive) as z:
         infos = z.infolist()
         require(len(infos) <= MAX_ENTRIES, 'too many ZIP entries')
         require(sum(i.file_size for i in infos) <= MAX_TOTAL_BYTES, 'ZIP exceeds declared uncompressed budget')
         members, all_names = {}, set()
         for item in infos:
-            path = normalized(item.filename)
+            path = normalized(item.orig_filename)
             key = path.casefold()
             require(key not in all_names, 'duplicate ZIP member')
             all_names.add(key)
@@ -122,7 +129,7 @@ def audit(archive, expected):
             folder = pak[:-4]
             assets = record.get('Assets')
             require(isinstance(assets, list) and 1 <= len(assets) <= 4, 'invalid asset list')
-            extensions, stems, sizes = set(), set(), {}
+            extensions, stems, sizes, digests = set(), set(), {}, {}
             for asset in assets:
                 require(isinstance(asset, dict), 'invalid asset record')
                 path = normalized(asset.get('Path'))
@@ -141,15 +148,25 @@ def audit(archive, expected):
                 require(isinstance(digest, str) and SHA256.fullmatch(digest) is not None, 'invalid asset hash')
                 hash_reader = hashlib.sha256()
                 read_bytes = 0
-                with z.open(info) as handle:
+                output = nullcontext(None)
+                if _stage is not None:
+                    # Only the independently supplied canonical package path, never
+                    # the ZIP's raw path, is used as the extraction destination.
+                    dest = _stage / (expected_names[key] + ext)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    output = dest.open('xb')
+                with output as staged_file, z.open(info) as handle:
                     while chunk := handle.read(1024 * 1024):
                         read_bytes += len(chunk)
                         require(read_bytes <= size, 'asset exceeded declared size')
                         hash_reader.update(chunk)
+                        if staged_file is not None:
+                            staged_file.write(chunk)
                 require(read_bytes == size and hash_reader.hexdigest() == digest.lower(), 'asset hash mismatch')
                 sizes[ext] = size
+                digests[ext] = digest.lower()
             require('.uasset' in extensions and sizes['.uasset'] > 0 and len(stems) == 1, 'missing primary asset or sidecar stem mismatch')
-            verified[key] = {'package': package, 'archive': pak, 'verified_assets': sizes}
+            verified[key] = {'package': expected_names[key], 'archive': pak, 'verified_assets': sizes, 'asset_sha256': digests}
         require(set(verified) | missing_keys == expected_keys, 'manifest does not account for expected package set')
         require(set(members) == used, 'unlisted ZIP member')
         inventory = []
@@ -168,6 +185,23 @@ def audit(archive, expected):
                 'collision_or_blueprints_decoded': False, 'native_walkability_verified': False}
 
 
+def stage_export(archive, expected, private_parent):
+    """Optional verified private staging; no arbitrary extractall or overwrite."""
+    parent = Path(private_parent)
+    require(parent.is_dir(), 'private staging parent must already exist')
+    stage = Path(tempfile.mkdtemp(prefix='ct-verified-geometry-', dir=parent))
+    try:
+        report = audit(archive, expected, _stage=stage)
+        # No proprietary bytes from the ZIP are copied outside this fresh folder.
+        report['private_stage'] = str(stage)
+        with (stage / 'audit-report.json').open('x', encoding='utf-8') as f:
+            json.dump(report, f, indent=2, allow_nan=False)
+        return report
+    except BaseException:
+        shutil.rmtree(stage)
+        raise
+
+
 def read_expected(paths):
     return [line for p in paths for line in p.read_text(encoding='utf-8-sig').splitlines() if line.strip()]
 
@@ -177,9 +211,12 @@ def main():
     parser.add_argument('archive', type=Path)
     parser.add_argument('--requested', type=Path, action='append', required=True,
                         help='exact original selection TXT; repeat for optional Blueprint list')
+    parser.add_argument('--stage-private', type=Path, help='optional existing private parent; create a unique verified staging directory')
     args = parser.parse_args()
     try:
-        print(json.dumps(audit(args.archive, read_expected(args.requested)), indent=2))
+        expected = read_expected(args.requested)
+        report = stage_export(args.archive, expected, args.stage_private) if args.stage_private else audit(args.archive, expected)
+        print(json.dumps(report, indent=2))
     except (ValueError, zipfile.BadZipFile, OSError, RuntimeError) as exc:
         parser.exit(2, f'EXPORT AUDIT FAILED: {exc}\n')
 

@@ -21,6 +21,14 @@ jobs:
         run: |
           python -m unittest discover -s godot/tools -p 'test_*.py' -v
           if ($LASTEXITCODE -ne 0) { throw 'Python tests failed.' }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build private UE decoder source without game data
+        shell: pwsh
+        run: |
+          dotnet build godot/tools/ue_asset_decode/UeAssetDecode.csproj -c Release --nologo
+          if($LASTEXITCODE -ne 0){throw 'Private decoder build failed.'}
       - name: Validate permanent BAT bootstrap
         shell: pwsh
         run: |
