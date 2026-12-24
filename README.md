@@ -39,7 +39,7 @@ w0uFF Together includes a **Practice Studio** for practicing cuts, moving around
 - **Personal Ghost Practice:** Compare up to ten saved local runs as visual markers.
 - **Speedrun:** Independent stopwatch synchronized to the native start, including Race countdown. Optional automatic map-specific positional splits, personal comparisons and LiveSplit import/export.
 - **Settings profiles:** Load Default or Speedrun Training, save your own named settings, and choose a profile to restore at startup.
-- **Visuals:** Optional input overlay and customizable HUD positioning.
+- **Visuals:** Optional input overlay and customizable HUD positioning. In OBS Game Capture properties, enable **Capture third-party overlays (such as Steam)** to include Wouff Together HUDs in recordings.
 
 Features may vary by release. Read the [release notes](https://github.com/w0uFF/w0uFF-Together/releases) for available features. Use local or private consenting practice only; official runs must follow the category rules.
 
