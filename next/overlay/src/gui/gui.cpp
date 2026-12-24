@@ -68,21 +68,109 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-17";
-    static wouff::hud_placement input_hud_placement{false,0,100},race_hud_placement{false,100,10},ghost_hud_placement{false,100,100},timer_hud_placement{false,0,25};
+    static constexpr char wouff_build_id[]="DEV-36-18";
+    static wouff::hud_layout_settings g_hud_layout;
+    static auto& input_hud_placement=g_hud_layout.input;
+    static auto& race_hud_placement=g_hud_layout.race;
+    static auto& ghost_hud_placement=g_hud_layout.ghost;
+    static auto& timer_hud_placement=g_hud_layout.timer;
+    static bool g_hud_layout_loaded=false,g_hud_layout_dirty=false,g_hud_layout_save_failed=false;
+    static ULONGLONG g_hud_layout_changed=0;
+    static std::string g_hud_layout_status;
+
+    static std::filesystem::path hud_layout_file(){
+        return g_file_manager.get_project_file("./hud_layout.txt").get_path();
+    }
+    static bool hud_regular_file(const std::filesystem::path& path){
+        const auto attr=::GetFileAttributesW(path.c_str());
+        return attr!=INVALID_FILE_ATTRIBUTES&&!(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
+    }
+    static std::optional<wouff::hud_layout_settings> read_hud_layout_file(const std::filesystem::path& path){
+        if(!hud_regular_file(path))return {};
+        std::error_code ec;
+        const auto size=std::filesystem::file_size(path,ec);
+        if(ec||size==0||size>512)return {};
+        std::ifstream in(path,std::ios::binary);
+        return in?wouff::read_hud_layout(in):std::nullopt;
+    }
+    static void ensure_hud_layout_loaded(){
+        if(g_hud_layout_loaded)return;
+        g_hud_layout_loaded=true;
+        try{
+            const auto path=hud_layout_file();
+            const DWORD attrs=::GetFileAttributesW(path.c_str());
+            if(attrs==INVALID_FILE_ATTRIBUTES){
+                const DWORD error=::GetLastError();
+                g_hud_layout_status=(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)?"Default HUD positions.":"Saved HUD positions unavailable.";
+                return;
+            }
+            const auto saved=read_hud_layout_file(path);
+            if(saved){g_hud_layout=*saved;g_hud_layout_status="Loaded saved HUD positions.";}
+            else {g_hud_layout_save_failed=true;g_hud_layout_status="Saved layout is invalid; defaults used. A changed layout will preserve the old file.";}
+        }catch(...){g_hud_layout_status="Could not read HUD positions; defaults used.";}
+    }
+    static void mark_hud_layout_dirty(){
+        g_hud_layout_dirty=true;g_hud_layout_changed=::GetTickCount64();
+        g_hud_layout_save_failed=false;g_hud_layout_status="Saving HUD positions...";
+    }
+    static void flush_hud_layout(bool immediately=false){
+        if(!g_hud_layout_dirty&&!immediately)return;
+        if(!immediately&&::GetTickCount64()-g_hud_layout_changed<400)return;
+        g_hud_layout_dirty=false;g_hud_layout_save_failed=true;
+        try{
+            const auto target=hud_layout_file();
+            const auto suffix=L"."+std::to_wstring(::GetCurrentProcessId())+L"."+std::to_wstring(::GetTickCount64());
+            const std::filesystem::path temporary(target.wstring()+L".tmp"+suffix);
+            const auto attr=::GetFileAttributesW(target.c_str());
+            const bool exists=attr!=INVALID_FILE_ATTRIBUTES;
+            if(exists&&!hud_regular_file(target)){
+                g_hud_layout_status="HUD layout path is not a regular file; not overwritten.";return;
+            }
+            if(!exists&&::GetLastError()!=ERROR_FILE_NOT_FOUND&&::GetLastError()!=ERROR_PATH_NOT_FOUND){
+                g_hud_layout_status="HUD layout path unavailable.";return;
+            }
+            if(std::filesystem::exists(temporary)){g_hud_layout_status="HUD save staging name already exists.";return;}
+            bool written=false;
+            {
+                std::ofstream out(temporary,std::ios::binary|std::ios::trunc);
+                if(out&&wouff::write_hud_layout(out,g_hud_layout)){out.flush();written=out.good();out.close();written=written&&out.good();}
+            }
+            const auto staged=written?read_hud_layout_file(temporary):std::nullopt;
+            if(!staged||!(*staged==g_hud_layout)){
+                ::DeleteFileW(temporary.c_str());g_hud_layout_status="HUD save verification failed; old layout retained.";return;
+            }
+            BOOL committed=FALSE;
+            if(exists&&!read_hud_layout_file(target)){
+                // Preserve a malformed/unknown earlier layout, never silently discard it.
+                const std::filesystem::path backup(target.wstring()+L".invalid"+suffix);
+                if(!std::filesystem::exists(backup))committed=::ReplaceFileW(target.c_str(),temporary.c_str(),backup.c_str(),0,nullptr,nullptr);
+            }else{
+                committed=::MoveFileExW(temporary.c_str(),target.c_str(),(exists?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH);
+            }
+            if(!committed){::DeleteFileW(temporary.c_str());g_hud_layout_status="HUD save failed; old layout retained.";return;}
+            g_hud_layout_save_failed=false;g_hud_layout_status="HUD positions saved locally.";
+        }catch(...){g_hud_layout_status="HUD save unavailable; current positions retained for this session.";}
+    }
     static ImVec2 placed_hud(ImVec2 display,float width,float height,ImVec2 preferred,const wouff::hud_placement& choice){
         const auto p=wouff::hud_placement::locate(display.x,display.y,width,height,{preferred.x,preferred.y},choice);
         return {p.x,p.y};
     }
     static void draw_hud_placement_controls(const char* label,wouff::hud_placement& placement){
         ImGui::PushID(label);
-        ImGui::Checkbox(label,&placement.custom);
+        ensure_hud_layout_loaded();
+        bool changed=ImGui::Checkbox(label,&placement.custom);
+        bool save_now=changed;
         if(placement.custom){
-            ImGui::SliderInt("Horizontal",&placement.horizontal,0,100,"%d%%");
-            ImGui::SliderInt("Vertical",&placement.vertical,0,100,"%d%%");
-            if(ImGui::Button("Reset default placement"))placement.custom=false;
-            ImGui::TextDisabled("Placement is for this game session.");
+            changed=ImGui::SliderInt("Horizontal",&placement.horizontal,0,100,"%d%%")||changed;
+            save_now=ImGui::IsItemDeactivatedAfterEdit()||save_now;
+            changed=ImGui::SliderInt("Vertical",&placement.vertical,0,100,"%d%%")||changed;
+            save_now=ImGui::IsItemDeactivatedAfterEdit()||save_now;
+            if(ImGui::Button("Reset default placement")){placement.custom=false;changed=true;save_now=true;}
         }
+        if(changed)mark_hud_layout_dirty();
+        if(save_now&&g_hud_layout_dirty)flush_hud_layout(true);
+        if(placement.custom||g_hud_layout_dirty||g_hud_layout_save_failed)ImGui::TextDisabled("%s",g_hud_layout_status.c_str());
+        if(g_hud_layout_save_failed&&ImGui::Button("Save HUD layout now"))flush_hud_layout(true);
         ImGui::PopID();
     }
 
@@ -151,6 +239,7 @@ namespace big
         bool split_eligible=false;
         char split_map[97]{};
         bool ghost_eligible=false;
+        char ghost_map[97]{};
         int ghost_projection_count=0;
         wouff::ghost_frame ghost_status{};
         ghost_projection_t ghost_projections[wouff::ghost_max_active]{};
@@ -1339,6 +1428,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         try {
             const int command=g_ghost_command.exchange(0);
             g_snap.ghost_eligible=false;
+            g_snap.ghost_map[0]='\0';
             g_snap.ghost_projection_count=0;
             using G=wouff::ghost_state;
             const auto prior=g_snap.ghost_status.state;
@@ -1362,6 +1452,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 pose={0,where.X,where.Y,where.Z,std::remainder(yaw,360.)};
                 ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_ghost_token(ctx.map)&&wouff::valid_ghost_pose(pose);
                 g_snap.ghost_eligible=ctx.allowed;
+                if(ctx.allowed)std::snprintf(g_snap.ghost_map,sizeof(g_snap.ghost_map),"%s",ctx.map.c_str());
             }
             if(!ctx.allowed||discontinuity){
                 g_ghost_session.cancel();
@@ -1382,7 +1473,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 static_cast<SDK::APC_Game_C*>(controller)->IsPressingJump;
             const bool begin=!menu_open&&(std::abs(pawn->MoveForwardAxis)>.05||std::abs(pawn->MoveRightAxis)>.05||jump);
             g_snap.ghost_status=g_ghost_session.step(ctx,pose,::GetTickCount64(),begin,false,
-                static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,10)));
+                wouff::ghost_max_active);
             const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
             for(size_t i=0;i<g_snap.ghost_status.visible;++i){
                 const auto& m=g_snap.ghost_status.ghosts[i];
@@ -1974,18 +2065,26 @@ static void snapshot_body()
     static uint64_t g_ghost_attempted=0;
     static bool g_ghost_loaded=false;
     static bool g_ghost_save_failed=false;
+    struct ghost_candidate_t {std::filesystem::path path;wouff::ghost_preview preview;bool selected=false;};
+    static std::vector<ghost_candidate_t> g_ghost_candidates;
+    static bool g_ghost_manual_pick=false;
+    static bool g_ghost_compatible_only=true;
+    static constexpr size_t ghost_preview_limit=128;
 
     // File operations run only on the UI side; all paths are local app-owned
     // names, and existing archives or unrelated files are never overwritten.
-    static void load_recent_ghosts(){
+    static bool scan_ghost_candidates(bool announce=true){
         g_ghost_loaded=true;
         try{
             const auto directory=ghost_directory();
             std::error_code ec;
-            if(!std::filesystem::exists(directory,ec)){g_ghost_archive_status="No saved ghosts yet.";return;}
+            if(!std::filesystem::exists(directory,ec)){
+                if(ec){g_ghost_archive_status="Could not inspect local archive folder.";return false;}
+                g_ghost_candidates.clear();if(announce)g_ghost_archive_status="No saved ghosts yet.";return true;
+            }
             const auto attr=::GetFileAttributesW(directory.c_str());
             if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT)){
-                g_ghost_archive_status="Archive folder is not a regular directory.";return;
+                g_ghost_archive_status="Archive folder is not a regular directory.";return false;
             }
             struct candidate {std::filesystem::path path;std::filesystem::file_time_type time;};
             std::vector<candidate> files;
@@ -1993,23 +2092,86 @@ static void snapshot_body()
             for(const auto& item:std::filesystem::directory_iterator(directory)){
                 if(++examined>4096)break;
                 if(item.path().extension()!=L".wghost"||!ghost_file_plain(item.path()))continue;
-                const auto bytes=item.file_size();
-                if(!bytes||bytes>32ull*1024*1024)continue;
-                files.push_back({item.path(),item.last_write_time()});
+                std::error_code read_ec;const auto bytes=item.file_size(read_ec);
+                if(read_ec||!bytes||bytes>32ull*1024*1024)continue;
+                const auto time=item.last_write_time(read_ec);if(read_ec)continue;
+                files.push_back({item.path(),time});
             }
             std::sort(files.begin(),files.end(),[](const auto& a,const auto& b){if(a.time!=b.time)return a.time>b.time;return a.path>b.path;});
-            std::vector<wouff::ghost_run> runs;
+            std::vector<ghost_candidate_t> previews;
             for(const auto& file:files){
-                if(runs.size()>=wouff::ghost_max_active)break;
-                std::ifstream in(file.path);
+                if(previews.size()>=ghost_preview_limit)break;
+                std::ifstream in(file.path,std::ios::binary);
                 if(!in)continue;
-                auto run=wouff::read_ghost_archive(in);
-                if(run)runs.push_back(std::move(*run));
+                auto preview=wouff::read_ghost_preview(in);
+                if(!preview)continue;
+                const bool selected=std::any_of(g_ghost_candidates.begin(),g_ghost_candidates.end(),
+                    [&](const auto& old){return old.selected&&old.path==file.path;});
+                previews.push_back({file.path,std::move(*preview),selected});
             }
-            size_t loaded=0;
-            for(auto it=runs.rbegin();it!=runs.rend();++it)if(g_ghost_session.import_run(std::move(*it)))++loaded;
-            g_ghost_archive_status="Loaded "+std::to_string(loaded)+" recent validated local archives.";
-        }catch(...){g_ghost_archive_status="Could not read all local ghost archives.";}
+            g_ghost_candidates.swap(previews);
+            if(announce)g_ghost_archive_status="Indexed "+std::to_string(g_ghost_candidates.size())+" recent archive headers (up to 128).";
+            return true;
+        }catch(...){g_ghost_archive_status="Could not inspect local ghost archives; previous selection retained.";return false;}
+    }
+    static wouff::ghost_pose ghost_start_pose(const game_snapshot_t& snapshot){
+        const auto p=snapshot.pawn_location;return {0,p.X,p.Y,p.Z,0.};
+    }
+    static bool preview_matches_start(const ghost_candidate_t& candidate,const game_snapshot_t& snapshot){
+        return snapshot.ghost_eligible&&wouff::ghost_preview_compatible(candidate.preview,snapshot.ghost_map,
+            "SDK_27499314",ghost_start_pose(snapshot));
+    }
+    static bool prepare_ghost_bank(const game_snapshot_t& snapshot,bool recording){
+        if(!snapshot.ghost_eligible)return false;
+        const size_t previously_selected=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
+            [](const auto& candidate){return candidate.selected;}));
+        if(!scan_ghost_candidates(false))return false;
+        if(g_ghost_manual_pick&&previously_selected!=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
+            [](const auto& candidate){return candidate.selected;}))){
+            g_ghost_archive_status="A selected file disappeared from the recent list. Refresh and choose again.";return false;
+        }
+        try{
+            std::vector<wouff::ghost_run> selected;
+            const size_t limit=g_ghost_manual_pick?wouff::ghost_max_active:
+                static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,10));
+            for(const auto& candidate:g_ghost_candidates){
+                if(g_ghost_manual_pick&&!candidate.selected)continue;
+                if(!preview_matches_start(candidate,snapshot)){
+                    if(g_ghost_manual_pick&&candidate.selected){
+                        g_ghost_archive_status="A selected ghost is not compatible with this map / SDK / start. Deselect or use automatic selection.";return false;
+                    }
+                    continue;
+                }
+                if(selected.size()>=limit)break;
+                std::optional<wouff::ghost_run> run;
+                if(ghost_file_plain(candidate.path)){
+                    std::error_code ec;const auto bytes=std::filesystem::file_size(candidate.path,ec);
+                    if(!ec&&bytes>0&&bytes<=32ull*1024*1024){
+                        std::ifstream input(candidate.path,std::ios::binary);
+                        if(input)run=wouff::read_ghost_archive(input);
+                    }
+                }
+                if(!run||run->map_key!=candidate.preview.map_key||run->build_key!=candidate.preview.build_key||
+                   run->label!=candidate.preview.label||run->poses.size()!=candidate.preview.pose_count||
+                   run->scripted_tas!=candidate.preview.scripted_tas||
+                   !wouff::ghost_compatible(*run,snapshot.ghost_map,"SDK_27499314",ghost_start_pose(snapshot))){
+                    if(g_ghost_manual_pick){g_ghost_archive_status="A selected archive could not be fully validated. Refresh and choose again.";return false;}
+                    continue;
+                }
+                const bool duplicate=std::any_of(selected.begin(),selected.end(),[&](const auto& item){
+                    return item.map_key==run->map_key&&item.build_key==run->build_key&&item.label==run->label;});
+                if(duplicate){if(g_ghost_manual_pick){g_ghost_archive_status="Selected archive identifiers are duplicated.";return false;}continue;}
+                selected.push_back(std::move(*run));
+            }
+            if(selected.empty()&&!recording){g_ghost_archive_status="No compatible validated ghost within 2 m of this start.";return false;}
+            const auto count=selected.size();
+            std::reverse(selected.begin(),selected.end()); // bank is oldest to newest
+            if(!g_ghost_session.replace_bank(std::move(selected))){
+                g_ghost_archive_status="Could not stage ghost selection; previous bank retained.";return false;
+            }
+            g_ghost_archive_status="Staged "+std::to_string(count)+" compatible, fully validated ghosts.";
+            return true;
+        }catch(...){g_ghost_archive_status="Could not validate selected ghost files; previous bank retained.";return false;}
     }
 
     static void save_completed_ghost(uint64_t completion,bool retry=false){
@@ -2039,6 +2201,7 @@ static void snapshot_body()
             std::error_code ec;std::filesystem::rename(temporary,final,ec);
             if(ec){std::filesystem::remove(temporary,ec);g_ghost_archive_status="Could not publish archive; run retained in memory.";return;}
             g_ghost_save_failed=false;
+            g_ghost_loaded=false;
             g_ghost_archive_status="Saved "+run->label+" ("+std::to_string(run->poses.size())+" samples).";
         }catch(...){g_ghost_archive_status="Could not save local ghost; run retained in memory.";}
     }
@@ -2059,20 +2222,56 @@ static void snapshot_body()
     }
     static void draw_ghost_controls(const game_snapshot_t& snapshot){
         if(!ImGui::CollapsingHeader("Personal Ghost Practice"))return;
-        if(!g_ghost_loaded)load_recent_ghosts();
+        if(!g_ghost_loaded)scan_ghost_candidates(g_ghost_archive_status.empty());
         const auto state=snapshot.ghost_status.state;
         using S=wouff::ghost_state;
         const bool active=state==S::armed_record||state==S::armed_play||state==S::running_record||state==S::running_play;
         ImGui::TextWrapped("Local visual-only recordings. Starts on the first observed movement after closing this menu; not an official Race timer.");
         ImGui::TextWrapped("%s",ghost_state_name(state));
-        ImGui::Text("Recent: %zu / 10 | Selected: %zu | Samples: %zu",g_ghost_session.status().archived,snapshot.ghost_status.selected,snapshot.ghost_status.recorded);
-        int limit=g_ghost_limit.load();
-        if(ImGui::SliderInt("Max ghosts",&limit,1,10))g_ghost_limit.store(limit);
+        size_t compatible=0;
+        for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
+        ImGui::Text("Archive headers: %zu | Compatible start: %zu | Playing: %zu | Samples: %zu",
+                    g_ghost_candidates.size(),compatible,snapshot.ghost_status.selected,snapshot.ghost_status.recorded);
         draw_hud_placement_controls("Customize ghost HUD placement",ghost_hud_placement);
+        if(active)ImGui::BeginDisabled();
+        if(ImGui::Button("Refresh archive list"))scan_ghost_candidates();
+        ImGui::SameLine();ImGui::Checkbox("Choose specific archives",&g_ghost_manual_pick);
+        if(!g_ghost_manual_pick){
+            int limit=g_ghost_limit.load();
+            if(ImGui::SliderInt("Max automatic ghosts",&limit,1,10))g_ghost_limit.store(limit);
+            ImGui::TextDisabled("Newest compatible local files are checked automatically when armed.");
+        }else{
+            ImGui::Checkbox("Compatible only",&g_ghost_compatible_only);
+            if(ImGui::Button("Clear selection"))for(auto& candidate:g_ghost_candidates)candidate.selected=false;
+            size_t count=0;for(const auto& candidate:g_ghost_candidates)if(candidate.selected)++count;
+            ImGui::SameLine();ImGui::Text("%zu / 10 selected",count);
+            if(ImGui::BeginChild("##ghost_archive_picker",ImVec2(0,160),true)){
+                for(size_t i=0;i<g_ghost_candidates.size();++i){
+                    auto& candidate=g_ghost_candidates[i];
+                    const bool matches=preview_matches_start(candidate,snapshot);
+                    if(g_ghost_compatible_only&&!matches&&!candidate.selected)continue;
+                    ImGui::PushID(static_cast<int>(i));
+                    const bool unavailable=!candidate.selected&&(!matches||count>=wouff::ghost_max_active);
+                    if(unavailable)ImGui::BeginDisabled();
+                    const auto label=candidate.preview.label+" ("+candidate.preview.map_key+")";
+                    if(ImGui::Checkbox(label.c_str(),&candidate.selected)){
+                        if(candidate.selected)++count;else if(count)--count;
+                    }
+                    if(unavailable)ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("%zu poses%s%s",candidate.preview.pose_count,
+                        candidate.preview.scripted_tas?" / TAS":"",matches?"":" / different start");
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndChild();
+            ImGui::TextDisabled("Headers are previews; selected files are fully validated when armed.");
+        }
+        if(active)ImGui::EndDisabled();
         if(!snapshot.ghost_eligible||active)ImGui::BeginDisabled();
-        if(ImGui::Button("Arm new run + ghosts"))g_ghost_command.store(1);
+        if(ImGui::Button("Arm new run + ghosts")&&prepare_ghost_bank(snapshot,true))g_ghost_command.store(1);
         ImGui::SameLine();
-        if(ImGui::Button("Arm ghosts only"))g_ghost_command.store(2);
+        if(ImGui::Button("Arm ghosts only")&&prepare_ghost_bank(snapshot,false))g_ghost_command.store(2);
         if(!snapshot.ghost_eligible||active)ImGui::EndDisabled();
         if(active){
             if(ImGui::Button("Stop & save run"))g_ghost_command.store(3);
@@ -2636,6 +2835,7 @@ static void snapshot_body()
 			s_snap_valid = true;
 		}
 
+        ensure_hud_layout_loaded();flush_hud_layout();
         if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);draw_speedrun_hud();}
 
         // Named cut presets: reliable only after the player captures coordinates.
