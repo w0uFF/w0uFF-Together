@@ -1482,15 +1482,40 @@ static void snapshot_body()
                             const int current=g_requested_race_seconds.load();
                             int preset=current>0?current/60:30;
                             if(preset>120)preset=120;
-                            if(ImGui::SliderInt("Quick preset (minutes)",&preset,1,120))
+                            static std::string timer_minutes_text;
+                            static bool editing_timer_text=false;
+                            if(!editing_timer_text)timer_minutes_text=std::to_string(current>0?current/60:30);
+                            if(ImGui::SliderInt("Quick preset (minutes)",&preset,1,120)){
                                 g_requested_race_seconds.store(preset*60);
-                            int minutes=current>0?current/60:30;
-                            if(ImGui::InputInt("Race minutes",&minutes,1,60)) {
-                                if(minutes<1)minutes=1;
-                                if(minutes>max_minutes)g_requested_race_seconds.store(max_seconds);
-                                else g_requested_race_seconds.store(minutes*60);
+                                timer_minutes_text=std::to_string(preset);
                             }
-                            if(ImGui::Button("Maximum duration"))g_requested_race_seconds.store(max_seconds);
+                            if(ImGui::InputText("Race minutes",&timer_minutes_text,ImGuiInputTextFlags_CharsDecimal)){
+                                // Parse decimal text with bounded accumulation: even an
+                                // arbitrarily long pasted number cannot overflow an int.
+                                int minutes=0; bool valid=true, saturated=false, saw_digit=false;
+                                const bool negative=!timer_minutes_text.empty() && timer_minutes_text.front()=='-';
+                                std::size_t pos=(!timer_minutes_text.empty() &&
+                                    (timer_minutes_text.front()=='-' || timer_minutes_text.front()=='+'))?1:0;
+                                for(;pos<timer_minutes_text.size();++pos){
+                                    const char digit=timer_minutes_text[pos];
+                                    if(digit<'0'||digit>'9'){valid=false;break;}
+                                    saw_digit=true;
+                                    const int d=digit-'0';
+                                    if(!saturated){
+                                        if(minutes>(max_minutes-d)/10)saturated=true;
+                                        else minutes=minutes*10+d;
+                                    }
+                                }
+                                if(valid&&saw_digit){
+                                    int duration=negative?60:(saturated?max_seconds:std::max(1,minutes)*60);
+                                    g_requested_race_seconds.store(duration);
+                                }
+                            }
+                            editing_timer_text=ImGui::IsItemActive();
+                            if(ImGui::Button("Maximum duration")){
+                                g_requested_race_seconds.store(max_seconds);
+                                timer_minutes_text=std::to_string(max_minutes);
+                            }
                             ImGui::TextDisabled("Requested: %d seconds (maximum %d)",g_requested_race_seconds.load(),max_seconds);
                         }
                         ImGui::Text("Current initial duration: %d seconds",g_current_race_seconds.load());
