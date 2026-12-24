@@ -32,3 +32,9 @@ The [community rules](https://www.speedrun.com/Chained_Together?h=true-any-2-pla
 
 ## Release gate
 Every candidate: portable tests, verified Windows compilation and checksum, exact source archive, visible build identifier, English README and release notes; publish as separate prerelease without overwriting prior DLL. Owner test in-game; keep unverified features labeled. Validate old saved profiles and inputs. 
+
+## Native lifecycle findings (research; not implemented live)
+
+- `BP_NewChain.ReceiveDestroyed` destroys its cosmetic chain, and `AutoDestroyChain` destroys the actor only if an endpoint is invalid. No demonstrated cleanup of the surviving players' replicated attachment / connected-chain arrays follows from this alone. `GS_Game.ResetChainFixAll` restores collision responses; it is not an unchain operation. `AttachPlayersAfterRescue` clears the GameState character array, runs native auto-attachment and schedules a delayed continuation, so calling it arbitrarily is not a proven reversible toggle. Keep next-launch Unchained until a full authority/replication/rollback path is validated in private multiplayer. Do not destroy live actors and assume their references are safe.
+- Built-in `ResetLevel` broadcasts reloading and resets selected existing actors; community rules distinguish it from a new run. Session creation/travel/Steam ownership must be verified before offering in-game full restart as equivalent to a fresh launch.
+- Candidate detailed calibration capture appends native controller input, Bouncing, floor normal, gravity parameters, per-game delta, body positions/masses/velocities and rolling sphere angular velocity. Data is only sampled in local practice; raw Space is gated by game foreground, and details have an availability flag. Old CSV columns remain in the same order. No native capture or timing is claimed until owner tests. This is separate from changing game physics.
