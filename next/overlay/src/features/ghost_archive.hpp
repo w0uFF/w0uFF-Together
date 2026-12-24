@@ -1,0 +1,108 @@
+#pragma once
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <istream>
+#include <locale>
+#include <optional>
+#include <ostream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace wouff {
+// Local practice-only pose archives. Not input automation or an official run.
+inline constexpr std::size_t ghost_max_poses=144001; // 20 Hz, two hours
+inline constexpr std::uint64_t ghost_max_duration_ms=7200000;
+inline constexpr std::size_t ghost_max_active=10;
+struct ghost_pose {
+    std::uint64_t elapsed_ms{};
+    double x{},y{},z{},yaw{};
+};
+struct ghost_run {
+    std::string map_key, build_key, label;
+    bool scripted_tas=false;
+    std::vector<ghost_pose> poses;
+};
+inline bool valid_ghost_token(std::string_view s,std::size_t max=96) {
+    if(s.empty()||s.size()>max)return false;
+    return std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'||c=='-';});
+}
+inline bool valid_ghost_pose(const ghost_pose& p) {
+    return p.elapsed_ms<=ghost_max_duration_ms&&std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&std::isfinite(p.yaw)&&
+           std::abs(p.x)<=1e8&&std::abs(p.y)<=1e8&&std::abs(p.z)<=1e8&&std::abs(p.yaw)<=360.;
+}
+inline bool valid_ghost_run(const ghost_run& r) {
+    if(!valid_ghost_token(r.map_key)||!valid_ghost_token(r.build_key)||!valid_ghost_token(r.label)||r.poses.empty()||r.poses.size()>ghost_max_poses)return false;
+    if(r.poses.front().elapsed_ms!=0)return false;
+    for(std::size_t i=0;i<r.poses.size();++i){
+        if(!valid_ghost_pose(r.poses[i]))return false;
+        // A sample must have at least 40ms separation; reject duplicate/flooded rows.
+        if(i&&(r.poses[i].elapsed_ms<=r.poses[i-1].elapsed_ms||r.poses[i].elapsed_ms-r.poses[i-1].elapsed_ms<40))return false;
+    }
+    return true;
+}
+inline bool write_ghost_archive(std::ostream& out,const ghost_run& r){
+    if(!valid_ghost_run(r))return false;
+    out.imbue(std::locale::classic());
+    out<<"WOUFF_GHOST_V1\n"<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
+    for(const auto& p:r.poses)out<<p.elapsed_ms<<' '<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.yaw<<'\n';
+    return out.good();
+}
+// Bounded line reader stops on oversized records before unbounded allocation.
+inline bool ghost_read_line(std::istream& in,std::string& line,std::size_t limit){
+    line.clear();
+    char c{};
+    while(in.get(c)){
+        if(c=='\n')return true;
+        if(c=='\r')return in.get(c)&&c=='\n';
+        if(line.size()>=limit)return false;
+        line.push_back(c);
+    }
+    return !line.empty()&&in.eof();
+}
+inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
+    ghost_run r;
+    std::string line,extra;
+    if(!ghost_read_line(in,line,32)||line!="WOUFF_GHOST_V1")return {};
+    if(!ghost_read_line(in,line,350))return {};
+    std::istringstream meta(line);meta.imbue(std::locale::classic());
+    unsigned scripted=0;
+    std::size_t count=0;
+    if(!(meta>>r.map_key>>r.build_key>>r.label>>scripted>>count)||meta>>extra||scripted>1||count==0||count>ghost_max_poses||
+       !valid_ghost_token(r.map_key)||!valid_ghost_token(r.build_key)||!valid_ghost_token(r.label))return {};
+    r.scripted_tas=scripted!=0;
+    r.poses.reserve(count);
+    for(std::size_t i=0;i<count;++i){
+        if(!ghost_read_line(in,line,256))return {};
+        std::istringstream row(line);row.imbue(std::locale::classic());
+        ghost_pose p;
+        if(!(row>>p.elapsed_ms>>p.x>>p.y>>p.z>>p.yaw)||row>>extra||!valid_ghost_pose(p))return {};
+        if(i&& (p.elapsed_ms<=r.poses.back().elapsed_ms||p.elapsed_ms-r.poses.back().elapsed_ms<40))return {};
+        r.poses.push_back(p);
+    }
+    // Permit only an ordinary trailing newline, not additional data/rows.
+    if(in.peek()!=std::char_traits<char>::eof()||!valid_ghost_run(r))return {};
+    return r;
+}
+inline std::optional<ghost_pose> ghost_sample(const ghost_run& r,std::uint64_t elapsed_ms){
+    if(r.poses.empty()||elapsed_ms<r.poses.front().elapsed_ms||elapsed_ms>r.poses.back().elapsed_ms)return {};
+    const auto it=std::lower_bound(r.poses.begin(),r.poses.end(),elapsed_ms,[](const auto& p,auto t){return p.elapsed_ms<t;});
+    if(it==r.poses.end())return {};
+    if(it==r.poses.begin()||it->elapsed_ms==elapsed_ms)return *it;
+    const auto& a=*(it-1);const auto& b=*it;
+    // Do not interpolate a loading gap or missing sequence as if it were movement.
+    if(b.elapsed_ms-a.elapsed_ms>500)return {};
+    const double t=double(elapsed_ms-a.elapsed_ms)/double(b.elapsed_ms-a.elapsed_ms);
+    const auto delta=std::remainder(b.yaw-a.yaw,360.);
+    return ghost_pose{elapsed_ms,a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t,std::remainder(a.yaw+delta*t,360.)};
+}
+inline bool ghost_compatible(const ghost_run& r,std::string_view map,std::string_view build,const ghost_pose& start,double start_tolerance_cm=200.){
+    if(!valid_ghost_run(r)||!valid_ghost_pose(start)||r.map_key!=map||r.build_key!=build||!std::isfinite(start_tolerance_cm)||start_tolerance_cm<0)return false;
+    const auto& a=r.poses.front();
+    return std::hypot(a.x-start.x,a.y-start.y,a.z-start.z)<=start_tolerance_cm;
+}
+}
