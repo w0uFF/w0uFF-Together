@@ -1,5 +1,9 @@
 param([string]$GameRoot="")
 $ErrorActionPreference='Stop'
+function Get-ProfileSha256([string]$Path) {
+  $s=[IO.File]::OpenRead($Path);$h=[Security.Cryptography.SHA256]::Create()
+  try {return ([BitConverter]::ToString($h.ComputeHash($s))).Replace('-','').ToLowerInvariant()} finally {$h.Dispose();$s.Dispose()}
+}
 if(Get-Process -Name 'ChainedTogether-Win64-Shipping','ChainedTogether' -ErrorAction SilentlyContinue) { throw 'Close the game before switching PAK profiles.' }
 if(-not $GameRoot) {$GameRoot=Read-Host 'Paste the ChainedTogether game folder (Steam > Installed Files > Browse)'}
 $GameRoot=$GameRoot.Trim('"')
@@ -26,7 +30,7 @@ if($unchained){$selected+='unchained'}
 $store=Join-Path $PSScriptRoot 'PakProfiles'
 foreach($key in $selected){
   $file=Join-Path $store $manifest[$key][0]
-  if(-not(Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest[$key][1]){
+  if(-not(Test-Path -LiteralPath $file) -or (Get-ProfileSha256 $file) -ne $manifest[$key][1]){
     throw "Required approved PAK missing or wrong hash: $file"
   }
 }
@@ -38,32 +42,58 @@ foreach($key in $manifest.Keys){ $owned[('Wouff_'+$key+'_P.pak')]=$manifest[$key
 foreach($name in $previous){
   if(-not $owned.ContainsKey($name)){throw 'Invalid managed-file manifest.'}
   $file=Join-Path $Paks $name
-  if((Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant() -ne $owned[$name]){throw "Managed file changed externally: $name"}
+  if((Test-Path -LiteralPath $file) -and (Get-ProfileSha256 $file) -ne $owned[$name]){throw "Managed file changed externally: $name"}
 }
+$manual=@()
 foreach($file in Get-ChildItem -LiteralPath $Paks -Filter '*_P.pak' -File){
   if($previous -contains $file.Name){continue}
-  $digest=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-  if($manifest.Values|Where-Object{$_[1] -eq $digest}){throw "Move the existing manually-installed mod out of Paks first: $($file.Name)"}
-  if($file.Name -match '(?i)bhop|race|unchained|wouff'){throw "Potential conflicting mod: $($file.Name). Move it out of Paks first."}
+  $digest=Get-ProfileSha256 $file.FullName
+  if($manifest.Values|Where-Object{$_[1] -eq $digest}){
+    # An exact known approved PAK can be safely moved to the backup, not deleted.
+    $manual+=$file.Name
+    continue
+  }
+  if($file.Name -match '(?i)bhop|race|unchained|wouff'){throw "Potential conflicting mod: $($file.Name). Move it out of Paks first; it is not an approved hash."}
 }
 foreach($key in $selected){
   $name=('Wouff_'+$key+'_P.pak')
-  if((Test-Path (Join-Path $Paks $name)) -and $previous -notcontains $name){throw "Refusing to overwrite unmanaged $name"}
+  if((Test-Path -LiteralPath (Join-Path $Paks $name)) -and $previous -notcontains $name -and $manual -notcontains $name){throw "Refusing to overwrite unmanaged $name"}
 }
 $backup=Join-Path $Win64 ('WouffProfileBackup-'+[Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $backup|Out-Null
+$staging=Join-Path $backup 'staging'
+New-Item -ItemType Directory -Force $staging|Out-Null
 $new=@()
+$moved=@()
+$managedTemp=Join-Path $Win64 ('WouffManagedPaks-'+[Guid]::NewGuid().ToString('N')+'.tmp')
 try {
-  foreach($name in $previous){$file=Join-Path $Paks $name;if(Test-Path $file){Move-Item -LiteralPath $file -Destination $backup}}
+  # Verify all temporary copies before touching the installed originals.
   foreach($key in $selected){
     $name=('Wouff_'+$key+'_P.pak')
-    Copy-Item -LiteralPath (Join-Path $store $manifest[$key][0]) -Destination (Join-Path $Paks $name)
+    $staged=Join-Path $staging $name
+    Copy-Item -LiteralPath (Join-Path $store $manifest[$key][0]) -Destination $staged
+    if((Get-ProfileSha256 $staged) -ne $manifest[$key][1]){throw "Staged PAK hash mismatch: $name"}
+  }
+  foreach($name in @(($previous+$manual)|Select-Object -Unique)){
+    $file=Join-Path $Paks $name
+    if(Test-Path -LiteralPath $file){
+      Move-Item -LiteralPath $file -Destination $backup
+      $moved+=$name
+    }
+  }
+  foreach($key in $selected){
+    $name=('Wouff_'+$key+'_P.pak')
+    Move-Item -LiteralPath (Join-Path $staging $name) -Destination (Join-Path $Paks $name)
     $new+=$name
   }
-  ConvertTo-Json -InputObject @($new) | Set-Content -LiteralPath $managed -Encoding UTF8
+  [IO.File]::WriteAllText($managedTemp,(ConvertTo-Json -InputObject @($new)),[Text.UTF8Encoding]::new($false))
+  if(Test-Path -LiteralPath $managed){[IO.File]::Replace($managedTemp,$managed,$null)}
+  else{[IO.File]::Move($managedTemp,$managed)}
 }catch{
-  foreach($name in $new){$file=Join-Path $Paks $name;if(Test-Path $file){Remove-Item -LiteralPath $file}}
-  foreach($file in Get-ChildItem -LiteralPath $backup -File){Move-Item -LiteralPath $file.FullName -Destination $Paks}
+  foreach($name in $new){$file=Join-Path $Paks $name;if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}}
+  foreach($name in $moved){$file=Join-Path $backup $name;if(Test-Path -LiteralPath $file){Move-Item -LiteralPath $file -Destination $Paks}}
   throw
+}finally{
+  if(Test-Path -LiteralPath $managedTemp){Remove-Item -LiteralPath $managedTemp -Force}
 }
+Write-Host "Previous approved PAKs backed up to: $backup"
 Write-Host 'Profile staged. Restart the game normally. Use private consenting practice only.'
