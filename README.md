@@ -96,7 +96,7 @@ Windows development builds are published through **[GitHub Releases](https://git
 
 ## Separate Godot Practice Lab / TAS research
 
-The [Godot branch](https://github.com/w0uFF/w0uFF-Together/tree/dev/godot-practice-simulator/godot) is an independent research preview with a private-catalogue checkpoint browser and a primitive movement calibration lab. It is not a full reproduction of the commercial game. Do not mix it into the DLL installation. See the [Godot README](https://github.com/w0uFF/w0uFF-Together/blob/dev/godot-practice-simulator/godot/README.md).
+The [Godot branch](https://github.com/w0uFF/w0uFF-Together/tree/dev/godot-practice-simulator/godot) is an independent research preview with a private-catalogue checkpoint browser and a primitive movement calibration lab. It is not a full reproduction of the commercial game. Do not mix it into the DLL installation. Current verified preview: [Godot Lab dev 8](https://github.com/w0uFF/w0uFF-Together/releases/tag/godot-lab-dev-8), including the coupled-body diagnostic and optional historical-session fit. Keep the existing permanent BAT. The native win32 DLL and Godot preview have separate test and release paths. See the [Godot README](https://github.com/w0uFF/w0uFF-Together/blob/dev/godot-practice-simulator/godot/README.md).
 
 ## Credits and licensing
 
