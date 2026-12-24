@@ -4,7 +4,7 @@ set "WOUFF_TEST_BAT=%~f0"
 powershell.exe -NoLogo -NoProfile -Command "$ErrorActionPreference='Stop'; try { $lines=@(Get-Content -LiteralPath $env:WOUFF_TEST_BAT); $i=[Array]::IndexOf($lines,'# WOUFF_POWERSHELL'); if($i -lt 0){throw 'Launcher script marker missing.'}; & ([scriptblock]::Create(($lines[($i+1)..($lines.Length-1)] -join [Environment]::NewLine))); exit 0 } catch { Write-Host ('FAILED: '+$_.Exception.Message) -ForegroundColor Red; exit 1 }"
 if errorlevel 1 (
   echo The launcher stopped safely. No Steam files or saves were changed.
-  pause
+  if not "%WOUFF_LAUNCHER_VERIFY_ONLY%"=="1" if not "%WOUFF_LAUNCHER_SELFTEST%"=="1" pause
   exit /b 1
 )
 exit /b 0
@@ -25,7 +25,11 @@ $asset=($release.assets|Where-Object name -eq 'Wouff-Godot-Project.zip')
 $checks=($release.assets|Where-Object name -eq 'SHA256SUMS.txt')
 $tagPrefix="https://github.com/w0uFF/w0uFF-Together/releases/download/$tag/"
 if($asset.browser_download_url -ne ($tagPrefix+'Wouff-Godot-Project.zip') -or $checks.browser_download_url -ne ($tagPrefix+'SHA256SUMS.txt')){throw 'Unexpected release asset URL.'}
-$hashText=(Invoke-WebRequest -UseBasicParsing -Uri $checks.browser_download_url).Content
+$checksumFile=Join-Path $root ("checksum-$tag-$([guid]::NewGuid().ToString('N')).txt")
+try {
+  Invoke-WebRequest -UseBasicParsing -Uri $checks.browser_download_url -OutFile $checksumFile
+  $hashText=(Get-Content -LiteralPath $checksumFile -Raw -Encoding ASCII).Trim()
+} finally { if(Test-Path -LiteralPath $checksumFile){Remove-Item -LiteralPath $checksumFile -Force} }
 if($hashText -notmatch '(?im)^([0-9a-f]{64})\s+Wouff-Godot-Project\.zip\s*$'){throw 'Project checksum not found.'}
 $projectHash=$Matches[1].ToLowerInvariant()
 if($asset.digest -and $asset.digest -ine "sha256:$projectHash"){throw 'GitHub asset digest differs from release checksum.'}
