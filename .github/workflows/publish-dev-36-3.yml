@@ -1,0 +1,53 @@
+name: Publish dev-36-3 test build
+on:
+  push:
+    branches: ['release/dev-36-3']
+    paths: ['.github/workflows/publish-dev-36-3.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51487874410
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '6b0ce2c3e028ec6cd81946d8993f1264bec1cab122daa734f8f3bbc6348fdfba  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-3 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — Fly and teleport compatibility candidate
+          
+          Windows x64 DLL successfully compiled and verified; five portable suites passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51487874410). In-game testing is still required.
+          
+          - Fly now invokes the native host controller function, which calls the authority-only replicated character Fly setter. Normal local practice or a consenting private co-op host only. Disabled in Race in this build. Default N shortcut; Flight displays the observed native flag and blocked/rejected status.
+          - Teleport uses the current capsule position and native sphere/capsule placement, clearing velocity on both physics components. The status shows whether the observed capsule reached the target. Training has a direct Enable checkpoints option. Older saved coordinates may require recalibration.
+          - Race timer, solo/1v1 and host-only menu controls retained from dev-36-2.
+          
+          ### Testing
+          Back up the previous DLL, install this DLL in the game's Binaries/Win64 directory, launch DX12 and press INSERT. In a normal solo session, use Flight -> Fly enabled or N, check Fly status, move and use Space/Ctrl. Then test a saved checkpoint from Training. For private co-op host testing, use the Flight consent/enable setting after everyone agrees. Do not use altered practice runs as official competitive records.
+          
+          Mirror Duo, runtime B-Hop profiles, reversible Unchained and full map restart are not included yet. No raw game assets attached; exact corresponding source and checksums are included. Previous dev-36-2 remains available.
+          EOF
+          gh release create dev-36-3 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target 9e675003d7eb8e2bea5cb68d87208b595877a89c --title 'dev-36-3 — Fly and teleport compatibility' --notes-file notes.md --prerelease --latest=false
