@@ -38,7 +38,11 @@ function Write-AtomicText([string]$Path,[string]$Text){
   $tmp="$Path.tmp.$([guid]::NewGuid().ToString('N'))"
   try {
     [System.IO.File]::WriteAllText($tmp,$Text,[System.Text.UTF8Encoding]::new($false))
-    if(Test-Path -LiteralPath $Path){[System.IO.File]::Replace($tmp,$Path,$null)}
+    if(Test-Path -LiteralPath $Path){
+      $old="$Path.previous.$([guid]::NewGuid().ToString('N'))"
+      [System.IO.File]::Replace($tmp,$Path,$old)
+      Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    }
     else{[System.IO.File]::Move($tmp,$Path)}
   } finally {if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}}
 }
