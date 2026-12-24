@@ -3,6 +3,7 @@ param(
   [switch]$ForceChooser,
   [switch]$StageOnly,
   [switch]$WaitForGameExit,
+  [string]$ReadyFile='',
   [switch]$RegisterForRestart,
   [ValidatePattern('^[01] [012] [01]$')][string]$Selection,
   [switch]$RememberChoice,
@@ -83,13 +84,6 @@ function Show-Chooser([string]$Initial,[bool]$Remember){
   }finally{$form.Dispose();$font.Dispose()}
 }
 
-# A restart request waits for the genuine game to close; it never terminates processes.
-$clock=[Diagnostics.Stopwatch]::StartNew()
-while(Get-Process -Name 'ChainedTogether-Win64-Shipping','ChainedTogether' -ErrorAction SilentlyContinue){
-  if(-not $WaitForGameExit){throw 'Close Chained Together before applying a startup PAK profile.'}
-  if($clock.Elapsed.TotalSeconds -ge 120){throw 'The game is still open. No PAKs changed; close it and run the launcher again.'}
-  Start-Sleep -Milliseconds 250
-}
 if(-not $GameRoot){$GameRoot=Find-GameRoot}
 if(-not(Test-GameRoot $GameRoot)){
   if($StageOnly -or $Selection){throw 'Valid game root required.'}
@@ -151,6 +145,68 @@ function Register-Launcher([string]$Win64){
     [IO.Directory]::Move($stage,$destination)
   }finally{if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force}}
   Write-Host 'PROFILE_LAUNCHER_REGISTERED'
+}
+# A native restart must prove this exact PowerShell script actually started before
+# the DLL closes the game. Only accept its empty Windows temporary-file ticket.
+if($ReadyFile){
+  if(-not $WaitForGameExit -or -not $ForceChooser -and -not $StageOnly){throw 'Invalid restart handoff.'}
+  $ticket=[IO.Path]::GetFullPath($ReadyFile)
+  $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\\','/')
+  if((Split-Path -Parent $ticket).TrimEnd('\\','/') -ine $temp -or [IO.Path]::GetFileName($ticket) -notmatch '^WPF[0-9A-Fa-f]{4}\.tmp
+$settingsPath=Join-Path $Win64 'WouffLauncherSettings.json'
+$saved=$null
+if(Test-Path -LiteralPath $settingsPath){try{$candidate=Get-Content -Raw -LiteralPath $settingsPath|ConvertFrom-Json;if($candidate.version -eq 1 -and $candidate.remember -is [bool]){Assert-Profile $candidate.request;$saved=$candidate}}catch{Write-Warning 'Saved launcher preference is invalid; chooser will be displayed.'}}
+$requested='0 0 0'
+if(Test-Path -LiteralPath $reqPath){try{$r=(Get-Content -Raw -LiteralPath $reqPath).Trim();Assert-Profile $r;$requested=$r}catch{Write-Warning 'Pending request is invalid; safe default is Vanilla.'}}
+elseif($saved){$requested=$saved.request}
+$choice=$null
+if($Selection){Assert-Profile $Selection;$choice=@{request=$Selection;remember=[bool]$RememberChoice}}
+elseif($saved -and $saved.remember -and -not $ForceChooser -and $requested -eq $saved.request){$choice=@{request=$saved.request;remember=$true}}
+elseif($StageOnly){throw 'StageOnly requires explicit selection or an unchanged remembered choice.'}
+else{$choice=Show-Chooser $requested ([bool]($saved -and $saved.remember));if($null -eq $choice){return}}
+Assert-Profile $choice.request
+if($RegisterForRestart){Register-Launcher $Win64}
+$previousRequest=$null
+if(Test-Path -LiteralPath $reqPath){$previousRequest=Get-Content -Raw -LiteralPath $reqPath}
+try{
+  Write-AtomicText $reqPath ($choice.request+[Environment]::NewLine)
+  & (Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1') -GameRoot $GameRoot
+}catch{
+  if($null -ne $previousRequest){Write-AtomicText $reqPath $previousRequest}
+  elseif(Test-Path -LiteralPath $reqPath){Remove-Item -LiteralPath $reqPath -Force}
+  throw
+}
+Write-AtomicText $settingsPath (@{version=1;request=$choice.request;remember=[bool]$choice.remember}|ConvertTo-Json)
+Write-Host "PROFILE_LAUNCHER_STAGED $($choice.request) remember=$($choice.remember)"
+if($StageOnly){return}
+if($exeFull){
+  # Explicit wrapper mode is not automatically installed in Steam.
+  Start-Process -FilePath $exeFull -ArgumentList $SteamWrappedArguments -WorkingDirectory (Split-Path -Parent $exeFull) -Wait
+}else{
+  # Direct launcher shortcut uses the official Steam game entry.
+  Start-Process 'steam://run/2567870//-dx12'
+}
+ -or -not(Test-Path -LiteralPath $ticket -PathType Leaf)){throw 'Invalid restart ticket.'}
+  $item=Get-Item -LiteralPath $ticket
+  if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -ne 0){throw 'Restart ticket is not a new local file.'}
+  [IO.File]::WriteAllText($ticket,"READY:$PID")
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  $approved=$false
+  try{
+    while($deadline.Elapsed.TotalSeconds -lt 12){
+      if(-not(Test-Path -LiteralPath $ticket -PathType Leaf)){break}
+      if([IO.File]::ReadAllText($ticket) -ceq "GO:$PID"){$approved=$true;break}
+      Start-Sleep -Milliseconds 100
+    }
+  }finally{if(Test-Path -LiteralPath $ticket -PathType Leaf){Remove-Item -LiteralPath $ticket -Force}}
+  if(-not $approved){throw 'Restart was not acknowledged; the profile was not changed.'}
+}
+# A restart request waits for the genuine game to close; it never terminates processes.
+$clock=[Diagnostics.Stopwatch]::StartNew()
+while(Get-Process -Name 'ChainedTogether-Win64-Shipping','ChainedTogether' -ErrorAction SilentlyContinue){
+  if(-not $WaitForGameExit){throw 'Close Chained Together before applying a startup PAK profile.'}
+  if($clock.Elapsed.TotalSeconds -ge 120){throw 'The game is still open. No PAKs changed; close it and run the launcher again.'}
+  Start-Sleep -Milliseconds 250
 }
 $reqPath=Join-Path $Win64 'WouffNextProfile.txt'
 $settingsPath=Join-Path $Win64 'WouffLauncherSettings.json'
