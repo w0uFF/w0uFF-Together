@@ -8,6 +8,7 @@ $store=Join-Path $script 'PakProfiles'
 New-Item -ItemType Directory -Force $win,$paks,$store|Out-Null
 New-Item -ItemType File -Path (Join-Path $win 'ChainedTogether-Win64-Shipping.exe')|Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'Start-Wouff-Profile.ps1') (Join-Path $script 'Start-Wouff-Profile.ps1')
+Copy-Item (Join-Path $PSScriptRoot 'Start-Wouff-Profile.bat') (Join-Path $script 'Start-Wouff-Profile.bat')
 $apply=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1')
 $fixtures=@{
  'ChainedTogether-Race-1to4-GPT_P.pak'='db6d7a2294ecd401c8eae050cb82ef7773ff2db93d7b014a6397e93aa2776aee'
@@ -32,8 +33,25 @@ function Check([bool]$Condition,[string]$Label){if(-not $Condition){throw "FAIL 
 try{
   & $start -GameRoot $game -StageOnly -Selection '0 0 0' -RememberChoice
   Check ((Get-Content -Raw -LiteralPath $settings|ConvertFrom-Json).remember -eq $true) 'Vanilla choice remembered'
-  & $start -GameRoot $game -StageOnly
+  $before=@(Get-ChildItem -LiteralPath $win -Filter 'WouffProfileBackup-*' -Directory).Count
+  & $start -GameRoot $game -StageOnly -WaitForGameExit
   Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'Unchanged remembered choice reused'
+  Check (@(Get-ChildItem -LiteralPath $win -Filter 'WouffProfileBackup-*' -Directory).Count -eq $before) 'No duplicate unchanged backup'
+  & $start -GameRoot $game -StageOnly -RegisterForRestart
+  $installedRoot=Join-Path $win 'WouffProfileLauncher/v2'
+  Check (@(Get-ChildItem -LiteralPath $installedRoot -File -Recurse).Count -eq 7) 'All seven restart kit files registered'
+  & $start -GameRoot $game -StageOnly -RegisterForRestart
+  Check (@(Get-ChildItem -LiteralPath (Split-Path -Parent $installedRoot) -Directory).Count -eq 1) 'Registration is idempotent'
+  $failed=$false;try{& $start -GameRoot $game -StageOnly -Selection '0 1 0' -SteamWrappedExe (Join-Path $root 'wrong.exe')}catch{$failed=$true}
+  Check $failed 'Invalid wrapped exe rejected before staging'
+  Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'Invalid wrapper leaves saved profile unchanged'
+  $installedStart=Join-Path $installedRoot 'Start-Wouff-Profile.ps1'
+  & $installedStart -GameRoot $game -StageOnly -Selection '0 0 0' -RememberChoice -WaitForGameExit
+  Check (Test-Path -LiteralPath $installedStart -PathType Leaf) 'Registered launcher works from its own directory'
+  $installedBat=Join-Path $installedRoot 'Start-Wouff-Profile.bat'
+  [IO.File]::AppendAllText($installedBat,"changed")
+  $failed=$false;try{& $start -GameRoot $game -StageOnly -RegisterForRestart}catch{$failed=$true}
+  Check ($failed -and (Get-Content -Raw -LiteralPath $installedBat).EndsWith('changed')) 'Changed registration refused without overwriting'
   & $start -GameRoot $game -StageOnly -Selection '0 1 0' -RememberChoice
   Check (Test-Path -LiteralPath (Join-Path $paks 'Wouff_gpt_P.pak')) 'GPT stage selected exact hash'
   Check (-not(Test-Path -LiteralPath (Join-Path $paks 'Wouff_jnkprod_P.pak'))) 'No other B-Hop profile active'
