@@ -9,6 +9,8 @@ param(
   [switch]$PrepareLaunch,
   [ValidatePattern('^[01] [012] [01]$')][string]$Selection,
   [switch]$RememberChoice,
+  [switch]$DisableMod,
+  [switch]$ManageMod,
   [string]$SteamWrappedExe='',
   [string[]]$SteamWrappedArguments=@()
 )
@@ -59,30 +61,34 @@ function Normalize-Profile([string]$Request){
   $parts=$Request.Split(' ')
   return ('{0} {1} 0' -f $parts[0],$parts[1])
 }
-function Show-Chooser([string]$Initial,[bool]$Remember){
+function Show-Chooser([string]$Initial,[bool]$Remember,[bool]$ModEnabled){
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing
   [System.Windows.Forms.Application]::EnableVisualStyles()
   $form=[Windows.Forms.Form]::new()
   $form.Text='w0uFF Together | Startup Profile';$form.StartPosition='CenterScreen'
-  $form.ClientSize=[Drawing.Size]::new(520,330);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
+  $form.ClientSize=[Drawing.Size]::new(520,384);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
   $form.BackColor=[Drawing.Color]::FromArgb(24,28,40);$form.ForeColor=[Drawing.Color]::White
   $font=[Drawing.Font]::new('Segoe UI',11);$form.Font=$font
   function Place($ctrl,[int]$x,[int]$y,[int]$w,[int]$h){$ctrl.SetBounds($x,$y,$w,$h);$form.Controls.Add($ctrl)}
   $heading=[Windows.Forms.Label]::new();$heading.Text='PRACTICE STUDIO';$heading.Font=[Drawing.Font]::new('Segoe UI',22,[Drawing.FontStyle]::Bold);Place $heading 22 17 476 42
-  $hint=[Windows.Forms.Label]::new();$hint.Text='Choose the PAK profile before the game starts.';Place $hint 24 65 470 28
-  $label=[Windows.Forms.Label]::new();$label.Text='B-Hop Profile';Place $label 24 106 470 25
-  $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 134 470 32
-  $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 180 470 30
-  $rememberBox=[Windows.Forms.CheckBox]::new();$rememberBox.Text='Remember My Choice';$rememberBox.Checked=$Remember;Place $rememberBox 24 216 470 28
-  $note=[Windows.Forms.Label]::new();$note.Text='Private practice only. Startup PAKs affect the whole session.';$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 250 470 24
-  $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 284 124 35
-  $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::Black;Place $cancel 236 284 124 35
+  $hint=[Windows.Forms.Label]::new();$hint.Text='Choose how Chained Together starts.';Place $hint 24 65 470 28
+  $mod=[Windows.Forms.CheckBox]::new();$mod.Text='Enable Wouff Together';$mod.Checked=$ModEnabled;Place $mod 24 96 470 32
+  $label=[Windows.Forms.Label]::new();$label.Text='B-Hop Profile';Place $label 24 150 470 25
+  $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 178 470 32
+  $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 224 470 30
+  $rememberBox=[Windows.Forms.CheckBox]::new();$rememberBox.Text='Remember My Choice';$rememberBox.Checked=$Remember;Place $rememberBox 24 260 470 28
+  $note=[Windows.Forms.Label]::new();$note.Text='Mod Off: no Wouff DLL or practice PAKs.';$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 294 470 24
+  $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 338 124 35
+  $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::White;$cancel.BackColor=[Drawing.Color]::FromArgb(50,56,74);Place $cancel 236 338 124 35
   $form.AcceptButton=$play;$form.CancelButton=$cancel
   $parts=$Initial.Split(' ');$select.SelectedIndex=[int]$parts[1];$race.Checked=$parts[0] -eq '1'
+  $select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked;$rememberBox.Enabled=$mod.Checked
+  if(-not $mod.Checked){$rememberBox.Checked=$false}
+  $mod.Add_CheckedChanged({$select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked;$rememberBox.Enabled=$mod.Checked;if(-not $mod.Checked){$rememberBox.Checked=$false}})
   try {
     if($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return $null}
-    return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$rememberBox.Checked}
+    return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$rememberBox.Checked;enabled=$mod.Checked}
   }finally{$form.Dispose();$font.Dispose()}
 }
 
@@ -134,10 +140,10 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'='68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4'
+        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
-      if(-not $previous.ContainsKey($name) -or $current -ne $previous[$name]){throw "Existing launcher differs: $name. Nothing overwritten."}
+      if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}
     }
     # Preflight succeeded for every file. Migrate only known legacy scripts,
     # atomically and with rollback of any earlier replacement.
@@ -222,30 +228,63 @@ while(Get-Process -Name 'ChainedTogether-Win64-Shipping','ChainedTogether' -Erro
 $reqPath=Join-Path $Win64 'WouffNextProfile.txt'
 $settingsPath=Join-Path $Win64 'WouffLauncherSettings.json'
 $saved=$null
-if(Test-Path -LiteralPath $settingsPath){try{$candidate=Get-Content -Raw -LiteralPath $settingsPath|ConvertFrom-Json;if($candidate.version -eq 1 -and $candidate.remember -is [bool]){$candidate.request=Normalize-Profile $candidate.request;$saved=$candidate}}catch{Write-Warning 'Saved launcher preference is invalid; chooser will be displayed.'}}
+if(Test-Path -LiteralPath $settingsPath){try{$candidate=Get-Content -Raw -LiteralPath $settingsPath|ConvertFrom-Json;if($candidate.version -in @(1,2) -and $candidate.remember -is [bool]){$candidate.request=Normalize-Profile $candidate.request;if($candidate.version -eq 1){$candidate|Add-Member -NotePropertyName enabled -NotePropertyValue $true;$candidate.remember=$false};if($candidate.enabled -is [bool]){if(-not $candidate.enabled){$candidate.remember=$false};$saved=$candidate}}}catch{Write-Warning 'Saved launcher preference is invalid; chooser will be displayed.'}}
 $requested='0 0 0'
-if(Test-Path -LiteralPath $reqPath){try{$r=(Get-Content -Raw -LiteralPath $reqPath).Trim();$requested=Normalize-Profile $r}catch{Write-Warning 'Pending request is invalid; safe default is Vanilla.'}}
+if($saved -and -not $saved.enabled){$requested=$saved.request}
+elseif(Test-Path -LiteralPath $reqPath){try{$r=(Get-Content -Raw -LiteralPath $reqPath).Trim();$requested=Normalize-Profile $r}catch{Write-Warning 'Pending request is invalid; safe default is Vanilla.'}}
 elseif($saved){$requested=$saved.request}
 $chooserRequest=Join-Path $Win64 'WouffShowProfileChooser.txt'
 $showNext=Test-Path -LiteralPath $chooserRequest -PathType Leaf
 $choice=$null
-if($Selection){$choice=@{request=(Normalize-Profile $Selection);remember=[bool]$RememberChoice}}
-elseif($saved -and $saved.remember -and -not $ForceChooser -and -not $showNext -and $requested -eq $saved.request){$choice=@{request=$saved.request;remember=$true}}
+if($Selection){$choice=@{request=(Normalize-Profile $Selection);remember=[bool]$RememberChoice;enabled=(-not $DisableMod)}}
+elseif($saved -and $saved.remember -and -not $ForceChooser -and -not $showNext -and $requested -eq $saved.request){$choice=@{request=$saved.request;remember=$true;enabled=$saved.enabled}}
 elseif($StageOnly){throw 'StageOnly requires explicit selection or an unchanged remembered choice.'}
-else{$choice=Show-Chooser $requested ([bool]($saved -and $saved.remember));if($null -eq $choice){if($PrepareLaunch){exit 3};return}}
+else{$choice=Show-Chooser $requested ([bool]($saved -and $saved.remember)) ([bool](-not $saved -or $saved.enabled));if($null -eq $choice){if($PrepareLaunch){exit 3};return}}
 Assert-Profile $choice.request
+# Keep the selected On profile even during a vanilla launch.
+$effectiveRequest=if($choice.enabled){$choice.request}else{'0 0 0'}
 if($RegisterForRestart){Register-Launcher $Win64}
 $previousRequest=$null
 if(Test-Path -LiteralPath $reqPath){$previousRequest=Get-Content -Raw -LiteralPath $reqPath}
+# The installed DLL is independent of the PAKs. Move only known Wouff
+# binaries to a non-DLL filename; never delete or displace an unknown proxy.
+$activeDll=Join-Path $Win64 'd3d12.dll'
+$inactiveDll=Join-Path $Win64 'WouffDisabledD3D12.bin'
+$dllMarker=Join-Path $Win64 'WouffInstalledDll.sha256'
+$knownDlls=@('8cd5b00f32632aa0da47f721ee58bd54f259de00305826c12589b8aacf3f8fdc','2a2d85e9dbbf80593f4c54aa8a34a206d7cf4ea586a1f021e18dc6676d1f2d9c')
+function Assert-OwnedDll([string]$Path){
+  if(-not(Test-Path -LiteralPath $Path -PathType Leaf) -or ((Get-Item -LiteralPath $Path).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Not a regular mod DLL: $Path"}
+  $hash=Get-FileDigest $Path
+  $marker=if(Test-Path -LiteralPath $dllMarker -PathType Leaf){(Get-Content -Raw -LiteralPath $dllMarker).Trim().ToLowerInvariant()}else{''}
+  if($hash -ne $marker -and $knownDlls -notcontains $hash){throw 'Unknown DLL. Reinstall Wouff Together before switching Mod On/Off.'}
+}
+$moveFrom='';$moveTo='';$oldInactiveBackup=''
+$manage=$PrepareLaunch -or $ManageMod -or $DisableMod -or (-not $StageOnly)
 try{
-  Write-AtomicText $reqPath ($choice.request+[Environment]::NewLine)
+  if($manage){
+    if(Test-Path -LiteralPath $activeDll){Assert-OwnedDll $activeDll}
+    if(Test-Path -LiteralPath $inactiveDll){Assert-OwnedDll $inactiveDll}
+    if($choice.enabled -and -not(Test-Path -LiteralPath $activeDll)){
+      if(-not(Test-Path -LiteralPath $inactiveDll)){throw 'Mod DLL missing. Run the Wouff Together installer first.'}
+      [IO.File]::Move($inactiveDll,$activeDll);$moveFrom=$inactiveDll;$moveTo=$activeDll
+    }elseif(-not $choice.enabled -and (Test-Path -LiteralPath $activeDll)){
+      if(Test-Path -LiteralPath $inactiveDll){
+        $oldInactiveBackup="$inactiveDll.previous.$([guid]::NewGuid().ToString('N')).bak"
+        [IO.File]::Move($inactiveDll,$oldInactiveBackup)
+      }
+      [IO.File]::Move($activeDll,$inactiveDll);$moveFrom=$activeDll;$moveTo=$inactiveDll
+    }
+  }
+  Write-AtomicText $reqPath ($effectiveRequest+[Environment]::NewLine)
   & (Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1') -GameRoot $GameRoot
 }catch{
+  if($moveTo -and (Test-Path -LiteralPath $moveTo) -and -not(Test-Path -LiteralPath $moveFrom)){[IO.File]::Move($moveTo,$moveFrom)}
+  if($oldInactiveBackup -and (Test-Path -LiteralPath $oldInactiveBackup) -and -not(Test-Path -LiteralPath $inactiveDll)){[IO.File]::Move($oldInactiveBackup,$inactiveDll)}
   if($null -ne $previousRequest){Write-AtomicText $reqPath $previousRequest}
   elseif(Test-Path -LiteralPath $reqPath){Remove-Item -LiteralPath $reqPath -Force}
   throw
 }
-Write-AtomicText $settingsPath (@{version=1;request=$choice.request;remember=[bool]$choice.remember}|ConvertTo-Json)
+Write-AtomicText $settingsPath (@{version=2;request=$choice.request;remember=[bool]($choice.enabled -and $choice.remember);enabled=[bool]$choice.enabled}|ConvertTo-Json)
 Write-Host "PROFILE_LAUNCHER_STAGED $($choice.request) remember=$($choice.remember)"
 if($showNext -and -not $Selection){Remove-Item -LiteralPath $chooserRequest -Force}
 if($StageOnly -or $PrepareLaunch){return}

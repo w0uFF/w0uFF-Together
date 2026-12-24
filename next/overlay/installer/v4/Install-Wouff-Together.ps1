@@ -18,7 +18,7 @@ $launcher=Join-Path $win64 'WouffProfileLauncher/v3'
 $start=Join-Path $PSScriptRoot 'Start-Wouff-Profile.ps1'
 $apply=Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1'
 $cs=Join-Path $PSScriptRoot 'SteamProfileLauncher.cs'
-if((Hash $start) -ne 'df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529' -or
+if((Hash $start) -ne '0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256' -or
    (Hash $apply) -ne '9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e' -or
    (Hash $cs) -ne '2292aa238cf697ca4156b272d8901305d2507256608f592ce61eb1cfd42b39d7'){throw 'Launcher support script checksum mismatch. No files changed.'}
 $destWrapper=Join-Path $launcher 'WouffSteamLauncher.exe'
@@ -66,5 +66,13 @@ try{
     }finally{if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}}
   }
   if((Hash $dest) -ne $Expected){throw 'Installed DLL verification failed.'}
+  # Record the checked active binary for reversible Mod On/Off. Preserve any
+  # prior disabled binary as a backup before updating the marker.
+  $disabled=Join-Path $win64 'WouffDisabledD3D12.bin'
+  if(Test-Path -LiteralPath $disabled){
+    if(-not(PlainFile $disabled)){throw 'Disabled DLL path is not a regular file.'}
+    [IO.File]::Move($disabled,("$disabled.before-update."+[guid]::NewGuid().ToString('N')+'.bak'))
+  }
+  [IO.File]::WriteAllText((Join-Path $win64 'WouffInstalledDll.sha256'),$Expected)
   Write-Host 'WOUFF_INSTALL_FILES_OK'
 }finally{Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}

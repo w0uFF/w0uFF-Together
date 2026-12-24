@@ -75,6 +75,12 @@ try {
     & $registered -GameRoot $game -StageOnly -Selection '0 1 1' -RememberChoice
     Check (Test-Path $flag) 'explicit restart preserves requested next-launch chooser'
     Remove-Item -LiteralPath $flag
+    # A test-only signed-by-fixture hash marker makes the synthetic DLL known.
+    $dll=Join-Path $win 'd3d12.dll'
+    $disabled=Join-Path $win 'WouffDisabledD3D12.bin'
+    [IO.File]::WriteAllText($dll,'fixture-only DLL')
+    $dllHash=Hash $dll
+    [IO.File]::WriteAllText((Join-Path $win 'WouffInstalledDll.sha256'),$dllHash)
     $wrapperSource=Join-Path $source 'SteamProfileLauncher.cs'
     $wrapper=Join-Path $win 'WouffProfileLauncher/v3/WouffSteamLauncher.exe'
     Add-Type -Path $wrapperSource -OutputAssembly $wrapper -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll'
@@ -94,6 +100,24 @@ public static class FakeChainedTogether {
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 "argument with spaces"') -Wait -PassThru
     Check ($p.ExitCode -eq 0) 'remembered start wrapper returns successful game exit'
     Check ((Get-Content -Raw (Join-Path $game 'fixture-argv.txt')) -ceq '-dx12|argument with spaces') 'wrapper forwards original game arguments'
+    & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -DisableMod -RememberChoice
+    Check (-not(Test-Path $dll)) 'Mod Off removes the active DLL'
+    Check ((Hash $disabled) -ceq $dllHash) 'Mod Off preserves exact DLL bytes'
+    Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 0) 'Mod Off stages vanilla PAKs'
+    $pref=Get-Content -Raw (Join-Path $win 'WouffLauncherSettings.json')|ConvertFrom-Json
+    Check ($pref.version -eq 2 -and -not $pref.enabled -and -not $pref.remember -and $pref.request -eq '1 1 0') 'Off preserves On profile and requires chooser next launch'
+    & $registered -GameRoot $game -PrepareLaunch -Selection '1 1 0' -DisableMod
+    Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 0)) 'launcher PrepareLaunch stages Mod Off with no DLL or PAKs'
+    & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -ManageMod -RememberChoice
+    Check ((Hash $dll) -ceq $dllHash -and -not(Test-Path $disabled)) 'Mod On restores exact DLL'
+    Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2) 'Mod On restores selected PAKs'
+    $conflict=Join-Path $paks 'UnknownRace_P.pak';[IO.File]::WriteAllText($conflict,'unknown asset')
+    $failed=$false;try{& $registered -GameRoot $game -StageOnly -Selection '0 0 0' -DisableMod}catch{$failed=$true}
+    Check ($failed -and (Hash $dll) -ceq $dllHash -and -not(Test-Path $disabled)) 'conflicting PAK failure rolls back DLL switch'
+    Remove-Item -LiteralPath $conflict
+    [IO.File]::WriteAllText($dll,'unrelated proxy')
+    $failed=$false;try{& $registered -GameRoot $game -StageOnly -Selection '0 0 0' -DisableMod}catch{$failed=$true}
+    Check ($failed -and (Get-Content -Raw $dll) -ceq 'unrelated proxy') 'unknown proxy is not moved'
     # Migrate from a known synthetic v3 install without replacing unknown files.
     $legacyKit=Join-Path $root 'legacy-kit';$legacyProfiles=Join-Path $legacyKit 'PakProfiles'
     $legacySrc=Join-Path $PSScriptRoot '../next/overlay/profile/v3'

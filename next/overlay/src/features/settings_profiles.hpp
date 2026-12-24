@@ -79,14 +79,14 @@ struct settings_profiles {
 inline bool write_settings_profiles(std::ostream& out,const settings_profiles& p){
     if(!p.contains(p.startup)||p.entries.size()>4096)return false;
     out.imbue(std::locale::classic());out<<std::setprecision(9);
-    out<<"WOUFF_SETTINGS_V1 "<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
+    out<<"WOUFF_SETTINGS_V2 "<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
     for(const auto& e:p.entries){
         const auto& s=e.settings;
         if(!valid_profile_name(e.name)||p.builtin(e.name)||!valid_mod_settings(s))return false;
         out<<std::quoted(e.name)<<' '<<s.feature_mask<<' '<<s.input<<' '<<s.minimap<<' '<<s.timer<<' '<<s.splits<<' '
            <<s.fly_scroll<<' '<<s.fly_pitch<<' '<<s.fly_hold<<' '<<s.fly_speed<<' '<<s.race_seconds<<' '<<s.ghost_limit;
         for(auto k:s.action_keys)out<<' '<<k;
-        for(auto v:{s.hud.input,s.hud.race,s.hud.ghost,s.hud.timer})out<<' '<<v.custom<<' '<<v.horizontal<<' '<<v.vertical;
+        for(auto v:{s.hud.input,s.hud.race,s.hud.ghost,s.hud.timer,s.hud.coordinates})out<<' '<<v.custom<<' '<<v.horizontal<<' '<<v.vertical;
         out<<' '<<s.foot<<' '<<s.hitbox<<' '<<s.nearby<<' '<<s.radius<<' '<<s.segments;
         for(auto c:s.color)out<<' '<<c;
         out<<'\n';
@@ -97,13 +97,14 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
     std::string bytes;char c;while(source.get(c)){if(bytes.size()>=2*1024*1024)return {};bytes+=c;}if(!source.eof())return {};
     std::istringstream in(bytes);in.imbue(std::locale::classic());
     settings_profiles p;std::string magic;size_t n=0;
-    if(!(in>>magic>>std::quoted(p.startup)>>n)||magic!="WOUFF_SETTINGS_V1"||n>4096)return {};
+    if(!(in>>magic>>std::quoted(p.startup)>>n)||(magic!="WOUFF_SETTINGS_V1"&&magic!="WOUFF_SETTINGS_V2")||n>4096)return {};
     for(size_t i=0;i<n;++i){
         std::string name;mod_settings s;
         if(!(in>>std::quoted(name)>>s.feature_mask>>s.input>>s.minimap>>s.timer>>s.splits>>
              s.fly_scroll>>s.fly_pitch>>s.fly_hold>>s.fly_speed>>s.race_seconds>>s.ghost_limit))return {};
         for(auto& k:s.action_keys)if(!(in>>k))return {};
         for(auto v:{&s.hud.input,&s.hud.race,&s.hud.ghost,&s.hud.timer})if(!(in>>v->custom>>v->horizontal>>v->vertical))return {};
+        if(magic=="WOUFF_SETTINGS_V2"){auto& v=s.hud.coordinates;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
         if(!(in>>s.foot>>s.hitbox>>s.nearby>>s.radius>>s.segments))return {};
         for(auto& color:s.color)if(!(in>>color))return {};
         if(!p.upsert(name,s,false))return {};

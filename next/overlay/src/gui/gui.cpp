@@ -76,12 +76,13 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-28";
+    static constexpr char wouff_build_id[]="DEV-36-29";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
     static auto& ghost_hud_placement=g_hud_layout.ghost;
     static auto& timer_hud_placement=g_hud_layout.timer;
+    static auto& coordinates_hud_placement=g_hud_layout.coordinates;
     static bool g_hud_layout_loaded=false,g_hud_layout_dirty=false,g_hud_layout_save_failed=false;
     static ULONGLONG g_hud_layout_changed=0;
     static std::string g_hud_layout_status;
@@ -165,18 +166,20 @@ namespace big
     }
     // Only the header is interactive, and only while INSERT is open.
     // Store normalized positions so saved layouts adapt to resolution changes.
-    static ImVec2 draggable_hud(const char* id,ImVec2 display,float width,float height,ImVec2 preferred,wouff::hud_placement& choice){
+    static ImVec2 draggable_hud(const char* id,ImVec2 display,float width,float height,ImVec2 preferred,wouff::hud_placement& choice,ImDrawList** canvas=nullptr){
+        if(canvas)*canvas=ImGui::GetBackgroundDrawList();
         auto origin=placed_hud(display,width,height,preferred,choice);
         static wouff::hud_placement* active=nullptr;
         static ImVec2 offset{};
         if(!g_gui||!g_gui->is_open()||!ImGui::IsMouseDown(ImGuiMouseButton_Left))active=nullptr;
         if(!g_gui||!g_gui->is_open())return origin;
         ImGui::SetNextWindowPos(origin,ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(width,28.f),ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));
         const auto flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoSavedSettings|
-            ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoBringToFrontOnFocus;
+            ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoMove;
         if(ImGui::Begin(id,nullptr,flags)){
+            if(canvas)*canvas=ImGui::GetWindowDrawList();
             ImGui::InvisibleButton("drag",ImVec2(width,28.f));
             if(ImGui::IsItemActivated()){
                 active=&choice;const auto mouse=ImGui::GetIO().MousePos;
@@ -2448,7 +2451,7 @@ static void snapshot_body()
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
             const bool legacy_pair=profile_script_matches(start,"68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4") &&
                 profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157");
-            const bool current_pair=profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529") &&
+            const bool current_pair=(profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
                 profile_script_matches(apply,"9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e");
             if(!legacy_pair&&!current_pair)
                 return "Profile support is not installed or has changed. Install the private profile support pack once; the game remains open.";
@@ -2499,6 +2502,10 @@ static void snapshot_body()
             if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
+        if(!g_profile_restart_status.empty())ImGui::TextWrapped("%s",g_profile_restart_status.c_str());
+    }
+
+    static void draw_show_launcher_setting(){
         if(ImGui::Button("Show Launcher on Next Launch")){
             try {
                 wchar_t exe[4096]{};auto len=::GetModuleFileNameW(nullptr,exe,4096);
@@ -2748,7 +2755,7 @@ static void snapshot_body()
     }
 
     static void draw_practice_ghosts(const game_snapshot_t& snapshot){
-        if(snapshot.ghost_projection_count<1&&snapshot.ghost_status.state!=wouff::ghost_state::running_record)return;
+        if(snapshot.ghost_projection_count<1&&snapshot.ghost_status.state!=wouff::ghost_state::running_record&&!(g_gui&&g_gui->is_open()&&g_ghost_pending.load()!=0))return;
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<400||display.y<370)return;
         auto* draw=ImGui::GetBackgroundDrawList();
@@ -2775,12 +2782,12 @@ static void snapshot_body()
         }
         // Separate comparison HUD, not the native player roster.
         const float h=49.f+15.f*count;
-        const ImVec2 origin=draggable_hud("##ghost_hud_drag",display,247.f,h,{display.x-267.f,display.y-h-30.f},ghost_hud_placement);
+        const ImVec2 origin=draggable_hud("##ghost_hud_drag",display,247.f,h,{display.x-267.f,display.y-h-30.f},ghost_hud_placement,&draw);
         draw->AddRectFilled(origin,ImVec2{origin.x+247.f,origin.y+h},IM_COL32(13,20,30,215),7.f);
         draw->AddText(ImVec2{origin.x+10,origin.y+7},IM_COL32(226,235,247,255),"GHOST PRACTICE / LOCAL");
         char label[80]{};
         std::snprintf(label,sizeof(label),"%.2f s  |  %s",snapshot.ghost_status.elapsed_ms/1000.,
-            snapshot.ghost_status.state==wouff::ghost_state::running_record?"REC":"PLAY");
+            snapshot.ghost_status.state==wouff::ghost_state::running_record?"REC":(g_ghost_pending.load()!=0?"ARMED":"PLAY"));
         draw->AddText(ImVec2{origin.x+10,origin.y+25},IM_COL32(170,187,209,255),label);
         for(int i=0;i<count;++i){
             const auto& ghost=snapshot.ghost_projections[i];
@@ -3105,8 +3112,8 @@ static void snapshot_body()
         const size_t first=show_splits&&view.current.size()>2?view.current.size()-2:0;
         const size_t last=show_splits?std::min(first+5,view.plan.segments.size()):0;
         const float h=82.f+23.f*static_cast<float>(last-first);
-        const ImVec2 origin=draggable_hud("##timer_hud_drag",display,310.f,h,{20.f,155.f},timer_hud_placement),bottom{origin.x+310.f,origin.y+h};
-        auto* draw=ImGui::GetBackgroundDrawList();
+        ImDrawList* draw=nullptr;
+        const ImVec2 origin=draggable_hud("##timer_hud_drag",display,310.f,h,{20.f,155.f},timer_hud_placement,&draw),bottom{origin.x+310.f,origin.y+h};
         draw->AddRectFilled(origin,bottom,IM_COL32(13,20,30,225),8.f);
         draw->AddRect(origin,bottom,IM_COL32(88,108,140,200),8.f);
         draw->PushClipRect(origin,bottom,true);
@@ -3140,8 +3147,18 @@ static void snapshot_body()
     }
 
     static void draw_race_height_hud(const game_snapshot_t& snapshot) {
-        if(!g_race_height_enabled.load()||!snapshot.race_height_visible||snapshot.race_hud_world<0||
-           snapshot.race_height_count<1||snapshot.race_height_count>4)return;
+        if(!g_race_height_enabled.load())return;
+        if(!snapshot.race_height_visible||snapshot.race_hud_world<0||snapshot.race_height_count<1||snapshot.race_height_count>4){
+            if(g_gui&&g_gui->is_open()){
+                const auto display=ImGui::GetIO().DisplaySize;
+                ImDrawList* draw=nullptr;
+                const auto origin=draggable_hud("##race_hud_drag",display,300.f,229.f,{display.x-320.f,100.f},race_hud_placement,&draw);
+                draw->AddRectFilled(origin,{origin.x+300.f,origin.y+229.f},IM_COL32(14,17,25,178),12.f);
+                draw->AddText({origin.x+14.f,origin.y+10.f},IM_COL32(230,235,245,255),"HEIGHT MAP / PREVIEW");
+                draw->AddText({origin.x+14.f,origin.y+40.f},IM_COL32(160,175,195,255),"Waiting for active players");
+            }
+            return;
+        }
         std::vector<wouff::race_height_sample> samples;
         for(int i=0;i<snapshot.race_height_count;++i){
             const auto& p=snapshot.race_height_players[i];
@@ -3159,9 +3176,9 @@ static void snapshot_body()
         }
         const float width=300.f, map_height=150.f, row_height=23.f;
         const float widget_height=206.f+row_height*static_cast<float>(view.points.size())+(ghosts?18.f:0.f);
-        const ImVec2 origin=draggable_hud("##race_hud_drag",display,width,widget_height,{display.x-width-20.f,100.f},race_hud_placement);
+        ImDrawList* draw=nullptr;
+        const ImVec2 origin=draggable_hud("##race_hud_drag",display,width,widget_height,{display.x-width-20.f,100.f},race_hud_placement,&draw);
         const ImVec2 bottom{origin.x+width,origin.y+widget_height};
-        auto* draw=ImGui::GetBackgroundDrawList();
         constexpr ImU32 colours[]={IM_COL32(91,212,237,255),IM_COL32(255,176,77,255),IM_COL32(189,146,255,255),IM_COL32(111,224,162,255)};
         draw->AddRectFilled({origin.x+2,origin.y+3},{bottom.x+2,bottom.y+3},IM_COL32(0,0,0,70),12.f);
         draw->AddRectFilled(origin,bottom,IM_COL32(14,17,25,178),12.f);
@@ -3207,8 +3224,10 @@ static void snapshot_body()
     }
 
 
-    static void draw_local_input_overlay(const game_snapshot_t& snapshot) {
-        if(!g_input_overlay_requested.load()||!snapshot.input_overlay_valid)return;
+    static void draw_local_input_overlay(const game_snapshot_t& sampled) {
+        static const game_snapshot_t empty{};
+        const auto& snapshot=sampled.input_overlay_valid?sampled:empty;
+        if(!g_input_overlay_requested.load()||(!snapshot.input_overlay_valid&&(!g_gui||!g_gui->is_open())))return;
         // A foreground check on the draw side also hides the last sampled
         // key state immediately when the user switches applications.
         DWORD pid=0;const auto focus=::GetForegroundWindow();
@@ -3217,8 +3236,8 @@ static void snapshot_body()
         if(display.x<400||display.y<300)return;
         constexpr float width=292.f,height=250.f;
         const ImVec2 preferred=placed_hud(display,width,height,{0,0},{true,97,86});
-        const ImVec2 origin=draggable_hud("##input_hud_drag",display,width,height,preferred,input_hud_placement),end{origin.x+width,origin.y+height};
-        auto* draw=ImGui::GetBackgroundDrawList();
+        ImDrawList* draw=nullptr;
+        const ImVec2 origin=draggable_hud("##input_hud_drag",display,width,height,preferred,input_hud_placement,&draw),end{origin.x+width,origin.y+height};
         constexpr ImU32 accent=IM_COL32(147,204,255,255), muted=IM_COL32(177,190,211,255);
         draw->AddRectFilled({origin.x+2,origin.y+3},{end.x+2,end.y+3},IM_COL32(0,0,0,70),12.f);
         draw->AddRectFilled(origin,end,IM_COL32(14,17,25,154),12.f);
@@ -3361,7 +3380,8 @@ static void snapshot_body()
             m_table.insert_or_assign("timer_hotkeys_paged_v2",true);save_pref();g_timer_keys_migration_pending=false;
         }
         ensure_mod_profiles_loaded();flush_hud_layout();
-        if(s_snap_valid){draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);}
+        draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);
+        if(s_snap_valid){draw_practice_ghosts(s_snap);save_completed_ghost(s_snap.ghost_status.completion);}
         draw_speedrun_hud(s_snap);
 
         // Named cut presets: reliable only after the player captures coordinates.
@@ -3434,24 +3454,17 @@ static void snapshot_body()
 
 
 		// New w0uFF Together module: no SDK object dereferences on the render thread.
-		if (wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud) && s_snap_valid && s_snap.pawn_valid)
-		{
-			ImGui::SetNextWindowPos(ImVec2(16.0f, 48.0f), ImGuiCond_FirstUseEver);
-			ImGui::SetNextWindowBgAlpha(0.65f);
-			// Shared HUD policy: normal gameplay is non-interactive; opening INSERT
-			// exposes the title bar so widgets can be dragged. Saved ImGui window
-			// settings retain their positions when the backend supports persistence.
-			// Future HUD widgets should use this same policy.
-			const auto flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav |
-			    (m_is_open ? ImGuiWindowFlags_NoCollapse :
-			     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs);
-			if (ImGui::Begin("w0uFF Together - Coordinates", nullptr, flags))
-			{
-				ImGui::TextUnformatted("w0uFF Together");
-				ImGui::Text("X: %.1f  Y: %.1f  Z: %.1f", s_snap.pawn_translation.X, s_snap.pawn_translation.Y, s_snap.pawn_translation.Z);
-			}
-			ImGui::End();
-		}
+        if(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)&&((s_snap_valid&&s_snap.pawn_valid)||m_is_open)){
+            const auto display=ImGui::GetIO().DisplaySize;
+            ImDrawList* draw=nullptr;
+            const auto origin=draggable_hud("##coordinates_hud_drag",display,330.f,56.f,{16.f,48.f},coordinates_hud_placement,&draw);
+            draw->AddRectFilled(origin,{origin.x+330.f,origin.y+56.f},IM_COL32(13,20,30,200),7.f);
+            draw->AddText({origin.x+10.f,origin.y+6.f},IM_COL32(226,235,247,255),"COORDINATES");
+            char coords[128]{};
+            if(s_snap_valid&&s_snap.pawn_valid)std::snprintf(coords,sizeof(coords),"X: %.1f  Y: %.1f  Z: %.1f",s_snap.pawn_translation.X,s_snap.pawn_translation.Y,s_snap.pawn_translation.Z);
+            else std::snprintf(coords,sizeof(coords),"Waiting for local character");
+            draw->AddText({origin.x+10.f,origin.y+28.f},IM_COL32(170,187,209,255),coords);
+        }
 
 		if (m_is_open)
 		{
@@ -3474,11 +3487,11 @@ static void snapshot_body()
                     if (ImGui::Selectable("01  Training", selected_tab==0)) selected_tab=0;
                     if (ImGui::Selectable("02  Flight", selected_tab==1)) selected_tab=1;
                     if (ImGui::Selectable("03  Visuals", selected_tab==2)) selected_tab=2;
-                    if (ImGui::Selectable("04  Settings", selected_tab==3)) selected_tab=3;
-                    if (ImGui::Selectable("05  Race", selected_tab==5)) selected_tab=5;
-                    if (ImGui::Selectable("06  B-Hop", selected_tab==7)) selected_tab=7;
-                    if (ImGui::Selectable("07  Character logs", selected_tab==4)) selected_tab=4;
-                    if (ImGui::Selectable("08  Speedrun", selected_tab==8)) selected_tab=8;
+                    if (ImGui::Selectable("04  Race", selected_tab==5)) selected_tab=5;
+                    if (ImGui::Selectable("05  B-Hop", selected_tab==7)) selected_tab=7;
+                    if (ImGui::Selectable("06  Character logs", selected_tab==4)) selected_tab=4;
+                    if (ImGui::Selectable("07  Speedrun", selected_tab==8)) selected_tab=8;
+                    if (ImGui::Selectable("08  Settings/Config", selected_tab==3)) selected_tab=3;
                     ImGui::Separator();
                     ImGui::TextColored(ImVec4(.72f,.53f,.94f,1.f), "INSERT  /  Menu");
                     ImGui::TextDisabled("N  /  Default Fly toggle");
@@ -3633,6 +3646,19 @@ static void snapshot_body()
                             }
                             ImGui::SameLine();
                             if(ImGui::Button("Copy latest CSV path"))ImGui::SetClipboardText(last_csv_path.c_str());
+                            if(ImGui::Button("Copy CSV content")){
+                                try{
+                                    constexpr std::uintmax_t clipboard_limit=512*1024;
+                                    if(!hud_regular_file(last_csv_file)||std::filesystem::file_size(last_csv_file)>clipboard_limit){
+                                        csv_status="Capture too large for chat clipboard; attach the full CSV instead.";
+                                    }else{
+                                        std::ifstream input(last_csv_file,std::ios::binary);
+                                        std::string csv((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+                                        if(input.bad()||csv.empty()||csv.size()>clipboard_limit)csv_status="CSV content could not be copied.";
+                                        else{ImGui::SetClipboardText(csv.c_str());csv_status="CSV content copied to clipboard.";}
+                                    }
+                                }catch(...){csv_status="CSV clipboard unavailable; attach the exported file.";}
+                            }
                         }
                         ImGui::TextWrapped("%s",csv_status.c_str());
                         ImGui::TextDisabled("Frame samples are not a complete substep/ProcessEvent trace.");
@@ -3641,6 +3667,8 @@ static void snapshot_body()
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "MODULE SETTINGS");
                         draw_mod_profiles();
+                        ImGui::SeparatorText("Startup launcher");
+                        draw_show_launcher_setting();
                         ImGui::SeparatorText("Modules");
                         for (const auto& feature : wouff::features)
                         {
