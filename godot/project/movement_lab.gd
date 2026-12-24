@@ -4,6 +4,8 @@ extends Node3D
 const GhostArchive = preload("res://ghost_archive.gd")
 const AirControl = preload("res://air_control.gd")
 const PrivateAudio = preload("res://private_audio.gd")
+const RouteSearch = preload("res://route_search.gd")
+const RouteReference = preload("res://route_reference.gd")
 const TICK_HZ := 240
 const GRAVITY := 26.0
 const JUMP_DELTA_V := 12.75
@@ -78,6 +80,29 @@ var effect_player: AudioStreamPlayer3D
 var foot_player: AudioStreamPlayer3D
 var foot_distance := 0.0
 var local_audio_enabled := true
+var route_search_mode := false
+var route_goal_body: StaticBody3D
+var route_candidates: Array[Dictionary]=[]
+var route_index := -1
+var route_contact_tick := -1
+var route_contact_position := Vector3.ZERO
+var route_landing_tick := -1
+var route_landing_error := INF
+var route_successes := 0
+var route_best: Dictionary={}
+var route_retest := false
+var route_refined := false
+var route_failed := false
+var route_initial_contact_position := Vector3.ZERO
+var route_reference_smoke := false
+var route_ghost_smoke := false
+var route_export_path := ""
+var route_pose_frames: Array=[]
+var route_reference: Dictionary={}
+var route_ghost: MeshInstance3D
+var route_ghost_on := false
+var route_ghost_started := false
+var route_ghost_tick := 0
 
 
 func _ready() -> void:
@@ -88,20 +113,33 @@ func _ready() -> void:
 	observed_smoke="--smoke-observed" in OS.get_cmdline_user_args()
 	if observed_smoke:movement_model="observed_vertical";smoke_duration=240
 	ghost_smoke="--smoke-ghosts" in OS.get_cmdline_user_args()
-	smoke="--smoke-lab" in OS.get_cmdline_user_args() or ghost_smoke or sweep_mode or air_smoke or observed_smoke
+	route_search_mode="--route-sweep" in OS.get_cmdline_user_args()
+	if route_search_mode:
+		smoke_duration=RouteSearch.DURATION
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--route-export="):route_export_path=arg.trim_prefix("--route-export=")
+	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args()
+	if route_reference_smoke:smoke_duration=RouteSearch.DURATION
+	route_ghost_smoke="--smoke-route-ghost" in OS.get_cmdline_user_args()
+	smoke="--smoke-lab" in OS.get_cmdline_user_args() or ghost_smoke or sweep_mode or air_smoke or observed_smoke or route_search_mode or route_reference_smoke or route_ghost_smoke
 	if ghost_smoke:
 		ghost_test_directory="user://ghost_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
 	build_scene()
+	route_reference=RouteReference.load_reference()
+	if (route_reference_smoke or route_ghost_smoke) and route_reference.is_empty():print("ROUTE_REFERENCE_MISSING");get_tree().quit(29);return
 	if not smoke:
 		refresh_ghosts()
 		jump_audio=PrivateAudio.load_clips(PrivateAudio.JUMPS)
 		foot_audio=PrivateAudio.load_clips(PrivateAudio.FOOTSTEPS)
 		effect_player=AudioStreamPlayer3D.new();effect_player.volume_db=-10;add_child(effect_player)
 		foot_player=AudioStreamPlayer3D.new();foot_player.volume_db=-15;add_child(foot_player)
+		create_route_ghost()
 	reset_run()
+	if route_ghost_smoke:run_route_ghost_smoke();return
 	if smoke:
 		mode="SCRIPTED SMOKE"
-		if air_smoke:load_air_trial()
+		if route_reference_smoke:mode="SCRIPTED ROUTE DEMO";load_route_reference()
+		elif air_smoke:load_air_trial()
 		elif observed_smoke:load_observed_trial()
 		else:load_pad_trial(-1)
 
@@ -139,15 +177,64 @@ func finish_sweep_trial(digest: String) -> void:
 	reset_run()
 	load_pad_trial(sweep_base_tick+sweep_offset)
 
-func make_box(pos: Vector3, dimensions: Vector3, color: Color, solid: bool) -> void:
+func finish_route_trial(digest: String) -> void:
+	if route_index<0:
+		if pad_impulses<1 or first_contact_tick<0:get_tree().quit(25);return
+		route_contact_tick=first_contact_tick
+		route_contact_position=route_initial_contact_position
+		route_candidates=RouteSearch.candidates(route_contact_position,route_goal_body.position)
+		print("ROUTE_SWEEP_BEGIN trials=",route_candidates.size()," contact=",route_contact_tick," goal=upper_right_platform")
+		route_index=0
+	elif route_retest:
+		var same:=route_landing_tick==int(route_best.landing_tick) and pad_impulses==1 and digest==str(route_best.digest)
+		print("ROUTE_SWEEP_RETEST ", "PASS" if same else "FAIL", " landing_tick=",route_landing_tick," hash=",digest)
+		if same and not route_export_path.is_empty():
+			var p:=player.position
+			var data={"version":1,"map":"primitive_lab","model":"legacy","contact_tick":route_contact_tick,
+				"landing_tick":route_landing_tick,"parameters":{"turn":route_best.turn,"jump_offset":route_best.jump_offset,"hold":route_best.hold},
+				"digest":digest,"frames":route_pose_frames,"landing_position":[p.x,p.y,p.z]}
+			var payload:=JSON.stringify(data)
+			if RouteReference.decode(payload).is_empty() or FileAccess.file_exists(route_export_path):
+				print("ROUTE_REFERENCE_EXPORT_REFUSED");get_tree().quit(30);return
+			var f:=FileAccess.open(route_export_path,FileAccess.WRITE)
+			if not f:get_tree().quit(30);return
+			f.store_string(payload);f.close();print("ROUTE_REFERENCE_EXPORTED poses=",route_pose_frames.size())
+		get_tree().quit(0 if same else 27);return
+	else:
+		if route_landing_tick>=0 and pad_impulses==1:
+			route_successes+=1
+			var result:=route_candidates[route_index].duplicate()
+			result["landing_tick"]=route_landing_tick;result["error"]=route_landing_error;result["digest"]=digest
+			if RouteSearch.is_better(result,route_best):route_best=result
+		route_index+=1
+		if route_index%10==0:print("ROUTE_SWEEP_PROGRESS ",route_index,"/",route_candidates.size()," successes=",route_successes)
+	if route_index>=route_candidates.size() and not route_refined and not route_best.is_empty():
+		route_refined=true
+		var fine:=RouteSearch.refine(route_best,route_candidates)
+		if fine.is_empty():print("ROUTE_SWEEP_REFINE_FAIL");get_tree().quit(28);return
+		route_candidates.append_array(fine)
+		print("ROUTE_SWEEP_REFINE additional=",fine.size())
+	if route_index>=route_candidates.size():
+		if route_best.is_empty():
+			print("ROUTE_SWEEP_RESULT none trials=",route_candidates.size());get_tree().quit(26);return
+		print("ROUTE_SWEEP_RESULT trials=",route_candidates.size()," successes=",route_successes," contact=",route_contact_tick,
+			" turn=",route_best.turn," jump_offset=",route_best.jump_offset," hold=",route_best.hold,
+			" landing_tick=",route_best.landing_tick," error_m=",route_best.error," hash=",route_best.digest)
+		route_retest=true
+	reset_run()
+	replay=RouteSearch.inputs(route_contact_tick,route_best if route_retest else route_candidates[route_index])
+
+func make_box(pos: Vector3, dimensions: Vector3, color: Color, solid: bool) -> StaticBody3D:
 	var mesh:=BoxMesh.new();mesh.size=dimensions
 	var visual:=MeshInstance3D.new();visual.mesh=mesh
 	var mat:=StandardMaterial3D.new();mat.albedo_color=color;visual.material_override=mat
 	if solid:
 		var body:=StaticBody3D.new();body.position=pos;add_child(body);body.add_child(visual)
 		var sh:=BoxShape3D.new();sh.size=dimensions;var col:=CollisionShape3D.new();col.shape=sh;body.add_child(col)
+		return body
 	else:
 		visual.position=pos;add_child(visual)
+	return null
 
 func build_scene() -> void:
 	var env:=WorldEnvironment.new();env.environment=Environment.new();env.environment.background_mode=Environment.BG_COLOR;env.environment.background_color=Color("71879d");env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;env.environment.ambient_light_color=Color("ccd9e9");env.environment.ambient_light_energy=0.6;add_child(env)
@@ -156,7 +243,7 @@ func build_scene() -> void:
 	for z in range(-18,10,2):make_box(Vector3(0,0.008,z),Vector3(22,0.01,0.025),Color("657583"),false)
 	make_box(PAD_CENTER+Vector3(0,0.022,0),Vector3(3.2,0.04,3.2),Color("ecaf57"),false)
 	make_box(Vector3(0,8,-17),Vector3(6,0.6,4),Color("4cb9b3"),true)
-	make_box(Vector3(8,14,-10),Vector3(5,0.6,5),Color("4cb9b3"),true)
+	route_goal_body=make_box(Vector3(8,14,-10),Vector3(5,0.6,5),Color("4cb9b3"),true)
 	camera=Camera3D.new();camera.fov=85;camera.current=true;add_child(camera)
 	var canvas:=CanvasLayer.new();add_child(canvas)
 	var panel:=PanelContainer.new();panel.position=Vector2(20,20);panel.custom_minimum_size=Vector2(460,0);canvas.add_child(panel)
@@ -165,7 +252,7 @@ func build_scene() -> void:
 	mode_label=Label.new();mode_label.add_theme_font_size_override("font_size",22);content.add_child(mode_label)
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  M mute local effects\nResearch approximation — not an official TAS run";content.add_child(help)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -182,7 +269,7 @@ func reset_run() -> void:
 		player.queue_free()
 	create_player()
 	player.global_position=START;player.velocity=Vector3.ZERO
-	tick=0;foot_distance=0;observed_jumps=0;observed_launch_v=0;observed_start_y=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
+	tick=0;route_pose_frames.clear();route_ghost_tick=0;route_ghost_started=false;route_landing_tick=-1;route_failed=false;route_landing_error=INF;route_initial_contact_position=Vector3.ZERO;foot_distance=0;observed_jumps=0;observed_launch_v=0;observed_start_y=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
 
 func _unhandled_input(event: InputEvent) -> void:
 	if smoke:return
@@ -203,6 +290,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				ghost_status="Show up to %d ghosts." % ghost_limit
 				refresh_ghosts()
 			KEY_F2:Input.mouse_mode=Input.MOUSE_MODE_VISIBLE;get_tree().change_scene_to_file("res://Main.tscn")
+			KEY_F3:
+				if mode=="RECORDING":ghost_status="Save or reset the active recording first.";return
+				if route_reference.is_empty():ghost_status="Synthetic TAS reference missing.";return
+				movement_model="legacy";refresh_ghosts();reset_run();load_route_reference();mode="SCRIPTED ROUTE DEMO"
+			KEY_F4:
+				if route_reference.is_empty():ghost_status="Synthetic TAS reference missing.";return
+				route_ghost_on=not route_ghost_on
+				ghost_status="Synthetic TAS ghost enabled (legacy model)." if route_ghost_on else "Synthetic TAS ghost disabled."
 			KEY_F5:
 				if mode=="RECORDING":mode="MANUAL";save_recording()
 				else:recording.clear();ghost_frames.clear();reset_run();mode="RECORDING";ghost_status="Recording a new run."
@@ -245,12 +340,18 @@ func _physics_process(delta: float) -> void:
 		pending_mouse=Vector2.ZERO
 		mode_label.text="WOUFF / MOVEMENT LAB — settling start"
 		for ghost in ghost_nodes:ghost.visible=false
+		if is_instance_valid(route_ghost):route_ghost.visible=false
 		return
+	if route_search_mode and (route_landing_tick>=0 or route_failed) and route_index>=0:
+		finish_route_trial(str("\n".join(digest_rows)).sha256_text());return
 	var row:Dictionary
-	if mode in ["SCRIPTED SMOKE","REPLAY","SCRIPTED LAB DEMO","SCRIPTED BASELINE"]:
+	if mode=="SCRIPTED ROUTE DEMO" and (route_landing_tick>=0 or replay_index>=replay.size()):
+		finish_route_demo();return
+	if mode in ["SCRIPTED SMOKE","REPLAY","SCRIPTED LAB DEMO","SCRIPTED BASELINE","SCRIPTED ROUTE DEMO"]:
 		if replay_index>=replay.size():
 			if smoke:
 				var digest:=str("\n".join(digest_rows)).sha256_text()
+				if route_search_mode:finish_route_trial(digest);return
 				if sweep_mode:finish_sweep_trial(digest);return
 				if observed_smoke:
 					var height:=max_altitude-observed_start_y
@@ -317,7 +418,7 @@ func _physics_process(delta: float) -> void:
 	var event_name:=""
 	if on_pad and not touching_pad and tick>=pad_ready:
 		player.velocity=Vector3.ZERO;pad_due=tick+PAD_DELAY_TICKS;pad_ready=tick+PAD_COOLDOWN_TICKS;pad_contacts+=1;event_name="pad reset"
-		if first_contact_tick<0:first_contact_tick=tick
+		if first_contact_tick<0:first_contact_tick=tick;route_initial_contact_position=pos
 	touching_pad=on_pad
 	if not grounded and movement_model=="projection_air":
 		var horizontal:=Vector2(player.velocity.x,player.velocity.z)
@@ -348,6 +449,13 @@ func _physics_process(delta: float) -> void:
 		else:player.velocity.y=maxf(-MAX_FALL,player.velocity.y-GRAVITY*delta)
 	if observed_smoke and observed_jumps==1 and observed_launch_v==0:observed_launch_v=player.velocity.y
 	player.move_and_slide();max_altitude=maxf(max_altitude,player.global_position.y)
+	if ((route_search_mode and route_index>=0) or mode=="SCRIPTED ROUTE DEMO") and route_landing_tick<0 and pad_impulses==1 and player.is_on_floor():
+		for i in player.get_slide_collision_count():
+			var hit:=player.get_slide_collision(i)
+			if hit.get_collider()==route_goal_body and hit.get_normal().y>0.7:
+				route_landing_tick=tick
+				route_landing_error=Vector2(player.position.x-route_goal_body.position.x,player.position.z-route_goal_body.position.z).length()
+				break
 	if not smoke and local_audio_enabled:
 		if event_name.contains(" jump") and not jump_audio.is_empty():
 			effect_player.position=player.position;effect_player.stream=jump_audio[tick%jump_audio.size()];effect_player.play()
@@ -358,7 +466,12 @@ func _physics_process(delta: float) -> void:
 				foot_distance=fmod(foot_distance,0.8);foot_player.position=player.position
 				foot_player.stream=foot_audio[tick%foot_audio.size()];foot_player.play()
 		elif not grounded:foot_distance=0.0
-	if smoke or mode=="REPLAY":digest_rows.append("%d|%.6f|%.6f|%.6f|%.6f|%.6f|%.6f|%s"%[tick,player.position.x,player.position.y,player.position.z,player.velocity.x,player.velocity.y,player.velocity.z,event_name])
+	if route_search_mode and route_index>=0 and route_landing_tick<0 and pad_impulses>=1 and tick>route_contact_tick+30:
+		if player.position.y<-15 or pad_impulses>1 or (player.is_on_floor() and player.position.y<5):route_failed=true
+	if smoke or mode in ["REPLAY","SCRIPTED ROUTE DEMO"]:digest_rows.append("%d|%.6f|%.6f|%.6f|%.6f|%.6f|%.6f|%s"%[tick,player.position.x,player.position.y,player.position.z,player.velocity.x,player.velocity.y,player.velocity.z,event_name])
+	if route_search_mode:
+		if route_retest and tick%GhostArchive.STRIDE==0:route_pose_frames.append([tick,player.position.x,player.position.y,player.position.z])
+		tick+=1;return
 	if air_smoke:
 		air_quantized_rows.append("%d|%d|%d|%d|%d|%d|%d|%s" %[tick,roundi(player.position.x*1000),roundi(player.position.y*1000),roundi(player.position.z*1000),roundi(player.velocity.x*1000),roundi(player.velocity.y*1000),roundi(player.velocity.z*1000),event_name])
 	if mode=="RECORDING" or ghost_smoke:
@@ -371,6 +484,7 @@ func _physics_process(delta: float) -> void:
 		reset_run()
 		return
 	update_ghosts()
+	if not smoke:update_route_ghost(movement,bool(row.jump))
 	var look:=Vector3(0,0,-1).rotated(Vector3.UP,yaw)
 	camera.position=player.position-look*6+Vector3(0,3.0,0);camera.look_at(player.position+look*2+Vector3(0,1.0+pitch*3,0))
 	mode_label.text="WOUFF  /  MOVEMENT LAB    —    "+mode
@@ -380,6 +494,58 @@ func _physics_process(delta: float) -> void:
 	if movement_model=="observed_vertical":hud.text+="\nObserved-session gravity %.2f m/s²; pad still synthetic." % OBSERVED_GRAVITY
 	if movement_model=="projection_air":hud.text+="\nProjection %.2f / limit %.2f m/s" %[air_projection,air_limit]
 	tick+=1
+
+func load_route_reference() -> void:
+	replay=RouteSearch.inputs(int(route_reference.contact_tick),route_reference.parameters)
+
+func finish_route_demo() -> void:
+	var p: Array=route_reference.landing_position
+	var endpoint:=Vector3(p[0],p[1],p[2])
+	var distance:=player.position.distance_to(endpoint)
+	var digest:=str("\n".join(digest_rows)).sha256_text()
+	var success:=route_landing_tick==int(route_reference.landing_tick) and pad_impulses==1 and distance<0.002
+	if route_reference_smoke:
+		print("ROUTE_REFERENCE_SMOKE ", "PASS" if success else "FAIL"," landing_tick=",route_landing_tick,
+			" error_m=",distance," raw_hash_match=",digest==route_reference.digest," hash=",digest)
+		get_tree().quit(0 if success else 31);return
+	ghost_status="Synthetic target reached in %.3f s; R to retry." % (float(route_landing_tick+1)/TICK_HZ) if success else "Reference playback deviated; try R then F3."
+	mode="MANUAL"
+
+func create_route_ghost() -> void:
+	if route_reference.is_empty():return
+	route_ghost=MeshInstance3D.new()
+	var mesh:=CapsuleMesh.new();mesh.radius=0.34;mesh.height=1.85;route_ghost.mesh=mesh
+	var mat:=StandardMaterial3D.new();mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color=Color(0.35,0.93,1.0,0.60);route_ghost.material_override=mat
+	route_ghost.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;route_ghost.visible=false;add_child(route_ghost)
+	var title:=Label3D.new();title.text="TAS · synthetic";title.position.y=1.2;title.font_size=42;title.pixel_size=0.006;route_ghost.add_child(title)
+
+func update_route_ghost(movement: Vector2,jump: bool) -> void:
+	if not is_instance_valid(route_ghost):return
+	var comparable:=route_ghost_on and movement_model=="legacy" and mode in ["MANUAL","RECORDING"]
+	route_ghost.visible=comparable
+	if not comparable:return
+	if not route_ghost_started and (movement.length_squared()>0.0001 or jump):route_ghost_started=true
+	route_ghost.position=RouteReference.sample(route_reference,route_ghost_tick)
+	var goal_time:=float(int(route_reference.landing_tick)+1)/TICK_HZ
+	ghost_label.text+="\nTAS reference: %.3f s target  •  %+.2f m height" % [goal_time,route_ghost.position.y-player.position.y]
+	if route_ghost_started:route_ghost_tick=mini(route_ghost_tick+1,int(route_reference.landing_tick))
+
+func run_route_ghost_smoke() -> void:
+	create_route_ghost()
+	route_ghost_on=true
+	update_route_ghost(Vector2.ZERO,false)
+	var ok:=is_instance_valid(route_ghost) and route_ghost.visible and not route_ghost_started and route_ghost_tick==0
+	update_route_ghost(Vector2(0,1),false)
+	ok=ok and route_ghost_started and route_ghost_tick==1
+	route_ghost_tick=int(route_reference.landing_tick)
+	update_route_ghost(Vector2.ZERO,false)
+	var p: Array=route_reference.landing_position
+	ok=ok and route_ghost.position.distance_to(Vector3(p[0],p[1],p[2]))<0.0001 and route_ghost.get_child_count()==1
+	movement_model="projection_air";update_route_ghost(Vector2.ZERO,false)
+	ok=ok and not route_ghost.visible
+	print("ROUTE_GHOST_SMOKE ", "PASS" if ok else "FAIL", " movement_start=true noncolliding=true model_isolated=true")
+	get_tree().quit(0 if ok else 32)
 
 func save_recording() -> void:
 	if recording.is_empty():
@@ -430,7 +596,7 @@ func update_ghosts() -> void:
 		var ghost:=ghost_nodes[i]
 		var frames:Array=ghost_runs[i].frames
 		var final_tick:=int(frames[-1][0])
-		ghost.visible=ghost_enabled and mode not in ["REPLAY","SCRIPTED LAB DEMO","SCRIPTED BASELINE"] and tick<=final_tick
+		ghost.visible=ghost_enabled and mode not in ["REPLAY","SCRIPTED LAB DEMO","SCRIPTED BASELINE","SCRIPTED ROUTE DEMO"] and tick<=final_tick
 		if not ghost.visible:
 			continue
 		ghost.position=GhostArchive.sample(frames,tick)
