@@ -2,6 +2,7 @@
 #include <cassert>
 #include <sstream>
 #include <limits>
+#include <random>
 using namespace wouff;
 int main(){
     ghost_run r{"Map_A","SteamBuild_123","Practice_1",false,{{0,0,0,100,170},{50,10,20,110,-170},{100,30,40,130,-160}}};
@@ -22,4 +23,20 @@ int main(){
     std::stringstream duplicate("WOUFF_GHOST_V1\nMap_A Build Label 0 2\n0 0 0 0 0\n0 0 0 0 0\n");assert(!read_ghost_archive(duplicate));
     std::stringstream trailing("WOUFF_GHOST_V1\nMap_A Build Label 0 1\n0 0 0 0 0\nadditional data\n");assert(!read_ghost_archive(trailing));
     std::stringstream oversize("WOUFF_GHOST_V1\n"+std::string(400,'a'));assert(!read_ghost_archive(oversize));
+
+    // Deterministic malformed-file regression; never trusts input metadata.
+    std::mt19937 rng(17313);
+    const std::string base="WOUFF_GHOST_V1\nMap Build Run 0 3\n0 0 0 0 0\n50 1 2 3 4\n100 5 6 7 8\n";
+    for(int i=0;i<20000;++i){
+        auto text=base;
+        const int edits=1+int(rng()%5);
+        for(int j=0;j<edits;++j){
+            const auto at=static_cast<size_t>(rng()%text.size());
+            if(rng()%3==0)text.insert(at,1,char(rng()%128));
+            else if(rng()%3==0)text.erase(at,1);
+            else text[at]=char(rng()%128);
+        }
+        std::stringstream in(text);auto result=read_ghost_archive(in);
+        if(result){assert(valid_ghost_run(*result));std::stringstream out;assert(write_ghost_archive(out,*result));assert(read_ghost_archive(out));}
+    }
 }
