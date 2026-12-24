@@ -1,0 +1,62 @@
+name: Publish Godot Practice Lab dev 17
+on:
+  push:
+    branches: ['release/godot-lab-dev-17']
+    paths: ['.github/workflows/publish-godot-lab-dev-17.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51540612398
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo 'ad6784bc2f70e94863c04970aee40d3d4c821271d4d5f225f982169ff824c32e  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find . -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-17 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — dev 17 / position-only practice minimap
+
+          [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51540612398) passed 81 Python tests and actual Godot player/ghost/TAS position projection, hidden marker removal, reset, viewport separation and unchanged replay regressions.
+
+          - The top-right practice map shows the actual synthetic floor, pad and elevated target footprints, player position and heading, up to ten visible personal ghosts and the TAS reference, plus centre height markers.
+          - Projection is fixed and preserves the course aspect ratio. Off-map positions are represented by marked edges rather than falsely drawn inside; the actual player height remains shown. V toggles the map.
+          - No native map or physics alteration. The exact original reference trajectory and comparison time are unchanged. Existing input overlay, individual ghost selection, history and CSV export remain.
+          - Same permanent BAT. Graphics and native playtesting remain owner validation.
+
+          EOF
+          gh release create godot-lab-dev-17 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target 72de326717bfb4f3463de3be00705e38196c7882 --title 'Godot Practice Lab — dev 17' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-17/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-17'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
