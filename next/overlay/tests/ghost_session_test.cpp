@@ -39,4 +39,25 @@ int main(){
     assert(s.arm(c,true,"RunStopped"));s.stop();assert(s.status().completion==1);
     assert(s.arm(c,true,"RunImport"));assert(!s.import_run(*last));s.cancel();
     auto blocked=c;blocked.allowed=false;assert(!s.arm(blocked,true,"Blocked"));
+
+    // Selecting a different archive bank is atomic, bounded, and idle-only.
+    ghost_session selection;
+    auto first=*last;first.label="First";
+    auto second=*last;second.label="Second";
+    assert(selection.replace_bank({first,second}));
+    assert(selection.status().archived==2);
+    auto malformed=first;malformed.poses.front().elapsed_ms=99;
+    assert(!selection.replace_bank({second,malformed}));
+    assert(selection.status().archived==2);
+    assert(!selection.replace_bank({first,first}));
+    assert(selection.status().archived==2);
+    assert(selection.arm(c,false,"Manual"));
+    assert(!selection.replace_bank({second}));
+    selection.cancel();
+    assert(selection.replace_bank({second}));
+    assert(selection.arm(c,false,"Selected"));
+    auto selected=selection.step(c,{0,0,0,100,0},5000,true);
+    assert(selected.selected==1&&selected.visible==1);
+    selection.cancel();assert(selection.replace_bank({}));
+    assert(selection.status().archived==0);
 }
