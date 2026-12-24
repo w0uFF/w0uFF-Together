@@ -1426,6 +1426,13 @@ static void snapshot_body()
                     if (selected_tab==5)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE / B-HOP");
+                        const bool edit_host_rules=s_snap_valid && s_snap.session_gi_valid &&
+                            (s_snap.hosting_online_session || s_snap.standalone_verified);
+                        if (!edit_host_rules) {
+                            ImGui::TextDisabled("Race rules are controlled by the lobby host.");
+                            ImGui::Text("Players present: %d",s_snap.gamestate_player_states);
+                            ImGui::TextDisabled("Host B-Hop profile synchronization is not yet available.");
+                        } else {
                         bool private_match=g_private_practice_confirmed.load();
                         if(ImGui::Checkbox("Private practice with consenting players", &private_match))
                             g_private_practice_confirmed.store(private_match);
@@ -1481,6 +1488,7 @@ static void snapshot_body()
                         else if(status==2) ImGui::TextDisabled("Already started; changes apply to the next lobby.");
                         else if(status<0) ImGui::TextDisabled("GameState read failed; not applied.");
                         else ImGui::TextDisabled("Not applied. Host Race lobby and private practice confirmation required.");
+                        }
                     }
                     else if(selected_tab==6)
                     {
