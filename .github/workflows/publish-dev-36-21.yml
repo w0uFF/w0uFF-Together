@@ -1,0 +1,47 @@
+name: Publish dev-36-21 test build
+on:
+  push:
+    branches: ['release/dev-36-21']
+    paths: ['.github/workflows/publish-dev-36-21.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51580972456
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '59b059d8e6d43b520aadb2034d486860d8ecb32b02e21ddd3e67e9be5487e27d  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-21 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Input overlay and practice HUD
+          - Restyled local input overlay with distinct scroll up/down pulses, a circular mouse-motion indicator using received relative raw input or labelled camera-motion fallback, and correct Jump held wording. Default position is 97% horizontal / 86% vertical.
+          - HUD titles are draggable while INSERT is open, with persistent normalized placement. Height minimap toggle can be enabled before gameplay and no longer requires a guessed Race mode.
+          - Removed duplicate startup-profile controls from Race. Console is hidden by default where it belongs only to the mod process; logs remain locally accessible. Detailed character recording is the default, with Show CSV in Explorer.
+          - Existing v3 profile launcher remains compatible; no reinstall required. The independent auto-start stopwatch is in the next candidate, not this DLL.
+          - [Windows and portable checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51580972456) · [23 profile checks](https://github.com/w0uFF/w0uFF-Together/actions/runs/51580972441) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51580972478). Actual in-game rendering and device events still require owner testing.
+          EOF
+          gh release create dev-36-21 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target 5438dd207c033cbeda5d16667c02c89991b448e3 --title 'dev-36-21 — Input overlay and HUD usability' --notes-file notes.md --prerelease --latest=false
