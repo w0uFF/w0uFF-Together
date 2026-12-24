@@ -234,11 +234,15 @@ def main():
     import json
     from pathlib import Path
     from surface_candidates import build_reachability, candidate_path
+    from route_graph import goal_candidates
 
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geometry",type=Path,required=True)
     parser.add_argument("--region",type=Path,required=True)
     parser.add_argument("--start-cm",type=float,nargs=3,required=True)
+    parser.add_argument("--goal-cm",type=float,nargs=3,help="optional explicit geometric goal, not a known route seed")
+    parser.add_argument("--anchor-radius-cm",type=float,default=250.0)
+    parser.add_argument("--route-alternatives",type=int,default=3)
     parser.add_argument("--missing-mesh-packages",type=int,required=True,
                         help="Explicit count of unresolved mesh packages; nonzero means no accepted edges.")
     parser.add_argument("--jump-cm-s",type=float,default=1275.0)
@@ -251,6 +255,8 @@ def main():
                                          (args.jump_cm_s,args.gravity_cm_s2,args.horizontal_limit_cm_s)):
         parser.error("nonnegative missing count and finite positive physics required")
     if not all(math.isfinite(x) for x in args.start_cm):parser.error("finite start required")
+    if args.goal_cm is not None and not all(math.isfinite(x) for x in args.goal_cm):parser.error("finite goal required")
+    if not math.isfinite(args.anchor_radius_cm) or not 0<args.anchor_radius_cm<=1000 or not 1<=args.route_alternatives<=8:parser.error("invalid anchor radius or alternatives count")
     if args.output.resolve() in (args.geometry.resolve(),args.region.resolve()):
         parser.error("output must not overwrite an input")
     for p in (args.geometry,args.region):
@@ -268,7 +274,14 @@ def main():
                              jump_cm_s=args.jump_cm_s,gravity_cm_s2=args.gravity_cm_s2,
                              horizontal_limit_cm_s=args.horizontal_limit_cm_s)
     # This route is still a static-candidate sequence, never a playable TAS.
-    route=candidate_path(faces,clear,tuple(args.start_cm)) if missing==0 else []
+    goal_report=None
+    if args.goal_cm is not None:
+        goal_report=goal_candidates(faces,clear,tuple(args.start_cm),tuple(args.goal_cm),
+                                    missing_geometry=missing,anchor_radius_cm=args.anchor_radius_cm,
+                                    max_routes=args.route_alternatives)
+        route=goal_report["routes"][0]["face_ids"] if goal_report["routes"] else []
+    else:
+        route=candidate_path(faces,clear,tuple(args.start_cm),args.anchor_radius_cm) if missing==0 else []
     report={"format_version":1,"certified_native":False,"known_bounds":len(bounds),
             "unresolved":missing,"faces":len(faces),
             "refined_bounds":sum(bool(b.planes) for b in bounds),
@@ -276,6 +289,7 @@ def main():
             "screen_status_counts":stats,"accepted_static_edges":sum(map(len,clear)),
             "candidate_path_face_ids":route,
             "note":"Conservative outer volumes only; no native collision, acceleration, contact or dynamic obstacle guarantee."}
+    if goal_report is not None:report["goal_report"]=goal_report
     with args.output.open("x",encoding="utf-8") as f:json.dump(report,f,indent=2,allow_nan=False)
     print(json.dumps(report,indent=2,allow_nan=False))
 
