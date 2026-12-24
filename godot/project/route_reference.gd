@@ -41,3 +41,35 @@ static func sample(d: Dictionary,at_tick: int) -> Vector3:
 	if t<=last:return GhostArchive.sample(d.frames,t)
 	var p: Array=d.landing_position
 	return GhostArchive.sample(d.frames,last).lerp(Vector3(p[0],p[1],p[2]),float(t-last)/float(int(d.landing_tick)-last))
+
+## Nearest route-line observation. At crossings, two separated time locations
+## can represent the same world location; suppress a misleading progress gap.
+static func project_progress(d: Dictionary,point: Vector3,max_distance: float=2.0) -> Dictionary:
+	if d.is_empty() or not point.is_finite() or not is_finite(max_distance) or max_distance<=0.0:return {}
+	var frames: Array=d.frames
+	var matching: Array[Dictionary]=[]
+	var nearest: Dictionary={}
+	var minimum:=INF
+	for i in range(frames.size()):
+		var a: Array=frames[i]
+		var at:=float(a[0])
+		var ap:=Vector3(a[1],a[2],a[3])
+		var bt: float
+		var bp: Vector3
+		if i+1<frames.size():
+			var b: Array=frames[i+1];bt=float(b[0]);bp=Vector3(b[1],b[2],b[3])
+		else:
+			if int(a[0])==int(d.landing_tick):break
+			var p: Array=d.landing_position;bt=float(d.landing_tick);bp=Vector3(p[0],p[1],p[2])
+		var segment:=bp-ap
+		var u:=clampf((point-ap).dot(segment)/segment.length_squared(),0.0,1.0) if segment.length_squared()>0.0000001 else 0.0
+		var distance:=point.distance_to(ap+segment*u)
+		var candidate={"tick":lerpf(at,bt,u),"distance":distance}
+		if distance<minimum:
+			minimum=distance;nearest=candidate
+		if distance<=max_distance:matching.append(candidate)
+	if nearest.is_empty() or minimum>max_distance:return {"valid":false,"ambiguous":false}
+	for candidate in matching:
+		if absf(float(candidate.tick)-float(nearest.tick))>72.0 and float(candidate.distance)<=minimum+0.12:
+			return {"valid":false,"ambiguous":true,"distance":minimum}
+	nearest["valid"]=true;nearest["ambiguous"]=false;return nearest
