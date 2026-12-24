@@ -1,0 +1,61 @@
+name: Publish Godot Practice Lab dev 13
+on:
+  push:
+    branches: ['release/godot-lab-dev-13']
+    paths: ['.github/workflows/publish-godot-lab-dev-13.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-windows-preview
+          run-id: 51532810083
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact project and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '216092c17708c47af3a771ad37a677e13a89fc370a8e5f4066667d9d1b2c4609  Wouff-Godot-Project.zip' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          bat=$(find . -type f -name Wouff-Godot-Test.bat -print -quit)
+          test -s "$bat"
+          if gh release view godot-lab-dev-13 >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Godot Practice Lab — dev 13 / slowed and single-tick replay
+
+          [Windows CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51532810083) passed 55 Python tests and all previous engine regressions. Real headless Godot slow and single-tick reference playbacks each reached landing tick 711 with the exact original synthetic route digest, on both Windows and Linux.
+
+          - During F3 synthetic demo, F9/F10 pad demos or F6 recorded replay, [ and ] change playback rate, P pauses/resumes and period advances exactly one input tick while paused.
+          - Only the execution cadence changes in the static primitive lab. Fixed simulation delta, physics settings and the recorded inputs are unchanged. HUD shows rate/paused status, tick and simulated time. These controls do not operate on a native multiplayer game or alter real-world timing.
+          - The prior private audio, checkpoint navigation, TAS comparison and personal ghosts remain intact. Same permanent BAT. No native cut validated.
+
+          EOF
+          gh release create godot-lab-dev-13 Wouff-Godot-Project.zip SHA256SUMS.txt "$bat" --target 5e79279c1477f0df62d96bb30a5b39410e9d4c98 --title 'Godot Practice Lab — dev 13' --notes-file notes.md --prerelease --latest=false
+  launcher-e2e:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download the published BAT and verify its downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $url='https://github.com/w0uFF/w0uFF-Together/releases/download/godot-lab-dev-13/Wouff-Godot-Test.bat'
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile Wouff-Godot-Test.bat
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-13'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
