@@ -1,9 +1,24 @@
+#include <windows.h>
+// Reproduce the overlay PCH's missing COM interface macro.
+#undef interface
 #include "features/livesplit_import.hpp"
+#ifdef interface
+#error XmlLite wrapper failed to restore the prior macro state
+#endif
+#pragma push_macro("interface")
+#undef interface
+#define interface struct
+#include <commdlg.h>
+#pragma pop_macro("interface")
+#ifdef interface
+#error Common-dialog include failed to restore prior macro state
+#endif
 #include <cassert>
 #include <sstream>
 #include <iostream>
 using namespace wouff;
 int main(){
+ OPENFILENAMEW compile_dialog{};compile_dialog.lStructSize=sizeof(compile_dialog);assert(compile_dialog.lStructSize>0);
  split_plan p{"L_Game02",{{"Start & <test>",split_gate::sphere,{1,2,3},500,1250,1250},{"Finish",split_gate::manual,{0,0,0},500,3000,1750}},17};
  std::stringstream s;assert(export_practice_lss(s,p));
  auto parsed=import_lss(s.str(),"L_Game02");
