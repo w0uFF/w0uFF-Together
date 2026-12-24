@@ -1,0 +1,28 @@
+name: Godot launcher download/cache gate
+on:
+  push:
+    branches: ['dev/godot-practice-simulator']
+    paths: ['.github/workflows/godot-launcher-verify.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate source launcher against existing published preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:WOUFF_LAUNCHER_VERIFY_ONLY='1'
+          for($i=0;$i -lt 2;$i++){
+            $out=& cmd.exe /d /c godot\Wouff-Godot-Test.bat
+            $out | Write-Host
+            if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'LAUNCHER_DOWNLOADS_VERIFIED' -or ($out -join "`n") -notmatch 'Launching godot-lab-dev-1'){throw 'Verified preview launcher end-to-end test failed.'}
+          }
+      - name: Archive the exact verified BAT
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-godot-test-bat
+          path: godot/Wouff-Godot-Test.bat
