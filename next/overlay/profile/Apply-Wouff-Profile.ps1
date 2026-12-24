@@ -68,6 +68,13 @@ foreach($key in $selected){
   $name=('Wouff_'+$key+'_P.pak')
   if((Test-Path -LiteralPath (Join-Path $Paks $name)) -and $previous -notcontains $name -and $manual -notcontains $name){throw "Refusing to overwrite unmanaged $name"}
 }
+# Avoid a new backup on every launch with unchanged, verified managed PAKs.
+$desired=@($selected|ForEach-Object {'Wouff_'+$_+'_P.pak'})
+if((Test-Path -LiteralPath $managed) -and $manual.Count -eq 0 -and $previous.Count -eq $desired.Count){
+  $unchanged=$true
+  foreach($name in $desired){if($previous -notcontains $name -or -not(Test-Path -LiteralPath (Join-Path $Paks $name) -PathType Leaf)){$unchanged=$false;break}}
+  if($unchanged){Write-Host 'PROFILE_ALREADY_STAGED (verified; backup not duplicated)';return}
+}
 $backup=Join-Path $Win64 ('WouffProfileBackup-'+[Guid]::NewGuid().ToString('N'))
 $staging=Join-Path $backup 'staging'
 New-Item -ItemType Directory -Force $staging|Out-Null
