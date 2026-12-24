@@ -1,6 +1,7 @@
 extends Control
 const PrivateAudio=preload("res://private_audio.gd")
 const CatalogueData=preload("res://catalogue_data.gd")
+const ReplayArchive=preload("res://replay_archive.gd")
 ## Private catalogue inspector. This does not yet simulate or certify collisions.
 const BG := Color("0e1520")
 const PANEL := Color("182333")
@@ -22,6 +23,12 @@ var map_high:=3600.0
 var map_min_x:=0.0
 var map_max_x:=0.0
 var geometry_button: Button
+var replay_paths:=PackedStringArray()
+var replay_options: OptionButton
+var replay_status: Label
+var replay_export: FileDialog
+var pending_export: Dictionary={}
+var pending_export_source:=""
 var query := ""
 var category := "All"
 var load_message := "No private catalogue loaded. Demo only."
@@ -110,6 +117,8 @@ func _ready() -> void:
 		ok=ok and not selected.is_empty() and CatalogueData.identity(selected)==CatalogueData.identity(rows[0]) and float(selected.altitude_m)>=span_low
 		print("BROWSER_NAV_SMOKE ", "PASS" if ok else "FAIL", " stable_projection=true selection_restore=true")
 		get_tree().quit(0 if ok else 6);return
+	if "--smoke-replay-history" in OS.get_cmdline_user_args():
+		run_replay_history_smoke();return
 	if "--smoke-private-audio" in OS.get_cmdline_user_args():
 		if PrivateAudio.load_clip("not_allowlisted.wav")!=null or PrivateAudio.import_pack("res://missing.zip")!="Not the supplied Audio.zip.":
 			get_tree().quit(4);return
@@ -203,12 +212,72 @@ func build_ui() -> void:
 	audio.pressed.connect(func():picker.popup_centered_ratio(0.75))
 	picker.file_selected.connect(func(path):audio_status.text=PrivateAudio.import_pack(path))
 
+	var replay_row:=HBoxContainer.new();replay_row.add_theme_constant_override("separation",10);outer.add_child(replay_row)
+	replay_row.add_child(label("INPUT HISTORY",14,MUTED))
+	replay_options=OptionButton.new();replay_options.size_flags_horizontal=Control.SIZE_EXPAND_FILL;replay_options.custom_minimum_size.x=200;replay_row.add_child(replay_options)
+	load_replay_options()
+	var play:=Button.new();play.text="Play selected";play.disabled=replay_paths.is_empty();replay_row.add_child(play)
+	play.pressed.connect(func():
+		var p:=selected_replay_path()
+		if not p.is_empty():
+			save_view();get_tree().set_meta("selected_replay_path",p);get_tree().change_scene_to_file("res://Lab.tscn"))
+	var export_personal:=Button.new();export_personal.text="Export input CSV";export_personal.disabled=replay_paths.is_empty();replay_row.add_child(export_personal)
+	export_personal.pressed.connect(func():begin_replay_export(ReplayArchive.read(selected_replay_path()),"personal_lab"))
+	var export_tas:=Button.new();export_tas.text="Export TAS inputs";replay_row.add_child(export_tas)
+	export_tas.pressed.connect(func():begin_replay_export(ReplayArchive.synthetic_reference_data(),"synthetic_tas"))
+	replay_status=label("New recorded input sequences are archived; prior runs stay on disk.",14,MUTED);outer.add_child(replay_status)
+	replay_export=FileDialog.new();replay_export.title="Save local input CSV";replay_export.file_mode=FileDialog.FILE_MODE_SAVE_FILE
+	replay_export.access=FileDialog.ACCESS_FILESYSTEM;replay_export.filters=PackedStringArray(["*.csv ; CSV files"]);add_child(replay_export)
+	replay_export.file_selected.connect(func(path):
+		var ok:=ReplayArchive.export_csv(path,pending_export,pending_export_source)
+		replay_status.text="Saved exact lab input ticks." if ok else "Export failed or file exists. No existing file overwritten."
+		pending_export.clear();pending_export_source="")
+
 	var body:=HBoxContainer.new();body.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_theme_constant_override("separation",14);outer.add_child(body)
 	plot=MapPlot.new();plot.owner_browser=self;plot.size_flags_horizontal=Control.SIZE_EXPAND_FILL;plot.custom_minimum_size=Vector2(580,450);body.add_child(plot)
 	var right:=VBoxContainer.new();right.custom_minimum_size.x=420;right.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_child(right);right.add_child(label("LANDMARKS   /   INSPECT",16,MUTED))
 	list=ItemList.new();list.size_flags_vertical=Control.SIZE_EXPAND_FILL;list.item_selected.connect(func(i):if not _syncing: choose(visible_rows[i]));right.add_child(list)
 	details=RichTextLabel.new();details.bbcode_enabled=false;details.custom_minimum_size.y=128;right.add_child(details)
 	outer.add_child(label("Scroll to zoom  •  Middle drag to pan  •  Click a point to inspect   |   X/height projection; no teleport or simulated routes yet",14,MUTED))
+
+func load_replay_options() -> void:
+	replay_paths=ReplayArchive.list_paths();replay_options.clear()
+	for path in replay_paths:replay_options.add_item(ReplayArchive.label_for_path(path))
+	if replay_paths.is_empty():replay_options.add_item("No saved input replays")
+	else:replay_options.select(0)
+
+func selected_replay_path() -> String:
+	var index:=replay_options.selected
+	return replay_paths[index] if index>=0 and index<replay_paths.size() else ""
+
+func begin_replay_export(data: Dictionary,source: String) -> void:
+	if data.is_empty():replay_status.text="No valid input sequence to export.";return
+	pending_export=data;pending_export_source=source
+	replay_export.current_file="synthetic_tas_inputs.csv" if source=="synthetic_tas" else "practice_inputs.csv"
+	replay_export.popup_centered_ratio(0.75)
+
+func run_replay_history_smoke() -> void:
+	var dir:="user://replay_test_%d_%d" % [Time.get_ticks_usec(),randi()]
+	var frames=[{"move_x":0.0,"move_y":1.0,"jump":false,"mouse_x":0.0,"mouse_y":0.0},
+		{"move_x":1.0,"move_y":0.0,"jump":true,"mouse_x":25.0,"mouse_y":-4.0}]
+	var a:=ReplayArchive.save(frames,"legacy",dir)
+	var b:=ReplayArchive.save(frames,"projection_air",dir)
+	var latest:=ReplayArchive.load_latest(dir,"")
+	var exported:=dir.path_join("inputs.csv")
+	var ok: bool=not a.is_empty() and not b.is_empty() and a!=b and ReplayArchive.list_paths(dir,"").size()==2 and latest.get("model")=="projection_air"
+	ok=ok and ReplayArchive.read(a).get("inputs",[])==frames and ReplayArchive.export_csv(exported,latest,"personal_lab")
+	var csv:=FileAccess.get_file_as_string(exported)
+	ok=ok and csv.contains("mouse_delta_x") and csv.contains("1,0.004166667,1.0,0.0,1,25.0,-4.0")
+	ok=ok and not ReplayArchive.export_csv(exported,latest,"personal_lab")
+	var synthetic:=ReplayArchive.synthetic_reference_data()
+	ok=ok and synthetic.get("inputs",[]).size()==712 and int(synthetic.inputs[318].mouse_x)==455
+	var legacy:=dir.path_join("old_latest.json")
+	var f:=FileAccess.open(legacy,FileAccess.WRITE)
+	if not f:get_tree().quit(7);return
+	f.store_string(JSON.stringify({"version":1,"tick_hz":240,"map":"primitive_lab","inputs":frames}));f.close()
+	ok=ok and ReplayArchive.read(legacy).get("model")=="legacy" and ReplayArchive.list_paths(dir,legacy).size()==3
+	print("REPLAY_ARCHIVE_SMOKE ", "PASS" if ok else "FAIL", " files=2 reference_ticks=",synthetic.get("inputs",[]).size()," preserved_existing=true legacy_compatible=true")
+	get_tree().quit(0 if ok else 7)
 
 func refresh() -> void:
 	visible_rows.clear(); list.clear()
