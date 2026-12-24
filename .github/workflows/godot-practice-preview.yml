@@ -122,13 +122,27 @@ jobs:
           $out=& $env:GODOT_CONSOLE --headless --path $root -- --smoke-private-audio
           $out|Write-Host
           if($LASTEXITCODE -ne 0 -or ($out -join "`n") -notmatch 'PRIVATE_AUDIO_OPTIONAL_SMOKE_OK'){throw 'Optional private audio fixture failed.'}
+      - name: Verify finite route enumeration, scripted landing, and noncolliding TAS ghost
+        shell: pwsh
+        run: |
+          $root=Join-Path $PWD 'godot/project'
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --route-sweep
+          $out|Write-Host
+          $joined=$out -join [Environment]::NewLine
+          if($LASTEXITCODE -ne 0 -or $joined -match 'SCRIPT ERROR' -or $joined -notmatch 'ROUTE_SWEEP_RESULT trials=69 successes=32 contact=318 turn=455 jump_offset=-1000 hold=400 landing_tick=711' -or $joined -notmatch 'ROUTE_SWEEP_RETEST PASS landing_tick=711'){throw 'Synthetic route search changed.'}
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-route-reference
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join [Environment]::NewLine) -notmatch 'ROUTE_REFERENCE_SMOKE PASS landing_tick=711'){throw 'TAS reference replay changed.'}
+          $out=& $env:GODOT_CONSOLE --headless --path $root res://Lab.tscn --fixed-fps 240 -- --smoke-route-ghost
+          $out|Write-Host
+          if($LASTEXITCODE -ne 0 -or ($out -join [Environment]::NewLine) -notmatch 'ROUTE_GHOST_SMOKE PASS movement_start=true noncolliding=true model_isolated=true'){throw 'TAS ghost smoke failed.'}
       - name: Package source-only Windows preview
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           # Only approved repository-tracked project source. No private catalogue or extracted asset copies.
           New-Item -ItemType Directory -Force package/project | Out-Null
-          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd')){
+          foreach($n in @('project.godot','Main.tscn','Lab.tscn','browser.gd','movement_lab.gd','ghost_archive.gd','air_control.gd','CollisionPreview.tscn','collision_preview.gd','RigidLab.tscn','rigid_lab.gd','private_audio.gd','route_search.gd','route_reference.gd','route_reference.json')){
             Copy-Item (Join-Path 'godot/project' $n) (Join-Path 'package/project' $n)
           }
           @{
