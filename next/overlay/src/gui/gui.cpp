@@ -8,6 +8,7 @@
 #include "features/ghost_session.hpp"
 #include "features/practice_splits.hpp"
 #include "features/livesplit_import.hpp"
+#include "features/hud_placement.hpp"
 
 //Include just the files needed for faster compilation
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_structs.hpp"
@@ -67,6 +68,24 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
+    static constexpr char wouff_build_id[]="DEV-36-17";
+    static wouff::hud_placement input_hud_placement{false,0,100},race_hud_placement{false,100,10},ghost_hud_placement{false,100,100},timer_hud_placement{false,0,25};
+    static ImVec2 placed_hud(ImVec2 display,float width,float height,ImVec2 preferred,const wouff::hud_placement& choice){
+        const auto p=wouff::hud_placement::locate(display.x,display.y,width,height,{preferred.x,preferred.y},choice);
+        return {p.x,p.y};
+    }
+    static void draw_hud_placement_controls(const char* label,wouff::hud_placement& placement){
+        ImGui::PushID(label);
+        ImGui::Checkbox(label,&placement.custom);
+        if(placement.custom){
+            ImGui::SliderInt("Horizontal",&placement.horizontal,0,100,"%d%%");
+            ImGui::SliderInt("Vertical",&placement.vertical,0,100,"%d%%");
+            if(ImGui::Button("Reset default placement"))placement.custom=false;
+            ImGui::TextDisabled("Placement is for this game session.");
+        }
+        ImGui::PopID();
+    }
+
 	static SDK::ABP_Character_C* g_pawn                = nullptr;
 	static SDK::APlayerController* g_player_controller = nullptr;
 	static SDK::UCustomGI_C* g_customgi                = nullptr;
@@ -1755,6 +1774,64 @@ static void snapshot_body()
     }
 
 
+    // Explicit, local support evidence. Resolve the module by address rather
+    // than basename: the system D3D12 DLL can be loaded at the same time.
+    static std::string loaded_dll_hash(const std::filesystem::path& path) {
+        try {
+            const DWORD attrs=::GetFileAttributesW(path.c_str());
+            if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return {};
+            std::ifstream input(path,std::ios::binary|std::ios::ate);
+            if(!input)return {};
+            const auto length=static_cast<std::streamoff>(input.tellg());
+            if(length<=0||length>64ll*1024*1024)return {};
+            std::vector<unsigned char> data(static_cast<size_t>(length));
+            input.seekg(0);
+            if(!input.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(data.size()))||
+                input.peek()!=std::char_traits<char>::eof())return {};
+            BCRYPT_ALG_HANDLE algorithm=nullptr;
+            if(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return {};
+            unsigned char hash[32]{};
+            const auto result=BCryptHash(algorithm,nullptr,0,data.data(),static_cast<ULONG>(data.size()),hash,sizeof(hash));
+            BCryptCloseAlgorithmProvider(algorithm,0);
+            if(result<0)return {};
+            static constexpr char hex[]="0123456789abcdef";
+            std::string digest;digest.reserve(64);
+            for(unsigned char byte:hash){digest.push_back(hex[byte>>4]);digest.push_back(hex[byte&15]);}
+            return digest;
+        }catch(...){return {};}
+    }
+
+    static std::string build_support_report(const game_snapshot_t& snapshot,bool available){
+        std::string text=std::string("Wouff Together ")+wouff_build_id+"\n";
+        try{
+            static const int module_anchor=0;
+            HMODULE module=nullptr;
+            constexpr DWORD capacity=32768;
+            wchar_t filename[capacity]{};
+            if(::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                  reinterpret_cast<LPCWSTR>(&module_anchor),&module)){
+                const auto n=::GetModuleFileNameW(module,filename,capacity);
+                if(n>0&&n<capacity){
+                    const std::filesystem::path path(filename);
+                    const auto utf8=path.u8string();
+                    text+="Loaded module path: "+std::string(utf8.begin(),utf8.end())+"\n";
+                    const auto hash=loaded_dll_hash(path);
+                    text+="On-disk module SHA-256: "+(hash.empty()?std::string("unavailable"):hash)+"\n";
+                }else text+="Loaded module path: unavailable\n";
+            }else text+="Loaded module: unavailable\n";
+        }catch(...){text+="Loaded module diagnostics: unavailable\n";}
+        text+="Game-thread callbacks: "+std::to_string(g_tick_calls.load(std::memory_order_relaxed))+"\n";
+        text+="Snapshot failures: "+std::to_string(g_snapshot_faults.load(std::memory_order_relaxed))+"\n";
+        if(available){
+            text+="World / local controller / pawn: "+std::to_string(snapshot.world_valid)+" / "+
+                std::to_string(snapshot.player_controller_valid)+" / "+std::to_string(snapshot.pawn_valid)+"\n";
+            text+="Player counts (session / states / active): "+std::to_string(snapshot.gi_players_in_session)+" / "+
+                std::to_string(snapshot.gamestate_player_states)+" / "+std::to_string(snapshot.active_player_states)+"\n";
+            text+="Selected game mode: "+std::to_string(snapshot.selected_game_mode)+"\n";
+        }else text+="Current snapshot unavailable\n";
+        return text;
+    }
+
     struct profile_restart_pending_t {
         HANDLE process=nullptr;
         DWORD pid=0;
@@ -1991,6 +2068,7 @@ static void snapshot_body()
         ImGui::Text("Recent: %zu / 10 | Selected: %zu | Samples: %zu",g_ghost_session.status().archived,snapshot.ghost_status.selected,snapshot.ghost_status.recorded);
         int limit=g_ghost_limit.load();
         if(ImGui::SliderInt("Max ghosts",&limit,1,10))g_ghost_limit.store(limit);
+        draw_hud_placement_controls("Customize ghost HUD placement",ghost_hud_placement);
         if(!snapshot.ghost_eligible||active)ImGui::BeginDisabled();
         if(ImGui::Button("Arm new run + ghosts"))g_ghost_command.store(1);
         ImGui::SameLine();
@@ -2034,7 +2112,7 @@ static void snapshot_body()
         }
         // Separate comparison HUD, not the native player roster.
         const float h=49.f+15.f*count;
-        const ImVec2 origin{display.x-267.f,display.y-h-30.f};
+        const ImVec2 origin=placed_hud(display,247.f,h,{display.x-267.f,display.y-h-30.f},ghost_hud_placement);
         draw->AddRectFilled(origin,ImVec2{origin.x+247.f,origin.y+h},IM_COL32(13,20,30,215),7.f);
         draw->AddText(ImVec2{origin.x+10,origin.y+7},IM_COL32(226,235,247,255),"GHOST PRACTICE / LOCAL");
         char label[80]{};
@@ -2247,6 +2325,7 @@ static void snapshot_body()
         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"SPEEDRUN / PRACTICE TIMER");
         bool enabled=g_speedrun_enabled.load();
         if(ImGui::Checkbox("Enable practice timer",&enabled))g_speedrun_enabled.store(enabled);
+        draw_hud_placement_controls("Customize timer HUD placement",timer_hud_placement);
         ImGui::TextWrapped("RTA practice stopwatch, independent of the game's Timer. Modified practice attempts are not official runs.");
         ImGui::Hotkey("Start / next split",g_split_action_hotkey);ImGui::Hotkey("Reset attempt",g_split_reset_hotkey);
         if(split_key_conflicts(g_split_action_hotkey.get_vk_value(),menu_key)||split_key_conflicts(g_split_reset_hotkey.get_vk_value(),menu_key))
@@ -2359,8 +2438,7 @@ static void snapshot_body()
         const size_t first=view.current.size()>2?view.current.size()-2:0;
         const size_t last=std::min(first+5,view.plan.segments.size());
         const float h=82.f+23.f*static_cast<float>(last-first);
-        const ImVec2 origin{20.f,155.f}, bottom{330.f,155.f+h};
-        if(bottom.y>display.y-25.f)return;
+        const ImVec2 origin=placed_hud(display,310.f,h,{20.f,155.f},timer_hud_placement),bottom{origin.x+310.f,origin.y+h};
         auto* draw=ImGui::GetBackgroundDrawList();
         draw->AddRectFilled(origin,bottom,IM_COL32(13,20,30,225),8.f);
         draw->AddRect(origin,bottom,IM_COL32(88,108,140,200),8.f);
@@ -2407,8 +2485,9 @@ static void snapshot_body()
             if(std::isfinite(gap)){low=std::min(low,gap-500.);high=std::max(high,gap+500.);}
         }
         const float width=300.f, map_height=150.f, row_height=23.f;
-        const ImVec2 origin{display.x-width-20.f,100.f};
-        const ImVec2 bottom{origin.x+width,origin.y+206.f+row_height*static_cast<float>(view.points.size())+(ghosts?18.f:0.f)};
+        const float widget_height=206.f+row_height*static_cast<float>(view.points.size())+(ghosts?18.f:0.f);
+        const ImVec2 origin=placed_hud(display,width,widget_height,{display.x-width-20.f,100.f},race_hud_placement);
+        const ImVec2 bottom{origin.x+width,origin.y+widget_height};
         auto* draw=ImGui::GetBackgroundDrawList();
         constexpr ImU32 colours[]={IM_COL32(91,212,237,255),IM_COL32(255,176,77,255),IM_COL32(189,146,255,255),IM_COL32(111,224,162,255)};
         draw->AddRectFilled(origin,bottom,IM_COL32(14,19,29,220),9.f);
@@ -2461,7 +2540,7 @@ static void snapshot_body()
         if(!focus||!::GetWindowThreadProcessId(focus,&pid)||pid!=::GetCurrentProcessId())return;
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<400||display.y<300)return;
-        const ImVec2 origin{20.f,display.y-214.f},end{320.f,display.y-20.f};
+        const ImVec2 origin=placed_hud(display,300.f,194.f,{20.f,display.y-214.f},input_hud_placement),end{origin.x+300.f,origin.y+194.f};
         auto* draw=ImGui::GetBackgroundDrawList();
         draw->AddRectFilled(origin,end,IM_COL32(14,19,29,220),9.f);
         draw->AddRect(origin,end,IM_COL32(90,112,147,180),9.f);
@@ -2662,7 +2741,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-16 |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   %s |  EXPERIMENTAL",wouff_build_id);
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -2760,6 +2839,7 @@ static void snapshot_body()
                         if(ImGui::Checkbox("Height minimap (private host Race)",&height_hud))g_race_height_world.store(height_hud?s_snap.race_hud_world:-1);
                         if(s_snap.race_hud_world<0){ImGui::EndDisabled();ImGui::TextDisabled("Available during an active host Race.");}
                         else ImGui::TextDisabled("Only enable with consenting players; height gaps are not official ranks.");
+                        draw_hud_placement_controls("Customize minimap placement",race_hud_placement);
                         draw_ghost_controls(s_snap);
                         bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
                         if(ImGui::Checkbox("Race 1-4 (vanilla B-Hop)",&race))
@@ -2891,6 +2971,13 @@ static void snapshot_body()
                             ImGui::PopID();
                         }
                         ImGui::SeparatorText("Runtime diagnostics");
+                        static bool copied_build_report=false;
+                        if(ImGui::Button("Copy loaded build diagnostics")){
+                            const auto report=build_support_report(s_snap,s_snap_valid);
+                            ImGui::SetClipboardText(report.c_str());copied_build_report=true;
+                        }
+                        if(copied_build_report)ImGui::TextDisabled("Copied local DLL path/hash and diagnostic counts.");
+                        ImGui::TextDisabled("Copy only when you want to share these local details.");
                         ImGui::Text("Unreal tick callbacks: %llu", static_cast<unsigned long long>(tick_calls));
                         ImGui::Text("Snapshot read failures: %llu", static_cast<unsigned long long>(g_snapshot_faults.load(std::memory_order_relaxed)));
                         ImGui::Text("Local resolver exceptions: %llu", static_cast<unsigned long long>(g_resolver_faults.load(std::memory_order_relaxed)));
@@ -3041,7 +3128,8 @@ static void snapshot_body()
                         if(ImGui::Checkbox("Enable local Input Overlay",&input_overlay))g_input_overlay_requested.store(input_overlay);
                         ImGui::TextDisabled("Physical WASD / mouse buttons and native movement axes, only while the game is focused.");
                         ImGui::TextDisabled("Optional overlays; nothing enabled automatically.");
-                        ImGui::TextDisabled("With INSERT open, drag a HUD widget by its title bar to reposition it.");
+                        draw_hud_placement_controls("Customize input overlay placement",input_hud_placement);
+                        ImGui::TextDisabled("Legacy movable widgets can still be dragged while the menu is open.");
                         bool hitboxes=wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug);
                         if(ImGui::Checkbox("Enable Hitbox Debug",&hitboxes))
                             wouff::feature_registry::set(wouff::feature_id::hitbox_debug,hitboxes);
