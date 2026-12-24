@@ -43,6 +43,18 @@ class ghost_session {
         if(bank_.size()==ghost_max_active)bank_.erase(bank_.begin());
         bank_.push_back(std::move(run));return true;
     }
+    bool finish_recording() {
+        if(!current_||current_->poses.size()<2)return false;
+        auto run=std::make_shared<const ghost_run>(std::move(*current_));
+        if(!remember(run))return false;
+        completed_=run;++completion_;clear_active(ghost_state::saved);return true;
+    }
+    static bool compatible_validated(const ghost_run& r,const ghost_context& identity,const ghost_pose& pose) {
+        // Every immutable bank entry was fully validated when inserted.
+        if(r.map_key!=identity.map||r.build_key!=identity.build||r.poses.empty())return false;
+        const auto& start=r.poses.front();
+        return std::hypot(start.x-pose.x,start.y-pose.y,start.z-pose.z)<=200.;
+    }
     ghost_frame frame() const {
         ghost_frame f;f.state=state_;f.archived=bank_.size();f.recorded=current_?current_->poses.size():0;
         f.selected=playing_.size();f.elapsed_ms=last_elapsed_;f.completion=completion_;
@@ -72,10 +84,7 @@ public:
     }
     void stop(){
         std::lock_guard lock(mutex_);
-        if(state_==ghost_state::running_record&&current_&&current_->poses.size()>=2){
-            auto run=std::make_shared<const ghost_run>(std::move(*current_));
-            if(remember(run)){completed_=run;++completion_;clear_active(ghost_state::saved);return;}
-        }
+        if(state_==ghost_state::running_record&&finish_recording())return;
         if(active(state_))clear_active(ghost_state::stopped);
     }
     ghost_frame step(const ghost_context& observed,ghost_pose pose,std::uint64_t now_ms,bool begin,bool discontinuity=false,std::size_t max_ghosts=ghost_max_active) {
@@ -87,7 +96,7 @@ public:
             pose.elapsed_ms=0;
             const auto count=std::min(max_ghosts,ghost_max_active);
             for(auto it=bank_.rbegin();it!=bank_.rend()&&playing_.size()<count;++it)
-                if(ghost_compatible(**it,identity_.map,identity_.build,pose))playing_.push_back(*it);
+                if(compatible_validated(**it,identity_,pose))playing_.push_back(*it);
             const bool record=state_==ghost_state::armed_record;
             if(!record&&playing_.empty()){clear_active(ghost_state::incompatible);return frame();}
             start_ms_=now_ms;last_elapsed_=0;
@@ -98,7 +107,11 @@ public:
             }
             return frame();
         }
-        if(now_ms<start_ms_||now_ms-start_ms_>ghost_max_duration_ms||now_ms-start_ms_<last_elapsed_){clear_active(ghost_state::cancelled);return frame();}
+        if(now_ms<start_ms_||now_ms-start_ms_<last_elapsed_){clear_active(ghost_state::cancelled);return frame();}
+        if(now_ms-start_ms_>ghost_max_duration_ms){
+            if(state_==ghost_state::running_record&&finish_recording())return frame();
+            clear_active(ghost_state::stopped);return frame();
+        }
         last_elapsed_=now_ms-start_ms_;
         if(current_){
             const auto& last=current_->poses.back();
