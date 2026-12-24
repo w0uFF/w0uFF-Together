@@ -69,7 +69,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-20";
+    static constexpr char wouff_build_id[]="DEV-36-21";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -156,6 +156,36 @@ namespace big
         const auto p=wouff::hud_placement::locate(display.x,display.y,width,height,{preferred.x,preferred.y},choice);
         return {p.x,p.y};
     }
+    // Only the header is interactive, and only while INSERT is open.
+    // Store normalized positions so saved layouts adapt to resolution changes.
+    static ImVec2 draggable_hud(const char* id,ImVec2 display,float width,float height,ImVec2 preferred,wouff::hud_placement& choice){
+        auto origin=placed_hud(display,width,height,preferred,choice);
+        static wouff::hud_placement* active=nullptr;
+        static ImVec2 offset{};
+        if(!g_gui||!g_gui->is_open()||!ImGui::IsMouseDown(ImGuiMouseButton_Left))active=nullptr;
+        if(!g_gui||!g_gui->is_open())return origin;
+        ImGui::SetNextWindowPos(origin,ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(width,28.f),ImGuiCond_Always);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));
+        const auto flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoBackground|ImGuiWindowFlags_NoSavedSettings|
+            ImGuiWindowFlags_NoNav|ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_NoBringToFrontOnFocus;
+        if(ImGui::Begin(id,nullptr,flags)){
+            ImGui::InvisibleButton("drag",ImVec2(width,28.f));
+            if(ImGui::IsItemActivated()){
+                active=&choice;const auto mouse=ImGui::GetIO().MousePos;
+                offset={mouse.x-origin.x,mouse.y-origin.y};
+            }
+            if(ImGui::IsItemHovered()||active==&choice)ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+            if(active==&choice&&ImGui::IsMouseDown(ImGuiMouseButton_Left)){
+                const auto mouse=ImGui::GetIO().MousePos;
+                const auto next=wouff::hud_placement::from_position(display.x,display.y,width,height,{mouse.x-offset.x,mouse.y-offset.y});
+                if(next.custom&&!(next==choice)){choice=next;mark_hud_layout_dirty();}
+                origin=placed_hud(display,width,height,preferred,choice);
+            }
+        }
+        ImGui::End();ImGui::PopStyleVar();
+        return origin;
+    }
     static void draw_hud_placement_controls(const char* label,wouff::hud_placement& placement){
         ImGui::PushID(label);
         ensure_hud_layout_loaded();
@@ -204,6 +234,8 @@ namespace big
     };
     struct race_height_player_t { int key=-1; double z=0; bool local=false; char name[96]{}; };
     static std::atomic_bool g_input_overlay_requested{false};
+    static std::atomic<ULONGLONG> g_input_wheel_up_until{0},g_input_wheel_down_until{0},g_mouse_raw_last{0};
+    static std::atomic<int> g_mouse_raw_x{0},g_mouse_raw_y{0};
     static wouff::ghost_session g_ghost_session;
     static wouff::practice_timer g_practice_timer;
     static std::atomic_bool g_speedrun_enabled{false};
@@ -211,7 +243,7 @@ namespace big
     static std::atomic_int g_ghost_command{0};
     static std::atomic_int g_ghost_limit{10};
     struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double gap_cm=0; SDK::FVector2D centre{},top{},bottom{}; bool body=false; };
-    static std::atomic_int g_race_height_world{-1}; // Explicit opt-in for this running host Race only.
+    static std::atomic_bool g_race_height_enabled{false}; // Read-only local HUD; independent of game mode.
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_bool g_checkpoint_scan_requested{false};
     static std::atomic_uint64_t g_rescue_preview_request{0}; // world index and actor index, not UE pointers
@@ -1094,6 +1126,9 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
             constexpr int keys[]={'W','A','S','D',VK_SPACE,VK_SHIFT,VK_CONTROL,VK_LBUTTON,VK_RBUTTON};
             unsigned mask=0;
             for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);++i)if((::GetAsyncKeyState(keys[i])&0x8000)!=0)mask|=(1u<<i);
+            const auto now=::GetTickCount64();
+            if(now<g_input_wheel_up_until.load())mask|=(1u<<9);
+            if(now<g_input_wheel_down_until.load())mask|=(1u<<10);
             g_snap.input_keys=mask;
             g_snap.input_forward=forward;g_snap.input_right=right;g_snap.input_speed=speed;
             g_snap.input_yaw=rotation.Yaw;g_snap.input_pitch=rotation.Pitch;
@@ -1145,19 +1180,12 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
 
     static void snapshot_race_height(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* local) noexcept {
         __try {
-            if(!world||!game||!local||!game->HasAuthority()||!local->HasAuthority()||
-               static_cast<int>(game->Selected_Game_Mode)!=5||!game->GameBegun||game->IsRaceScoreFinalised){
-                g_race_height_world.store(-1);
+            if(!world||!local||!local->IsLocallyControlled()||!g_race_height_enabled.load()){
                 g_snap.race_height_count=0;
                 return;
             }
             const int world_id=world->Index;
             g_snap.race_hud_world=world_id;
-            if(g_race_height_world.load()!=world_id){
-                g_race_height_world.store(-1);
-                g_snap.race_height_count=0;
-                return;
-            }
             static ULONGLONG last_ms=0;
             static int last_world=-1;
             const auto now=::GetTickCount64();
@@ -1174,9 +1202,9 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
             std::snprintf(first.name,sizeof(first.name),"You");
             SDK::APawn* seen[4]{local,nullptr,nullptr,nullptr};
             int count=1;
-            const int records=game->PlayerArray.Num();
-            if(records<1||records>16)return;
-            for(int i=0;i<records && count<4;++i){
+            const int records=game?game->PlayerArray.Num():0;
+            const int bounded_records=records>=0&&records<=16?records:0;
+            for(int i=0;i<bounded_records && count<4;++i){
                 auto* ps=game->PlayerArray[i];
                 if(!ps||ps->bIsInactive||ps->bIsSpectator||ps->bOnlySpectator||ps->bIsABot||ps->bFromPreviousLevel)continue;
                 auto* pawn=ps->PawnPrivate;
@@ -1587,7 +1615,7 @@ static void snapshot_body()
         g_snap.ghost_eligible=false;
         g_snap.ghost_projection_count=0;
         g_snap.split_eligible=false;g_snap.split_map[0]='\0';
-        if(!World || (g_race_height_world.load()>=0 && g_race_height_world.load()!=World->Index)){g_race_height_world.store(-1);g_snap.race_height_count=0;}
+        if(!World)g_snap.race_height_count=0;
         g_snap.world_valid = World != nullptr;
         g_snap.level_valid = Level != nullptr;
         g_snap.controller_source = 0;
@@ -1935,7 +1963,7 @@ static void snapshot_body()
 
     // Inspect the installed PAK files once when the profile menu opens. A selected
     // combobox value is not proof of an installed or mounted profile.
-    struct installed_bhop_t { int known=-1; std::string label="Not checked"; };
+    struct installed_bhop_t { int known=-1; std::string label="Not checked"; bool race_pak=false; };
     static installed_bhop_t inspect_installed_bhop() {
         try {
             wchar_t executable[4096]{};
@@ -1944,7 +1972,7 @@ static void snapshot_body()
             const auto paks=std::filesystem::path(executable).parent_path().parent_path().parent_path()/L"Content"/L"Paks";
             std::error_code ec;
             if(!std::filesystem::is_directory(paks,ec)||ec)return {-1,"PAK folder unavailable"};
-            int gpt=0,claude=0;bool unknown=false;
+            int gpt=0,claude=0;bool unknown=false,race_pak=false;
             for(const auto& entry:std::filesystem::directory_iterator(paks)){
                 const auto path=entry.path();
                 const auto name=path.filename().wstring();
@@ -1958,20 +1986,22 @@ static void snapshot_body()
                     _wcsicmp(name.c_str(),L"JnkProd-BHop_P.pak")==0;
                 // Known owner-supplied profiles are small. Also recognize renamed
                 // copies by exact size and hash, never hash the huge stock PAK.
-                if(!named&&size!=665377&&size!=666126)continue;
+                if(!named&&size!=665377&&size!=666126&&size!=88866)continue;
                 const auto hash=loaded_dll_hash(path);
                 if(hash=="519db5c0eae456cf19394952fdce19d7b55a28163bcb8dfa8c9073a283428cd8")++gpt;
                 else if(hash=="159ab82369962dbcb379bc5e7e2d83b407d473d1efbf32102ecc9bd4bc04767a")++claude;
+                else if(hash=="db6d7a2294ecd401c8eae050cb82ef7773ff2db93d7b014a6397e93aa2776aee")race_pak=true;
                 else if(named)unknown=true;
             }
-            if(unknown||gpt+claude>1)return {-1,"Conflicting or unrecognized B-Hop PAKs"};
-            if(gpt)return {1,"GPT - Strict Revert (verified installed PAK)"};
-            if(claude)return {2,"JnkProd (Claude) (verified installed PAK)"};
-            return {0,"No known B-Hop PAK installed (Vanilla / other)"};
+            if(unknown||gpt+claude>1)return {-1,"Conflicting or unrecognized B-Hop PAKs",race_pak};
+            if(gpt)return {1,"GPT - Strict Revert (verified installed PAK)",race_pak};
+            if(claude)return {2,"JnkProd (Claude) (verified installed PAK)",race_pak};
+            return {0,"No known B-Hop PAK installed (Vanilla / other)",race_pak};
         }catch(...){return {-1,"Could not inspect installed PAKs"};}
     }
+    static const installed_bhop_t& installed_profile_info(){static const auto profile=inspect_installed_bhop();return profile;}
     static void draw_installed_bhop() {
-        static const auto profile=inspect_installed_bhop();
+        const auto& profile=installed_profile_info();
         static bool initialized=false;
         if(!initialized){
             initialized=true;
@@ -2438,7 +2468,7 @@ static void snapshot_body()
         }
         // Separate comparison HUD, not the native player roster.
         const float h=49.f+15.f*count;
-        const ImVec2 origin=placed_hud(display,247.f,h,{display.x-267.f,display.y-h-30.f},ghost_hud_placement);
+        const ImVec2 origin=draggable_hud("##ghost_hud_drag",display,247.f,h,{display.x-267.f,display.y-h-30.f},ghost_hud_placement);
         draw->AddRectFilled(origin,ImVec2{origin.x+247.f,origin.y+h},IM_COL32(13,20,30,215),7.f);
         draw->AddText(ImVec2{origin.x+10,origin.y+7},IM_COL32(226,235,247,255),"GHOST PRACTICE / LOCAL");
         char label[80]{};
@@ -2764,7 +2794,7 @@ static void snapshot_body()
         const size_t first=view.current.size()>2?view.current.size()-2:0;
         const size_t last=std::min(first+5,view.plan.segments.size());
         const float h=82.f+23.f*static_cast<float>(last-first);
-        const ImVec2 origin=placed_hud(display,310.f,h,{20.f,155.f},timer_hud_placement),bottom{origin.x+310.f,origin.y+h};
+        const ImVec2 origin=draggable_hud("##timer_hud_drag",display,310.f,h,{20.f,155.f},timer_hud_placement),bottom{origin.x+310.f,origin.y+h};
         auto* draw=ImGui::GetBackgroundDrawList();
         draw->AddRectFilled(origin,bottom,IM_COL32(13,20,30,225),8.f);
         draw->AddRect(origin,bottom,IM_COL32(88,108,140,200),8.f);
@@ -2793,7 +2823,7 @@ static void snapshot_body()
     }
 
     static void draw_race_height_hud(const game_snapshot_t& snapshot) {
-        if(!snapshot.race_height_visible||snapshot.race_hud_world<0||g_race_height_world.load()!=snapshot.race_hud_world||
+        if(!g_race_height_enabled.load()||!snapshot.race_height_visible||snapshot.race_hud_world<0||
            snapshot.race_height_count<1||snapshot.race_height_count>4)return;
         std::vector<wouff::race_height_sample> samples;
         for(int i=0;i<snapshot.race_height_count;++i){
@@ -2812,25 +2842,26 @@ static void snapshot_body()
         }
         const float width=300.f, map_height=150.f, row_height=23.f;
         const float widget_height=206.f+row_height*static_cast<float>(view.points.size())+(ghosts?18.f:0.f);
-        const ImVec2 origin=placed_hud(display,width,widget_height,{display.x-width-20.f,100.f},race_hud_placement);
+        const ImVec2 origin=draggable_hud("##race_hud_drag",display,width,widget_height,{display.x-width-20.f,100.f},race_hud_placement);
         const ImVec2 bottom{origin.x+width,origin.y+widget_height};
         auto* draw=ImGui::GetBackgroundDrawList();
         constexpr ImU32 colours[]={IM_COL32(91,212,237,255),IM_COL32(255,176,77,255),IM_COL32(189,146,255,255),IM_COL32(111,224,162,255)};
-        draw->AddRectFilled(origin,bottom,IM_COL32(14,19,29,220),9.f);
-        draw->AddRect(origin,bottom,IM_COL32(90,112,147,180),9.f);
+        draw->AddRectFilled({origin.x+2,origin.y+3},{bottom.x+2,bottom.y+3},IM_COL32(0,0,0,70),12.f);
+        draw->AddRectFilled(origin,bottom,IM_COL32(14,17,25,178),12.f);
+        draw->AddRect(origin,bottom,IM_COL32(148,170,210,95),12.f);
         draw->PushClipRect(origin,bottom,true);
-        draw->AddText(ImVec2(origin.x+14,origin.y+10),IM_COL32(230,235,245,255),"RACE  /  HEIGHT GAP");
-        draw->AddText(ImVec2(origin.x+14,origin.y+29),IM_COL32(160,175,195,255),"Private host practice");
+        draw->AddText(ImVec2(origin.x+14,origin.y+10),IM_COL32(230,235,245,255),"HEIGHT MAP / RELATIVE TO YOU");
+        draw->AddText(ImVec2(origin.x+14,origin.y+29),IM_COL32(160,175,195,255),"Above (+) / below (-), in metres");
         const float top=origin.y+50, base=top+map_height;
         const float left=origin.x+20,right=origin.x+180;
         draw->AddRectFilled(ImVec2(left,top),ImVec2(right,base),IM_COL32(24,33,49,245),5.f);
         const float zero_y=base-static_cast<float>((0-low)/(high-low))*map_height;
         draw->AddLine(ImVec2(left,zero_y),ImVec2(right,zero_y),IM_COL32(95,130,165,200),1.f);
         char range[48]{};
-        std::snprintf(range,sizeof(range),"%+.0f m",high/100.);
+        std::snprintf(range,sizeof(range),"Above %+.0f m",high/100.);
         draw->AddText(ImVec2(right+8,top),IM_COL32(180,190,205,255),range);
         draw->AddText(ImVec2(right+8,zero_y-7.f),IM_COL32(180,190,205,255),"YOU");
-        std::snprintf(range,sizeof(range),"%+.0f m",low/100.);
+        std::snprintf(range,sizeof(range),"Below %+.0f m",low/100.);
         draw->AddText(ImVec2(right+8,base-14.f),IM_COL32(180,190,205,255),range);
         for(size_t i=0;i<view.points.size();++i){
             const auto& point=view.points[i];
@@ -2841,7 +2872,8 @@ static void snapshot_body()
             const char* name="Racer";
             for(int j=0;j<snapshot.race_height_count;++j)if(snapshot.race_height_players[j].key==point.key){name=snapshot.race_height_players[j].name;break;}
             char label[144]{};
-            std::snprintf(label,sizeof(label),"%s  %+.1f m",name,point.gap_cm/100.);
+            if(std::abs(point.gap_cm)<.01&&std::strcmp(name,"You")==0)std::snprintf(label,sizeof(label),"You  /  reference");
+            else std::snprintf(label,sizeof(label),"%s  %+.1f m",name,point.gap_cm/100.);
             const float yrow=base+7.f+row_height*static_cast<float>(i);
             draw->AddCircleFilled(ImVec2(origin.x+19,yrow+7.f),4.f,colours[i],12);
             draw->AddText(ImVec2(origin.x+32,yrow),colours[i],label);
@@ -2866,32 +2898,74 @@ static void snapshot_body()
         if(!focus||!::GetWindowThreadProcessId(focus,&pid)||pid!=::GetCurrentProcessId())return;
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<400||display.y<300)return;
-        const ImVec2 origin=placed_hud(display,300.f,194.f,{20.f,display.y-214.f},input_hud_placement),end{origin.x+300.f,origin.y+194.f};
+        constexpr float width=292.f,height=250.f;
+        const ImVec2 preferred=placed_hud(display,width,height,{0,0},{true,97,86});
+        const ImVec2 origin=draggable_hud("##input_hud_drag",display,width,height,preferred,input_hud_placement),end{origin.x+width,origin.y+height};
         auto* draw=ImGui::GetBackgroundDrawList();
-        draw->AddRectFilled(origin,end,IM_COL32(14,19,29,220),9.f);
-        draw->AddRect(origin,end,IM_COL32(90,112,147,180),9.f);
-        draw->AddText(ImVec2(origin.x+12,origin.y+10),IM_COL32(226,235,247,255),"INPUT / LOCAL PLAYER");
-        const auto key=[&](const char* label,unsigned bit,float x,float y,float width){
-            const bool down=(snapshot.input_keys&(1u<<bit))!=0;
-            const ImVec2 p{origin.x+x,origin.y+y},q{p.x+width,p.y+27};
-            draw->AddRectFilled(p,q,down?IM_COL32(68,192,217,240):IM_COL32(34,45,63,230),4.f);
-            draw->AddRect(p,q,down?IM_COL32(180,245,255,255):IM_COL32(76,92,115,180),4.f);
-            const auto size=ImGui::CalcTextSize(label);
-            draw->AddText(ImVec2(p.x+(width-size.x)/2,p.y+(27-size.y)/2),down?IM_COL32(14,19,29,255):IM_COL32(210,223,237,255),label);
-        };
-        key("W",0,46,32,31);
-        key("A",1,12,62,31);key("S",2,46,62,31);key("D",3,80,62,31);
-        key("SHIFT",5,117,32,69);key("CTRL",6,190,32,63);
-        key("SPACE",4,117,62,136);
-        key("LMB",7,12,92,49);key("RMB",8,65,92,49);
+        constexpr ImU32 accent=IM_COL32(147,204,255,255), muted=IM_COL32(177,190,211,255);
+        draw->AddRectFilled({origin.x+2,origin.y+3},{end.x+2,end.y+3},IM_COL32(0,0,0,70),12.f);
+        draw->AddRectFilled(origin,end,IM_COL32(14,17,25,154),12.f);
+        draw->AddRect(origin,end,IM_COL32(148,170,210,65),12.f);
+        draw->AddText(ImVec2(origin.x+14,origin.y+10),IM_COL32(234,241,255,255),"INPUT");
         char text[128]{};
-        std::snprintf(text,sizeof(text),"Axis F %+.2f / R %+.2f",snapshot.input_forward,snapshot.input_right);
-        draw->AddText(ImVec2(origin.x+120,origin.y+96),IM_COL32(210,223,237,255),text);
-        std::snprintf(text,sizeof(text),"Native jump %s  |  Sprint %s  |  Ground %s",snapshot.input_native_jump?"on":"off",snapshot.input_sprinting?"on":"off",snapshot.input_grounded?"yes":"no");
-        draw->AddText(ImVec2(origin.x+12,origin.y+128),IM_COL32(196,210,226,255),text);
-        std::snprintf(text,sizeof(text),"Yaw %.1f  Pitch %.1f  |  %.2f m/s",snapshot.input_yaw,snapshot.input_pitch,snapshot.input_speed/100.);
-        draw->AddText(ImVec2(origin.x+12,origin.y+149),IM_COL32(196,210,226,255),text);
-        draw->AddText(ImVec2(origin.x+12,origin.y+170),IM_COL32(143,160,181,255),"WASD physical keys / native axes");
+        std::snprintf(text,sizeof(text),"%.2f m/s",snapshot.input_speed/100.);
+        const auto speed_size=ImGui::CalcTextSize(text);
+        draw->AddText(ImVec2(end.x-14-speed_size.x,origin.y+10),accent,text);
+        static float level[11]{};
+        const auto key=[&](const char* label,unsigned bit,float x,float y,float w){
+            const bool down=(snapshot.input_keys&(1u<<bit))!=0;
+            const float target=down?1.f:0.f;
+            const float dt=std::clamp(ImGui::GetIO().DeltaTime,0.f,.1f);
+            level[bit]+=(target-level[bit])*std::min(1.f,dt*(down?45.f:13.f));
+            const float a=std::clamp(level[bit],0.f,1.f);
+            const auto v=[](int from,int to,float f){return static_cast<int>(from+(to-from)*f);};
+            const ImVec2 p{origin.x+x,origin.y+y},q{p.x+w,p.y+31.f};
+            draw->AddRectFilled({p.x,p.y+2},{q.x,q.y+2},IM_COL32(4,7,12,175),6.f);
+            draw->AddRectFilled(p,q,IM_COL32(v(22,120,a),v(27,185,a),v(41,255,a),v(222,255,a)),6.f);
+            draw->AddRect(p,q,IM_COL32(v(105,185,a),v(120,225,a),v(147,255,a),v(160,255,a)),6.f,0,1.2f);
+            const auto size=ImGui::CalcTextSize(label);
+            draw->AddText(ImVec2(p.x+(w-size.x)/2,p.y+(31-size.y)/2),
+                IM_COL32(v(231,13,a),v(237,23,a),v(246,46,a),255),label);
+        };
+        // Keyboard-shaped layout and a separate mouse section, not debug cells.
+        key("W",0,54,34,36);
+        key("A",1,14,70,36);key("S",2,54,70,36);key("D",3,94,70,36);
+        key("SHIFT",5,14,106,58);key("CTRL",6,76,106,54);
+        key("SPACE",4,14,142,116);
+        key("LMB",7,144,34,62);key("RMB",8,210,34,68);
+        key("SCROLL UP",9,144,70,134);key("SCROLL DOWN",10,144,106,134);
+        draw->AddText(ImVec2(origin.x+144,origin.y+146),snapshot.input_native_jump?accent:muted,snapshot.input_native_jump?"Jump held":"Jump released");
+        draw->AddText(ImVec2(origin.x+144,origin.y+163),snapshot.input_grounded?muted:accent,snapshot.input_grounded?"Grounded":"Airborne");
+        draw->AddLine(ImVec2(origin.x+14,origin.y+179),ImVec2(end.x-14,origin.y+179),IM_COL32(148,170,210,65),1.f);
+        // Raw mouse deltas already delivered to the game; camera-angle
+        // change is explicitly labelled as fallback if raw input was absent.
+        static double last_yaw=0,last_pitch=0;
+        static bool have_camera=false;
+        static float mx=0,my=0;
+        const double yaw_delta=have_camera?std::remainder(snapshot.input_yaw-last_yaw,360.):0.;
+        const double pitch_delta=have_camera?snapshot.input_pitch-last_pitch:0.;
+        last_yaw=snapshot.input_yaw;last_pitch=snapshot.input_pitch;have_camera=true;
+        const auto now=::GetTickCount64(),raw_last=g_mouse_raw_last.load();
+        const int dx=g_mouse_raw_x.exchange(0),dy=g_mouse_raw_y.exchange(0);
+        const bool raw=raw_last&&now-raw_last<5000;
+        const float tx=raw?static_cast<float>(std::clamp(dx,-128,128))/32.f:static_cast<float>(yaw_delta)/4.f;
+        const float ty=raw?static_cast<float>(std::clamp(dy,-128,128))/32.f:static_cast<float>(-pitch_delta)/4.f;
+        const float decay=std::max(0.f,1.f-std::clamp(ImGui::GetIO().DeltaTime,0.f,.1f)*12.f);
+        mx=std::clamp(mx*decay+tx,-1.f,1.f);my=std::clamp(my*decay+ty,-1.f,1.f);
+        const float length=std::sqrt(mx*mx+my*my);
+        const float divisor=std::max(1.f,length);
+        const ImVec2 centre{origin.x+239.f,origin.y+214.f};
+        const ImVec2 pointer{centre.x+23.f*mx/divisor,centre.y+23.f*my/divisor};
+        draw->AddCircleFilled(centre,27.f,IM_COL32(19,24,39,212),32);
+        draw->AddCircle(centre,27.f,IM_COL32(148,170,210,190),32,1.3f);
+        draw->AddCircleFilled(centre,3.2f,muted,12);
+        draw->AddLine(centre,pointer,accent,2.f);
+        draw->AddCircleFilled(pointer,4.2f,accent,16);
+        draw->AddText(ImVec2(origin.x+14,origin.y+185),accent,raw?"MOUSE MOTION":"CAMERA MOTION");
+        std::snprintf(text,sizeof(text),"F %+.2f / R %+.2f",snapshot.input_forward,snapshot.input_right);
+        draw->AddText(ImVec2(origin.x+14,origin.y+203),muted,text);
+        std::snprintf(text,sizeof(text),"Yaw %.0f  Pitch %.0f",snapshot.input_yaw,snapshot.input_pitch);
+        draw->AddText(ImVec2(origin.x+14,origin.y+221),muted,text);
     }
 
 	void gui::dx_on_tick()
@@ -3161,24 +3235,12 @@ static void snapshot_body()
                         else ImGui::TextDisabled("Not applied. Host Race lobby required.");
                         ImGui::SeparatorText("Race settings");
                         ImGui::TextDisabled("Host-only Race controls. Use in private lobbies.");
-                        bool height_hud=s_snap.race_hud_world>=0 && g_race_height_world.load()==s_snap.race_hud_world;
-                        if(s_snap.race_hud_world<0)ImGui::BeginDisabled();
-                        if(ImGui::Checkbox("Height minimap (private host Race)",&height_hud))g_race_height_world.store(height_hud?s_snap.race_hud_world:-1);
-                        if(s_snap.race_hud_world<0){ImGui::EndDisabled();ImGui::TextDisabled("Available during an active host Race.");}
-                        else ImGui::TextDisabled("Only enable with consenting players; height gaps are not official ranks.");
+                        bool height_hud=g_race_height_enabled.load();
+                        if(ImGui::Checkbox("Height minimap",&height_hud))g_race_height_enabled.store(height_hud);
+                        if(height_hud&&!s_snap.race_height_visible)ImGui::TextDisabled("Waiting for a local character.");
+                        ImGui::TextDisabled("Shows the local character and available player positions.");
                         draw_hud_placement_controls("Customize minimap placement",race_hud_placement);
                         draw_ghost_controls(s_snap);
-                        bool race=wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock);
-                        if(ImGui::Checkbox("Race 1-4",&race))
-                            wouff::feature_registry::set(wouff::feature_id::native_race_unlock,race);
-                        draw_installed_bhop();
-                        int profile=g_requested_race_bhop.load();
-                        const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
-                        if(ImGui::Combo("Race B-Hop profile",&profile,profiles,3)) g_requested_race_bhop.store(profile);
-                        ImGui::TextWrapped("Race profile is separate from the normal practice preference. A cooked Blueprint PAK is global until restart; live mode switching and peer synchronization are not implemented yet.");
-                        if(profile!=0) ImGui::TextDisabled("Private lobbies only. The local PAK determines the actual movement rules.");
-                        draw_profile_restart(g_renderer->m_window_handle,race,profile,g_unchained_requested.load());
-
                         if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
                             else ImGui::TextDisabled("Active player count unavailable.");
                             ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
@@ -3194,13 +3256,13 @@ static void snapshot_body()
                     else if(selected_tab==7)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"B-HOP — NORMAL PRACTICE");
-                        ImGui::TextWrapped("Independent preference for normal solo or private practice. Race uses its own host settings.");
+                        ImGui::TextWrapped("Choose B-Hop here or in the startup launcher. The installed PAK applies to this game launch.");
                         draw_installed_bhop();
                         int profile=g_requested_normal_bhop.load();
                         const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
                         if(ImGui::Combo("Normal B-Hop profile",&profile,profiles,3)) g_requested_normal_bhop.store(profile);
                         ImGui::TextWrapped("The cooked B-Hop profile takes effect at game startup and is global for that process.");
-                        draw_profile_restart(g_renderer->m_window_handle,wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock),profile,g_unchained_requested.load());
+                        draw_profile_restart(g_renderer->m_window_handle,installed_profile_info().race_pak,profile,g_unchained_requested.load());
                     }
                     else if(selected_tab==6)
                     {
@@ -3208,7 +3270,7 @@ static void snapshot_body()
                         bool unchained=g_unchained_requested.load();
                         if(ImGui::Checkbox("Unchained (next launch)",&unchained))g_unchained_requested.store(unchained);
                         ImGui::TextWrapped("Unchained (next launch) applies the selected PAK when restarting.");
-                        draw_profile_restart(g_renderer->m_window_handle,wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock),g_requested_normal_bhop.load(),unchained);
+                        draw_profile_restart(g_renderer->m_window_handle,installed_profile_info().race_pak,g_requested_normal_bhop.load(),unchained);
 
                     }
                     else if (selected_tab==4)
@@ -3217,17 +3279,14 @@ static void snapshot_body()
                         ImGui::TextWrapped("Read-only local character sampling on each game-thread tick. Start before a jump or pad interaction; stop and export afterwards.");
                         static std::string csv_status;
                         static std::string last_csv_path;
+                        static std::filesystem::path last_csv_file;
+                        static bool detailed_capture=true;
                         if (!g_character_telemetry.running()) {
+                            ImGui::Checkbox("Detailed physics (recommended)",&detailed_capture);
                             if (ImGui::Button("Start recording")) {
-                                try {g_character_calibration_enabled.store(false);g_character_telemetry.start();csv_status="Recording basic physics.";}
+                                try {g_character_calibration_enabled.store(detailed_capture);g_character_telemetry.start();csv_status=detailed_capture?"Recording detailed local physics.":"Recording basic physics.";}
                                 catch (...) {csv_status="Recording allocation failed";}
                             }
-                            ImGui::SameLine();
-                            if(ImGui::Button("Start calibration capture")){
-                                try {g_character_calibration_enabled.store(true);g_character_telemetry.start();csv_status="Recording detailed local physics.";}
-                                catch (...) {csv_status="Recording allocation failed";}
-                            }
-                            ImGui::TextWrapped("Calibration adds separate body mass, position, angular velocity and native game delta. Use a short vanilla practice attempt for comparison.");
                         } else {
                             if(ImGui::Button("Stop recording")){g_character_telemetry.stop();csv_status="Stopped";}
                             ImGui::SameLine();ImGui::TextDisabled(g_character_calibration_enabled.load()?"Detailed calibration capture":"Basic capture");
@@ -3240,12 +3299,26 @@ static void snapshot_body()
                                 auto path=g_file_manager.get_project_file(fname.c_str()).get_path();
                                 if(g_character_telemetry.write_csv(path)){
                                     const auto utf8=path.u8string();
-                                    last_csv_path=std::string(utf8.begin(),utf8.end());
+                                    last_csv_path=std::string(utf8.begin(),utf8.end());last_csv_file=path;
                                     csv_status="Saved: "+last_csv_path;
                                 }else csv_status="CSV write failed";
                             } catch (...) { csv_status="CSV export failed"; }
                         }
-                        if(!last_csv_path.empty()&&ImGui::Button("Copy latest CSV path"))ImGui::SetClipboardText(last_csv_path.c_str());
+                        if(!last_csv_path.empty()){
+                            if(ImGui::Button("Show CSV in Explorer")){
+                                try{
+                                    wchar_t windows[4096]{};auto n=::GetWindowsDirectoryW(windows,4096);
+                                    if(!n||n>=4096)throw std::runtime_error("Windows path unavailable");
+                                    const auto explorer=std::filesystem::path(windows)/L"explorer.exe";
+                                    std::wstring command=L"\""+explorer.wstring()+L"\" /select,\""+last_csv_file.wstring()+L"\"";
+                                    STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+                                    if(!::CreateProcessW(explorer.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))throw std::runtime_error("Explorer unavailable");
+                                    ::CloseHandle(pi.hThread);::CloseHandle(pi.hProcess);
+                                }catch(...){csv_status="Could not open Explorer; copy the CSV path instead.";}
+                            }
+                            ImGui::SameLine();
+                            if(ImGui::Button("Copy latest CSV path"))ImGui::SetClipboardText(last_csv_path.c_str());
+                        }
                         ImGui::TextWrapped("%s",csv_status.c_str());
                         ImGui::TextDisabled("Frame samples are not a complete substep/ProcessEvent trace.");
                     }
@@ -3276,6 +3349,17 @@ static void snapshot_body()
                             ImGui::PopID();
                         }
                         ImGui::SeparatorText("Runtime diagnostics");
+                        DWORD console_pids[2]{};
+                        const HWND diagnostic_console=::GetConsoleWindow();
+                        if(diagnostic_console&&::GetConsoleProcessList(console_pids,2)==1&&console_pids[0]==::GetCurrentProcessId()){
+                            bool visible=::IsWindowVisible(diagnostic_console)!=FALSE;
+                            if(ImGui::Checkbox("Show diagnostic console",&visible))::ShowWindow(diagnostic_console,visible?SW_SHOW:SW_HIDE);
+                        }
+                        if(ImGui::Button("Copy log file path")){
+                            const auto path=g_file_manager.get_project_file("./LogOutput.log").get_path().string();
+                            ImGui::SetClipboardText(path.c_str());
+                        }
+
                         static bool copied_build_report=false;
                         if(ImGui::Button("Copy loaded build diagnostics")){
                             const auto report=build_support_report(s_snap,s_snap_valid);
@@ -3448,11 +3532,13 @@ static void snapshot_body()
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "VISUALS / DEBUG");
                         bool input_overlay=g_input_overlay_requested.load();
-                        if(ImGui::Checkbox("Enable local Input Overlay",&input_overlay))g_input_overlay_requested.store(input_overlay);
+                        if(ImGui::Checkbox("Enable local Input Overlay",&input_overlay)){
+                            g_input_overlay_requested.store(input_overlay);g_input_wheel_up_until.store(0);g_input_wheel_down_until.store(0);g_mouse_raw_x.store(0);g_mouse_raw_y.store(0);g_mouse_raw_last.store(0);
+                        }
                         ImGui::TextDisabled("Physical WASD / mouse buttons and native movement axes, only while the game is focused.");
                         ImGui::TextDisabled("Optional overlays; nothing enabled automatically.");
                         draw_hud_placement_controls("Customize input overlay placement",input_hud_placement);
-                        ImGui::TextDisabled("Legacy movable widgets can still be dragged while the menu is open.");
+                        ImGui::TextDisabled("Open INSERT and drag a HUD by its title. Positions save automatically.");
                         bool hitboxes=wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug);
                         if(ImGui::Checkbox("Enable Hitbox Debug",&hitboxes))
                             wouff::feature_registry::set(wouff::feature_id::hitbox_debug,hitboxes);
@@ -3934,6 +4020,29 @@ static void snapshot_body()
 			request_teleport(*g_latest_saved_position);
 		}
 
+        if(msg==WM_KILLFOCUS){g_input_wheel_up_until.store(0);g_input_wheel_down_until.store(0);g_mouse_raw_x.store(0);g_mouse_raw_y.store(0);g_mouse_raw_last.store(0);}
+        if(msg==WM_INPUT&&!m_is_open&&g_input_overlay_requested.load()){
+            DWORD pid=0;const auto focus=::GetForegroundWindow();
+            if(focus&&::GetWindowThreadProcessId(focus,&pid)&&pid==::GetCurrentProcessId()){
+                RAWINPUT raw{};UINT size=sizeof(raw);
+                const auto read=::GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam),RID_INPUT,&raw,&size,sizeof(RAWINPUTHEADER));
+                if(read!=static_cast<UINT>(-1)&&read>=sizeof(RAWINPUTHEADER)&&raw.header.dwType==RIM_TYPEMOUSE&&
+                   !(raw.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE)){
+                    g_mouse_raw_x.fetch_add(static_cast<int>(std::clamp(raw.data.mouse.lLastX,-1024L,1024L)));
+                    g_mouse_raw_y.fetch_add(static_cast<int>(std::clamp(raw.data.mouse.lLastY,-1024L,1024L)));
+                    g_mouse_raw_last.store(::GetTickCount64());
+                }
+            }
+        }
+        if(msg==WM_MOUSEWHEEL&&!m_is_open&&g_input_overlay_requested.load()){
+            DWORD pid=0;const auto focus=::GetForegroundWindow();
+            if(focus&&::GetWindowThreadProcessId(focus,&pid)&&pid==::GetCurrentProcessId()){
+                const auto until=::GetTickCount64()+125;
+                const auto wheel=GET_WHEEL_DELTA_WPARAM(wparam);
+                if(wheel>0)g_input_wheel_up_until.store(until);
+                else if(wheel<0)g_input_wheel_down_until.store(until);
+            }
+        }
         if (msg == WM_MOUSEWHEEL && !m_is_open &&
             wouff::feature_registry::enabled(wouff::feature_id::fly_mode) &&
             g_wouff_fly_mode_state.load(std::memory_order_acquire) &&

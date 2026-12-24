@@ -27,6 +27,18 @@ credit = [
     indent + '}\n',
 ]
 lines[at + 1 : at + 1] = credit
+# The logger already writes LogOutput.log. Do not steal a terminal that was
+# already attached to another process; hide only our own console.
+console_marker = 'auto logger_instance = std::make_unique<logger>(rom::g_project_name, g_file_manager.get_project_file("./LogOutput.log"));'
+console_indices = [i for i,line in enumerate(lines) if console_marker in line]
+assert len(console_indices)==1, "Logger initialization marker changed"
+ci=console_indices[0]
+pfx=lines[ci].split('auto logger_instance')[0]
+lines[ci+1:ci+1]=[
+    pfx+'DWORD console_pids[2]{};\n',
+    pfx+'if (::GetConsoleProcessList(console_pids, 2)==1 && console_pids[0]==::GetCurrentProcessId())\n',
+    pfx+'    if (const HWND console=::GetConsoleWindow()) ::ShowWindow(console, SW_HIDE);\n',
+]
 main.write_text("".join(lines), encoding="utf-8")
 
 gui = root / "src/gui/gui.cpp"

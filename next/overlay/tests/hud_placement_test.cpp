@@ -19,7 +19,16 @@ int main(){
     auto g=hud_placement::locate(-1,600,300,194,{0,0},{});
     assert(g.x==0&&g.y==0);
 
+    const auto mid=hud_placement::from_position(800,600,300,194,{250,203});
+    assert(mid.custom&&mid.horizontal==50&&mid.vertical==50);
+    const auto edge=hud_placement::from_position(800,600,300,194,{999,-80});
+    assert(edge.custom&&edge.horizontal==100&&edge.vertical==0);
+    const auto tiny=hud_placement::from_position(200,100,300,194,{50,50});
+    assert(tiny.custom&&tiny.horizontal==0&&tiny.vertical==0);
+    const auto invalid_drag=hud_placement::from_position(800,600,300,194,{std::numeric_limits<float>::quiet_NaN(),0});
+    assert(!invalid_drag.custom);
     wouff::hud_layout_settings settings;
+    assert(settings.input.horizontal==97&&settings.input.vertical==86);
     settings.input={true,14,83};settings.ghost={true,99,0};
     std::stringstream saved;assert(wouff::write_hud_layout(saved,settings));
     auto loaded=wouff::read_hud_layout(saved);assert(loaded&&*loaded==settings);

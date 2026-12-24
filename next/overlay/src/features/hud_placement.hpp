@@ -16,6 +16,22 @@ struct hud_placement {
     int horizontal=0,vertical=0;
     bool operator==(const hud_placement&) const = default;
 
+    static hud_placement from_position(float screen_w,float screen_h,float width,float height,
+                                       hud_position target,float margin=8.f) noexcept {
+        if(!std::isfinite(screen_w)||!std::isfinite(screen_h)||!std::isfinite(width)||!std::isfinite(height)||
+           !std::isfinite(target.x)||!std::isfinite(target.y)||!std::isfinite(margin)||
+           screen_w<=0.f||screen_h<=0.f||width<=0.f||height<=0.f)return {};
+        margin=std::max(0.f,margin);
+        const float safe_x=width+margin*2.f<=screen_w?margin:0.f;
+        const float safe_y=height+margin*2.f<=screen_h?margin:0.f;
+        const float max_x=std::max(safe_x,screen_w-width-safe_x);
+        const float max_y=std::max(safe_y,screen_h-height-safe_y);
+        const auto scale=[](float v,float lo,float hi){
+            return hi>lo?static_cast<int>(std::lround(100.f*std::clamp((v-lo)/(hi-lo),0.f,1.f))):0;
+        };
+        return {true,scale(target.x,safe_x,max_x),scale(target.y,safe_y,max_y)};
+    }
+
     static hud_position locate(float screen_w,float screen_h,float width,float height,
                                hud_position preferred,const hud_placement& choice,float margin=8.f) noexcept {
         if(!std::isfinite(screen_w)||!std::isfinite(screen_h)||!std::isfinite(width)||!std::isfinite(height)||
@@ -37,7 +53,7 @@ struct hud_placement {
 };
 
 struct hud_layout_settings {
-    hud_placement input{false,0,100},race{false,100,10},ghost{false,100,100},timer{false,0,25};
+    hud_placement input{false,97,86},race{false,100,10},ghost{false,100,100},timer{false,0,25};
     bool operator==(const hud_layout_settings&) const = default;
 };
 inline bool valid_hud_layout(const hud_layout_settings& s) noexcept {
