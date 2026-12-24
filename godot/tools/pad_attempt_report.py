@@ -18,6 +18,8 @@ MAX_FILE_BYTES = 100 * 1024 * 1024
 WINDOW_US = 150_000
 MAX_GAP_US = 50_000
 MAX_APEX_US = 8_000_000
+MAX_GROUPS = 128
+GROUP_RADIUS_CM = 100.0
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,10 @@ class Frame:
     grounded: bool
     z: float
     vz: float
+    x: float | None = None
+    y: float | None = None
+    capsule_vz: float | None = None
+    ground_component: int | None = None
 
 
 def flag(row, key):
@@ -40,6 +46,12 @@ def flag(row, key):
     if value not in ("0", "1"):
         raise ValueError(f"invalid {key}")
     return value == "1"
+
+
+def optional_float(row,key):
+    if key not in row or not row[key]:return None
+    value=float(row[key])
+    return value if math.isfinite(value) else None
 
 
 def parse(rows):
@@ -56,7 +68,10 @@ def parse(rows):
         f = Frame(tick, us, world, pawn,
                   flag(r, "valid") and flag(r, "native_jump_valid") and not flag(r, "fly") and not flag(r, "wings"),
                   flag(r, "bouncing"), flag(r, "native_jump_down"), flag(r, "input_focused"),
-                  flag(r, "grounded"), z, vz)
+                  flag(r, "grounded"), z, vz,
+                  optional_float(r,"location_x"),optional_float(r,"location_y"),
+                  optional_float(r,"capsule_velocity_z"),
+                  int(r["ground_component_index"]) if r.get("ground_component_index") else None)
         frames.append(f)
     return frames
 
@@ -67,8 +82,36 @@ def consecutive(a, b):
             b.tick == a.tick + 1 and 0 < b.us - a.us <= MAX_GAP_US)
 
 
+def strongest_positive_delta(window, marker_us, field):
+    candidates=[]
+    for a,b in zip(window,window[1:]):
+        if abs(b.us-marker_us)>WINDOW_US:continue
+        va,vb=getattr(a,field),getattr(b,field)
+        if va is None or vb is None:continue
+        change=vb-va
+        if change>0 and math.isfinite(change):
+            candidates.append((change,b.us-marker_us,b.us-a.us))
+    if not candidates:return None
+    change,offset,dt=max(candidates,key=lambda x:x[0])
+    return {"delta_cm_s":round(change,4),"offset_ms":offset/1000,"sample_interval_ms":dt/1000}
+
+
+def local_group(groups, f):
+    # Anonymous spatial comparison groups, NOT confirmed pad identity.
+    if f.x is None or f.y is None:return None
+    pos=(f.x,f.y,f.z)
+    component=f.ground_component if f.ground_component is not None and f.ground_component>=0 else None
+    for i,group in enumerate(groups):
+        if group["world"]!=f.world or group["pawn"]!=f.pawn or group["component"]!=component:continue
+        if math.dist(pos,group["anchor"])<=GROUP_RADIUS_CM:return i+1
+    if len(groups)>=MAX_GROUPS:return None
+    groups.append({"world":f.world,"pawn":f.pawn,"component":component,"anchor":pos})
+    return len(groups)
+
+
 def inspect(frames):
     episodes = []
+    spatial_groups=[]
     rejected = {"incomplete_window": 0, "discontinuity": 0, "no_observed_apex": 0, "second_bounce": 0, "later_jump": 0}
     left = right = 0
     for i in range(1, len(frames)):
@@ -114,7 +157,11 @@ def inspect(frames):
         if apex is None:
             rejected[rejected_reason] += 1
             continue
+        window=frames[left:right+1]
         episodes.append({"bounce_sample_tick":f.tick,"mode":mode,
+                         "local_comparison_group":local_group(spatial_groups,f),
+                         "largest_observed_sphere_vz_gain":strongest_positive_delta(window,f.us,"vz"),
+                         "largest_observed_capsule_vz_gain":strongest_positive_delta(window,f.us,"capsule_vz"),
                          "native_jump_edge_offset_ms":[v/1000 for v in edges],
                          "observed_apex_gain_m":round((highest-f.z)/100,4),
                          "observed_time_to_apex_ms":(apex.us-f.us)/1000})
@@ -123,7 +170,20 @@ def inspect(frames):
         gains = [x["observed_apex_gain_m"] for x in episodes if x["mode"]==mode]
         if gains:
             groups[mode]={"n":len(gains),"median_observed_gain_m":median(gains),"range_m":[min(gains),max(gains)]}
+    local_comparisons=[]
+    for i,_ in enumerate(spatial_groups,1):
+        selected=[x for x in episodes if x["local_comparison_group"]==i]
+        baseline=[x["observed_apex_gain_m"] for x in selected if x["mode"]=="no_observed_jump"]
+        with_edge=[x["observed_apex_gain_m"] for x in selected if x["mode"]=="single_observed_edge"]
+        item={"group":i,"episode_count":len(selected),"baseline_count":len(baseline),"single_edge_count":len(with_edge)}
+        if baseline and with_edge:
+            item["baseline_median_m"]=median(baseline)
+            item["single_edge_median_m"]=median(with_edge)
+            item["observed_median_difference_m"]=round(median(with_edge)-median(baseline),4)
+        local_comparisons.append(item)
     return {"status":"observational_only", "same_pad_verified":False,
+            "local_comparison_radius_cm":GROUP_RADIUS_CM,"local_comparisons":local_comparisons,
+            "sample_deltas_are_not_impulse_measurements":True,
             "exact_contact_or_substep_verified":False, "accepted_episodes":episodes,
             "rejected":rejected,"unmatched_groups":groups}
 

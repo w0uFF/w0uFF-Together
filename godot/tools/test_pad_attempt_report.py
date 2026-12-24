@@ -30,6 +30,30 @@ class TestPadAttemptReport(unittest.TestCase):
     def test_later_jump_rejected(self):
         frames=sequence()
         self.assertEqual(inspect([replace(f,jump=True) if f.tick==55 else f for f in frames])["rejected"]["later_jump"],1)
+    def test_anonymous_local_comparison_and_body_deltas(self):
+        base=[replace(f,jump=False,x=1000.,y=-2500.,capsule_vz=500. if f.tick>=31 else 0.,ground_component=99) for f in sequence()]
+        edge=[replace(f,tick=f.tick+100,us=f.us+1_000_000,x=1030.,y=-2480.,z=f.z*1.2,ground_component=99) for f in sequence()]
+        report=inspect(base+edge)
+        self.assertFalse(report["same_pad_verified"])
+        self.assertTrue(report["sample_deltas_are_not_impulse_measurements"])
+        self.assertEqual(len(report["accepted_episodes"]),2)
+        a,b=report["accepted_episodes"]
+        self.assertEqual(a["local_comparison_group"],b["local_comparison_group"])
+        self.assertEqual(a["largest_observed_sphere_vz_gain"]["delta_cm_s"],310.)
+        self.assertEqual(a["largest_observed_capsule_vz_gain"],{"delta_cm_s":500.,"offset_ms":10.,"sample_interval_ms":10.})
+        self.assertIsNone(b["largest_observed_capsule_vz_gain"])
+        self.assertEqual(report["local_comparisons"][0]["observed_median_difference_m"],2.)
+        self.assertNotIn("anchor",report["local_comparisons"][0])
+
+    def test_different_position_component_and_identity_separated(self):
+        base=[replace(f,x=10.,y=20.,ground_component=5) for f in sequence()]
+        runs=[base]
+        for j,fields in enumerate([{"x":200.},{"ground_component":6},{"world":2}],1):
+            runs.append([replace(f,tick=f.tick+100*j,us=f.us+1_000_000*j,**fields) for f in base])
+        r=inspect([f for run in runs for f in run])
+        self.assertEqual(len(r["local_comparisons"]),4)
+        self.assertEqual([x["local_comparison_group"] for x in r["accepted_episodes"]],[1,2,3,4])
+
     def test_nonfinite_or_legacy_rejected(self):
         r=dict(tick="1",elapsed_us="1",world_index="1",pawn_index="1",location_z="nan",sphere_velocity_z="0")
         with self.assertRaises(ValueError):parse([r])
