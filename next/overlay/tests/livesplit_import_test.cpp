@@ -16,5 +16,8 @@ int main(){
  assert(!import_lss("<!DOCTYPE Run [<!ENTITY x SYSTEM 'file:///C:/Windows/win.ini'>]><Run><Segments><Segment><Name>&x;</Name></Segment></Segments></Run>","Map"));
  assert(!import_lss("<Run><GameName>Other Game</GameName><Segments><Segment><Name>A</Name></Segment></Segments></Run>","Map"));
  assert(!import_lss("<Run><Segments><Segment><Name>A</Name>","Map"));
+ split_plan match{"L_Game02",{{"The Car Race (313m)",split_gate::manual,{0,0,0},500,3000,3000},{"Car race experiment",split_gate::manual,{0,0,0},500,4000,1000}},1};
+ assert(attach_classic_reference_gates(match)==1&&match.segments[0].gate==split_gate::sphere&&match.segments[0].pb_ms==3000&&match.segments[1].gate==split_gate::manual);
+ match.map="OtherMap";assert(attach_classic_reference_gates(match)==0);
  std::cout<<"LIVESPLIT_IMPORT_XMLLITE_OK\n";
 }
