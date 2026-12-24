@@ -24,6 +24,19 @@ int main(){
     std::stringstream trailing("WOUFF_GHOST_V1\nMap_A Build Label 0 1\n0 0 0 0 0\nadditional data\n");assert(!read_ghost_archive(trailing));
     std::stringstream oversize("WOUFF_GHOST_V1\n"+std::string(400,'a'));assert(!read_ghost_archive(oversize));
 
+    std::stringstream preview_stream;assert(write_ghost_archive(preview_stream,r));
+    auto preview=read_ghost_preview(preview_stream);
+    assert(preview&&preview->pose_count==3&&preview->start.z==100&&preview->label=="Practice_1");
+    assert(ghost_preview_compatible(*preview,"Map_A","SteamBuild_123",{0,100,0,100,0}));
+    assert(!ghost_preview_compatible(*preview,"Map_B","SteamBuild_123",{0,0,0,100,0}));
+    assert(!ghost_preview_compatible(*preview,"Map_A","SteamBuild_123",{0,201,0,100,0}));
+    // Preview accepts only a header and first row; complete parsing still rejects malformed tail.
+    std::stringstream malformed_preview("WOUFF_GHOST_V1\nMap Build Run 0 2\n0 0 0 0 0\ninvalid\n");
+    assert(read_ghost_preview(malformed_preview));
+    malformed_preview.clear();malformed_preview.seekg(0);assert(!read_ghost_archive(malformed_preview));
+    std::stringstream bad_first("WOUFF_GHOST_V1\nMap Build Run 0 1\n50 0 0 0 0\n");
+    assert(!read_ghost_preview(bad_first));
+
     // Deterministic malformed-file regression; never trusts input metadata.
     std::mt19937 rng(17313);
     const std::string base="WOUFF_GHOST_V1\nMap Build Run 0 3\n0 0 0 0 0\n50 1 2 3 4\n100 5 6 7 8\n";
