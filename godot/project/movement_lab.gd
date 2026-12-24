@@ -10,6 +10,10 @@ const PAD_DELTA_V := 30.0
 const PAD_DELAY_TICKS := 3 # ceil(0.01 * 240); actual UE frame placement needs calibration.
 const PAD_COOLDOWN_TICKS := 72
 const LAB_DEMO_JUMP_TICK := 321 # Measured synthetic lab sequence; NOT a native-game timing.
+# Fit of one owner-supplied historical native session; profile is unverified.
+const OBSERVED_GRAVITY := 17.2288063232
+const OBSERVED_DAMPING := 0.09810184625
+const OBSERVED_LAUNCH := 8.3274066162
 const MAX_FALL := 35.0
 const START := Vector3(0, 0.96, 3.0)
 const PAD_CENTER := Vector3(0, 0, -7.0)
@@ -54,6 +58,10 @@ var sweep_offset := -1000 # baseline without jump
 var sweep_base_tick := -1
 var first_contact_tick := -1
 var air_smoke := false
+var observed_smoke := false
+var observed_start_y := 0.0
+var observed_launch_v := 0.0
+var observed_jumps := 0
 var movement_model := "legacy"
 var air_accel_ticks := 0
 var air_blocked_ticks := 0
@@ -70,8 +78,10 @@ func _ready() -> void:
 	sweep_mode="--pad-sweep" in OS.get_cmdline_user_args()
 	air_smoke="--smoke-air" in OS.get_cmdline_user_args()
 	if air_smoke:movement_model="projection_air"
+	observed_smoke="--smoke-observed" in OS.get_cmdline_user_args()
+	if observed_smoke:movement_model="observed_vertical";smoke_duration=240
 	ghost_smoke="--smoke-ghosts" in OS.get_cmdline_user_args()
-	smoke="--smoke-lab" in OS.get_cmdline_user_args() or ghost_smoke or sweep_mode or air_smoke
+	smoke="--smoke-lab" in OS.get_cmdline_user_args() or ghost_smoke or sweep_mode or air_smoke or observed_smoke
 	if ghost_smoke:
 		ghost_test_directory="user://ghost_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
 	build_scene()
@@ -80,7 +90,13 @@ func _ready() -> void:
 	if smoke:
 		mode="SCRIPTED SMOKE"
 		if air_smoke:load_air_trial()
+		elif observed_smoke:load_observed_trial()
 		else:load_pad_trial(-1)
+
+func load_observed_trial() -> void:
+	replay.clear()
+	for i in range(smoke_duration):
+		replay.append({"move_x":0.0,"move_y":0.0,"jump":i==0,"mouse_x":0.0,"mouse_y":0.0})
 
 func load_air_trial() -> void:
 	replay.clear()
@@ -137,7 +153,7 @@ func build_scene() -> void:
 	mode_label=Label.new();mode_label.add_theme_font_size_override("font_size",22);content.add_child(mode_label)
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model\nF2 browser\nResearch approximation — not an official TAS run";content.add_child(help)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -154,7 +170,7 @@ func reset_run() -> void:
 		player.queue_free()
 	create_player()
 	player.global_position=START;player.velocity=Vector3.ZERO
-	tick=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
+	tick=0;observed_jumps=0;observed_launch_v=0;observed_start_y=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
 
 func _unhandled_input(event: InputEvent) -> void:
 	if smoke:return
@@ -180,8 +196,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:recording.clear();ghost_frames.clear();reset_run();mode="RECORDING";ghost_status="Recording a new run."
 			KEY_F11:
 				if mode!="MANUAL":ghost_status="Reset or save before changing the research model.";return
-				movement_model="projection_air" if movement_model=="legacy" else "legacy"
+				movement_model="legacy" if movement_model=="projection_air" else "projection_air"
 				refresh_ghosts();reset_run();ghost_status="Air model changed; compatible ghost histories only."
+			KEY_F12:
+				if mode!="MANUAL":ghost_status="Reset or save before changing the research model.";return
+				movement_model="legacy" if movement_model=="observed_vertical" else "observed_vertical"
+				refresh_ghosts();reset_run();ghost_status="Vertical session fit selected; pad is still synthetic." if movement_model=="observed_vertical" else "Legacy model selected; compatible ghost histories only."
 			KEY_F9,KEY_F10:
 				if mode=="RECORDING":ghost_status="Save or reset the active recording first.";return
 				movement_model="legacy";refresh_ghosts()
@@ -216,6 +236,21 @@ func _physics_process(delta: float) -> void:
 			if smoke:
 				var digest:=str("\n".join(digest_rows)).sha256_text()
 				if sweep_mode:finish_sweep_trial(digest);return
+				if observed_smoke:
+					var height:=max_altitude-observed_start_y
+					print("OBSERVED_VERTICAL_SMOKE round=",smoke_round," launch_m_s=",observed_launch_v," apex_delta_m=",height," hash=",digest)
+					if observed_jumps!=1 or pad_contacts!=0 or observed_launch_v<8.2 or observed_launch_v>8.35 or height<1.7 or height>2.2:
+						get_tree().quit(18);return
+					if smoke_round==0:
+						smoke_first_hash=digest;smoke_round=1;reset_run();load_observed_trial();return
+					var fixture_dir="user://observed_model_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
+					var fixture=[[0,0,0,0],[8,1,1,1]]
+					for model in GhostArchive.MODELS:
+						if GhostArchive.save(fixture,fixture_dir,model).is_empty():get_tree().quit(20);return
+					for model in GhostArchive.MODELS:
+						if GhostArchive.load_recent(fixture_dir,10,model).size()!=1:get_tree().quit(21);return
+					print("OBSERVED_MODEL_GHOST_ISOLATION_OK")
+					get_tree().quit(0 if smoke_first_hash==digest else 19);return
 				print("MOVEMENT_LAB_SMOKE ","round=",smoke_round," pad_contacts=",pad_contacts," pad_impulses=",pad_impulses," apex_m=",max_altitude," replay_sha256=",digest)
 				if air_smoke:
 					print("AIR_RESEARCH_SMOKE round=",smoke_round," accel_ticks=",air_accel_ticks," blocked_ticks=",air_blocked_ticks," peak_m_s=",air_peak_speed," hash=",digest," mm_hash=",str("\n".join(air_quantized_rows)).sha256_text())
@@ -284,9 +319,18 @@ func _physics_process(delta: float) -> void:
 	else:
 		var accel:=calibration_ground_acceleration if grounded else calibration_air_acceleration
 		player.velocity.x=move_toward(player.velocity.x,desired.x,accel*delta);player.velocity.z=move_toward(player.velocity.z,desired.z,accel*delta)
-	if bool(row.jump) and grounded:player.velocity.y=JUMP_DELTA_V;event_name+=" jump"
+	if bool(row.jump) and grounded:
+		player.velocity.y=OBSERVED_LAUNCH if movement_model=="observed_vertical" else JUMP_DELTA_V
+		event_name+=" jump"
+		if observed_smoke:observed_jumps+=1;observed_start_y=pos.y
 	if tick==pad_due:player.velocity.y+=PAD_DELTA_V;pad_impulses+=1;pad_due=-1;event_name+=" pad impulse"
-	if not grounded or player.velocity.y>0:player.velocity.y=maxf(-MAX_FALL,player.velocity.y-GRAVITY*delta)
+	if not grounded or player.velocity.y>0:
+		if movement_model=="observed_vertical":
+			# Exact solution of fitted dv/dt = -g - lambda*v over a fixed tick.
+			var terminal:=OBSERVED_GRAVITY/OBSERVED_DAMPING
+			player.velocity.y=maxf(-MAX_FALL,(player.velocity.y+terminal)*exp(-OBSERVED_DAMPING*delta)-terminal)
+		else:player.velocity.y=maxf(-MAX_FALL,player.velocity.y-GRAVITY*delta)
+	if observed_smoke and observed_jumps==1 and observed_launch_v==0:observed_launch_v=player.velocity.y
 	player.move_and_slide();max_altitude=maxf(max_altitude,player.global_position.y)
 	if smoke or mode=="REPLAY":digest_rows.append("%d|%.6f|%.6f|%.6f|%.6f|%.6f|%.6f|%s"%[tick,player.position.x,player.position.y,player.position.z,player.velocity.x,player.velocity.y,player.velocity.z,event_name])
 	if air_smoke:
@@ -305,7 +349,8 @@ func _physics_process(delta: float) -> void:
 	camera.position=player.position-look*6+Vector3(0,3.0,0);camera.look_at(player.position+look*2+Vector3(0,1.0+pitch*3,0))
 	mode_label.text="WOUFF  /  MOVEMENT LAB    —    "+mode
 	hud.text="Tick %d  •  %d Hz\nW:%d  A:%d  S:%d  D:%d  SPACE:%d\nMouse Δ %.1f / %.1f   yaw %.1f°\nHeight %.2f m  •  speed %.2f m/s  •  vertical %.2f\nGround %s  •  pad contact %d  impulse %d  %s"%[tick,TICK_HZ,int(movement.y>0),int(movement.x<0),int(movement.y<0),int(movement.x>0),int(bool(row.jump)),float(row.mouse_x),float(row.mouse_y),rad_to_deg(yaw),player.position.y,player.velocity.length(),player.velocity.y,"yes" if grounded else "no",pad_contacts,pad_impulses,event_name]
-	hud.text+="\nAir model: "+("projected force research" if movement_model=="projection_air" else "legacy approximation")
+	hud.text+="\nModel: "+("projected air research" if movement_model=="projection_air" else "historical vertical fit" if movement_model=="observed_vertical" else "legacy approximation")
+	if movement_model=="observed_vertical":hud.text+="\nObserved-session gravity %.2f m/s²; pad still synthetic." % OBSERVED_GRAVITY
 	if movement_model=="projection_air":hud.text+="\nProjection %.2f / limit %.2f m/s" %[air_projection,air_limit]
 	tick+=1
 
