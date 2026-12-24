@@ -1,0 +1,57 @@
+name: Publish dev-36-5 test build
+on:
+  push:
+    branches: ['release/dev-36-5']
+    paths: ['.github/workflows/publish-dev-36-5.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51498243958
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '7bfb0677917f187c9ad24fa0d2ba99316d84cba58bede70412cf6c065736a8c8  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-5 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — Host Fly and Race controls
+
+          Windows x64 DLL and portable tests passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51498243958). Runtime verification is required; the previous dev-36-3 base Fly was confirmed by w0uFF.
+
+          - Fixes the host Fly eligibility check to use the current GameState mode and genuine authority on the local controller and character, instead of stale lobby mode.
+          - Fly is restricted to the host-owned character for solo/private practice, including Race practice; non-host activation is blocked. Modified practice runs are not official records.
+          - Shift provides a temporary 1.5x speed multiplier without changing the configured base speed; N toggles Fly and F7 toggles Free Camera.
+          - Camera-relative movement, Space/Ctrl elevation, mouse-wheel speed and native stop confirmation retained.
+          - Removes the redundant private-practice checkbox for vanilla Race unlock and countdown. Host authority is required.
+          - Teleport checks current host authority and non-Race mode.
+          - Race countdown saturates at 60–2,147,483,647 seconds. DEV-36-5 is shown in the menu.
+
+          ### Testing
+          Close the game, replace d3d12.dll in ChainedTogether/Binaries/Win64, launch DX12 and press INSERT. Verify DEV-36-5. In solo or private practice, enable Fly in Flight and test N, W/A/S/D, Space/Ctrl, Shift, mouse wheel, and stopping. Confirm that client Fly is blocked and that Race countdown/unlock work without the redundant checkbox. Check Training teleport separately outside Race.
+
+          Runtime B-Hop profiles, reversible Unchained, Mirror Duo, map restart, checkpoint import/export, Input Overlay and automatic splits remain future work.
+          EOF
+          gh release create dev-36-5 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target c880969c9201bd320f846820b2b25aa43116446f --title 'dev-36-5 — Host Fly and Race controls' --notes-file notes.md --prerelease --latest=false
