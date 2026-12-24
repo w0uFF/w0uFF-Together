@@ -43,8 +43,11 @@ try{
   $data=Get-Content -Raw -LiteralPath (Join-Path $expanded 'manifest.json')|ConvertFrom-Json
   Check (@($data.Packages).Count -eq 18 -and @($data.Missing).Count -eq 0) '18 requested unique packages present'
   Check ($data.SteamBuild -eq '123456') 'Steam build identity recorded'
-  Check (@($data.Packages|Where-Object Package -like 'Engine/*').Count -eq 1) 'engine package accepted'
-  Check (@($data.Packages|Where-Object Package -like '*/Mesh0')[0].Assets.Count -eq 3) 'bulk sidecar included'
+  $actual=@($data.Packages|ForEach-Object {[string]$_.Package})
+  Write-Host ('Package manifest: '+($actual -join '; '))
+  Check ($actual -contains 'Engine/Content/BasicShapes/Fixture') 'engine package accepted'
+  $first=@($data.Packages|Where-Object {$_.Package -eq 'ChainedTogether/Content/Fixture/Mesh0'})
+  Check ($first.Count -eq 1 -and @($first[0].Assets).Count -eq 3) 'bulk sidecar included'
   Check ((Get-Content -Raw -LiteralPath (Join-Path $expanded 'Map-Package-Inventory.txt')) -match 'L_Map\.umap') 'map inventory included'
   Check ((Get-Content -Raw $base) -eq 'synthetic base' -and (Get-Content -Raw $mod) -eq 'synthetic mod') 'source archives untouched; mods excluded'
   $failed=$false;[IO.File]::WriteAllLines($paths,[string[]]($requested[0..16]+$requested[0]));try{& $script -GameRoot $game -Repak $stub -OutputRoot $out -PathsFile $paths}catch{$failed=$true}
