@@ -163,6 +163,7 @@ namespace big
 	static game_snapshot_t g_snap{};
     static std::mutex g_snapshot_mutex;
     static wouff::character_telemetry g_character_telemetry;
+    static std::atomic_bool g_character_calibration_enabled{false};
     static std::atomic_int g_requested_race_bhop{0}; // 0=vanilla, 1=GPT strict, 2=JnkProd
     static std::atomic_int g_requested_normal_bhop{0}; // independent practice preference; cooked PAK changes require restart
     static std::atomic_int g_requested_race_seconds{0}; // 0 = vanilla duration
@@ -1254,6 +1255,17 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
     }
 
 static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v.X,v.Y,v.Z}; }
+    static void collect_calibration_details(SDK::UWorld* world,SDK::ABP_Character_C* p,wouff::character_sample* s) noexcept {
+        __try {
+            if(!world||!p||!p->Sphere||!p->Capsule)return;
+            s->world_dt_s=SDK::UGameplayStatics::GetWorldDeltaSeconds(world);
+            s->sphere_mass_kg=p->Sphere->GetMass();s->capsule_mass_kg=p->Capsule->GetMass();
+            s->sphere_location=copy_vec(p->Sphere->K2_GetComponentLocation());
+            s->capsule_location=copy_vec(p->Capsule->K2_GetComponentLocation());
+            s->sphere_angular_deg_s=copy_vec(p->Sphere->GetPhysicsAngularVelocityInDegrees(SDK::FName{}));
+            s->physics_details_valid=wouff::valid_calibration_details(*s);
+        } __except(EXCEPTION_EXECUTE_HANDLER){s->physics_details_valid=false;}
+    }
     static void collect_character_sample(SDK::UWorld* world, wouff::character_sample* s) noexcept
     {
         s->tick = g_tick_calls.load(std::memory_order_relaxed);
@@ -1262,7 +1274,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         __try {
             s->world_index=world ? world->Index : -1;
             auto* p=g_pawn;
-            if(!p||!g_snap.pawn_valid) return;
+            if(!p||!g_snap.pawn_valid||!p->IsLocallyControlled()) return;
             s->pawn_index=p->Index;
             s->ground_component_index=p->PrevGroundedComponentFloor ? p->PrevGroundedComponentFloor->Index : -1;
             s->location=copy_vec(g_snap.pawn_location);
@@ -1275,9 +1287,21 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             s->grounded=p->Grounded;s->grounded_temp=p->GroundedTemp;s->server_grounded=p->ServerRepGrounded;
             s->stopped_grounded=p->HasStoppedGrounded;s->jumping=p->IsJumping;s->jumped=p->hasJumped;
             s->wings=p->HasWings;s->fly=p->FlyMode;s->can_fix_ground=p->CanFixToGround;s->jump_debug=p->InJumpDebug;
-            s->space_down=(::GetAsyncKeyState(VK_SPACE)&0x8000)!=0;
+            DWORD focus_pid=0;const auto focus=::GetForegroundWindow();
+            s->input_focused=focus&&::GetWindowThreadProcessId(focus,&focus_pid)&&focus_pid==::GetCurrentProcessId();
+            s->space_down=s->input_focused&&(::GetAsyncKeyState(VK_SPACE)&0x8000)!=0;
+            if(g_player_controller&&g_player_controller->IsA(SDK::APC_Game_C::StaticClass())){
+                s->native_jump_valid=true;s->native_jump_down=static_cast<SDK::APC_Game_C*>(g_player_controller)->IsPressingJump;
+            }
+            s->bouncing=p->Bouncing;s->sprinting=p->Sprinting;s->sliding=p->IsSliding;s->on_ice=p->OnIce;
+            s->pawn_movement_mode=static_cast<int>(p->Pawn_Movement_Mode);
+            s->move_forward=p->MoveForwardAxis;s->move_right=p->MoveRightAxis;
+            s->gravity_force=p->GravityForce;s->gravity_error_scale=p->GravityErrorScale;
+            s->air_control_shuffle=p->AirControlShuffle;s->move_magnitude=p->MoveMagnitude;
+            s->floor_normal=copy_vec(p->FloorNormal);s->lerped_movement_force=copy_vec(p->LerpedMovementForce);
             s->jump_force=p->JumpForce;s->jump_time=p->JumpTime;s->jump_height=p->JumpHeight;
             s->walkable_slope=p->MaxWalkableSlope;s->speed=p->Speed;s->valid=true;
+            if(g_character_calibration_enabled.load(std::memory_order_relaxed))collect_calibration_details(world,p,s);
         } __except(EXCEPTION_EXECUTE_HANDLER) { s->valid=false; }
     }
 
@@ -2632,7 +2656,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-15 |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-16 |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -2801,18 +2825,36 @@ static void snapshot_body()
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CHARACTER TELEMETRY");
                         ImGui::TextWrapped("Read-only local character sampling on each game-thread tick. Start before a jump or pad interaction; stop and export afterwards.");
                         static std::string csv_status;
+                        static std::string last_csv_path;
                         if (!g_character_telemetry.running()) {
-                            if (ImGui::Button("Start recording")) { try { g_character_telemetry.start(); csv_status="Recording"; } catch (...) { csv_status="Recording allocation failed"; } }
-                        } else if (ImGui::Button("Stop recording")) { g_character_telemetry.stop(); csv_status="Stopped"; }
+                            if (ImGui::Button("Start recording")) {
+                                try {g_character_calibration_enabled.store(false);g_character_telemetry.start();csv_status="Recording basic physics.";}
+                                catch (...) {csv_status="Recording allocation failed";}
+                            }
+                            ImGui::SameLine();
+                            if(ImGui::Button("Start calibration capture")){
+                                try {g_character_calibration_enabled.store(true);g_character_telemetry.start();csv_status="Recording detailed local physics.";}
+                                catch (...) {csv_status="Recording allocation failed";}
+                            }
+                            ImGui::TextWrapped("Calibration adds separate body mass, position, angular velocity and native game delta. Use a short vanilla practice attempt for comparison.");
+                        } else {
+                            if(ImGui::Button("Stop recording")){g_character_telemetry.stop();csv_status="Stopped";}
+                            ImGui::SameLine();ImGui::TextDisabled(g_character_calibration_enabled.load()?"Detailed calibration capture":"Basic capture");
+                        }
                         ImGui::Text("Samples: %zu / 120000",g_character_telemetry.size());
                         ImGui::Text("Dropped: %llu",static_cast<unsigned long long>(g_character_telemetry.dropped()));
                         if (!g_character_telemetry.running() && g_character_telemetry.size() && ImGui::Button("Export CSV")) {
                             try {
                                 auto fname=std::format("./character_telemetry_{}.csv",std::chrono::system_clock::now().time_since_epoch().count());
                                 auto path=g_file_manager.get_project_file(fname.c_str()).get_path();
-                                csv_status=g_character_telemetry.write_csv(path) ? "Saved: "+path.string() : "CSV write failed";
+                                if(g_character_telemetry.write_csv(path)){
+                                    const auto utf8=path.u8string();
+                                    last_csv_path=std::string(utf8.begin(),utf8.end());
+                                    csv_status="Saved: "+last_csv_path;
+                                }else csv_status="CSV write failed";
                             } catch (...) { csv_status="CSV export failed"; }
                         }
+                        if(!last_csv_path.empty()&&ImGui::Button("Copy latest CSV path"))ImGui::SetClipboardText(last_csv_path.c_str());
                         ImGui::TextWrapped("%s",csv_status.c_str());
                         ImGui::TextDisabled("Frame samples are not a complete substep/ProcessEvent trace.");
                     }
