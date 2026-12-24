@@ -1,0 +1,50 @@
+name: Publish dev-36-18 test build
+on:
+  push:
+    branches: ['release/dev-36-18']
+    paths: ['.github/workflows/publish-dev-36-18.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch verified Windows candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 51535103320
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Confirm exact binary and create checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '6ccab0391a45161ba7dc4a9c98381e790651daa3c7da9881579d5e00c22293c7  d3d12.dll' | sha256sum -c -
+          test -s rebuilt-source.zip
+          sha256sum d3d12.dll rebuilt-source.zip > SHA256SUMS.txt
+      - name: Publish development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: w0uFF/w0uFF-Together
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view dev-36-18 >/dev/null 2>&1; then
+            echo 'Release tag already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Development build — persistent HUD and ghost selection
+
+          The exact Windows x64 DLL and portable tests passed [GitHub Actions](https://github.com/w0uFF/w0uFF-Together/actions/runs/51535103320). The [LiveSplit import fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51535103202) also passed with overlay-equivalent Windows macro settings.
+
+          - Four optional HUD placements (input overlay, Race minimap, ghost HUD and Speedrun timer) now persist locally across restarts. Changes are saved without automatically enabling any feature, and a malformed old configuration is preserved before replacement.
+          - Personal ghost automatic selection finds recent compatible runs by current map, SDK and start position before loading full archives. Alternatively choose up to ten specific recent archives; validation is atomic while idle. Existing recordings are not deleted or rewritten, and valid previous selections survive a failed arm.
+          - Previous runtime diagnostics, LiveSplit import/edit, physics calibration CSV, Fly, checkpoints, launcher handoff, minimap, input overlay and personal ghosts retained.
+
+          Native runtime and actual HUD interaction remain pending owner verification. Private practice only. Use the latest release, not every intermediate candidate.
+          EOF
+          gh release create dev-36-18 candidate/d3d12.dll candidate/rebuilt-source.zip candidate/SHA256SUMS.txt --target 000ffbcae361df321356f10f608cf31c7f32520c --title 'dev-36-18 — persistent HUD and ghost selection' --notes-file notes.md --prerelease --latest=false
