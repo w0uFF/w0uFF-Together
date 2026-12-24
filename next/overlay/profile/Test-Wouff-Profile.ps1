@@ -72,22 +72,25 @@ try{
   $ticket=New-Ticket
   $childArgs=@('-NoLogo','-NoProfile','-NonInteractive','-File',('"{0}"' -f $start),'-GameRoot',('"{0}"' -f $game),'-StageOnly','-Selection','"0 1 0"','-WaitForGameExit','-ReadyFile',('"{0}"' -f $ticket))
   $child=Start-Process -FilePath $engine -ArgumentList $childArgs -PassThru -RedirectStandardOutput (Join-Path $root 'child-out.txt') -RedirectStandardError (Join-Path $root 'child-err.txt')
+  $null=$child.Handle
   try{
     Check (Wait-Ready $child $ticket) 'Child script sends readiness ticket'
     Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'No PAK staging before acknowledgement'
     [IO.File]::WriteAllText($ticket,"GO:$($child.Id)")
     $finished=$child.WaitForExit(15000);$child.Refresh();Write-Host "Child exit: $finished code=$($child.ExitCode)";Get-Content -LiteralPath (Join-Path $root 'child-out.txt')|Write-Host;Get-Content -LiteralPath (Join-Path $root 'child-err.txt')|Write-Host
-    Check ($finished -and $child.ExitCode -eq 0) 'Child applies profile after acknowledged restart'
+    Check ($finished -and (Get-Content -Raw -LiteralPath (Join-Path $root 'child-out.txt')) -match 'PROFILE_LAUNCHER_STAGED 0 1 0') 'Child applies profile after acknowledged restart'
     Check ((Get-Content -Raw -LiteralPath $req).Trim() -eq '0 1 0' -and -not(Test-Path -LiteralPath $ticket)) 'Acknowledged profile and ticket cleanup'
   }finally{if(Test-Path -LiteralPath $ticket){Remove-Item -LiteralPath $ticket -Force};if(-not $child.HasExited){$child.WaitForExit(15000)|Out-Null}}
   & $start -GameRoot $game -StageOnly -Selection '0 0 0' -RememberChoice
   $ticket=New-Ticket
   $childArgs[-1]=('"{0}"' -f $ticket)
   $child=Start-Process -FilePath $engine -ArgumentList $childArgs -PassThru -RedirectStandardOutput (Join-Path $root 'child-cancel-out.txt') -RedirectStandardError (Join-Path $root 'child-cancel-err.txt')
+  $null=$child.Handle
   try{
     Check (Wait-Ready $child $ticket) 'Cancellation child reaches readiness'
     Remove-Item -LiteralPath $ticket -Force
-    Check ($child.WaitForExit(15000) -and $child.ExitCode -ne 0 -and (Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'Cancelled restart never stages a profile'
+    $finished=$child.WaitForExit(15000);$cancelError=Get-Content -Raw -LiteralPath (Join-Path $root 'child-cancel-err.txt')
+    Check ($finished -and $cancelError -match 'Restart was not acknowledged' -and (Get-Content -Raw -LiteralPath $req).Trim() -eq '0 0 0') 'Cancelled restart never stages a profile'
   }finally{if(Test-Path -LiteralPath $ticket){Remove-Item -LiteralPath $ticket -Force};if(-not $child.HasExited){$child.WaitForExit(15000)|Out-Null}}
   & $start -GameRoot $game -StageOnly -Selection '0 1 0' -RememberChoice
   Check (Test-Path -LiteralPath (Join-Path $paks 'Wouff_gpt_P.pak')) 'GPT stage selected exact hash'
