@@ -28,6 +28,29 @@ with tempfile.TemporaryDirectory() as temp:
             data=tar.extractfile(item);assert data is not None
             target.write_bytes(data.read())
     assert (staged/'SDK/Basic.hpp').is_file()
+    # Dumper emitted two identical C++ member names at distinct offsets.
+    # Rename only the second declaration and its associated offset assertion.
+    import re
+    parameter_file=staged/'SDK/PC_Game_parameters.hpp'
+    assertions_file=staged/'Assertions.inl'
+    parameters=parameter_file.read_text(encoding='utf-8')
+    assertions=assertions_file.read_text(encoding='utf-8')
+    old_name='Temp_real_Variable_1'
+    new_name='Temp_real_Variable_1__sdk_06C8'
+    assert new_name not in parameters and new_name not in assertions
+    declaration=r'(?m)^([^\n]*\bdouble\s+)Temp_real_Variable_1(;[^\n]*// 0x06C8\(0x0008\)[^\n]*)
+shutil.copytree('next/overlay',root,dirs_exist_ok=True)
+print('Current SDK reconstructed and verified; runtime overlay applied.')
+
+    parameters,n=re.subn(declaration,lambda m:m.group(1)+new_name+m.group(2),parameters)
+    assert n==1,'Unexpected PC_Game duplicate declaration'
+    old_assertion="static_assert(offsetof(PC_Game_C_ExecuteUbergraph_PC_Game, Temp_real_Variable_1) == 0x0006C8, \"Member 'PC_Game_C_ExecuteUbergraph_PC_Game::Temp_real_Variable_1' has a wrong offset!\");"
+    assert assertions.count(old_assertion)==1,'Unexpected duplicate offset assertion'
+    assertions=assertions.replace(old_assertion,old_assertion.replace(old_name,new_name))
+    assert 'offsetof(PC_Game_C_ExecuteUbergraph_PC_Game, Temp_real_Variable_1) == 0x000050' in assertions
+    parameter_file.write_text(parameters,encoding='utf-8')
+    assertions_file.write_text(assertions,encoding='utf-8')
+    print('Corrected duplicate PC_Game parameter symbol at 0x06C8; retained both layout assertions.')
     shutil.rmtree(sdk);shutil.copytree(staged,sdk)
 shutil.copytree('next/overlay',root,dirs_exist_ok=True)
 print('Current SDK reconstructed and verified; runtime overlay applied.')
