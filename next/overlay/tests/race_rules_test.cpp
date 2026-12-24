@@ -19,4 +19,16 @@ int main(){
  assert(!check(bhop_variant::jnkprod).allowed);
  p[1].local_loaded=false;assert(!check(bhop_variant::gpt_strict).allowed);
  assert(!evaluate_race_start(true,true,99,10,r,bhop_variant::vanilla,"",p,10000,true,1).allowed);
+
+ auto lane=make_race_height_view({{2,1000,false},{3,0,false},{1,500,true}});
+ assert(lane.valid&&lane.points.size()==3&&lane.points[0].local&&lane.points[0].gap_cm==0);
+ assert(lane.points[1].gap_cm==500&&lane.points[2].gap_cm==-500);
+ assert(lane.points[1].fraction>lane.points[0].fraction&&lane.points[2].fraction<lane.points[0].fraction);
+ auto far=make_race_height_view({{1,1000,true},{2,200000,false}});
+ assert(far.valid&&far.high_cm>199000&&far.points[1].fraction<1.0);
+ auto equal=make_race_height_view({{1,1000,true},{2,1000,false}});
+ assert(equal.valid&&equal.points[0].fraction==.5&&equal.points[1].fraction==.5);
+ assert(!make_race_height_view({{1,0,false}}).valid);
+ assert(!make_race_height_view({{1,0,true},{1,100,false}}).valid);
+ assert(!make_race_height_view({{1,0,true},{2,NAN,false}}).valid);
 }
