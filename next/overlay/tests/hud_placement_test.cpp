@@ -18,4 +18,18 @@ int main(){
     assert(f.x==8&&f.y==8);
     auto g=hud_placement::locate(-1,600,300,194,{0,0},{});
     assert(g.x==0&&g.y==0);
+
+    wouff::hud_layout_settings settings;
+    settings.input={true,14,83};settings.ghost={true,99,0};
+    std::stringstream saved;assert(wouff::write_hud_layout(saved,settings));
+    auto loaded=wouff::read_hud_layout(saved);assert(loaded&&*loaded==settings);
+    auto invalid=settings;invalid.timer.horizontal=101;
+    std::stringstream output;assert(!wouff::write_hud_layout(output,invalid));
+    std::stringstream bad("WOUFF_HUD_LAYOUT_V1\ninput 1 101 0\nrace 0 0 0\nghost 0 0 0\ntimer 0 0 0\n");
+    assert(!wouff::read_hud_layout(bad));
+    std::stringstream missing("WOUFF_HUD_LAYOUT_V1\ninput 1 0 0\nrace 0 0 0\nghost 0 0 0\n");
+    assert(!wouff::read_hud_layout(missing));
+    std::stringstream trailing("WOUFF_HUD_LAYOUT_V1\ninput 1 0 0\nrace 0 0 0\nghost 0 0 0\ntimer 0 0 0\nextra");
+    assert(!wouff::read_hud_layout(trailing));
+    std::stringstream large(std::string(600,'x'));assert(!wouff::read_hud_layout(large));
 }
