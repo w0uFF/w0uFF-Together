@@ -6,6 +6,7 @@ const AirControl = preload("res://air_control.gd")
 const PrivateAudio = preload("res://private_audio.gd")
 const RouteSearch = preload("res://route_search.gd")
 const RouteReference = preload("res://route_reference.gd")
+const ReplayClock = preload("res://replay_clock.gd")
 const TICK_HZ := 240
 const GRAVITY := 26.0
 const JUMP_DELTA_V := 12.75
@@ -107,6 +108,11 @@ var route_ghost_tick := 0
 var route_player_elapsed := 0
 var route_player_finish := -1
 var route_gap_observation: Dictionary={}
+var replay_clock:=ReplayClock.new()
+var playback_status: Label
+var slow_reference_smoke:=false
+var step_reference_smoke:=false
+var step_fixture_callbacks:=0
 
 
 func _ready() -> void:
@@ -122,7 +128,9 @@ func _ready() -> void:
 		smoke_duration=RouteSearch.DURATION
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("--route-export="):route_export_path=arg.trim_prefix("--route-export=")
-	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args()
+	slow_reference_smoke="--smoke-slow-reference" in OS.get_cmdline_user_args()
+	step_reference_smoke="--smoke-step-reference" in OS.get_cmdline_user_args()
+	route_reference_smoke="--smoke-route-reference" in OS.get_cmdline_user_args() or slow_reference_smoke or step_reference_smoke
 	if route_reference_smoke:smoke_duration=RouteSearch.DURATION
 	route_ghost_smoke="--smoke-route-ghost" in OS.get_cmdline_user_args()
 	route_comparison_smoke="--smoke-route-comparison" in OS.get_cmdline_user_args()
@@ -145,7 +153,10 @@ func _ready() -> void:
 		create_route_ghost();route_ghost_on=true;mode="MANUAL";load_route_reference();return
 	if smoke:
 		mode="SCRIPTED SMOKE"
-		if route_reference_smoke:mode="SCRIPTED ROUTE DEMO";load_route_reference()
+		if route_reference_smoke:
+			mode="SCRIPTED ROUTE DEMO";load_route_reference()
+			if slow_reference_smoke:replay_clock.stride=4
+			if step_reference_smoke:replay_clock.paused=true
 		elif air_smoke:load_air_trial()
 		elif observed_smoke:load_observed_trial()
 		else:load_pad_trial(-1)
@@ -259,7 +270,8 @@ func build_scene() -> void:
 	mode_label=Label.new();mode_label.add_theme_font_size_override("font_size",22);content.add_child(mode_label)
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects\nResearch approximation — not an official TAS run";content.add_child(help)
+	playback_status=Label.new();playback_status.add_theme_font_size_override("font_size",14);content.add_child(playback_status)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model  •  F12 measured vertical\nF2 browser  •  F3 TAS demo  •  F4 TAS ghost  •  M mute effects\nScripted playback: [ / ] speed  •  P pause  •  . single tick\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -276,7 +288,7 @@ func reset_run() -> void:
 		player.queue_free()
 	create_player()
 	player.global_position=START;player.velocity=Vector3.ZERO
-	tick=0;route_pose_frames.clear();route_ghost_tick=0;route_player_elapsed=0;route_player_finish=-1;route_gap_observation.clear();route_ghost_started=false;route_landing_tick=-1;route_failed=false;route_landing_error=INF;route_initial_contact_position=Vector3.ZERO;foot_distance=0;observed_jumps=0;observed_launch_v=0;observed_start_y=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
+	tick=0;replay_clock.reset();step_fixture_callbacks=0;route_pose_frames.clear();route_ghost_tick=0;route_player_elapsed=0;route_player_finish=-1;route_gap_observation.clear();route_ghost_started=false;route_landing_tick=-1;route_failed=false;route_landing_error=INF;route_initial_contact_position=Vector3.ZERO;foot_distance=0;observed_jumps=0;observed_launch_v=0;observed_start_y=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_quantized_rows.clear();air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
 
 func _unhandled_input(event: InputEvent) -> void:
 	if smoke:return
@@ -313,6 +325,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				if mode!="MANUAL":ghost_status="Reset or save before changing the research model.";return
 				movement_model="legacy" if movement_model=="projection_air" else "projection_air"
 				refresh_ghosts();reset_run();ghost_status="Air model changed; compatible ghost histories only."
+			KEY_BRACKETLEFT:
+				if scripted_playback():replay_clock.slower()
+			KEY_BRACKETRIGHT:
+				if scripted_playback():replay_clock.faster()
+			KEY_P:
+				if scripted_playback():replay_clock.paused=not replay_clock.paused;replay_clock.step_requested=false
+			KEY_PERIOD:
+				if scripted_playback():replay_clock.single_step()
 			KEY_M:
 				local_audio_enabled=not local_audio_enabled
 				if not local_audio_enabled:
@@ -333,6 +353,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not replay.is_empty():
 					reset_run()
 					mode="REPLAY"
+
+func scripted_playback() -> bool:
+	return mode in ["REPLAY","SCRIPTED LAB DEMO","SCRIPTED BASELINE","SCRIPTED ROUTE DEMO"]
+
+func update_playback_status() -> void:
+	if not scripted_playback():
+		playback_status.text="";return
+	playback_status.text="Playback: %s • tick %d • %.3f simulated s" % [
+		"PAUSED (.) Step" if replay_clock.paused else "%.1f%%"%(100.0/replay_clock.stride),tick,float(tick)/TICK_HZ]
 
 func manual_input() -> Dictionary:
 	var captured:=Input.mouse_mode==Input.MOUSE_MODE_CAPTURED
@@ -360,6 +389,12 @@ func _physics_process(delta: float) -> void:
 		get_tree().quit(0 if ok else 33);return
 	if mode=="SCRIPTED ROUTE DEMO" and (route_landing_tick>=0 or replay_index>=replay.size()):
 		finish_route_demo();return
+	if step_reference_smoke:
+		step_fixture_callbacks+=1
+		if step_fixture_callbacks%3==1:replay_clock.single_step()
+	update_playback_status()
+	if scripted_playback() and (not smoke or slow_reference_smoke or step_reference_smoke):
+		if not replay_clock.admit():return
 	if route_comparison_smoke:
 		if replay_index>=replay.size():print("ROUTE_COMPARISON_SMOKE FAIL no landing");get_tree().quit(34);return
 		row=replay[replay_index];replay_index+=1
@@ -526,6 +561,9 @@ func finish_route_demo() -> void:
 	if route_reference_smoke:
 		print("ROUTE_REFERENCE_SMOKE ", "PASS" if success else "FAIL"," landing_tick=",route_landing_tick,
 			" error_m=",distance," raw_hash_match=",digest==route_reference.digest," hash=",digest)
+		if slow_reference_smoke or step_reference_smoke:
+			print("REPLAY_CLOCK_SMOKE ", "PASS" if success and digest==route_reference.digest else "FAIL"," mode=","slow" if slow_reference_smoke else "step"," exact_digest=",digest==route_reference.digest)
+			success=success and digest==route_reference.digest
 		get_tree().quit(0 if success else 31);return
 	ghost_status="Synthetic target reached in %.3f s; R to retry." % (float(route_landing_tick+1)/TICK_HZ) if success else "Reference playback deviated; try R then F3."
 	mode="MANUAL"
