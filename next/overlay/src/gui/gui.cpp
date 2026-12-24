@@ -15,6 +15,9 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_Character_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CustomGI_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GS_Game_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_RescuePoint_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_Height0_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Checkpoint_BP_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Lobby_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Basic.hpp"
@@ -70,6 +73,15 @@ namespace big
 		snap_line_t lines[12]{};
 	};
 
+	struct checkpoint_preview_t {
+        int actor_index=-1;
+        int kind=0; // 1 rescue, 2 visible checkpoint
+        SDK::FVector center{};
+        SDK::FVector native_candidate{};
+        bool native_candidate_valid=false;
+    };
+    constexpr int kMaxCheckpointPreviews=512;
+    static std::atomic_bool g_checkpoint_scan_requested{false};
 	struct game_snapshot_t
 	{
 		bool pawn_valid              = false;
@@ -84,6 +96,12 @@ namespace big
         int gi_players_in_session       = 0;
         int gamestate_player_states     = 0;
         int active_player_states        = -1;
+        int checkpoint_world_index=-1;
+        int checkpoint_count=0;
+        int checkpoint_scan_status=0; // 0 not scanned, 1 complete, 2 truncated, -1 invalid
+        bool checkpoint_origin_valid=false;
+        double checkpoint_origin_z=0;
+        checkpoint_preview_t checkpoint_previews[kMaxCheckpointPreviews]{};
         bool race_lobby_widget_found    = false;
         bool race_mode_active           = false;
         unsigned long play_button_forced_frames = 0;
@@ -901,6 +919,68 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
     }
 }
 
+// On-demand read-only enumeration of loaded level actors. A POD-only
+// game-thread routine; never retain UE pointers across a world change.
+static void scan_checkpoint_previews(SDK::UWorld* world) noexcept
+{
+    __try {
+        const int world_index=world?world->Index:-1;
+        if(g_snap.checkpoint_world_index!=world_index){
+            g_snap.checkpoint_world_index=world_index;
+            g_snap.checkpoint_count=0;g_snap.checkpoint_scan_status=0;
+            g_snap.checkpoint_origin_valid=false;
+        }
+        if(!g_checkpoint_scan_requested.exchange(false))return;
+        g_snap.checkpoint_count=0;g_snap.checkpoint_scan_status=-1;g_snap.checkpoint_origin_valid=false;
+        if(!world || world->Levels.Num()<1 || world->Levels.Num()>128)return;
+        auto* rescue_class=SDK::ABP_RescuePoint_C::StaticClass();
+        auto* height_class=SDK::ABP_Height0_C::StaticClass();
+        auto* checkpoint_class=SDK::ACheckpoint_BP_C::StaticClass();
+        if(!rescue_class||!height_class||!checkpoint_class)return;
+        int origins=0;bool truncated=false;
+        for(int l=0;l<world->Levels.Num();++l){
+            auto* level=world->Levels[l];if(!level)continue;
+            const auto num=level->Actors.Num();
+            if(num<0 || num>250000){truncated=true;continue;}
+            for(int i=0;i<num;++i){
+                auto* actor=level->Actors[i];if(!actor || actor->bActorIsBeingDestroyed)continue;
+                if(actor->Class==height_class){
+                    auto* h=reinterpret_cast<SDK::ABP_Height0_C*>(actor);
+                    if(h->DefaultSceneRoot){
+                        const auto v=h->DefaultSceneRoot->K2_GetComponentLocation();
+                        if(std::isfinite(v.Z)){g_snap.checkpoint_origin_z=v.Z;++origins;}
+                    }
+                    continue;
+                }
+                const int kind=actor->Class==rescue_class?1:actor->Class==checkpoint_class?2:0;
+                if(!kind)continue;
+                bool duplicate=false;for(int k=0;k<g_snap.checkpoint_count;++k)if(g_snap.checkpoint_previews[k].actor_index==actor->Index){duplicate=true;break;}
+                if(duplicate)continue;
+                if(g_snap.checkpoint_count>=kMaxCheckpointPreviews){truncated=true;continue;}
+                const auto center=actor->K2_GetActorLocation();
+                if(!std::isfinite(center.X)||!std::isfinite(center.Y)||!std::isfinite(center.Z))continue;
+                auto& row=g_snap.checkpoint_previews[g_snap.checkpoint_count++];
+                row={};row.actor_index=actor->Index;row.kind=kind;row.center=center;
+                if(kind==1){
+                    auto* rescue=reinterpret_cast<SDK::ABP_RescuePoint_C*>(actor);
+                    if(rescue->Sphere1&&rescue->Arrow){
+                        const auto sphere=rescue->Sphere1->K2_GetComponentLocation();
+                        const auto arrow=rescue->Arrow->K2_GetComponentLocation();
+                        if(std::isfinite(sphere.X)&&std::isfinite(sphere.Y)&&std::isfinite(arrow.Z)){
+                            row.native_candidate=SDK::FVector{sphere.X,sphere.Y,arrow.Z+20.0};
+                            row.native_candidate_valid=true;
+                        }
+                    }
+                }
+            }
+        }
+        g_snap.checkpoint_origin_valid=origins==1;
+        g_snap.checkpoint_scan_status=truncated?2:1;
+    } __except(EXCEPTION_EXECUTE_HANDLER){
+        g_snap.checkpoint_count=0;g_snap.checkpoint_scan_status=-1;g_snap.checkpoint_origin_valid=false;
+    }
+}
+
 // ===== v0.5.0: native Race Mode unlock (solo / 1v1 lobbies) ===================
 // The stock lobby greys out its Start button until the selected mode's player
 // requirement is met; the current Race build wants four players (2v2). While a
@@ -1033,6 +1113,7 @@ static void snapshot_body()
         g_snap.player_controller_valid = false;
         g_snap.pawn_valid = false;
         snapshot_session_state(World);
+        scan_checkpoint_previews(World);
 
         // A modified Race requires a verified roster handshake (not active in this compatibility build).
         // Vanilla Race can be requested by the detected host alone.
@@ -1357,6 +1438,7 @@ static void snapshot_body()
 		// 游戏对象遍历 / SetFlyMode / 传送 / 自由视角全部挪到主线程 snapshot_on_game_thread() 执行
 		static game_snapshot_t s_snap{};
 		    static bool s_snap_valid = false;
+        static bool checkpoint_browser_open=false;
 		if (snapshot_read(&s_snap))
 		{
 			s_snap_valid = true;
@@ -1465,7 +1547,7 @@ static void snapshot_body()
                     ImGui::SameLine();
                     ImGui::TextUnformatted("TOGETHER  /  PRACTICE STUDIO");
                     ImGui::SameLine();
-                    ImGui::TextDisabled("   DEV-36-7  |  EXPERIMENTAL");
+                    ImGui::TextDisabled("   DEV-36-8  |  EXPERIMENTAL");
                     ImGui::Separator();
                     ImGui::BeginChild("##wouff_nav", ImVec2(185,0), true);
                     ImGui::TextDisabled("NAVIGATION");
@@ -1784,6 +1866,10 @@ static void snapshot_body()
                     else if (selected_tab==0)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CUT PRACTICE / CHECKPOINTS");
+                        if(ImGui::Button("Open Checkpoint Browser")){
+                            checkpoint_browser_open=true;
+                            g_checkpoint_scan_requested.store(true);
+                        }
                         ImGui::TextWrapped("20 practice slots. Capture a safe start point, then use F8 to repeat it.");
                         ImGui::TextWrapped("Co-op worked in the previous working DLL. This build still needs a multiplayer test; checkpoints target your character.");
                         bool tp_enabled=wouff::feature_registry::enabled(wouff::feature_id::teleport);
@@ -2134,6 +2220,60 @@ static void snapshot_body()
 			}
 		}
 
+        if(m_is_open && checkpoint_browser_open){
+            ImGui::SetNextWindowSize(ImVec2(880,690),ImGuiCond_FirstUseEver);
+            if(ImGui::Begin("Checkpoint Browser | Experimental",&checkpoint_browser_open)){
+                ImGui::TextUnformatted("LOADED WORLD / NATIVE CHECKPOINTS");
+                ImGui::TextWrapped("Read-only research preview. Points are discovered from the current world, not a hardcoded map. Native rescue destinations are not verified capsule positions yet.");
+                if(ImGui::Button("Refresh loaded checkpoints"))g_checkpoint_scan_requested.store(true);
+                ImGui::SameLine();ImGui::TextDisabled("%d loaded landmarks",s_snap.checkpoint_count);
+                if(s_snap.checkpoint_scan_status==0)ImGui::TextDisabled("Waiting for world scan.");
+                if(s_snap.checkpoint_scan_status<0)ImGui::TextColored(ImVec4(1,.6f,.4f,1),"Scan unavailable; refresh in the loaded map.");
+                if(s_snap.checkpoint_scan_status==2)ImGui::TextDisabled("Partial scan: loaded points only.");
+                static int selected=-1, selected_world=-1, filter=0;
+                if(selected_world!=s_snap.checkpoint_world_index){selected_world=s_snap.checkpoint_world_index;selected=-1;}
+                const char* filters[]={"All","Rescue points","Visible checkpoints"};ImGui::Combo("Filter",&filter,filters,3);
+                static std::string query;ImGui::InputText("Filter altitude / ID",&query);
+                const int count=std::clamp(s_snap.checkpoint_count,0,kMaxCheckpointPreviews);
+                int order[kMaxCheckpointPreviews]{};int visible=0;
+                double min_x=0,max_x=1,min_z=0,max_z=1;
+                const double zero=s_snap.checkpoint_origin_valid?s_snap.checkpoint_origin_z:0.0;
+                for(int i=0;i<count;++i){
+                    const auto& p=s_snap.checkpoint_previews[i];if(filter && p.kind!=filter)continue;
+                    char line[120];snprintf(line,sizeof(line),"%.1f m | %s %d",(p.center.Z-zero)/100.0,p.kind==1?"Rescue":"Checkpoint",p.actor_index);
+                    if(!query.empty() && std::string(line).find(query)==std::string::npos)continue;
+                    if(!visible){min_x=max_x=p.center.X;min_z=max_z=p.center.Z;}
+                    min_x=std::min(min_x,p.center.X);max_x=std::max(max_x,p.center.X);min_z=std::min(min_z,p.center.Z);max_z=std::max(max_z,p.center.Z);
+                    order[visible++]=i;
+                }
+                std::sort(order,order+visible,[&](int a,int b){return s_snap.checkpoint_previews[a].center.Z<s_snap.checkpoint_previews[b].center.Z;});
+                ImGui::TextDisabled(s_snap.checkpoint_origin_valid?"Altitude relative to map Height0":"World Z in metres; map origin not uniquely resolved.");
+                float height=std::max(220.f,ImGui::GetContentRegionAvail().y-120.f);
+                float width=std::max(220.f,ImGui::GetContentRegionAvail().x*0.52f);
+                const ImVec2 plot_min=ImGui::GetCursorScreenPos();
+                ImGui::InvisibleButton("##checkpoint_profile",ImVec2(width,height));
+                const bool clicked=ImGui::IsItemClicked();const ImVec2 mp=ImGui::GetIO().MousePos;
+                auto* draw=ImGui::GetWindowDrawList();draw->AddRectFilled(plot_min,ImVec2(plot_min.x+width,plot_min.y+height),IM_COL32(19,24,36,255),5.f);
+                const double dx=std::max(100.0,max_x-min_x),dz=std::max(100.0,max_z-min_z);
+                const auto project=[&](const SDK::FVector& p){return ImVec2(plot_min.x+12.f+static_cast<float>((p.X-min_x)/dx)*(width-24.f),plot_min.y+height-12.f-static_cast<float>((p.Z-min_z)/dz)*(height-24.f));};
+                float best=81.f;int nearest=-1;
+                for(int j=0;j<visible;++j){const auto& p=s_snap.checkpoint_previews[order[j]];const auto pos=project(p.center);const auto color=p.kind==1?IM_COL32(90,220,210,255):IM_COL32(200,165,255,255);
+                    draw->AddCircleFilled(pos,3.f,color);if(p.actor_index==selected)draw->AddCircle(pos,8.f,IM_COL32(255,255,255,255),0,2.f);
+                    const float d=(pos.x-mp.x)*(pos.x-mp.x)+(pos.y-mp.y)*(pos.y-mp.y);if(d<best){best=d;nearest=p.actor_index;}
+                }
+                if(clicked&&nearest>=0)selected=nearest;
+                if(visible && s_snap.pawn_valid && s_snap.pawn_translation.Z>=min_z && s_snap.pawn_translation.Z<=max_z && s_snap.pawn_translation.X>=min_x && s_snap.pawn_translation.X<=max_x){const auto p=project(s_snap.pawn_translation);draw->AddCircleFilled(p,5.f,IM_COL32(255,182,72,255));}
+                ImGui::SameLine();ImGui::BeginChild("##checkpoint_list",ImVec2(0,height),true);
+                for(int j=0;j<visible;++j){const auto& p=s_snap.checkpoint_previews[order[j]];char line[120];snprintf(line,sizeof(line),"%.1f m | %s %d",(p.center.Z-zero)/100.0,p.kind==1?"Rescue":"Checkpoint",p.actor_index);if(ImGui::Selectable(line,p.actor_index==selected))selected=p.actor_index;}
+                ImGui::EndChild();
+                for(int i=0;i<count;++i){const auto& p=s_snap.checkpoint_previews[i];if(p.actor_index!=selected)continue;
+                    ImGui::Text("Actor centre: %.1f, %.1f, %.1f",p.center.X,p.center.Y,p.center.Z);
+                    if(p.native_candidate_valid){ImGui::Text("Native rescue input candidate: %.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);if(ImGui::Button("Copy candidate coordinates")){char coords[120];snprintf(coords,sizeof(coords),"%.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);ImGui::SetClipboardText(coords);}}
+                    break;
+                }
+            }
+            ImGui::End();
+        }
 		pop_theme_colors();
 	}
 
