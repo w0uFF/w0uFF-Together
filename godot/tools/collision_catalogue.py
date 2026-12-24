@@ -23,7 +23,28 @@ def transformed_vertex(raw, element, owner_matrix, owner_position):
     return tuple(round(a+b,4) for a,b in zip(mul(owner_matrix,v),owner_position))
 
 
-def level_collision(lev, world_space):
+def round_outer_vertices(element, kind, owner_matrix, owner_position):
+    """Conservative outer box; never a walkable surface or exact native shape.
+    A capsule is enclosed in a local sphere of radius r+L/2, independent of
+    its rotation; the component transform maps that sphere to an ellipsoid.
+    """
+    if not isinstance(element.get('Center'),dict):raise ValueError('round shape missing centre')
+    radius=float(element['Radius'])
+    length=float(element['Length']) if kind=='SphylElems' else 0.0
+    rest=float(element.get('RestOffset',0.0))
+    if not all(math.isfinite(x) for x in (radius,length,rest)) or radius<=0 or length<0:
+        raise ValueError('invalid round shape')
+    r=radius+length/2+abs(rest)
+    centre=tuple(a+b for a,b in zip(mul(owner_matrix,vector(element['Center'])),owner_position))
+    extent=tuple(r*math.sqrt(sum(v*v for v in row)) for row in owner_matrix)
+    if not all(math.isfinite(v) for v in (*centre,*extent)) or min(extent)<0:
+        raise ValueError('invalid round world bounds')
+    # Never round inward. Margin accounts only for numerical rounding.
+    return [tuple(centre[k]+(extent[k]+1e-4 if bits&(1<<k) else -extent[k]-1e-4)
+                  for k in range(3)) for bits in range(8)]
+
+
+def level_collision(lev, world_space, *, include_round_bounds=False):
     meshes=collections.Counter();profiles=collections.Counter();shapes=[];unresolved=collections.Counter();shape_types=collections.Counter()
     for i,o in enumerate(lev.objects):
         p=o.get('Properties') or {}
@@ -52,13 +73,27 @@ def level_collision(lev, world_space):
                 indices=e.get('IndexData') or []
                 valid_indices=all(isinstance(n,int) and 0<=n<len(points) for n in indices) and len(indices)%3==0
                 shapes.append({'level':lev.name,'owner_type':owner.get('Type'),'owner':owner.get('Name'),'body_index':i,'element':ix,'profile':profile,'vertices_cm':points,'indices':indices if valid_indices else [],'validated':False})
-            unresolved['nonconvex_elements_not_exported']+=sum(len(v) for k,v in agg.items() if isinstance(v,list) and k!='ConvexElems')
+            if include_round_bounds:
+                for kind in ('SphereElems','SphylElems'):
+                    for ix,e in enumerate(agg.get(kind,[])):
+                        if str(e.get('CollisionEnabled','')).endswith('::NoCollision'):
+                            unresolved['explicit_no_collision_element']+=1;continue
+                        try:
+                            points=round_outer_vertices(e,kind,m,t)
+                            shapes.append({'level':lev.name,'owner_type':owner.get('Type'),'owner':owner.get('Name'),
+                                           'body_index':i,'element':ix,'profile':profile,'vertices_cm':points,'indices':[],
+                                           'shape_type':kind+'_outer_bounds','validated':False})
+                        except (ValueError,TypeError,KeyError,OverflowError):
+                            unresolved['invalid_round_shape']+=1
+                unresolved['nonconvex_elements_not_exported']+=sum(len(v) for k,v in agg.items() if isinstance(v,list) and k not in ('ConvexElems','SphereElems','SphylElems'))
+            else:
+                unresolved['nonconvex_elements_not_exported']+=sum(len(v) for k,v in agg.items() if isinstance(v,list) and k!='ConvexElems')
         except (ValueError,TypeError,KeyError,IndexError) as err:unresolved[str(err)]+=1
     return meshes,profiles,shapes,unresolved,shape_types
 
 
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('main',type=Path);ap.add_argument('--sublevels',type=Path);ap.add_argument('--output-dir',type=Path,required=True);a=ap.parse_args()
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('main',type=Path);ap.add_argument('--sublevels',type=Path);ap.add_argument('--output-dir',type=Path,required=True);ap.add_argument('--include-round-bounds',action='store_true',help='Optional outer blocker boxes for sphere/capsule elements. No faces.');a=ap.parse_args()
     prim=Level(a.main.stem,json.loads(a.main.read_text(encoding='utf-8-sig')));worlds=[prim]
     if a.sublevels:
         with zipfile.ZipFile(a.sublevels) as z:
@@ -71,12 +106,12 @@ def main():
             if n:stream[n]=p.get('LevelTransform')
     totals=collections.Counter();profiles=collections.Counter();shape_types=collections.Counter();unresolved=collections.Counter();shapes=[];counts=[]
     for lev in worlds:
-        m,p,s,u,st=level_collision(lev,lev is prim or (lev.name in stream and stream[lev.name] is None));totals.update(m);profiles.update(p);shape_types.update(st);unresolved.update(u);shapes.extend(s);counts.append({'level':lev.name,'convex_candidates':len(s),'unique_mesh_refs':len(m)})
+        m,p,s,u,st=level_collision(lev,lev is prim or (lev.name in stream and stream[lev.name] is None),include_round_bounds=a.include_round_bounds);totals.update(m);profiles.update(p);shape_types.update(st);unresolved.update(u);shapes.extend(s);counts.append({'level':lev.name,'convex_candidates':sum(not x.get('shape_type') for x in s),'round_outer_bounds':sum(bool(x.get('shape_type')) for x in s),'unique_mesh_refs':len(m)})
     a.output_dir.mkdir(parents=True,exist_ok=True)
-    summary={'map':prim.name,'units':'UE centimetres (Z up)','unique_mesh_packages':len(totals),'mesh_component_references':sum(totals.values()),'convex_candidates':len(shapes),'shape_types':dict(shape_types),'collision_profiles':[{"owner_type":k[0],"profile":k[1],"count":v} for k,v in profiles.most_common()],'unresolved':dict(unresolved),'per_level':counts,'warning':'Convex candidates only. Collision responses and full StaticMesh body/complex data must be verified before use.'}
+    summary={'map':prim.name,'units':'UE centimetres (Z up)','unique_mesh_packages':len(totals),'mesh_component_references':sum(totals.values()),'convex_candidates':sum(not x.get('shape_type') for x in shapes),'round_outer_bounds':sum(bool(x.get('shape_type')) for x in shapes),'shape_types':dict(shape_types),'collision_profiles':[{"owner_type":k[0],"profile":k[1],"count":v} for k,v in profiles.most_common()],'unresolved':dict(unresolved),'per_level':counts,'warning':'Convex candidates and optional outer blocker bounds only. Round bounds have no walkable faces. Collision responses and full StaticMesh body/complex data must be verified before use.'}
     (a.output_dir/'collision-audit-summary.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
     (a.output_dir/'private-convex-candidates.json').write_text(json.dumps({'map':prim.name,'shapes':shapes,'validated':False},separators=(',',':')),encoding='utf-8')
     (a.output_dir/'private-mesh-dependencies.json').write_text(json.dumps(totals.most_common(),indent=2),encoding='utf-8')
-    print(json.dumps({k:summary[k] for k in ['unique_mesh_packages','mesh_component_references','convex_candidates','shape_types','unresolved']},indent=2))
+    print(json.dumps({k:summary[k] for k in ['unique_mesh_packages','mesh_component_references','convex_candidates','round_outer_bounds','shape_types','unresolved']},indent=2))
 
 if __name__=='__main__':main()
