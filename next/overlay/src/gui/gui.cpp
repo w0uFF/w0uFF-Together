@@ -960,7 +960,7 @@ static int try_rescue_preview(SDK::UWorld* world, SDK::ABP_Character_C* pawn, ui
         SDK::FHitResult floor{};
         SDK::FVector floor_end{target.X,target.Y,target.Z-half-150.0};
         const bool hit=SDK::UKismetSystemLibrary::LineTraceSingle(pawn,target,floor_end,SDK::ETraceTypeQuery::TraceTypeQuery1,false,ignore,SDK::EDrawDebugTrace::None,&floor,true,SDK::FLinearColor{},SDK::FLinearColor{},0.0f);
-        if(!hit || !floor.bBlockingHit || floor.bInitialOverlap || !std::isfinite(floor.ImpactNormal.Z) || floor.ImpactNormal.Z<=0.7)return 5;
+        if(!hit || !floor.bBlockingHit || floor.bStartPenetrating || !std::isfinite(floor.ImpactNormal.Z) || floor.ImpactNormal.Z<=0.7)return 5;
         bool room=false;
         pawn->CapsuleHasRoomCheck(pawn->Capsule,target,0.0,0.0,SDK::EDrawDebugTrace::None,ignore,&room);
         if(!room)return 6;
