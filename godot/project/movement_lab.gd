@@ -2,6 +2,7 @@ extends Node3D
 ## Original primitive sandbox to calibrate movement, not a reconstruction of Chaos.
 ## Distances in metres. Only gravity/jump/pad timing come from decoded vanilla data.
 const GhostArchive = preload("res://ghost_archive.gd")
+const AirControl = preload("res://air_control.gd")
 const TICK_HZ := 240
 const GRAVITY := 26.0
 const JUMP_DELTA_V := 12.75
@@ -52,6 +53,13 @@ var sweep_results: Array[Dictionary] = []
 var sweep_offset := -1000 # baseline without jump
 var sweep_base_tick := -1
 var first_contact_tick := -1
+var air_smoke := false
+var movement_model := "legacy"
+var air_accel_ticks := 0
+var air_blocked_ticks := 0
+var air_peak_speed := 0.0
+var air_projection := 0.0
+var air_limit := 0.0
 var ghost_smoke := false
 var ghost_test_directory := ""
 
@@ -59,8 +67,10 @@ var ghost_test_directory := ""
 func _ready() -> void:
 	Engine.physics_ticks_per_second=TICK_HZ
 	sweep_mode="--pad-sweep" in OS.get_cmdline_user_args()
+	air_smoke="--smoke-air" in OS.get_cmdline_user_args()
+	if air_smoke:movement_model="projection_air"
 	ghost_smoke="--smoke-ghosts" in OS.get_cmdline_user_args()
-	smoke="--smoke-lab" in OS.get_cmdline_user_args() or ghost_smoke or sweep_mode
+	smoke="--smoke-lab" in OS.get_cmdline_user_args() or ghost_smoke or sweep_mode or air_smoke
 	if ghost_smoke:
 		ghost_test_directory="user://ghost_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
 	build_scene()
@@ -68,7 +78,13 @@ func _ready() -> void:
 	reset_run()
 	if smoke:
 		mode="SCRIPTED SMOKE"
-		load_pad_trial(-1)
+		if air_smoke:load_air_trial()
+		else:load_pad_trial(-1)
+
+func load_air_trial() -> void:
+	replay.clear()
+	for i in range(smoke_duration):
+		replay.append({"move_x":-1.0 if i>=322 and i<520 else 0.0,"move_y":1.0 if i<322 or (i>=520 and i<625) else 0.0,"jump":false,"mouse_x":0.0,"mouse_y":0.0})
 
 func load_pad_trial(jump_tick: int) -> void:
 	replay.clear()
@@ -120,7 +136,7 @@ func build_scene() -> void:
 	mode_label=Label.new();mode_label.add_theme_font_size_override("font_size",22);content.add_child(mode_label)
 	hud=Label.new();hud.add_theme_font_size_override("font_size",16);content.add_child(hud)
 	ghost_label=Label.new();ghost_label.add_theme_font_size_override("font_size",14);content.add_child(ghost_label)
-	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F2 browser\nResearch approximation — not an official TAS run";content.add_child(help)
+	var help:=Label.new();help.text="WASD / Space  •  mouse aim  •  R reset\nF5 record/save  •  F6 replay  •  F7 toggle ghosts\nF8 ghost count (1/3/5/10)  •  Esc release cursor\nF9 boost demo  •  F10 baseline  •  F11 air model\nF2 browser\nResearch approximation — not an official TAS run";content.add_child(help)
 	if not smoke:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 
 func create_player() -> void:
@@ -137,7 +153,7 @@ func reset_run() -> void:
 		player.queue_free()
 	create_player()
 	player.global_position=START;player.velocity=Vector3.ZERO
-	tick=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
+	tick=0;air_accel_ticks=0;air_blocked_ticks=0;air_peak_speed=0;air_projection=0;air_limit=0;first_contact_tick=-1;pad_due=-1;pad_ready=0;touching_pad=false;yaw=0;pitch=-0.12;pending_mouse=Vector2.ZERO;pad_contacts=0;pad_impulses=0;max_altitude=0;replay_index=0;digest_rows.clear();warmup_ticks=30
 
 func _unhandled_input(event: InputEvent) -> void:
 	if smoke:return
@@ -161,8 +177,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F5:
 				if mode=="RECORDING":mode="MANUAL";save_recording()
 				else:recording.clear();ghost_frames.clear();reset_run();mode="RECORDING";ghost_status="Recording a new run."
+			KEY_F11:
+				if mode!="MANUAL":ghost_status="Reset or save before changing the research model.";return
+				movement_model="projection_air" if movement_model=="legacy" else "legacy"
+				refresh_ghosts();reset_run();ghost_status="Air model changed; compatible ghost histories only."
 			KEY_F9,KEY_F10:
 				if mode=="RECORDING":ghost_status="Save or reset the active recording first.";return
+				movement_model="legacy";refresh_ghosts()
 				reset_run()
 				load_pad_trial(LAB_DEMO_JUMP_TICK if event.physical_keycode==KEY_F9 else -1)
 				mode="SCRIPTED LAB DEMO" if event.physical_keycode==KEY_F9 else "SCRIPTED BASELINE"
@@ -195,6 +216,15 @@ func _physics_process(delta: float) -> void:
 				var digest:=str("\n".join(digest_rows)).sha256_text()
 				if sweep_mode:finish_sweep_trial(digest);return
 				print("MOVEMENT_LAB_SMOKE ","round=",smoke_round," pad_contacts=",pad_contacts," pad_impulses=",pad_impulses," apex_m=",max_altitude," replay_sha256=",digest)
+				if air_smoke:
+					print("AIR_RESEARCH_SMOKE round=",smoke_round," accel_ticks=",air_accel_ticks," blocked_ticks=",air_blocked_ticks," peak_m_s=",air_peak_speed," hash=",digest)
+					if air_accel_ticks<1 or air_blocked_ticks<1 or air_peak_speed<7.0:get_tree().quit(15);return
+					if smoke_round==1:
+						var fixture_dir="user://air_model_smoke_%d_%d" %[Time.get_ticks_usec(),randi()]
+						var fixture=[[0,0,0,0],[8,1,1,1]]
+						if GhostArchive.save(fixture,fixture_dir,"legacy").is_empty() or GhostArchive.save(fixture,fixture_dir,"projection_air").is_empty():get_tree().quit(16);return
+						if GhostArchive.load_recent(fixture_dir,10,"legacy").size()!=1 or GhostArchive.load_recent(fixture_dir,10,"projection_air").size()!=1:get_tree().quit(17);return
+						print("AIR_MODEL_GHOST_ISOLATION_OK")
 				if pad_contacts<1 or pad_impulses<1 or max_altitude<3.0:
 					get_tree().quit(2);return
 				if ghost_smoke:
@@ -237,8 +267,22 @@ func _physics_process(delta: float) -> void:
 		player.velocity=Vector3.ZERO;pad_due=tick+PAD_DELAY_TICKS;pad_ready=tick+PAD_COOLDOWN_TICKS;pad_contacts+=1;event_name="pad reset"
 		if first_contact_tick<0:first_contact_tick=tick
 	touching_pad=on_pad
-	var accel:=calibration_ground_acceleration if grounded else calibration_air_acceleration
-	player.velocity.x=move_toward(player.velocity.x,desired.x,accel*delta);player.velocity.z=move_toward(player.velocity.z,desired.z,accel*delta)
+	if not grounded and movement_model=="projection_air":
+		var horizontal:=Vector2(player.velocity.x,player.velocity.z)
+		var wish:=Vector2(desired.x,desired.z)
+		air_limit=AirControl.limit(player.velocity.y)
+		air_projection=horizontal.dot(wish.normalized()) if not wish.is_zero_approx() else 0.0
+		var force:=AirControl.acceleration(horizontal,player.velocity.y,wish)
+		if not force.is_zero_approx():
+			air_accel_ticks+=1
+		elif not wish.is_zero_approx():
+			air_blocked_ticks+=1
+		horizontal+=force*delta
+		player.velocity.x=horizontal.x;player.velocity.z=horizontal.y
+		air_peak_speed=maxf(air_peak_speed,horizontal.length())
+	else:
+		var accel:=calibration_ground_acceleration if grounded else calibration_air_acceleration
+		player.velocity.x=move_toward(player.velocity.x,desired.x,accel*delta);player.velocity.z=move_toward(player.velocity.z,desired.z,accel*delta)
 	if bool(row.jump) and grounded:player.velocity.y=JUMP_DELTA_V;event_name+=" jump"
 	if tick==pad_due:player.velocity.y+=PAD_DELTA_V;pad_impulses+=1;pad_due=-1;event_name+=" pad impulse"
 	if not grounded or player.velocity.y>0:player.velocity.y=maxf(-MAX_FALL,player.velocity.y-GRAVITY*delta)
@@ -258,6 +302,8 @@ func _physics_process(delta: float) -> void:
 	camera.position=player.position-look*6+Vector3(0,3.0,0);camera.look_at(player.position+look*2+Vector3(0,1.0+pitch*3,0))
 	mode_label.text="WOUFF  /  MOVEMENT LAB    —    "+mode
 	hud.text="Tick %d  •  %d Hz\nW:%d  A:%d  S:%d  D:%d  SPACE:%d\nMouse Δ %.1f / %.1f   yaw %.1f°\nHeight %.2f m  •  speed %.2f m/s  •  vertical %.2f\nGround %s  •  pad contact %d  impulse %d  %s"%[tick,TICK_HZ,int(movement.y>0),int(movement.x<0),int(movement.y<0),int(movement.x>0),int(bool(row.jump)),float(row.mouse_x),float(row.mouse_y),rad_to_deg(yaw),player.position.y,player.velocity.length(),player.velocity.y,"yes" if grounded else "no",pad_contacts,pad_impulses,event_name]
+	hud.text+="\nAir model: "+("projected force research" if movement_model=="projection_air" else "legacy approximation")
+	if movement_model=="projection_air":hud.text+="\nProjection %.2f / limit %.2f m/s" %[air_projection,air_limit]
 	tick+=1
 
 func save_recording() -> void:
@@ -266,12 +312,12 @@ func save_recording() -> void:
 		return
 	var f:=FileAccess.open("user://movement_lab_replay.json",FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"version":1,"tick_hz":TICK_HZ,"map":"primitive_lab","inputs":recording}))
+		f.store_string(JSON.stringify({"version":1,"tick_hz":TICK_HZ,"map":"primitive_lab","model":movement_model,"inputs":recording}))
 		f.close()
 	else:
 		ghost_status="Could not save input replay."
 		return
-	if GhostArchive.save(ghost_frames).is_empty():
+	if GhostArchive.save(ghost_frames,GhostArchive.DIRECTORY,movement_model).is_empty():
 		ghost_status="Input replay saved; no valid ghost poses."
 	else:
 		ghost_status="Run saved. Reset (R) to race your recent ghosts."
@@ -282,7 +328,7 @@ func refresh_ghosts(directory: String = GhostArchive.DIRECTORY) -> void:
 		remove_child(node)
 		node.queue_free()
 	ghost_nodes.clear()
-	ghost_runs=GhostArchive.load_recent(directory,ghost_limit)
+	ghost_runs=GhostArchive.load_recent(directory,ghost_limit,movement_model)
 	for i in ghost_runs.size():
 		var ghost:=MeshInstance3D.new()
 		var mesh:=CapsuleMesh.new()
@@ -323,6 +369,8 @@ func load_recording() -> void:
 	replay.clear();if not FileAccess.file_exists("user://movement_lab_replay.json"):return
 	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string("user://movement_lab_replay.json"))
 	if not data is Dictionary or data.get("version")!=1 or data.get("tick_hz")!=TICK_HZ or data.get("map")!="primitive_lab":return
+	var saved_model:Variant=data.get("model","legacy")
+	if saved_model not in GhostArchive.MODELS:return
 	var frames:Variant=data.get("inputs",[])
 	if not frames is Array or frames.size()>TICK_HZ*7200:return
 	for f in frames:
@@ -332,3 +380,4 @@ func load_recording() -> void:
 			if not (f[k] is float or f[k] is int) or not is_finite(float(f[k])):replay.clear();return
 		if absf(float(f.move_x))>1 or absf(float(f.move_y))>1 or absf(float(f.mouse_x))>100000 or absf(float(f.mouse_y))>100000:replay.clear();return
 		replay.append(f)
+	if not replay.is_empty():movement_model=saved_model;refresh_ghosts()
