@@ -41,7 +41,7 @@ Race against your own ghost or imported runs, unlock Race Mode for **1–4 playe
 | **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/d3d12.dll) |
 | **Race Unlock PAK** | Unlocks Race Mode for one to four players (solo, 1v1, 2v1 and 2v2). | [Download Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/ChainedTogether-Race-1to4-GPT_P.pak) |
 | **GPT Strict Revert PAK** | Exact pre-update jump-trace behavior, without map-specific exceptions. | [Download GPT Strict Revert PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak) |
-| **JnkProd (Claude) B-Hop PAK** | Legacy B-Hop with additional collision validation on the The Corporate Ladder (the new map). Choose one B-Hop PAK, not both. | [Download JnkProd PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/JnkProd-BHop_P.pak) |
+| **JnkProd (Claude) B-Hop PAK** | Legacy B-Hop with additional collision validation on "The Corporate Ladder" (the new map). Choose one B-Hop PAK, not both. | [Download JnkProd PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/JnkProd-BHop_P.pak) |
 | **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/SHA256SUMS.txt) |
 | **`rebuilt-source.zip`** | Corresponding GPL source for the native public build. | [Download source](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/rebuilt-source.zip) |
 
