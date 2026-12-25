@@ -283,14 +283,44 @@ inline bool wings_ghost_label(std::string_view label) noexcept {
     while(label.starts_with("Imported_")||label.starts_with("Assisted_"))label.remove_prefix(9);
     return label.starts_with("WINGS_");
 }
+inline bool official_ghost_map(std::string_view world) noexcept {
+    return world=="L_Game02"||world=="L_ReturnToHell_P"||world=="L_ReturnToHell";
+}
+inline std::optional<std::uint64_t> ghost_workshop_id(std::string_view text) noexcept {
+    if(text.empty()||text.size()>20)return {};
+    std::uint64_t id=0;
+    const auto parsed=std::from_chars(text.data(),text.data()+text.size(),id);
+    if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||!id)return {};
+    return id;
+}
+inline bool ghost_absent_workshop_id(std::string_view text) noexcept {
+    return text.empty()||text=="0"||text=="None";
+}
+// Workshop levels can use a common persistent world. Key the archive by its
+// actual published-file identifier, never the wrapper or a display title.
+// Do not guess if the replicated game-state and local GI disagree.
+inline std::string ghost_map_identity(std::string_view world,bool gs_mod,std::string_view gs_id,
+                                      bool gi_mod,std::string_view gi_id) {
+    if(gs_mod||gi_mod||!ghost_absent_workshop_id(gs_id)||!ghost_absent_workshop_id(gi_id)){
+        const auto game=ghost_workshop_id(gs_id),local=ghost_workshop_id(gi_id);
+        if((!game&&!ghost_absent_workshop_id(gs_id))||(!local&&!ghost_absent_workshop_id(gi_id))||
+           (game&&local&&*game!=*local)||(!game&&!local))return {};
+        // Preserve zero-padded numeric IDs canonically. Never reuse an official key.
+        return "Workshop_"+std::to_string(game?*game:*local);
+    }
+    // A mod/local custom world with no confirmed ID is not a safe playback context.
+    return official_ghost_map(world)?std::string(world):std::string{};
+}
 inline std::string ghost_map_display(std::string_view map) {
     if(map=="L_Game02")return "1st Map";
     if(map=="L_ReturnToHell_P"||map=="L_ReturnToHell")return "2nd Map";
+    if(map.starts_with("Workshop_"))return "Workshop "+std::string(map.substr(9));
     return std::string(map);
 }
 inline std::string ghost_map_filename(std::string_view map) {
     if(map=="L_Game02")return "1st_map";
     if(map=="L_ReturnToHell_P"||map=="L_ReturnToHell")return "2nd_map";
+    if(map.starts_with("Workshop_")&&ghost_workshop_id(map.substr(9)))return std::string(map);
     return valid_ghost_token(map)?std::string(map.substr(0,24)):"Unknown_map";
 }
 // Mode is written by the recorder at GO. Older archives have no mode data:

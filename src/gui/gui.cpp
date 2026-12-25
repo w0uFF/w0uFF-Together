@@ -80,8 +80,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-51";
-    static constexpr char wouff_display_build[]="Beta 36-51";
+    static constexpr char wouff_build_id[]="DEV-36-52";
+    static constexpr char wouff_display_build[]="Beta 36-52";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -2178,7 +2178,15 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     cached_world=world;cached_index=world->Index;map=world->GetName();
                 }
                 ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.native_teleport=pawn->IsRecentlyTeleported;
-                ctx.map=map;ctx.build="SDK_27499314";ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();ctx.has_gameplay_wings=pawn->HasWings;
+                auto bounded_id=[](const SDK::FString& value)->std::string{
+                    if(value.Num()<0||value.Num()>21)return "Invalid";
+                    return value.ToString();
+                };
+                const auto* gi=world->OwningGameInstance&&world->OwningGameInstance->IsA(SDK::UCustomGI_C::StaticClass())?
+                    static_cast<SDK::UCustomGI_C*>(world->OwningGameInstance):nullptr;
+                ctx.map=wouff::ghost_map_identity(map,game->InMod,bounded_id(game->SteamUGC_ID),
+                    gi&&gi->InMod,gi?bounded_id(gi->UGC_ID):std::string{});
+                ctx.build="SDK_27499314";ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();ctx.has_gameplay_wings=pawn->HasWings;
                 const auto where=g_snap.pawn_location;
                 double yaw=0,pitch=0;
                 if(command||active||g_ghost_prearm.pending()){
@@ -3373,7 +3381,9 @@ static void snapshot_body()
         using S=wouff::ghost_state;
         const bool active=state==S::armed_record||state==S::armed_play||state==S::running_record||state==S::running_play;
         const bool pending=g_ghost_pending.load()!=0||g_ghost_command.load()==1||g_ghost_command.load()==2;
-        ImGui::TextWrapped("Shared across all game modes. Prepare in the lobby; you can change your ghost selection until the native start, even when armed.");
+        ImGui::TextWrapped("Shared across game modes. Ghost playback is locked to the exact official map or Workshop item ID.");
+        if(snapshot.ghost_eligible&&snapshot.ghost_map[0])ImGui::Text("Current map: %s",wouff::ghost_map_display(snapshot.ghost_map).c_str());
+        else ImGui::TextDisabled("Map identity is checked at GO; unknown Workshop maps cannot play ghosts.");
         const int request=g_ghost_command.load()?g_ghost_command.load():g_ghost_pending.load();
         const bool armed_record=request==1||g_ghost_auto_record_enabled.load();
         const bool armed_play=request==2||g_ghost_auto_play_enabled.load();
@@ -3444,6 +3454,7 @@ static void snapshot_body()
             for(size_t i=0;i<g_ghost_candidates.size();++i){
                 auto& candidate=g_ghost_candidates[i];
                 const bool matches=candidate.preview.build_key=="SDK_27499314";
+                const bool other_map=snapshot.ghost_eligible&&candidate.preview.map_key!=snapshot.ghost_map;
                 if(g_ghost_compatible_only&&!matches&&!candidate.selected)continue;
                 ImGui::PushID(static_cast<int>(i));
                 const bool unavailable=!candidate.selected&&count>=wouff::ghost_max_active;
@@ -3456,7 +3467,7 @@ static void snapshot_body()
                 ImGui::SameLine();
                 const auto display=ghost_display_label(candidate,snapshot);
                 ImGui::TextUnformatted(display.c_str());
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s (%zu samples)%s",candidate.preview.label.c_str(),candidate.preview.pose_count,matches?"":" / different SDK; export only");
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s (%zu samples)%s%s",candidate.preview.label.c_str(),candidate.preview.pose_count,matches?"":" / different SDK; export only",other_map?" / different map; no playback here":"");
                 ImGui::PopID();
             }
         }
@@ -3489,7 +3500,7 @@ static void snapshot_body()
         }else if(state==S::running_play){
             if(ImGui::Button("Stop playback"))g_ghost_command.store(3);
         }
-        ImGui::TextDisabled("Map / SDK / start position must match; PAK physics may differ.");
+        ImGui::TextDisabled("Exact map / Workshop ID, SDK and start position must match. PAK physics may differ.");
         if(!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
         if(!active&&g_ghost_save_failed&&snapshot.ghost_status.completion>0&&ImGui::Button("Retry save last run"))save_completed_ghost(snapshot.ghost_status.completion,true);
     }
@@ -4243,7 +4254,7 @@ static void snapshot_body()
                     ImGui::TextDisabled("NAVIGATION");
                     if (ImGui::Selectable("01  Training", selected_tab==0)) selected_tab=0;
                     if (ImGui::Selectable("02  Flight", selected_tab==1)) selected_tab=1;
-                    if (ImGui::Selectable("03  Visuals", selected_tab==2)) selected_tab=2;
+                    if (ImGui::Selectable("03  HUD", selected_tab==2)) selected_tab=2;
                     if (ImGui::Selectable("04  Race", selected_tab==5)) selected_tab=5;
                     if (ImGui::Selectable("05  Ghosts", selected_tab==9)) selected_tab=9;
                     if (ImGui::Selectable("06  B-Hop", selected_tab==7)) selected_tab=7;
@@ -4668,7 +4679,7 @@ static void snapshot_body()
                     }
                     else
                     {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "VISUALS / DEBUG");
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "HUD / OVERLAYS");
                         bool input_overlay=g_input_overlay_requested.load();
                         if(ImGui::Checkbox("Enable local Input Overlay",&input_overlay)){
                             g_input_overlay_requested.store(input_overlay);g_input_wheel_up_until.store(0);g_input_wheel_down_until.store(0);g_mouse_raw_x.store(0);g_mouse_raw_y.store(0);g_mouse_raw_last.store(0);
@@ -4677,9 +4688,6 @@ static void snapshot_body()
                         ImGui::TextDisabled("Optional overlays; nothing enabled automatically.");
                         draw_hud_placement_controls("Customize input overlay placement",input_hud_placement);
                         ImGui::TextDisabled("Open INSERT and drag a HUD by its title. Positions save automatically.");
-                        bool hitboxes=wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug);
-                        if(ImGui::Checkbox("Enable Hitbox Debug",&hitboxes))
-                            wouff::feature_registry::set(wouff::feature_id::hitbox_debug,hitboxes);
                         bool coords=wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud);
                         if(ImGui::Checkbox("Enable Coordinates HUD",&coords))
                             wouff::feature_registry::set(wouff::feature_id::coordinates_hud,coords);
