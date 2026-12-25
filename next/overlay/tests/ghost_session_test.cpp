@@ -2,6 +2,13 @@
 #include <cassert>
 using namespace wouff;
 int main(){
+    assert(ghost_library_edit_allowed(ghost_state::idle,false));
+    assert(ghost_library_edit_allowed(ghost_state::saved,false));
+    assert(!ghost_library_edit_allowed(ghost_state::idle,true));
+    assert(!ghost_library_edit_allowed(ghost_state::armed_record,false));
+    assert(!ghost_library_edit_allowed(ghost_state::armed_play,false));
+    assert(!ghost_library_edit_allowed(ghost_state::running_record,false));
+    assert(!ghost_library_edit_allowed(ghost_state::running_play,false));
     assert(ghost_visual_session_allowed(true,true,false,false,false)); // true solo without lobby flags
     assert(ghost_visual_session_allowed(true,false,false,true,false)); // solo-start metadata
     assert(ghost_visual_session_allowed(true,false,false,false,true)); // private lobby host

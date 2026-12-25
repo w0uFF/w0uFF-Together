@@ -80,8 +80,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-55";
-    static constexpr char wouff_display_build[]="Beta 36-55";
+    static constexpr char wouff_build_id[]="DEV-36-56";
+    static constexpr char wouff_display_build[]="Beta 36-56";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -3094,10 +3094,10 @@ static void snapshot_body()
         return snapshot.ghost_eligible&&wouff::ghost_preview_compatible(candidate.preview,snapshot.ghost_map,
             "SDK_27499314",ghost_start_pose(snapshot));
     }
-    static bool prepare_ghost_bank(const game_snapshot_t&,bool recording){
+    static bool prepare_ghost_bank(const game_snapshot_t&,bool recording,bool rescan=true){
         const size_t previously_selected=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
             [](const auto& candidate){return candidate.selected;}));
-        if(!scan_ghost_candidates(false))return false;
+        if(rescan&&!scan_ghost_candidates(false))return false;
         if(previously_selected!=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
             [](const auto& candidate){return candidate.selected;}))){
             g_ghost_session.replace_bank({},true);g_ghost_archive_status="A selected file disappeared from the recent list. Refresh and choose again.";return false;
@@ -3344,33 +3344,40 @@ static void snapshot_body()
     // never follow junctions, overwrite archives or remove files outside the library.
     struct ghost_trash_item {std::filesystem::path original,trashed;};
     static std::vector<ghost_trash_item> g_ghost_last_removed;
+    // Confirmation owns an immutable snapshot, not references into the list.
+    // Execute file mutations outside ImGui's popup/child scopes next UI tick.
+    static std::vector<ghost_candidate_t> g_ghost_remove_confirm,g_ghost_remove_request;
+    static bool g_ghost_undo_requested=false;
+    static bool ghost_edit_idle(){
+        return wouff::ghost_library_edit_allowed(g_ghost_session.status().state,g_ghost_native_live.load());
+    }
     static bool ghost_directory_plain(const std::filesystem::path& path){
         const auto attr=::GetFileAttributesW(path.c_str());
         return attr!=INVALID_FILE_ATTRIBUTES&&(attr&FILE_ATTRIBUTE_DIRECTORY)&&!(attr&FILE_ATTRIBUTE_REPARSE_POINT);
     }
-    static bool delete_selected_ghosts(){
+    static bool delete_selected_ghosts(const std::vector<ghost_candidate_t>& targets){
+        std::vector<ghost_trash_item> moved;
         try{
             const auto directory=ghost_directory(),trash=directory/L"Trash";
             if(!ghost_directory_plain(directory)){g_ghost_archive_status="Ghost folder unavailable.";return false;}
             std::filesystem::create_directory(trash);
             if(!ghost_directory_plain(trash)){g_ghost_archive_status="Trash folder is not a regular directory.";return false;}
-            std::vector<ghost_trash_item> moved;
+            moved.reserve(targets.size());
             size_t skipped=0;static unsigned serial=0;
-            for(const auto& item:g_ghost_candidates)if(item.selected){
+            for(const auto& item:targets){
                 std::error_code ec;
                 if(item.path.parent_path()!=directory||item.path.extension()!=L".wghost"||!ghost_file_plain(item.path)||
                    std::filesystem::last_write_time(item.path,ec)!=item.modified||ec){++skipped;continue;}
                 auto destination=trash/item.path.filename();
                 if(std::filesystem::exists(destination))destination=trash/(std::to_wstring(::GetTickCount64())+L"_"+std::to_wstring(++serial)+L"_"+item.path.filename().wstring());
-                if(!::MoveFileExW(item.path.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)){++skipped;continue;}
                 moved.push_back({item.path,destination});
+                if(!::MoveFileExW(item.path.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)){moved.pop_back();++skipped;continue;}
             }
             const auto count=moved.size();
             if(count)g_ghost_last_removed=std::move(moved);
-            scan_ghost_candidates(false);
             g_ghost_archive_status="Moved "+std::to_string(count)+" ghost(s) to Trash; "+std::to_string(skipped)+" skipped. You can undo the last removal.";
             return count!=0;
-        }catch(...){g_ghost_archive_status="Could not move selected ghosts to Trash.";scan_ghost_candidates(false);return false;}
+        }catch(...){if(!moved.empty())g_ghost_last_removed=std::move(moved);g_ghost_archive_status="Could not move all selected ghosts to Trash; check Undo or Trash.";return false;}
     }
     static bool undo_ghost_removal(){
         try{
@@ -3382,10 +3389,26 @@ static void snapshot_body()
                    !::MoveFileExW(it->trashed.c_str(),it->original.c_str(),MOVEFILE_WRITE_THROUGH)){++it;continue;}
                 it=g_ghost_last_removed.erase(it);++count;
             }
-            scan_ghost_candidates(false);
             g_ghost_archive_status="Restored "+std::to_string(count)+" ghost(s); "+std::to_string(g_ghost_last_removed.size())+" still in Trash.";
             return count!=0;
         }catch(...){g_ghost_archive_status="Could not restore files; Trash retained.";return false;}
+    }
+    static void process_ghost_library_edits(const game_snapshot_t& snapshot){
+        if(g_ghost_remove_request.empty()&&!g_ghost_undo_requested)return;
+        // The previous rendered snapshot is not sufficient; the native run
+        // may have started while confirmation was open. Never edit a live bank.
+        auto targets=std::move(g_ghost_remove_request);g_ghost_remove_request.clear();
+        const bool undo=std::exchange(g_ghost_undo_requested,false);
+        if(!ghost_edit_idle()||!g_ghost_session.replace_bank({},true)){
+            g_ghost_archive_status="Archive edit cancelled: return to the lobby and try again.";return;
+        }
+        if(undo)undo_ghost_removal();else delete_selected_ghosts(targets);
+        const auto result=g_ghost_archive_status;
+        if(!scan_ghost_candidates(false))return;
+        // One rescan, and only stage when playback is actually enabled.
+        if(g_ghost_auto_play_enabled.load()&&ghost_edit_idle())
+            if(!prepare_ghost_bank(snapshot,g_ghost_auto_record_enabled.load(),false))g_ghost_session.replace_bank({},true);
+        g_ghost_archive_status=result;
     }
     static std::unordered_map<std::string,double> g_ghost_floor_cache;
     static std::string ghost_display_label(const ghost_candidate_t& c,const game_snapshot_t& snapshot){
@@ -3526,19 +3549,36 @@ static void snapshot_body()
         if(count==0)ImGui::BeginDisabled();
         if(ImGui::Button("Export selected ghosts"))export_selected_ghosts(g_renderer->m_window_handle);
         ImGui::SameLine();
-        if(ImGui::Button("Delete selected ghosts"))ImGui::OpenPopup("Remove selected ghosts?");
-        if(count==0)ImGui::EndDisabled();
-        if(ImGui::BeginPopupModal("Remove selected ghosts?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-            ImGui::Text("Move %zu selected ghost(s) to Trash?",count);
-            ImGui::TextDisabled("You can undo the last removal.");
-            if(ImGui::Button("Move to Trash")&&count){selection_changed=delete_selected_ghosts()||selection_changed;ImGui::CloseCurrentPopup();}
-            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
+        const bool edit_allowed=ghost_edit_idle();
+        if(!edit_allowed)ImGui::BeginDisabled();
+        if(ImGui::Button("Delete selected ghosts")&&edit_allowed){
+            g_ghost_remove_confirm.clear();
+            for(const auto& item:g_ghost_candidates)if(item.selected)g_ghost_remove_confirm.push_back(item);
+            if(!g_ghost_remove_confirm.empty())ImGui::OpenPopup("Remove selected ghosts?");
         }
-        if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion"))selection_changed=undo_ghost_removal()||selection_changed;
+        if(!edit_allowed)ImGui::EndDisabled();
+        if(count==0)ImGui::EndDisabled();
+        if(!edit_allowed)ImGui::BeginDisabled();
+        if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
+        if(!edit_allowed)ImGui::EndDisabled();
+        if(!edit_allowed)ImGui::TextDisabled("Return to the lobby to delete or restore ghosts.");
         ImGui::TextDisabled("Checked files are used for playback and export. Different SDKs are export only.");
         if(active)ImGui::EndDisabled();
-        if(!active&&selection_changed&&(auto_record||auto_play)){
+        if(ImGui::BeginPopupModal("Remove selected ghosts?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::Text("Move %zu selected ghost(s) to Trash?",g_ghost_remove_confirm.size());
+            ImGui::TextDisabled("You can undo the last removal.");
+            const bool can_remove=ghost_edit_idle()&&!g_ghost_remove_confirm.empty();
+            if(!can_remove)ImGui::BeginDisabled();
+            if(ImGui::Button("Move to Trash")&&can_remove){
+                g_ghost_remove_request=std::move(g_ghost_remove_confirm);
+                g_ghost_remove_confirm.clear();ImGui::CloseCurrentPopup();
+            }
+            if(!can_remove)ImGui::EndDisabled();
+            ImGui::SameLine();if(ImGui::Button("Cancel")){g_ghost_remove_confirm.clear();ImGui::CloseCurrentPopup();}
+            ImGui::EndPopup();
+        }
+
+        if(!active&&selection_changed&&g_ghost_remove_request.empty()&&!g_ghost_undo_requested&&(auto_record||auto_play)){
             if(!prepare_ghost_bank(snapshot,auto_record)&&auto_play){
                 // Keep the user's preference and recording; never reuse stale playback.
                 g_ghost_session.replace_bank({},true);
@@ -4205,6 +4245,7 @@ static void snapshot_body()
         if(s_snap_valid){
             save_completed_ghost(s_snap.ghost_status.completion);
             restore_ghost_profile_choices(s_snap);
+            process_ghost_library_edits(s_snap);
             static uint64_t restaged_completion=0;
             const auto completion=s_snap.ghost_status.completion;
             if(completion&&restaged_completion!=completion&&(g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load())&&!g_ghost_native_live.load()&&

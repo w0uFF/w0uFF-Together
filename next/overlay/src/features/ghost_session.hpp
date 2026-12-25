@@ -10,6 +10,10 @@ inline bool ghost_visual_session_allowed(bool local,bool authority,bool standalo
     return local&&(authority||standalone||solo_start||steam_host);
 }
 enum class ghost_state { idle, armed_record, armed_play, running_record, running_play, saved, saved_prefix, stopped, cancelled, incompatible, invalid };
+inline bool ghost_library_edit_allowed(ghost_state state,bool native_live) noexcept {
+    return !native_live&&state!=ghost_state::armed_record&&state!=ghost_state::armed_play&&
+        state!=ghost_state::running_record&&state!=ghost_state::running_play;
+}
 struct ghost_context {
     int world=-1,pawn=-1,mode=-1;
     std::string map,build;
