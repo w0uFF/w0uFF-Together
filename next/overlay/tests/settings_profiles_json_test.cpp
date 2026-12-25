@@ -21,6 +21,42 @@ int main(){
     broken=j;broken["[HUD]"]["layout"]["race_cards"]["horizontal"]=101;assert(!deserialize_profile_json(broken));
     broken=j;broken["schema_version"]=2;assert(!deserialize_profile_json(broken));
     broken=j;broken["[GHOSTS]"]["limit"]=1.5;assert(!deserialize_profile_json(broken));
+    // Existing JSON and V1-V6 profiles must continue saving every run.
+    auto pre_filter=j;pre_filter["[GHOSTS]"].erase("minimum_run_to_save");
+    assert(deserialize_profile_json(pre_filter)==entry);
+    auto filtered=entry;filtered.settings.ghost_save_minimum={ghost_save_mode::either,150,3};
+    auto filtered_json=serialize_profile_json(filtered);
+    assert(filtered_json["[GHOSTS]"]["minimum_run_to_save"]["mode"]=="height_or_duration");
+    assert(deserialize_profile_json(filtered_json)==filtered);
+    broken=filtered_json;broken["[GHOSTS]"]["minimum_run_to_save"]["mode"]="unknown";assert(!deserialize_profile_json(broken));
+    broken=filtered_json;broken["[GHOSTS]"]["minimum_run_to_save"]["minimum_height_m"]=0;assert(!deserialize_profile_json(broken));
+    broken=filtered_json;broken["[GHOSTS]"]["minimum_run_to_save"]["minimum_duration_minutes"]=121;assert(!deserialize_profile_json(broken));
+    for(auto mode:{ghost_save_mode::all,ghost_save_mode::height,ghost_save_mode::duration,ghost_save_mode::either,ghost_save_mode::both}){
+        ghost_save_filter f{mode,100000,120};assert(unpack_ghost_save_filter(pack_ghost_save_filter(f))==f);
+    }
+    const auto f=filtered.settings.ghost_save_minimum;
+    assert(ghost_save_threshold_met({},0.,0));
+    assert(!ghost_save_threshold_met(f,149.99,179999));
+    assert(ghost_save_threshold_met(f,150.,0));
+    assert(ghost_save_threshold_met(f,0.,180000));
+    assert(ghost_save_threshold_met(f,std::nullopt,180000));
+    auto both=f;both.mode=ghost_save_mode::both;
+    assert(!ghost_save_threshold_met(both,150.,179999));
+    assert(!ghost_save_threshold_met(both,149.99,180000));
+    assert(ghost_save_threshold_met(both,150.,180000));
+    auto height=f;height.mode=ghost_save_mode::height;
+    assert(!ghost_save_threshold_met(height,149.99,999999));
+    assert(ghost_save_threshold_met(height,150.,1));
+    auto duration=f;duration.mode=ghost_save_mode::duration;
+    assert(!ghost_save_threshold_met(duration,99999.,179999));
+    assert(ghost_save_threshold_met(duration,0.,180000));
+    // Peak is not final altitude: falling after reaching the threshold still qualifies.
+    ghost_run peak_run{"Classic","Build","Peak",false,{{0,0,0,1000,0},{500,0,0,16000,0},{1000,0,0,1000,0}}};
+    peak_run.floor_cm=1000.;
+    const auto stats=summarize_ghost(peak_run);
+    assert(ghost_save_threshold_met(height,ghost_height_m(stats.peak_z_cm,stats.floor_cm.value_or(peak_run.poses.front().z)),stats.duration_ms));
+    peak_run.floor_cm.reset();
+    assert(ghost_save_threshold_met(height,ghost_height_m(stats.peak_z_cm,peak_run.poses.front().z),stats.duration_ms));
     assert(profile_directory_name("MyCfg1")=="MyCfg1");
     assert(profile_directory_name("../test")=="%2E%2E%2Ftest");
     assert(profile_directory_name("CON")!="CON");
@@ -42,6 +78,11 @@ int main(){
      assert(formatted.find("\n\n  \"[GHOSTS]\"")!=std::string::npos);}
 
     assert(store.migrate(legacy)==migrated); // migration idempotent
+    const auto pre_update=store.load();assert(pre_update);
+    auto filtered_update=*pre_update;
+    assert(filtered_update.upsert("MyCfg1",filtered.settings,true));
+    assert(store.persist(*pre_update,filtered_update)&&store.load()==filtered_update);
+    assert(store.persist(filtered_update,*pre_update)&&store.load()==pre_update);
     const auto before=store.load();assert(before);
     auto changed=*before;s.fly_speed=2000;assert(changed.upsert("MyCfg1",s,true));
     const auto untouched=read_json_profile_file(store.entry_path("MyCfg2"));

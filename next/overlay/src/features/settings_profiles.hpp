@@ -1,5 +1,6 @@
 #pragma once
 #include "hud_placement.hpp"
+#include "ghost_save_filter.hpp"
 #include <array>
 #include <algorithm>
 #include <string_view>
@@ -28,6 +29,7 @@ struct mod_settings {
     bool ghost_model=true,ghost_height=true,ghost_cards=true,ghost_cancel_on_assist=false;float ghost_opacity=.82f;
     bool ghost_auto_record=true,ghost_auto_play=false,ghost_auto_best=false,ghost_compatible_only=true;
     std::vector<ghost_profile_choice> ghost_selection;
+    ghost_save_filter ghost_save_minimum{};
     bool telemetry_detailed=true;
     std::array<int,7> action_keys{{'N',118,'Z','Q',119,33,34}};
     hud_layout_settings hud{};
@@ -45,7 +47,7 @@ inline bool valid_mod_settings(const mod_settings& s){
        (s.race_seconds!=0&&s.race_seconds<60)||s.ghost_limit<1||s.ghost_limit>16||
        !std::isfinite(s.ghost_opacity)||s.ghost_opacity<.10f||s.ghost_opacity>1.f||!valid_hud_layout(s.hud)||!std::isfinite(s.radius)||s.radius<1||s.radius>5000||
        s.segments<1||s.segments>100)return false;
-    if(s.ghost_selection.size()>16)return false;
+    if(s.ghost_selection.size()>16||!valid_ghost_save_filter(s.ghost_save_minimum))return false;
     for(size_t i=0;i<s.ghost_selection.size();++i){const auto& g=s.ghost_selection[i];
         if(!valid_profile_ghost_token(g.map)||!valid_profile_ghost_token(g.build)||!valid_profile_ghost_token(g.label)||
            std::find(s.ghost_selection.begin(),s.ghost_selection.begin()+i,g)!=s.ghost_selection.begin()+i)return false;

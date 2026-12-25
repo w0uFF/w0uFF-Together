@@ -27,6 +27,15 @@ inline std::string profile_directory_name(const std::string& name){
 inline profile_json profile_placement_json(const hud_placement& p){
     return {{"custom",p.custom},{"horizontal",p.horizontal},{"vertical",p.vertical}};
 }
+inline constexpr const char* ghost_save_mode_name(ghost_save_mode mode){
+    switch(mode){
+        case ghost_save_mode::height:return "height";
+        case ghost_save_mode::duration:return "duration";
+        case ghost_save_mode::either:return "height_or_duration";
+        case ghost_save_mode::both:return "height_and_duration";
+        default:return "off";
+    }
+}
 inline profile_json serialize_profile_json(const settings_profile& p){
     const auto& s=p.settings;
     const auto bit=[&](unsigned i){return (s.feature_mask&(1u<<i))!=0;};
@@ -43,7 +52,8 @@ inline profile_json serialize_profile_json(const settings_profile& p){
         {"[RACE]",{{"native_race_unlock",bit(5)},{"duration_seconds",s.race_seconds}}},
         {"[GHOSTS]",{{"limit",s.ghost_limit},{"native_model",s.ghost_model},{"height_hud",s.ghost_height},{"race_cards",s.ghost_cards},
                    {"opacity",s.ghost_opacity},{"cancel_on_assist",s.ghost_cancel_on_assist},{"auto_record",s.ghost_auto_record},
-                   {"auto_play",s.ghost_auto_play},{"auto_best",s.ghost_auto_best},{"compatible_only",s.ghost_compatible_only},{"selected",ghosts}}},
+                   {"auto_play",s.ghost_auto_play},{"auto_best",s.ghost_auto_best},{"compatible_only",s.ghost_compatible_only},{"selected",ghosts},{"minimum_run_to_save",{{"mode",ghost_save_mode_name(s.ghost_save_minimum.mode)},
+                   {"minimum_height_m",s.ghost_save_minimum.height_m},{"minimum_duration_minutes",s.ghost_save_minimum.minutes}}}}},
         {"[HOTKEYS]",{{"fly",s.action_keys[0]},{"free_camera",s.action_keys[1]},{"save_position",s.action_keys[2]},
                    {"teleport_to_saved_position",s.action_keys[3]},{"repeat_checkpoint",s.action_keys[4]},
                    {"split",s.action_keys[5]},{"reset_timer",s.action_keys[6]}}},
@@ -92,6 +102,19 @@ inline std::optional<settings_profile> deserialize_profile_json(const profile_js
            !profile_read_value(b,"draw_hitbox",s.hitbox)||!profile_read_value(b,"proximity_based",s.nearby)||
            !profile_read_value(b,"radius",s.radius)||!profile_read_value(b,"segments",s.segments)||
            !profile_read_value(te,"detailed_capture",s.telemetry_detailed))return {};
+        // Earlier JSON files and legacy text profiles default to saving every run.
+        if(const auto filter=g.find("minimum_run_to_save");filter!=g.end()){
+            std::string mode;
+            if(!filter->is_object()||!profile_read_value(*filter,"mode",mode)||
+               !profile_read_value(*filter,"minimum_height_m",s.ghost_save_minimum.height_m)||
+               !profile_read_value(*filter,"minimum_duration_minutes",s.ghost_save_minimum.minutes))return {};
+            if(mode=="off")s.ghost_save_minimum.mode=ghost_save_mode::all;
+            else if(mode=="height")s.ghost_save_minimum.mode=ghost_save_mode::height;
+            else if(mode=="duration")s.ghost_save_minimum.mode=ghost_save_mode::duration;
+            else if(mode=="height_or_duration")s.ghost_save_minimum.mode=ghost_save_mode::either;
+            else if(mode=="height_and_duration")s.ghost_save_minimum.mode=ghost_save_mode::both;
+            else return {};
+        }
         const auto& layout=h.at("layout");
         if(!read_profile_placement_json(layout.at("input_overlay"),s.hud.input)||
            !read_profile_placement_json(layout.at("race_height_minimap"),s.hud.race)||

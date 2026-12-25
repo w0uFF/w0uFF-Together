@@ -86,8 +86,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-68";
-    static constexpr char wouff_display_build[]="0.9.1-beta.10";
+    static constexpr char wouff_build_id[]="DEV-36-69";
+    static constexpr char wouff_display_build[]="0.9.1-beta.11";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -287,6 +287,7 @@ namespace big
     static wouff::ghost_prearm g_ghost_prearm;
     static wouff::ghost_auto_record g_ghost_auto;
     static std::atomic_bool g_ghost_auto_record_enabled{true};
+    static std::atomic_uint32_t g_ghost_save_minimum{wouff::pack_ghost_save_filter({})};
     static std::atomic_bool g_ghost_auto_play_enabled{false};
     static std::atomic_bool g_ghost_cancel_on_assist{false};
     static std::atomic_bool g_ghost_native_live{false};
@@ -526,6 +527,7 @@ namespace big
         s.fly_speed=g_fly_speed.load();s.fly_scroll=g_fly_scroll_adjust.load();s.fly_pitch=g_fly_camera_pitch.load();s.fly_hold=g_fly_hold_mode.load();
         s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();
         s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();s.ghost_cancel_on_assist=g_ghost_cancel_on_assist.load();
+        s.ghost_save_minimum=wouff::unpack_ghost_save_filter(g_ghost_save_minimum.load());
         s.ghost_auto_record=g_ghost_auto_record_enabled.load();s.ghost_auto_play=g_ghost_auto_play_enabled.load();
         s.ghost_auto_best=g_ghost_auto_best;s.ghost_compatible_only=g_ghost_compatible_only;
         s.ghost_selection=capture_ghost_profile_choices();s.telemetry_detailed=g_character_detailed_capture;
@@ -555,6 +557,7 @@ namespace big
         g_ghost_profile_restage.store(true);
         g_ghost_profile_choices=s.ghost_selection;g_character_detailed_capture=s.telemetry_detailed;
         g_ghost_auto_best=s.ghost_auto_best;g_ghost_compatible_only=s.ghost_compatible_only;
+        g_ghost_save_minimum.store(wouff::pack_ghost_save_filter(s.ghost_save_minimum));
         g_ghost_auto_record_enabled.store(s.ghost_auto_record);g_ghost_auto_play_enabled.store(s.ghost_auto_play);
         const auto keys=mod_profile_keys();
         for(size_t i=0;i<keys.size();++i)keys[i]->set_vk_value(static_cast<uint8_t>(s.action_keys[i]));
@@ -3325,6 +3328,8 @@ static void snapshot_body()
     static uint64_t g_ghost_attempted=0;
     static bool g_ghost_loaded=false;
     static bool g_ghost_save_failed=false;
+    static bool g_ghost_save_skipped=false;
+    static std::string g_ghost_skipped_detail;
     struct ghost_candidate_t {
         std::filesystem::path path;wouff::ghost_preview preview;bool selected=false;
         std::filesystem::file_time_type modified{};bool legacy_invalid=false;
@@ -3552,9 +3557,21 @@ static void snapshot_body()
     static void save_completed_ghost(uint64_t completion,bool retry=false){
         if(!completion||(!retry&&completion==g_ghost_attempted))return;
         g_ghost_attempted=completion;
-        g_ghost_save_failed=true;
+        g_ghost_save_failed=true;g_ghost_save_skipped=false;g_ghost_skipped_detail.clear();
         auto run=g_ghost_session.completed();
-        if(!run||!wouff::valid_ghost_token(run->label))return;
+        if(!run||run->poses.empty()||!wouff::valid_ghost_token(run->label))return;
+        if(!retry){
+            const auto filter=wouff::unpack_ghost_save_filter(g_ghost_save_minimum.load());
+            const auto summary=wouff::summarize_ghost(*run);
+            const auto height=wouff::ghost_height_m(summary.peak_z_cm,summary.floor_cm.value_or(run->poses.front().z));
+            if(!wouff::ghost_save_threshold_met(filter,height,summary.duration_ms)){
+                g_ghost_save_failed=false;g_ghost_save_skipped=true;
+                char details[192]{};
+                std::snprintf(details,sizeof(details),"Ghost not saved: minimum run requirement not met (%.1f m %s, %.1f min).",
+                    height.value_or(0.),summary.floor_cm?"peak height":"height gain",summary.duration_ms/60000.);
+                g_ghost_skipped_detail=details;g_ghost_archive_status=details;return;
+            }
+        }
         try{
             const auto directory=ghost_directory();
             std::filesystem::create_directories(directory);
@@ -3941,6 +3958,21 @@ static void snapshot_body()
             g_ghost_auto_play_enabled.store(auto_play);selection_changed=true;
         }
         ImGui::TextWrapped("Enable either or both before GO. Changes during a run apply to the next attempt. Recordings save when you leave or restart.");
+        ImGui::SeparatorText("Ghost save filter");
+        auto filter=wouff::unpack_ghost_save_filter(g_ghost_save_minimum.load());
+        int save_mode=static_cast<int>(filter.mode);
+        bool filter_changed=ImGui::Combo("Save recordings only if",&save_mode,
+            "Save every run (default)\0Minimum height reached\0Minimum duration played\0Either height or duration reached\0Both height and duration reached\0");
+        filter.mode=static_cast<wouff::ghost_save_mode>(save_mode);
+        if(filter.mode==wouff::ghost_save_mode::height||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both){
+            if(ImGui::InputInt("Minimum peak height (m)",&filter.height_m,10,100)){filter.height_m=std::clamp(filter.height_m,1,100000);filter_changed=true;}
+            ImGui::TextWrapped("Highest height reached above the map floor (or height gained from your start if the map floor is unavailable).");
+        }
+        if(filter.mode==wouff::ghost_save_mode::duration||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both){
+            if(ImGui::InputInt("Minimum run duration (minutes)",&filter.minutes,1,5)){filter.minutes=std::clamp(filter.minutes,1,120);filter_changed=true;}
+        }
+        if(filter_changed)g_ghost_save_minimum.store(wouff::pack_ghost_save_filter(filter));
+        ImGui::TextWrapped("This filter is checked when the run ends. Short attempts that do not meet the requirement are not saved. Existing ghost files, imports and playback are unaffected. Save your profile to keep this setting.");
         bool cancel_on_assist=g_ghost_cancel_on_assist.load();
         if(ImGui::Checkbox("Cancel recording on Fly / manual teleport",&cancel_on_assist))
             g_ghost_cancel_on_assist.store(cancel_on_assist);
@@ -4072,7 +4104,7 @@ static void snapshot_body()
             }
         }
         if(state==S::running_record){
-            if(ImGui::Button("Stop & save run"))g_ghost_command.store(3);
+            if(ImGui::Button(filter.mode==wouff::ghost_save_mode::all?"Stop & save run":"Stop recording"))g_ghost_command.store(3);
             ImGui::SameLine();
             if(ImGui::Button("Discard this recording"))g_ghost_command.store(4);
         }else if(state==S::running_play){
@@ -4080,7 +4112,13 @@ static void snapshot_body()
         }
         ImGui::TextDisabled("Exact map / Workshop ID, SDK and start position must match. PAK physics may differ.");
         if(!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
-        if(!active&&g_ghost_save_failed&&snapshot.ghost_status.completion>0&&ImGui::Button("Retry save last run"))save_completed_ghost(snapshot.ghost_status.completion,true);
+        if(!active&&snapshot.ghost_status.completion>0){
+            if(g_ghost_save_failed&&ImGui::Button("Retry save last run"))save_completed_ghost(snapshot.ghost_status.completion,true);
+            if(g_ghost_save_skipped){
+                if(g_ghost_archive_status!=g_ghost_skipped_detail)ImGui::TextWrapped("%s",g_ghost_skipped_detail.c_str());
+                if(ImGui::Button("Save last short run anyway"))save_completed_ghost(snapshot.ghost_status.completion,true);
+            }
+        }
     }
 
     // Native Race teams remain untouched. Local visual cards use the same
