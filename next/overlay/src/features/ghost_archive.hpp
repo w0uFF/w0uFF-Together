@@ -40,6 +40,11 @@ inline ghost_anim_kind ghost_mantle_kind(std::string_view montage) noexcept {
 inline bool ghost_is_mantle(ghost_anim_kind kind) noexcept {
     return kind==ghost_anim_kind::mantle_low||kind==ghost_anim_kind::mantle_high;
 }
+// Water can obscure translucent world-space glyphs even when a collision
+// trace sees no obstacle. Keep the 3D model, use only the screen label.
+inline bool ghost_needs_screen_label(ghost_anim_kind motion,bool viewer_swimming) noexcept {
+    return motion==ghost_anim_kind::swim||viewer_swimming;
+}
 inline bool ghost_is_locomotion(ghost_anim_kind kind) noexcept {
     return kind==ghost_anim_kind::run||kind==ghost_anim_kind::walk||kind==ghost_anim_kind::sprint;
 }

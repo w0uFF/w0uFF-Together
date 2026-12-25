@@ -201,6 +201,11 @@ int main(){
     auto legacy_phase=ghost_sample(phase,50);assert(legacy_phase&&legacy_phase->inferred_mantle_progress==.5f);
     auto legacy_end=ghost_sample(phase,100);assert(legacy_end&&legacy_end->inferred_mantle_progress==1.f);
     phase.poses.back().cut=true;assert(ghost_sample(phase,50)->inferred_mantle_progress<0.f);
+    assert(ghost_needs_screen_label(ghost_anim_kind::swim,false));
+    assert(ghost_needs_screen_label(ghost_anim_kind::run,true));
+    assert(ghost_needs_screen_label(ghost_anim_kind::swim,true));
+    assert(!ghost_needs_screen_label(ghost_anim_kind::run,false));
+    assert(!ghost_needs_screen_label(ghost_anim_kind::mantle_low,false));
     using SC=ghost_swim_clip;
     assert(select_ghost_swim_clip(1,150.,0.,60.)==SC::surface_forward);
     assert(select_ghost_swim_clip(1,0.,0.,0.)==SC::surface_idle);

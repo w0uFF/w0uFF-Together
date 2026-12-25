@@ -85,8 +85,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-63";
-    static constexpr char wouff_display_build[]="0.9.1-beta.5";
+    static constexpr char wouff_build_id[]="DEV-36-64";
+    static constexpr char wouff_display_build[]="0.9.1-beta.6";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -2129,10 +2129,14 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // The simplified marker path remains available if native text cannot load.
     static bool update_native_ghost_label(SDK::ASkeletalMeshActor* actor,native_ghost_slot& slot,
         const wouff::ghost_marker& marker,const SDK::FVector& scale,double half_height,
-        const SDK::FVector& eye,double fov,int viewport_width,SDK::ABP_Character_C* pawn){
+        const SDK::FVector& eye,double fov,int viewport_width,SDK::ABP_Character_C* pawn,bool force_screen){
         if(!actor||!actor->SkeletalMeshComponent||slot.label_blocked)return false;
         auto& objects=*(SDK::UObject::GObjects);
         if(slot.label&&objects.GetByIndex(slot.label_index)!=slot.label){slot.label=nullptr;slot.label_blocked=true;return false;}
+        if(force_screen){
+            if(slot.label&&slot.label->IsVisible())slot.label->SetVisibility(false,false);
+            return false;
+        }
         if(!slot.label){
             if(slot.label_attempted)return false;
             slot.label_attempted=true;
@@ -2199,8 +2203,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     }
     static bool guarded_update_native_ghost_label(SDK::ASkeletalMeshActor* actor,native_ghost_slot& slot,
         const wouff::ghost_marker& marker,const SDK::FVector& scale,double half_height,
-        const SDK::FVector& eye,double fov,int viewport_width,SDK::ABP_Character_C* pawn) noexcept {
-        __try{return update_native_ghost_label(actor,slot,marker,scale,half_height,eye,fov,viewport_width,pawn);}
+        const SDK::FVector& eye,double fov,int viewport_width,SDK::ABP_Character_C* pawn,bool force_screen) noexcept {
+        __try{return update_native_ghost_label(actor,slot,marker,scale,half_height,eye,fov,viewport_width,pawn,force_screen);}
         __except(EXCEPTION_EXECUTE_HANDLER){slot.label_blocked=true;return false;}
     }
     static SDK::UAnimationAsset* ghost_mantle_animation(const wouff::ghost_pose& pose,wouff::ghost_anim_kind kind,float* clip_position){
@@ -2391,7 +2395,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     if(std::abs(speed_rate-slot.anim_rate)>.05f){component->SetPlayRate(speed_rate);slot.anim_rate=speed_rate;}
                 }
             }
-            const bool native_label=guarded_update_native_ghost_label(actor,slot,marker,source_scale,half_height,eye,fov,viewport_width,pawn);
+            const bool force_screen_label=wouff::ghost_needs_screen_label(native_motion,pawn->Swim);
+            const bool native_label=guarded_update_native_ghost_label(actor,slot,marker,source_scale,half_height,eye,fov,viewport_width,pawn,force_screen_label);
             for(int j=0;j<g_snap.ghost_projection_count;++j)if(g_snap.ghost_projections[j].slot==marker.slot){
                 auto& projection=g_snap.ghost_projections[j];
                 projection.native_mesh=true;projection.native_label=native_label;
