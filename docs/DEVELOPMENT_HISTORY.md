@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.10 — JSON Profiles, Favorites & Ghost Cleanup
+
+- Store one JSON per named configuration, preserving legacy V1–V6 files and previously nested JSON files through additive migration. Export opens Explorer with original selected archives instead of copying them. Optional age-based cleanup is disabled by default; global favorites, active selections and saved profile selections are protected. Cleanup runs outside gameplay and does not traverse Exports or Trash.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51862891605) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51862891593) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51862891590) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-68). Windows compilation, 14 portable tests, source reconstruction and all eight assets verified. In-game profile migration, Explorer selection and cleanup await playtest; beta.8 DX12 fixes are retained.
+
 ## 0.9.1-beta.8 — DirectX 12 GUI Compatibility
 
 - Read the actual backbuffer format and use it consistently for ImGui and the render target. Log resource and pipeline formats, avoid incompatible submissions after a format change, and restart the game if the overlay is disabled by a format change. Clamp exactly opaque vertex alpha from 255 to 254 as an extra compatibility workaround, preserving RGB and existing lower alpha levels.
