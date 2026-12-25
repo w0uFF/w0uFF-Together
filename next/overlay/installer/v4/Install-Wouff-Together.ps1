@@ -18,20 +18,21 @@ $launcher=Join-Path $win64 'WouffProfileLauncher/v3'
 $start=Join-Path $PSScriptRoot 'Start-Wouff-Profile.ps1'
 $apply=Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1'
 $cs=Join-Path $PSScriptRoot 'SteamProfileLauncher.cs'
-if((Hash $start) -ne '8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51' -or
+if((Hash $start) -ne '8efd16d4f37373018edfb65a16afc5a1a431b8e1c5665b95c5c2c6d248e02756' -or
    (Hash $apply) -ne '9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e' -or
-   (Hash $cs) -ne '41aa34eb7d51376276963722b9c0a34bfd7bf5ebcf66758ec5a22d6460a4ec75'){throw 'Launcher support script checksum mismatch. No files changed.'}
+   (Hash $cs) -ne '8b83a32ee244ed8184031d6ecab5ee42a7a2d79490aae77f6e6238eb0908516a'){throw 'Launcher support script checksum mismatch. No files changed.'}
 $destWrapper=Join-Path $launcher 'WouffSteamLauncher.exe'
 $marker=Join-Path $launcher 'WouffSteamLauncher.source.sha256'
 $binaryMarker=Join-Path $launcher 'WouffSteamLauncher.binary.sha256'
 $csHash=Hash $cs
 $oldSource='e7ff16729a56337a77217126172a72a4e6eb4f0ffbc32b320a4322ea6d866a2f'
 $previousSource='2292aa238cf697ca4156b272d8901305d2507256608f592ce61eb1cfd42b39d7'
+$currentPublicSource='41aa34eb7d51376276963722b9c0a34bfd7bf5ebcf66758ec5a22d6460a4ec75'
 if(Test-Path -LiteralPath $destWrapper){
   if(-not(PlainFile $destWrapper) -or -not(PlainFile $marker)){throw 'Unrecognized existing Steam launcher. Not overwritten.'}
   $existingSource=(Get-Content -Raw -LiteralPath $marker).Trim()
-  if($existingSource -ne $csHash -and $existingSource -ne $oldSource -and $existingSource -ne $previousSource){throw 'Unrecognized existing Steam launcher. Not overwritten.'}
-  if(($existingSource -eq $csHash -or $existingSource -eq $previousSource) -and (-not(PlainFile $binaryMarker) -or (Get-Content -Raw -LiteralPath $binaryMarker).Trim() -ne (Hash $destWrapper))){throw 'Installed launcher was modified outside Wouff Together.'}
+  if($existingSource -ne $csHash -and $existingSource -ne $oldSource -and $existingSource -ne $previousSource -and $existingSource -ne $currentPublicSource){throw 'Unrecognized existing Steam launcher. Not overwritten.'}
+  if(($existingSource -eq $csHash -or $existingSource -eq $previousSource -or $existingSource -eq $currentPublicSource) -and (-not(PlainFile $binaryMarker) -or (Get-Content -Raw -LiteralPath $binaryMarker).Trim() -ne (Hash $destWrapper))){throw 'Installed launcher was modified outside Wouff Together.'}
 }
 $work=Join-Path ([IO.Path]::GetTempPath()) ('WouffInstall-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work|Out-Null

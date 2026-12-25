@@ -7,6 +7,8 @@ param(
   [switch]$RegisterForRestart,
   [switch]$InstallOnly,
   [switch]$PrepareLaunch,
+  [string]$UpdateStatus="Update check is available when launching through Steam.",
+  [ValidatePattern('^[01] [012] 0 [01]$')][string]$DraftChoice,
   [ValidatePattern('^[01] [012] [01]$')][string]$Selection,
   [switch]$RememberChoice,
   [switch]$DisableMod,
@@ -80,7 +82,7 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
     try{$gameIcon=[Drawing.Icon]::ExtractAssociatedIcon($iconExe);if($gameIcon){$form.Icon=$gameIcon;break}}catch{}
   }
   $form.Text='w0uFF Together | Startup Profile';$form.StartPosition='CenterScreen'
-  $form.ClientSize=[Drawing.Size]::new(520,350);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
+  $form.ClientSize=[Drawing.Size]::new(520,417);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
   $form.BackColor=[Drawing.Color]::FromArgb(24,28,40);$form.ForeColor=[Drawing.Color]::White
   $font=[Drawing.Font]::new('Segoe UI',11);$form.Font=$font
   function Place($ctrl,[int]$x,[int]$y,[int]$w,[int]$h){$ctrl.SetBounds($x,$y,$w,$h);$form.Controls.Add($ctrl)}
@@ -90,9 +92,11 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $label=[Windows.Forms.Label]::new();$label.Text='B-Hop Profile';Place $label 24 150 470 25
   $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 178 470 32
   $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 224 470 30
-  $note=[Windows.Forms.Label]::new();$note.Text='';$note.Font=[Drawing.Font]::new('Segoe UI',10);$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 268 470 24
-  $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 304 124 35
-  $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::White;$cancel.BackColor=[Drawing.Color]::FromArgb(50,56,74);Place $cancel 236 304 124 35
+  $note=[Windows.Forms.Label]::new();$note.Text='';$note.Font=[Drawing.Font]::new('Segoe UI',10);$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 264 470 28
+  $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 368 124 35
+  $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::White;$cancel.BackColor=[Drawing.Color]::FromArgb(50,56,74);Place $cancel 236 368 124 35
+  $versionLabel=[Windows.Forms.Label]::new();$versionLabel.Text=$UpdateStatus;$versionLabel.Font=[Drawing.Font]::new('Segoe UI',9);$versionLabel.ForeColor=[Drawing.Color]::LightGray;Place $versionLabel 24 298 470 59
+  $check=[Windows.Forms.Button]::new();$check.Text='Check for updates';$check.DialogResult=[Windows.Forms.DialogResult]::Retry;$check.BackColor=[Drawing.Color]::FromArgb(50,56,74);$check.ForeColor=[Drawing.Color]::White;$check.Enabled=[bool]$PrepareLaunch;Place $check 24 368 201 35
   $form.AcceptButton=$play;$form.CancelButton=$cancel
   $parts=$Initial.Split(' ');$select.SelectedIndex=[int]$parts[1];$race.Checked=$parts[0] -eq '1'
   $updateStatus={
@@ -111,9 +115,13 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $select.Add_SelectedIndexChanged($updateStatus)
   & $updateStatus
   try {
-    if($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return $null}
+    $result=$form.ShowDialog()
+    if($result -eq [Windows.Forms.DialogResult]::Retry -and $PrepareLaunch){
+      return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked;update=$true}
+    }
+    if($result -ne [Windows.Forms.DialogResult]::OK){return $null}
     return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked}
-  }finally{$note.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
+  }finally{$note.Font.Dispose();$versionLabel.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
 }
 
 if(-not $GameRoot){$GameRoot=Find-GameRoot}
@@ -164,7 +172,7 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7')
+        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}
@@ -262,7 +270,13 @@ $showNext=Test-Path -LiteralPath $chooserRequest -PathType Leaf
 $choice=$null
 if($Selection){$choice=@{request=(Normalize-Profile $Selection);remember=$false;enabled=(-not $DisableMod)}}
 elseif($StageOnly){throw 'StageOnly requires an explicit selection.'}
-else{$choice=Show-Chooser $requested ([bool](-not $saved -or $saved.enabled));if($null -eq $choice){if($PrepareLaunch){exit 3};return}}
+else{
+  $enabled=[bool](-not $saved -or $saved.enabled)
+  if($PrepareLaunch -and $DraftChoice){$requested=$DraftChoice.Substring(0,5);$enabled=$DraftChoice.EndsWith(' 1')}
+  $choice=Show-Chooser $requested $enabled
+  if($null -eq $choice){if($PrepareLaunch){exit 3};return}
+  if($PrepareLaunch -and $choice.update){Write-Output ("WOUFF_UPDATE_DRAFT {0} {1}" -f $choice.request,[int]$choice.enabled);exit 4}
+}
 Assert-Profile $choice.request
 # Keep the selected On profile even during a vanilla launch.
 $effectiveRequest=if($choice.enabled){$choice.request}else{'0 0 0'}

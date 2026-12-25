@@ -115,7 +115,8 @@ internal static class SteamProfileLauncher
     }
     static bool AllowedUri(Uri uri,bool manifest){
         if(uri.Scheme!=Uri.UriSchemeHttps||!uri.IsDefaultPort||!String.IsNullOrEmpty(uri.UserInfo))return false;
-        if(manifest)return String.Equals(uri.AbsoluteUri,ManifestUrl,StringComparison.Ordinal);
+        if(manifest)return String.Equals(uri.GetLeftPart(UriPartial.Path),ManifestUrl,StringComparison.Ordinal)&&
+            Regex.IsMatch(uri.Query,@"^\?check=[0-9]{1,20}$",RegexOptions.CultureInvariant)&&String.IsNullOrEmpty(uri.Fragment);
         return uri.Host=="github.com"||uri.Host=="release-assets.githubusercontent.com"||uri.Host=="objects.githubusercontent.com";
     }
     static byte[] Download(string url,int limit,int totalMs,bool manifest){
@@ -153,15 +154,25 @@ internal static class SteamProfileLauncher
             return form.ShowDialog()==DialogResult.Yes;
         }
     }
-    static bool MaybeUpdate(string root,string win64){
-        var build=ReadBuild(root);var installed=InstalledHash(win64);if(build==null||installed==null)return false;
-        Release release;
+    static bool MaybeUpdate(string root,string win64,bool manual,out string status){
+        var build=ReadBuild(root);var installed=InstalledHash(win64);
+        status="Update check: unknown installation.";
+        if(build==null){status="Could not read the installed Steam game build. Update check skipped.";return false;}
+        if(installed==null){status="Steam build "+build+" | Mod version could not be verified. Run the full installer.";return false;}
+        Release release;Release installedRelease=null;
         try {
             ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
-            var manifest=Download(ManifestUrl,65536,3500,true);
-            release=SelectUpdate(ParseManifest(new UTF8Encoding(false,true).GetString(manifest)),installed,build);
-        }catch{return false;} // unavailable network does not block Play
-        if(release==null||!AskUpdate(release))return false;
+            var manifest=Download(ManifestUrl+"?check="+DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture),65536,manual?12000:6000,true);
+            var records=ParseManifest(new UTF8Encoding(false,true).GetString(manifest));
+            foreach(var entry in records)if(entry.DllHash==installed)installedRelease=entry;
+            if(installedRelease==null){status="Steam build "+build+" | Unlisted mod version. No automatic update offered.";return false;}
+            release=SelectUpdate(records,installed,build);
+        }catch{status="Could not check for updates (network or manifest error). Play is still available.";return false;}
+        if(release==null){
+            status=installedRelease.Version+" | Steam build "+build+" | No compatible newer release.";return false;
+        }
+        status=installedRelease.Version+" | "+release.Version+" available. Current version kept.";
+        if(!AskUpdate(release))return false;
         string path=null;
         try {
             var bytes=Download(release.AssetUrl,(int)release.Length,60000,false);
@@ -176,6 +187,7 @@ internal static class SteamProfileLauncher
             return true; // exit the old wrapper before replacing its executable
         }catch(Exception e){
             if(path!=null)try{File.Delete(path);}catch{}
+            status="Update failed verification or download. Current version kept.";
             MessageBox.Show("The update could not be downloaded or verified. Keeping the current version.\n"+e.Message,"Wouff Together",MessageBoxButtons.OK,MessageBoxIcon.Warning);
             return false;
         }
@@ -190,7 +202,26 @@ internal static class SteamProfileLauncher
         if(SelectUpdate(records,a,"200").Version!="DEV-36-39"||SelectUpdate(records,a,"999")!=null)return 3;
         try{ParseManifest(input+"\nDEV-36-38\t100\t"+b+"\t"+h+"\t43");return 4;}catch(FormatException){}
         try{ParseManifest("WOUFF_UPDATES_V1\nDEV-36-99\t100\t"+a+"\t"+h+"\t999999999");return 5;}catch(FormatException){}
+        if(!AllowedUri(new Uri(ManifestUrl+"?check=12345"),true)||
+           AllowedUri(new Uri(ManifestUrl+"?invalid=12345"),true)||
+           AllowedUri(new Uri("https://example.com/updates-v1.tsv?check=1"),true))return 6;
         return 0;
+    }
+    // Check button re-enters the wrapper without applying or saving the current
+    // profile. Pass the transient choices back to the next chooser only.
+    static int RunChooser(string power,string script,string root,string dir,string status,ref string draft){
+        var args="-NoLogo -NoProfile -File "+Quote(script)+" -GameRoot "+Quote(root)+" -PrepareLaunch -UpdateStatus "+Quote(status);
+        if(Regex.IsMatch(draft??"",@"^[01] [012] 0 [01]$"))args+=" -DraftChoice "+Quote(draft);
+        var si=new ProcessStartInfo(power,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=dir,RedirectStandardOutput=true};
+        using(var p=Process.Start(si)){
+            if(p==null)throw new IOException("Unable to start launcher.");
+            var output=p.StandardOutput.ReadToEnd();p.WaitForExit();
+            if(p.ExitCode==4){
+                var match=Regex.Match(output,@"(?m)^WOUFF_UPDATE_DRAFT ([01] [012] 0 [01])\s*$");
+                draft=match.Success?match.Groups[1].Value:"";
+            }
+            return p.ExitCode;
+        }
     }
     [STAThread]
     public static int Main(string[] args)
@@ -207,10 +238,15 @@ internal static class SteamProfileLauncher
             if(!String.Equals(exe,rootExe,StringComparison.OrdinalIgnoreCase)&&!String.Equals(exe,shipping,StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Unexpected Steam executable; the game has not been started.");
             if(!File.Exists(exe))throw new FileNotFoundException("Game executable not found.",exe);
-            if(MaybeUpdate(root,win64))return 0;
+            string status;if(MaybeUpdate(root,win64,false,out status))return 0;
             var power=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
             var script=Path.Combine(dir,"Start-Wouff-Profile.ps1");
-            var result=Run(power,"-NoLogo -NoProfile -File "+Quote(script)+" -GameRoot "+Quote(root)+" -PrepareLaunch",dir);
+            string draft="";int result;
+            while(true){
+                result=RunChooser(power,script,root,dir,status,ref draft);
+                if(result!=4)break;
+                if(MaybeUpdate(root,win64,true,out status))return 0;
+            }
             if(result==3)return 0; // user cancelled chooser
             if(result!=0){MessageBox.Show("The profile could not be applied. Your game was not started.","w0uFF Together",MessageBoxButtons.OK,MessageBoxIcon.Error);return result;}
             return Run(exe,Join(args,1),Path.GetDirectoryName(exe));

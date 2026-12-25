@@ -123,6 +123,24 @@ public static class FakeChainedTogether {
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
     Check ($p.ExitCode -eq 0 -and (Test-Path (Join-Path $game 'fixture-chooser.txt'))) 'every next launch opens chooser'
     Check (-not(Test-Path (Join-Path $game 'fixture-argv.txt'))) 'cancelled chooser never launches game'
+    # Simulated real Check for updates button: preserve transient choices, never start game.
+    $beforeCheck=Hash $prefPath
+    $checkBody=@'
+  $flag=Join-Path $GameRoot "fixture-update-check.txt"
+  if(-not(Test-Path $flag)){
+    [IO.File]::WriteAllText($flag,"clicked")
+    return @{request="1 2 0";remember=$false;enabled=$false;update=$true}
+  }
+  [IO.File]::WriteAllText($flag,("$Initial|$ModEnabled|$UpdateStatus"))
+  return $null
+'@
+    $checked=$actualScript.Replace($signature,($signature+" `n"+$checkBody+"`n"))
+    [IO.File]::WriteAllText($registered,$checked,[Text.UTF8Encoding]::new($false))
+    $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
+    Check ($p.ExitCode -eq 0) 'manual update check returns to chooser'
+    $checkResult=Get-Content -Raw (Join-Path $game 'fixture-update-check.txt')
+    Check ($checkResult -like '1 2 0|False|Could not read the installed Steam game build*') 'manual check preserves draft choices and gives explicit unavailable-build status'
+    Check ((Hash $prefPath) -eq $beforeCheck -and -not(Test-Path (Join-Path $game 'fixture-argv.txt'))) 'check does not stage a profile or start the game'
     [IO.File]::WriteAllText($registered,$actualScript,[Text.UTF8Encoding]::new($false))
     & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -DisableMod -RememberChoice
     Check (-not(Test-Path $dll)) 'Mod Off removes the active DLL'
