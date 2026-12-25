@@ -50,6 +50,7 @@
 #define interface struct
 #include <commdlg.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #pragma pop_macro("interface")
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -82,8 +83,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-60";
-    static constexpr char wouff_display_build[]="0.9.1-beta.2";
+    static constexpr char wouff_build_id[]="DEV-36-61";
+    static constexpr char wouff_display_build[]="0.9.1-beta.3";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -282,7 +283,7 @@ namespace big
     static std::atomic_bool g_ghost_race_cards{true};
     static std::atomic<float> g_ghost_mesh_opacity{.82f};
     static std::atomic_int g_ghost_mesh_status{0},g_ghost_anim_bits{0};
-    struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double lead_m=0,height_m=0; bool height_valid=false,lead_valid=false,native_mesh=false,native_label=false; SDK::FVector2D centre{},top{},bottom{}; bool body=false; };
+    struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double lead_m=0,height_m=0; bool height_valid=false,lead_valid=false,native_mesh=false,native_label=false; SDK::FVector2D centre{},top{},bottom{},label_anchor{}; bool body=false,label_anchor_valid=false; };
     static std::atomic_bool g_race_height_enabled{false}; // Read-only local HUD; independent of game mode.
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_bool g_checkpoint_scan_requested{false};
@@ -1854,6 +1855,9 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         double previous_x=0,previous_y=0,previous_z=0,heading=0,pitch=0,zoffset=0,mesh_yaw_offset=0;
         bool opaque=false;float anim_rate=1.f;
         wouff::ghost_motion_state motion{};
+        wouff::ghost_animation_continuity continuity{};
+        wouff::ghost_anim_kind displayed_motion=wouff::ghost_anim_kind::unknown;
+        ULONGLONG label_last_trace=0;bool label_occluded=false;
         std::array<native_ghost_part,8> parts{};std::size_t part_count=0;
         std::uint64_t previous_ms=0;
     };
@@ -1913,6 +1917,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         if(count<=0||count>3000000)return;
         auto* mat_class=SDK::UMaterial::StaticClass();
         auto* anim_class=SDK::UAnimSequence::StaticClass();
+        auto* montage_class=SDK::UAnimMontage::StaticClass();
         const auto end=std::min(count,g_native_ghost_scan_index+1024);
         for(;g_native_ghost_scan_index<end;++g_native_ghost_scan_index){
             auto* obj=objects.GetByIndex(g_native_ghost_scan_index);
@@ -1920,6 +1925,28 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(!g_native_ghost_material&&obj->Class==mat_class&&obj->GetName()=="M_Josh_transparent_001"){
                 auto* m=static_cast<SDK::UMaterialInterface*>(obj);
                 if(visual_material_ok(m))g_native_ghost_material=m;
+            }else if(obj->Class==montage_class){
+                // The actual ledge climb is a one-shot montage, not the looped ladder clip.
+                auto* montage=static_cast<SDK::UAnimMontage*>(obj);
+                const auto kind=wouff::ghost_mantle_kind(obj->GetName());
+                if(!wouff::ghost_is_mantle(kind)||montage->Skeleton!=mesh->GetSkeleton())continue;
+                const auto index=static_cast<std::size_t>(kind);
+                if(g_native_ghost_anim_scores[index]>=2000)continue;
+                const auto& tracks=montage->SlotAnimTracks;
+                if(tracks.Num()<1||tracks.Num()>16)continue;
+                SDK::UAnimationAsset* best=nullptr;float best_length=0.f;
+                for(int t=0;t<tracks.Num();++t){
+                    const auto& segments=tracks[t].AnimTrack.AnimSegments;
+                    if(segments.Num()<1||segments.Num()>32)continue;
+                    for(int i=0;i<segments.Num();++i){
+                        const auto& segment=segments[i];
+                        auto* sequence=segment.AnimReference;
+                        if(!sequence||sequence->Class!=anim_class||sequence->Skeleton!=mesh->GetSkeleton())continue;
+                        const float length=segment.AnimEndTime-segment.AnimStartTime;
+                        if(std::isfinite(length)&&length>best_length&&sequence->GetPlayLength()>0.f){best=sequence;best_length=length;}
+                    }
+                }
+                if(best){g_native_ghost_extra[index]=best;g_native_ghost_anim_scores[index]=2000;}
             }else if(obj->Class==anim_class){
                 auto* anim=static_cast<SDK::UAnimationAsset*>(obj);
                 if(anim->Skeleton!=mesh->GetSkeleton())continue;
@@ -2056,7 +2083,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // The simplified marker path remains available if native text cannot load.
     static bool update_native_ghost_label(SDK::ASkeletalMeshActor* actor,native_ghost_slot& slot,
         const wouff::ghost_marker& marker,const SDK::FVector& scale,double half_height,
-        const SDK::FVector& eye,double fov,int viewport_width){
+        const SDK::FVector& eye,double fov,int viewport_width,SDK::ABP_Character_C* pawn){
         if(!actor||!actor->SkeletalMeshComponent||slot.label_blocked)return false;
         auto& objects=*(SDK::UObject::GObjects);
         if(slot.label&&objects.GetByIndex(slot.label_index)!=slot.label){slot.label=nullptr;slot.label_blocked=true;return false;}
@@ -2102,6 +2129,17 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(label->IsVisible())label->SetVisibility(false,false);
             return false;
         }
+        // Native text is depth-tested. Keep the synchronous world-space label
+        // in clear sight, and use the screen overlay only when geometry blocks it.
+        const auto now=::GetTickCount64();
+        if(pawn&&(!slot.label_last_trace||now-slot.label_last_trace>=50)){
+            SDK::TArray<SDK::AActor*> ignore{};SDK::FHitResult hit{};
+            slot.label_occluded=SDK::UKismetSystemLibrary::LineTraceSingle(pawn,eye,origin,
+                SDK::ETraceTypeQuery::TraceTypeQuery1,false,ignore,SDK::EDrawDebugTrace::None,&hit,true,
+                SDK::FLinearColor{},SDK::FLinearColor{},0.f)&&hit.bBlockingHit;
+            slot.label_last_trace=now;
+        }
+        if(slot.label_occluded){label->SetVisibility(false,false);return false;}
         const auto billboard=SDK::UKismetMathLibrary::FindLookAtRotation(origin,eye);
         if(!std::isfinite(billboard.Yaw)||!std::isfinite(billboard.Pitch)){
             label->SetVisibility(false,false);return false;
@@ -2115,8 +2153,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     }
     static bool guarded_update_native_ghost_label(SDK::ASkeletalMeshActor* actor,native_ghost_slot& slot,
         const wouff::ghost_marker& marker,const SDK::FVector& scale,double half_height,
-        const SDK::FVector& eye,double fov,int viewport_width) noexcept {
-        __try{return update_native_ghost_label(actor,slot,marker,scale,half_height,eye,fov,viewport_width);}
+        const SDK::FVector& eye,double fov,int viewport_width,SDK::ABP_Character_C* pawn) noexcept {
+        __try{return update_native_ghost_label(actor,slot,marker,scale,half_height,eye,fov,viewport_width,pawn);}
         __except(EXCEPTION_EXECUTE_HANDLER){slot.label_blocked=true;return false;}
     }
     static void update_native_ghost_visuals(SDK::UWorld* world,SDK::ABP_Character_C* pawn){
@@ -2213,7 +2251,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const SDK::FRotator rotation{slot.pitch,slot.heading,0.};
             actor->K2_SetActorLocationAndRotation(location,rotation,false,nullptr,true);
             auto* anim=g_native_ghost_idle;
-            const auto native_motion=pose.motion==wouff::ghost_anim_kind::unknown?slot.motion.kind:pose.motion;
+            const auto raw_motion=pose.motion==wouff::ghost_anim_kind::unknown?slot.motion.kind:pose.motion;
+            const auto native_motion=slot.continuity.resolve(raw_motion,slot.motion.horizontal,slot.motion.vertical,pose.elapsed_ms,pose.cut);
             // Keep a conventional locomotion fallback if the matching clip has
             // not loaded. Never recreate the gameplay pawn or bone poses.
             switch(slot.motion.kind){
@@ -2241,13 +2280,25 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(anim&&actor->SkeletalMeshComponent){
                 // Play the selected asset through Unreal's single-node animator.
                 // Repeated snapshots must not reinitialize or freeze the clip.
-                if(anim!=slot.animation){actor->SkeletalMeshComponent->PlayAnimation(anim,true);slot.animation=anim;slot.anim_rate=1.f;}
+                const bool mantle=wouff::ghost_is_mantle(native_motion);
+                const auto mantle_clip=mantle&&g_native_ghost_extra[static_cast<std::size_t>(native_motion)]==anim;
+                if(anim!=slot.animation||(mantle_clip&&slot.displayed_motion!=native_motion)){
+                    actor->SkeletalMeshComponent->PlayAnimation(anim,!mantle_clip);
+                    slot.animation=anim;slot.anim_rate=1.f;
+                }
+                slot.displayed_motion=native_motion;
                 const float speed_rate=(native_motion==wouff::ghost_anim_kind::run||native_motion==wouff::ghost_anim_kind::walk||native_motion==wouff::ghost_anim_kind::sprint)?static_cast<float>(std::clamp(slot.motion.horizontal/550.,.6,1.8)):1.f;
                 if(std::abs(speed_rate-slot.anim_rate)>.05f){actor->SkeletalMeshComponent->SetPlayRate(speed_rate);slot.anim_rate=speed_rate;}
             }
-            const bool native_label=guarded_update_native_ghost_label(actor,slot,marker,source_scale,half_height,eye,fov,viewport_width);
+            const bool native_label=guarded_update_native_ghost_label(actor,slot,marker,source_scale,half_height,eye,fov,viewport_width,pawn);
             for(int j=0;j<g_snap.ghost_projection_count;++j)if(g_snap.ghost_projections[j].slot==marker.slot){
-                g_snap.ghost_projections[j].native_mesh=true;g_snap.ghost_projections[j].native_label=native_label;
+                auto& projection=g_snap.ghost_projections[j];
+                projection.native_mesh=true;projection.native_label=native_label;
+                if(!native_label&&g_player_controller){
+                    const SDK::FVector anchor{pose.x,pose.y,pose.z+half_height+24.};
+                    projection.label_anchor_valid=g_player_controller->ProjectWorldLocationToScreen(anchor,&projection.label_anchor,true)&&
+                        std::isfinite(projection.label_anchor.X)&&std::isfinite(projection.label_anchor.Y);
+                }
             }
             ++displayed;
         }
@@ -2329,6 +2380,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 pose={0,where.X,where.Y,where.Z,std::remainder(yaw,360.),false,ctx.body_pitch?std::remainder(pitch,360.):0.};
                 if(ctx.body_pitch&&(active||g_ghost_prearm.pending())){
                     wouff::ghost_native_motion movement{};
+                    if(pawn->MantleTimeline&&pawn->MantleTimeline->IsPlaying()){
+                        if(auto* montage=pawn->Mantle_Params.AnimMontage_24_3C1AEF894F90C77357FC01B1216DD889)
+                            movement.mantle=wouff::ghost_mantle_kind(montage->GetName());
+                    }
                     movement.climbing=pawn->Climbing;movement.swimming=pawn->Swim;movement.pulling=pawn->bPull;
                     movement.swinging=pawn->Balancier;movement.bouncing=pawn->Bouncing;movement.sliding=pawn->IsSliding;
                     movement.looking=pawn->Look_Around;movement.zipline=pawn->CurrentTyrolienne!=nullptr;
@@ -3421,47 +3476,67 @@ static void snapshot_body()
             g_ghost_archive_status="Imported "+run->label+(selected?". Selected for next run; map and start checked at GO.":". Saved; choose it in the archive list when a playback slot is available.");
         }catch(...){g_ghost_archive_status="Import failed. Existing archives are unchanged.";}
     }
-    static void export_shared_ghost(HWND owner,const ghost_candidate_t& candidate){
+    // Export deliberately has no modal picker in the injected render callback.
+    // Copy an immutable selection on the worker, then open Explorer on the
+    // separate export folder. Neither the archive bank nor the game is blocked.
+    static std::future<std::string> g_ghost_export_future;
+    static bool ghost_export_busy(){return g_ghost_export_future.valid();}
+    static bool ghost_open_folder(const std::filesystem::path& directory){
+        const auto result=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",directory.c_str(),nullptr,nullptr,SW_SHOWNORMAL));
+        return result>32;
+    }
+    static bool ghost_export_regular_directory(const std::filesystem::path& directory){
+        const auto attributes=::GetFileAttributesW(directory.c_str());
+        return attributes!=INVALID_FILE_ATTRIBUTES&&(attributes&FILE_ATTRIBUTE_DIRECTORY)&&!(attributes&FILE_ATTRIBUTE_REPARSE_POINT);
+    }
+    static void poll_ghost_export(){
+        if(!g_ghost_export_future.valid()||g_ghost_export_future.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
+        try{g_ghost_archive_status=g_ghost_export_future.get();}
+        catch(...){g_ghost_archive_status="Ghost export failed. Original archives unchanged.";}
+    }
+    static void open_ghost_archive_folder(){
+        if(ghost_export_busy())return;
         try{
-            const auto bytes=read_ghost_transfer_bytes(candidate.path);if(!bytes){g_ghost_archive_status="Selected ghost archive is unreadable.";return;}
-            auto run=wouff::parse_ghost_transfer(*bytes,candidate.preview.build_key);
-            if(!run||run->label!=candidate.preview.label){g_ghost_archive_status="Selected ghost was changed or is incompatible.";return;}
-            auto dest=choose_ghost_file(owner,true,std::filesystem::path(wouff::ghost_file_basename(*run)+".wghost").wstring());if(!dest)return;
-            if(!create_new_ghost_file(*dest,*bytes)){g_ghost_archive_status="Export failed: choose a new writable filename. No existing file overwritten.";return;}
-            g_ghost_archive_status="Ghost exported. Share the .wghost file with a friend.";
-        }catch(...){g_ghost_archive_status="Ghost export failed.";}
+            auto directory=ghost_directory();
+            g_ghost_export_future=std::async(std::launch::async,[directory]{
+                try{
+                    std::filesystem::create_directories(directory);
+                    if(!ghost_export_regular_directory(directory))return std::string("Archive folder unavailable.");
+                    return ghost_open_folder(directory)?std::string("Ghost archive folder opened."):std::string("Could not open Explorer. Your archives are unchanged.");
+                }catch(...){return std::string("Could not open ghost archive folder.");}
+            });
+        }catch(...){g_ghost_archive_status="Could not open ghost archive folder.";}
     }
-    static std::optional<std::filesystem::path> choose_ghost_export_folder(HWND owner){
-        const auto hr=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-        if(FAILED(hr)&&hr!=RPC_E_CHANGED_MODE)return {};
-        BROWSEINFOW info{};info.hwndOwner=owner;info.lpszTitle=L"Choose a folder for the selected ghost files";
-        info.ulFlags=BIF_RETURNONLYFSDIRS|(SUCCEEDED(hr)?BIF_NEWDIALOGSTYLE:0);
-        auto* pidl=::SHBrowseForFolderW(&info);wchar_t path[MAX_PATH]{};
-        const bool ok=pidl&&::SHGetPathFromIDListW(pidl,path);
-        if(pidl)::CoTaskMemFree(pidl);
-        if(SUCCEEDED(hr))::CoUninitialize();
-        if(!ok)return {};
-        const DWORD attr=::GetFileAttributesW(path);
-        if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return {};
-        return std::filesystem::path(path);
-    }
-    static void export_selected_ghosts(HWND owner){
-        std::vector<const ghost_candidate_t*> selected;
-        for(const auto& item:g_ghost_candidates)if(item.selected)selected.push_back(&item);
-        if(selected.empty())return;
-        if(selected.size()==1){export_shared_ghost(owner,*selected.front());return;}
-        auto folder=choose_ghost_export_folder(owner);if(!folder)return;
-        size_t saved=0,skipped=0;
-        for(const auto* item:selected){
-            try{
-                auto bytes=read_ghost_transfer_bytes(item->path);
-                if(!bytes){++skipped;continue;}
-                auto run=wouff::parse_ghost_transfer(*bytes,item->preview.build_key);
-                if(!run||run->label!=item->preview.label||!create_new_ghost_file(*folder/(wouff::ghost_file_basename(*run)+".wghost"),*bytes)){++skipped;continue;}
-                ++saved;
-            }catch(...){++skipped;}
-        }
-        g_ghost_archive_status="Exported "+std::to_string(saved)+" ghost(s). "+std::to_string(skipped)+" skipped; no existing files overwritten.";
+    static void export_selected_ghosts(){
+        if(ghost_export_busy())return;
+        std::vector<ghost_candidate_t> selected;
+        for(const auto& item:g_ghost_candidates)if(item.selected)selected.push_back(item);
+        if(selected.empty()||selected.size()>wouff::ghost_max_active)return;
+        try{
+            const auto directory=ghost_directory(),folder=directory/L"Exports";
+            g_ghost_archive_status="Exporting selected ghosts...";
+            g_ghost_export_future=std::async(std::launch::async,[directory,folder,selected=std::move(selected)]{
+                try{
+                    if(!ghost_export_regular_directory(directory))return std::string("Archive folder unavailable.");
+                    std::filesystem::create_directories(folder);
+                    if(!ghost_export_regular_directory(folder))return std::string("Export folder is not a regular directory.");
+                    size_t saved=0,skipped=0;
+                    for(const auto& item:selected){
+                        try{
+                            if(item.path.parent_path()!=directory){++skipped;continue;}
+                            auto bytes=read_ghost_transfer_bytes(item.path);
+                            if(!bytes){++skipped;continue;}
+                            auto run=wouff::parse_ghost_transfer(*bytes,item.preview.build_key);
+                            if(!run||run->label!=item.preview.label||!create_new_ghost_file(folder/(wouff::ghost_file_basename(*run)+".wghost"),*bytes)){++skipped;continue;}
+                            ++saved;
+                        }catch(...){++skipped;}
+                    }
+                    const bool opened=ghost_open_folder(folder);
+                    return "Exported "+std::to_string(saved)+" ghost(s). "+std::to_string(skipped)+" skipped; existing files unchanged. "+
+                        (opened?"Explorer opened the Exports folder.":"Find the files in ghost_archive/Exports.");
+                }catch(...){return std::string("Ghost export failed. Original archives unchanged.");}
+            });
+        }catch(...){g_ghost_archive_status="Could not start ghost export. Original archives unchanged.";}
     }
     // Reversible removal: move selected regular files into a local Trash folder;
     // never follow junctions, overwrite archives or remove files outside the library.
@@ -3615,7 +3690,8 @@ static void snapshot_body()
         const char* model_states[]={"Off / waiting for playback","Native visual mesh active","No compatible translucent material / animation; using markers","Native mesh unavailable in this session","Native visual error; using markers","Discovering loaded visual assets; using markers"};
         ImGui::TextDisabled("%s",model_states[std::clamp(g_ghost_mesh_status.load(),0,5)]);
         if(model){const int bits=g_ghost_anim_bits.load();ImGui::TextDisabled("Animations: Idle %s | Run %s | Jump %s | Fall %s",bits&1?"OK":"...",bits&2?"OK":"...",bits&4?"OK":"...",bits&8?"OK":"...");
-            ImGui::TextDisabled("Climb %s | Swim %s | Pull %s | Swing %s",bits&16?"OK":"...",bits&32?"OK":"...",bits&64?"OK":"...",bits&128?"OK":"...");
+            ImGui::TextDisabled("Ladder %s | Swim %s | Pull %s | Swing %s",bits&16?"OK":"...",bits&32?"OK":"...",bits&64?"OK":"...",bits&128?"OK":"...");
+            ImGui::TextDisabled("Mantle 1m %s | Mantle 2m %s",bits&(1<<14)?"OK":"...",bits&(1<<15)?"OK":"...");
             ImGui::TextDisabled("Animation state is recorded on new runs; old runs use estimated movement.");}
         int opacity_mode=g_ghost_mesh_opacity.load()>=.999f?1:0;
         if(ImGui::Combo("Ghost appearance",&opacity_mode,"Translucent\0Solid\0"))
@@ -3639,6 +3715,10 @@ static void snapshot_body()
         ImGui::TextWrapped("Checked ghosts always take priority. No unchecked ghost will be added to an explicit selection.");
         ImGui::SeparatorText("Ghost library");
         ImGui::Checkbox("Current SDK only",&g_ghost_compatible_only);
+        ImGui::SameLine();const bool folder_busy=ghost_export_busy();
+        if(folder_busy)ImGui::BeginDisabled();
+        if(ImGui::Button("Open archive folder"))open_ghost_archive_folder();
+        if(folder_busy)ImGui::EndDisabled();
         if(ImGui::Button("Clear selection")){for(auto& candidate:g_ghost_candidates)candidate.selected=false;selection_changed=true;}
         size_t count=0;for(const auto& candidate:g_ghost_candidates)if(candidate.selected)++count;
         ImGui::SameLine();
@@ -3672,7 +3752,11 @@ static void snapshot_body()
         }
         ImGui::EndChild();
         if(count==0)ImGui::BeginDisabled();
-        if(ImGui::Button("Export selected ghosts"))export_selected_ghosts(g_renderer->m_window_handle);
+        const bool export_busy=ghost_export_busy();
+        if(export_busy)ImGui::BeginDisabled();
+        if(ImGui::Button("Export selected ghosts"))export_selected_ghosts();
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Copies selected files to Exports and opens Explorer. No in-game file dialog.");
+        if(export_busy)ImGui::EndDisabled();
         ImGui::SameLine();
         const bool edit_allowed=ghost_edit_idle();
         if(!edit_allowed)ImGui::BeginDisabled();
@@ -3768,9 +3852,10 @@ static void snapshot_body()
         const auto count=std::clamp(snapshot.ghost_projection_count,0,static_cast<int>(wouff::ghost_max_active));
         for(int i=0;i<count;++i){
             const auto& ghost=snapshot.ghost_projections[i];
-            if(ghost.native_label||!ghost.visible||ghost.slot<0||ghost.slot>=static_cast<int>(wouff::ghost_max_active))continue;
+            if(ghost.native_label||(!ghost.visible&&!ghost.label_anchor_valid)||ghost.slot<0||ghost.slot>=static_cast<int>(wouff::ghost_max_active))continue;
             const auto colour=ghost_palette[ghost.slot];
-            const ImVec2 centre{static_cast<float>(ghost.centre.X),static_cast<float>(ghost.centre.Y)};
+            const auto& origin=ghost.native_mesh&&ghost.label_anchor_valid?ghost.label_anchor:ghost.centre;
+            const ImVec2 centre{static_cast<float>(origin.X),static_cast<float>(origin.Y)};
             if(centre.x<0||centre.x>display.x||centre.y<0||centre.y>display.y)continue;
             if(ghost.body&&!ghost.native_mesh){
                 const float y1=std::min(static_cast<float>(ghost.top.Y),static_cast<float>(ghost.bottom.Y));
@@ -3781,10 +3866,12 @@ static void snapshot_body()
                     draw->AddRect(ImVec2{centre.x-half,y1},ImVec2{centre.x+half,y2},colour,half,0,1.5f);
                 }
             }
-            draw->AddCircleFilled(centre,4.f,colour,12);
+            if(!ghost.native_mesh)draw->AddCircleFilled(centre,4.f,colour,12);
             char label[32]{};
             std::snprintf(label,sizeof(label),"%s %d",ghost.scripted?"TAS ghost":"Ghost",ghost.slot+1);
-            draw->AddText(ImVec2{centre.x+7.f,centre.y-10.f},colour,label);
+            const auto anchor=ghost.native_mesh?ImVec2{centre.x-ImGui::CalcTextSize(label).x*.5f,centre.y-10.f}:ImVec2{centre.x+7.f,centre.y-10.f};
+            draw->AddText(ImVec2{anchor.x+1.f,anchor.y+1.f},IM_COL32(0,0,0,235),label);
+            draw->AddText(anchor,colour,label);
         }
         // Separate comparison HUD, not the native player roster. The world
         // markers stay visible when the comparison panel is switched off.
@@ -4370,7 +4457,7 @@ static void snapshot_body()
             normalize_timer_modifier_keys();hotkey::save_hotkeys();
             m_table.insert_or_assign("timer_hotkeys_paged_v2",true);save_pref();g_timer_keys_migration_pending=false;
         }
-        ensure_mod_profiles_loaded();flush_hud_layout();
+        ensure_mod_profiles_loaded();flush_hud_layout();poll_ghost_export();
         if(s_snap_valid){
             save_completed_ghost(s_snap.ghost_status.completion);
             restore_ghost_profile_choices(s_snap);

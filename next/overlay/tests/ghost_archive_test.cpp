@@ -147,6 +147,26 @@ int main(){
     assert(classify_native_motion(real,300.)==ghost_anim_kind::idle); // lift
     real.moving=true;real.sprinting=true;
     assert(classify_native_motion(real,0.)==ghost_anim_kind::sprint);
+    assert(ghost_mantle_kind("ALS_N_Mantle_1m_Montage_LH")==ghost_anim_kind::mantle_low);
+    assert(ghost_mantle_kind("ALS_N_Mantle_2m_Montage_Default")==ghost_anim_kind::mantle_high);
+    assert(ghost_mantle_kind("Ladder_Climb_Loop")==ghost_anim_kind::unknown);
+    real.mantle=ghost_anim_kind::mantle_high;real.climbing=true;
+    assert(classify_native_motion(real,400.)==ghost_anim_kind::mantle_high);
+    real={};real.grounded=true;real.speed=420.;
+    assert(classify_native_motion(real,0.)==ghost_anim_kind::run);
+    real.speed=0.;assert(classify_native_motion(real,300.)==ghost_anim_kind::idle);
+    assert(ghost_animation_score("ALS_N_Mantle_1m",ghost_anim_kind::mantle_low)>0);
+    assert(!ghost_animation_score("ALS_N_Mantle_1m",ghost_anim_kind::climb));
+    assert(!ghost_animation_score("Ladder_Climb_Loop",ghost_anim_kind::mantle_high));
+    ghost_animation_continuity continuity;
+    assert(continuity.resolve(ghost_anim_kind::run,400.,0.,100,false)==ghost_anim_kind::run);
+    assert(continuity.resolve(ghost_anim_kind::idle,400.,0.,160,false)==ghost_anim_kind::run);
+    assert(continuity.resolve(ghost_anim_kind::idle,400.,0.,290,false)==ghost_anim_kind::run);
+    assert(continuity.resolve(ghost_anim_kind::idle,400.,0.,300,false)==ghost_anim_kind::idle);
+    assert(continuity.resolve(ghost_anim_kind::run,400.,0.,350,false)==ghost_anim_kind::run);
+    assert(continuity.resolve(ghost_anim_kind::idle,400.,0.,400,true)==ghost_anim_kind::idle);
+    assert(continuity.resolve(ghost_anim_kind::idle,400.,0.,500,false)==ghost_anim_kind::idle); // transport
+    assert(continuity.resolve(ghost_anim_kind::mantle_low,400.,300.,550,false)==ghost_anim_kind::mantle_low);
     ghost_motion_state legacy;
     for(int i=0;i<5;++i)legacy.observe(0,0,20,.1,false,true);
     assert(legacy.kind==ghost_anim_kind::climb);
@@ -162,6 +182,9 @@ int main(){
     assert(real_run&&real_run->native_motion&&ghost_sample(*real_run,50)->motion==ghost_anim_kind::climb&&ghost_sample(*real_run,100)->motion==ghost_anim_kind::run);
     const auto invalid_motion=v5.str().substr(0,v5.str().find_last_of(' ')+1)+"99\n";
     std::istringstream invalid_motion_archive(invalid_motion);assert(!read_ghost_archive(invalid_motion_archive));
+    motions.poses.front().motion=ghost_anim_kind::mantle_low;motions.poses.back().motion=ghost_anim_kind::mantle_high;
+    std::stringstream ledge;assert(write_ghost_archive(ledge,motions));auto ledge_run=read_ghost_archive(ledge);
+    assert(ledge_run&&ledge_run->poses.front().motion==ghost_anim_kind::mantle_low&&ledge_run->poses.back().motion==ghost_anim_kind::mantle_high);
     assert(pitch_run->poses.front().motion==ghost_anim_kind::unknown);
 
     assert(ghost_map_display("L_Game02")=="1st Map");

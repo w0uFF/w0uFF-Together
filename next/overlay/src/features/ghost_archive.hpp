@@ -21,8 +21,8 @@ inline constexpr std::size_t ghost_max_poses=144001; // 20 Hz, two hours
 inline constexpr std::uint64_t ghost_max_duration_ms=7200000;
 inline constexpr std::size_t ghost_max_active=16;
 // Stable archive IDs: append new states, never reorder the serialized values.
-enum class ghost_anim_kind : unsigned char {idle=0,run=1,rise=2,fall=3,climb=4,swim=5,pull=6,swing=7,bounce=8,slide=9,look=10,zipline=11,sprint=12,walk=13,unknown=255};
-inline constexpr std::size_t ghost_anim_count=14;
+enum class ghost_anim_kind : unsigned char {idle=0,run=1,rise=2,fall=3,climb=4,swim=5,pull=6,swing=7,bounce=8,slide=9,look=10,zipline=11,sprint=12,walk=13,mantle_low=14,mantle_high=15,unknown=255};
+inline constexpr std::size_t ghost_anim_count=16;
 inline bool valid_ghost_motion(ghost_anim_kind motion) noexcept{
     return static_cast<unsigned>(motion)<ghost_anim_count||motion==ghost_anim_kind::unknown;
 }
@@ -30,9 +30,22 @@ struct ghost_native_motion {
     bool climbing=false,swimming=false,pulling=false,swinging=false,bouncing=false,sliding=false,looking=false,zipline=false;
     bool grounded=false,moving=false,jumping=false,sprinting=false;
     double speed=0.;
+    ghost_anim_kind mantle=ghost_anim_kind::unknown;
 };
+inline ghost_anim_kind ghost_mantle_kind(std::string_view montage) noexcept {
+    if(montage=="ALS_N_Mantle_1m_Montage_LH")return ghost_anim_kind::mantle_low;
+    if(montage=="ALS_N_Mantle_2m_Montage_Default")return ghost_anim_kind::mantle_high;
+    return ghost_anim_kind::unknown;
+}
+inline bool ghost_is_mantle(ghost_anim_kind kind) noexcept {
+    return kind==ghost_anim_kind::mantle_low||kind==ghost_anim_kind::mantle_high;
+}
+inline bool ghost_is_locomotion(ghost_anim_kind kind) noexcept {
+    return kind==ghost_anim_kind::run||kind==ghost_anim_kind::walk||kind==ghost_anim_kind::sprint;
+}
 inline ghost_anim_kind classify_native_motion(const ghost_native_motion& m,double vertical) noexcept{
     using A=ghost_anim_kind;
+    if(ghost_is_mantle(m.mantle))return m.mantle;
     if(m.climbing)return A::climb;
     if(m.swimming)return A::swim;
     if(m.pulling)return A::pull;
@@ -41,8 +54,10 @@ inline ghost_anim_kind classify_native_motion(const ghost_native_motion& m,doubl
     if(m.bouncing&&!m.grounded)return A::bounce;
     if(m.sliding)return A::slide;
     if(!m.grounded)return vertical>0.||m.jumping&&vertical>-50.?A::rise:A::fall;
-    if(m.looking&&!m.moving)return A::look;
-    return !m.moving?A::idle:m.sprinting?A::sprint:m.speed>0.&&m.speed<180.?A::walk:A::run;
+    // The native IsMoving flag can briefly clear in transition frames.
+    const bool moving=m.moving||(std::isfinite(m.speed)&&m.speed>=180.);
+    if(m.looking&&!moving)return A::look;
+    return !moving?A::idle:m.sprinting?A::sprint:m.speed>0.&&m.speed<180.?A::walk:A::run;
 }
 struct ghost_pose {
     std::uint64_t elapsed_ms{};
@@ -109,12 +124,33 @@ struct ghost_motion_state {
         else kind=ghost_anim_kind::idle;
     }
 };
+// Only bridge brief recorded idle gaps during established horizontal locomotion.
+// A stationary/transported idle pose remains idle; cuts never inherit a run.
+struct ghost_animation_continuity {
+    ghost_anim_kind last=ghost_anim_kind::idle;
+    std::uint64_t last_locomotion_ms=0;
+    ghost_anim_kind resolve(ghost_anim_kind recorded,double horizontal,double vertical,std::uint64_t ms,bool cut) noexcept {
+        if(cut||ms<last_locomotion_ms){last=ghost_anim_kind::idle;last_locomotion_ms=0;}
+        if(ghost_is_locomotion(recorded)){last=recorded;last_locomotion_ms=ms;return recorded;}
+        if(!cut&&recorded==ghost_anim_kind::idle&&ghost_is_locomotion(last)&&ms-last_locomotion_ms<=190&&
+            std::isfinite(horizontal)&&std::isfinite(vertical)&&horizontal>=180.&&std::abs(vertical)<260.)return last;
+        last=recorded;return recorded;
+    }
+};
 inline int ghost_animation_score(std::string name,ghost_anim_kind kind){
     for(auto& c:name)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
     const auto has=[&](std::string_view word){return name.find(word)!=std::string::npos;};
     if(has("additive")||has("aim")||has("montage")||has("transition")||has("ragdoll")||has("death")||has("hurt")||has("knock")||
        has("turn")||has("pivot")||has("stop")||has("land")||has("rootmotion"))return 0;
     const bool loop=has("loop"),forward=has("_f")||has("forward");
+    const bool mantle=has("mantle")||has("vault")||has("climb_up")||has("climbup")||has("pullup")||has("pull_up");
+    if(ghost_is_mantle(kind)){
+        if(!mantle||has("ladder")||loop||has("idle"))return 0;
+        if(kind==ghost_anim_kind::mantle_low&&has("1m"))return 500;
+        if(kind==ghost_anim_kind::mantle_high&&has("2m"))return 500;
+        return 0;
+    }
+    if(mantle)return 0;
     if(static_cast<unsigned>(kind)>=4){
         switch(kind){
             case ghost_anim_kind::climb:
