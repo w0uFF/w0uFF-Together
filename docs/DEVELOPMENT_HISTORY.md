@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.2 — Training Race & Ghost Labels
+
+- Standalone Training Race countdown waits for the first valid native value, preserves elapsed time and exposes the observed remaining seconds. Native world-space labels attach to ghost meshes, retaining the original screen-space fallback; the input overlay control is now **Enable Input Overlay**.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51725452488) · [Unchanged installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51723887315) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51725452444) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51725452492) · [Verified release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-60). In-game standalone countdown and label appearance/synchronization remain to be tested.
+
 ## 0.9.1-beta.1 — Ghost Animations & 16 Opponents
 
 - V5 archives capture compact native animation state; legacy archives remain readable and Classic ladder climbing can be estimated. Matching loaded clips are used with ordinary locomotion fallback. 16 selected ghosts maximum (10 automatic by default); new Full GPT and Full Claude startup presets retain independent component selection.
