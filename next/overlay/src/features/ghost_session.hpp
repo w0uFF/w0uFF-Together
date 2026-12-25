@@ -54,6 +54,11 @@ public:
     }
     void suppress()noexcept{offered_=true;}
 };
+struct ghost_run_intent {bool record=false,play=false;};
+inline ghost_run_intent resolve_ghost_intent(int armed_command,bool auto_record,bool play_during_record) noexcept {
+    if(armed_command!=1&&armed_command!=2)return {};
+    return {armed_command==1||auto_record,armed_command==2||play_during_record};
+}
 inline constexpr std::size_t ghost_max_staged=40;
 class ghost_session {
     mutable std::mutex mutex_;
@@ -64,6 +69,7 @@ class ghost_session {
     ghost_state state_=ghost_state::idle;
     std::uint64_t start_ms_=0,completion_=0,last_elapsed_=0;
     std::string label_;
+    bool play_enabled_=true,bank_pinned_=false;
     static bool valid(const ghost_context& c) {
         return c.allowed&&c.world>=0&&c.pawn>=0&&c.mode>=0&&c.mode<=5&&valid_ghost_token(c.map)&&valid_ghost_token(c.build);
     }
@@ -94,7 +100,7 @@ class ghost_session {
     bool finish_recording() {
         if(!current_||current_->poses.size()<2)return false;
         auto run=std::make_shared<const ghost_run>(std::move(*current_));
-        if(!remember(run))return false;
+        if(!bank_pinned_&&!remember(run))return false;
         completed_=run;++completion_;clear_active(ghost_state::saved);return true;
     }
     static bool compatible_validated(const ghost_run& r,const ghost_context& identity,const ghost_pose& pose) {
@@ -122,7 +128,7 @@ public:
     }
     // UI stages complete validated runs before swapping the idle playback bank.
     // Failed or incompatible archive loads cannot erase the previous selection.
-    bool replace_bank(std::vector<ghost_run> runs) {
+    bool replace_bank(std::vector<ghost_run> runs,bool pin=false) {
         std::lock_guard lock(mutex_);
         if(active(state_)||runs.size()>ghost_max_staged)return false;
         std::vector<std::shared_ptr<const ghost_run>> staged;
@@ -133,12 +139,12 @@ public:
                 if(item->label==run.label&&item->map_key==run.map_key&&item->build_key==run.build_key)return false;
             staged.push_back(std::make_shared<const ghost_run>(std::move(run)));
         }
-        bank_.swap(staged);playing_.clear();return true;
+        bank_.swap(staged);bank_pinned_=pin;playing_.clear();return true;
     }
-    bool arm(const ghost_context& identity,bool record,std::string label) {
+    bool arm(const ghost_context& identity,bool record,std::string label,bool play=true) {
         std::lock_guard lock(mutex_);
-        if(active(state_)||!valid(identity)||!valid_ghost_token(label))return false;
-        identity_=identity;label_=std::move(label);
+        if(active(state_)||!valid(identity)||!valid_ghost_token(label)||(!record&&!play))return false;
+        identity_=identity;label_=std::move(label);play_enabled_=play;
         clear_active(record?ghost_state::armed_record:ghost_state::armed_play);return true;
     }
     void cancel(){
@@ -161,7 +167,7 @@ public:
             if(!begin)return frame();
             pose.elapsed_ms=0;
             const auto count=std::min(max_ghosts,ghost_max_active);
-            for(auto it=bank_.rbegin();it!=bank_.rend()&&playing_.size()<count;++it)
+            if(play_enabled_)for(auto it=bank_.rbegin();it!=bank_.rend()&&playing_.size()<count;++it)
                 if(compatible_validated(**it,identity_,pose))playing_.push_back(*it);
             const bool record=state_==ghost_state::armed_record;
             if(!record&&playing_.empty()){clear_active(ghost_state::incompatible);return frame();}

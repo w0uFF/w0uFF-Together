@@ -98,4 +98,31 @@ int main(){
     assert(ranked.completed()&&ranked.completed()->label=="Low"&&ranked.status().archived==10);
     assert(ranked.arm(c,false,"BestAgain"));assert(ranked.step(c,{0,0,0,100,0},11000,true).selected==10);
     auto best_frame=ranked.step(c,{0,0,0,100,0},11100,true);for(size_t i=0;i<best_frame.visible;++i)assert(best_frame.ghosts[i].pose.z>=2000);
+    // Recording and playback can be independently selected in the same attempt.
+    ghost_session independent;assert(independent.replace_bank({*last},true));
+    assert(independent.arm(c,true,"RecordOnly",false));
+    auto ro=independent.step(c,{0,0,0,100,0},12000,true);
+    assert(ro.state==ghost_state::running_record&&ro.selected==0&&ro.recorded==1);
+    independent.step(c,{0,0,0,200,0},12050,true);independent.stop();
+    assert(independent.completed()&&independent.completed()->label=="RecordOnly"&&independent.status().archived==1);
+    assert(independent.arm(c,true,"RecordAndPlay",true));
+    auto both=independent.step(c,{0,0,0,100,0},13000,true);
+    assert(both.state==ghost_state::running_record&&both.selected==1&&both.visible==1);
+    independent.step(c,{0,0,0,300,0},13050,true);independent.stop();
+    assert(independent.completed()->label=="RecordAndPlay"&&independent.status().archived==1); // pinned older ghost retained
+    assert(independent.arm(c,false,"PlayPinned",true));
+    assert(independent.step(c,{0,0,0,100,0},14000,true).selected==1);
+    independent.cancel();
+    assert(!independent.arm(c,false,"Neither",false));
+    // While prearmed, the ghost session remains idle, so the chosen bank can change.
+    ghost_prearm prearm;prearm.request(1,false);
+    assert(independent.replace_bank({second},true));assert(prearm.pending()==1);
+    assert(independent.replace_bank({first,second},true));assert(prearm.observe(true,true,15000)==1);
+    assert(independent.arm(c,true,"EditedBeforeGO"));
+    assert(independent.step(c,{0,0,0,100,0},15000,true).selected==2);
+    auto intent=resolve_ghost_intent(2,true,false);assert(intent.record&&intent.play);
+    intent=resolve_ghost_intent(2,false,false);assert(!intent.record&&intent.play);
+    intent=resolve_ghost_intent(1,false,true);assert(intent.record&&intent.play);
+    intent=resolve_ghost_intent(1,false,false);assert(intent.record&&!intent.play);
+    intent=resolve_ghost_intent(0,true,true);assert(!intent.record&&!intent.play);
 }
