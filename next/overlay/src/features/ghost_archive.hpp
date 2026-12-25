@@ -28,6 +28,12 @@ struct ghost_run {
     bool scripted_tas=false;
     std::vector<ghost_pose> poses;
 };
+// GameState CalculateTeamHeight uses (pawn Z - MapLowestHeight Z) / 100.
+// Keep fractional metres for local analysis; never invent a baseline.
+inline std::optional<double> ghost_height_m(double world_z_cm,double native_floor_cm) noexcept {
+    if(!std::isfinite(world_z_cm)||!std::isfinite(native_floor_cm)||std::abs(world_z_cm)>1e8||std::abs(native_floor_cm)>1e8)return {};
+    return (world_z_cm-native_floor_cm)/100.;
+}
 inline bool valid_ghost_token(std::string_view s,std::size_t max=96) {
     if(s.empty()||s.size()>max)return false;
     return std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'||c=='-';});

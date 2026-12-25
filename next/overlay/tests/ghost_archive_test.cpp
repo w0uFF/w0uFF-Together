@@ -5,6 +5,12 @@
 #include <random>
 using namespace wouff;
 int main(){
+    assert(ghost_height_m(10958.4,2790.4).has_value());
+    assert(std::abs(*ghost_height_m(10958.4,2790.4)-81.68)<1e-8);
+    assert(*ghost_height_m(100,200)==-1.0);
+    assert(!ghost_height_m(NAN,0));
+    assert(!ghost_height_m(0,INFINITY));
+
     ghost_run r{"Map_A","SteamBuild_123","Practice_1",false,{{0,0,0,100,170},{50,10,20,110,-170},{100,30,40,130,-160}}};
     assert(valid_ghost_run(r));
     std::stringstream s;assert(write_ghost_archive(s,r));auto parsed=read_ghost_archive(s);
