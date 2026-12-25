@@ -76,7 +76,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-34";
+    static constexpr char wouff_build_id[]="DEV-36-35";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -2839,19 +2839,21 @@ static void snapshot_body()
         }
     }
     static void draw_ghost_controls(const game_snapshot_t& snapshot){
-        if(!ImGui::CollapsingHeader("Personal Ghost Practice"))return;
+        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"GHOSTS / PERSONAL PRACTICE");
         if(!g_ghost_loaded)scan_ghost_candidates(g_ghost_archive_status.empty());
         const auto state=snapshot.ghost_status.state;
         using S=wouff::ghost_state;
         const bool active=state==S::armed_record||state==S::armed_play||state==S::running_record||state==S::running_play;
         const bool pending=g_ghost_pending.load()!=0||g_ghost_command.load()==1||g_ghost_command.load()==2;
-        ImGui::TextWrapped("Prepare in the lobby. You can change your ghost selection until the native start, even when armed.");
+        ImGui::TextWrapped("Shared across all game modes. Prepare in the lobby; you can change your ghost selection until the native start, even when armed.");
         const int request=g_ghost_command.load()?g_ghost_command.load():g_ghost_pending.load();
         const bool armed_record=request==1||g_ghost_auto_record_enabled.load();
         const bool armed_play=request==2||g_ghost_play_during_record.load();
         const char* armed_text=armed_record?(armed_play?"Armed: record + play chosen ghosts":"Armed: record only"):"Armed: play ghosts only";
         ImGui::TextWrapped("%s",pending?armed_text:ghost_state_name(state));
-        if(g_ghost_missed_start.load())ImGui::TextDisabled("No local pose at the native start. Arm again for the next run.");
+        if(!active&&!pending&&g_ghost_auto_record_enabled.load())
+            ImGui::TextDisabled("Auto-record enabled; waiting for the next native start.");
+        if(g_ghost_missed_start.load())ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Recording did not start: no local pose at GO. Retry on the next run.");
         size_t compatible=0;
         for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
         ImGui::Text("Archive headers: %zu | Compatible start: %zu | Playing: %zu | Samples: %zu",
@@ -3671,7 +3673,8 @@ static void snapshot_body()
                     if (ImGui::Selectable("05  B-Hop", selected_tab==7)) selected_tab=7;
                     if (ImGui::Selectable("06  Character logs", selected_tab==4)) selected_tab=4;
                     if (ImGui::Selectable("07  Speedrun", selected_tab==8)) selected_tab=8;
-                    if (ImGui::Selectable("08  Settings/Config", selected_tab==3)) selected_tab=3;
+                    if (ImGui::Selectable("08  Ghosts", selected_tab==9)) selected_tab=9;
+                    if (ImGui::Selectable("09  Settings/Config", selected_tab==3)) selected_tab=3;
                     ImGui::Separator();
                     ImGui::TextColored(ImVec4(.72f,.53f,.94f,1.f), "INSERT  /  Menu");
                     ImGui::TextDisabled("N  /  Default Fly toggle");
@@ -3757,7 +3760,6 @@ static void snapshot_body()
                         if(height_hud&&!s_snap.race_height_visible)ImGui::TextDisabled("Waiting for a local character.");
                         ImGui::TextDisabled("Shows the local character and available player positions.");
                         draw_hud_placement_controls("Customize minimap placement",race_hud_placement);
-                        draw_ghost_controls(s_snap);
                         if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
                             else ImGui::TextDisabled("Active player count unavailable.");
                             ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
@@ -3765,6 +3767,10 @@ static void snapshot_body()
 
 
                         }
+                    }
+                    else if(selected_tab==9)
+                    {
+                        draw_ghost_controls(s_snap);
                     }
                     else if(selected_tab==8)
                     {
@@ -4065,7 +4071,6 @@ static void snapshot_body()
                     else if (selected_tab==0)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CUT PRACTICE / CHECKPOINTS");
-                        draw_ghost_controls(s_snap);
                         if(ImGui::Button("Open Checkpoint Browser")){
                             checkpoint_browser_open=true;
                             g_checkpoint_scan_requested.store(true);
