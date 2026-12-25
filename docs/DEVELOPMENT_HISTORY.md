@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.7 — Race-only Height Minimap
+
+- Gate the height minimap on the authoritative native Race game mode, both when collecting the snapshot and when rendering; clear the mode state on failed reads and world transitions. The height-map preview is hidden outside Race. Existing Ghost recording/playback, B-Hop physics and Race timer behavior remain unchanged.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51847666987) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51847667047) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51847667001) · [Verified release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-65). All three workflows, the local Race rule tests, source reconstruction and eight release assets passed validation. Actual Race/non-Race display awaits playtest.
+
 ## 0.9.1-beta.6 — Underwater Ghost Labels
 
 - Use the existing outlined screen-space label when the ghost or local viewer swims, rather than relying on native text rendering through the water surface. Normal world-space and occlusion-aware label behavior resumes outside water. No recorded trajectory, archive format, or model animation changes; existing recordings remain usable.
