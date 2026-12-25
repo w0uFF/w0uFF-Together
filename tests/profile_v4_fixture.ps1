@@ -20,6 +20,17 @@ try {
     }
     $launcherText=Get-Content -Raw (Join-Path $source 'Start-Wouff-Profile.ps1')
     Check ($launcherText.Contains('Check for updates') -and $launcherText.Contains('Vanilla (all off)')) 'manual update and Vanilla controls present'
+    Check ($launcherText.Contains('Full (GPT B-Hop)') -and $launcherText.Contains('Full (Claude B-Hop)')) 'full preset buttons present'
+    $presetTokens=$null;$presetErrors=$null
+    $presetAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'Start-Wouff-Profile.ps1'),[ref]$presetTokens,[ref]$presetErrors)
+    $presetDef=$presetAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-QuickPreset'},$true)
+    Check ($null -ne $presetDef -and $presetErrors.Count -eq 0) 'preset function parses'
+    . ([scriptblock]::Create($presetDef.Extent.Text))
+    $presetVanilla=Get-QuickPreset 'Vanilla';$presetGpt=Get-QuickPreset 'FullGPT';$presetClaude=Get-QuickPreset 'FullClaude'
+    Check (-not $presetVanilla.enabled -and $presetVanilla.request -eq '0 0 0') 'Vanilla preset selects all off'
+    Check ($presetGpt.enabled -and $presetGpt.request -eq '1 1 0') 'Full GPT selects DLL plus Race plus GPT'
+    Check ($presetClaude.enabled -and $presetClaude.request -eq '1 2 0') 'Full Claude selects DLL plus Race plus Claude'
+    Check ($launcherText.Contains('b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4')) 'previous public startup script is recognized for migration'
     Copy-Item (Join-Path $source 'Start-Wouff-Profile.bat') $kit
     # Public fixture only: substitute synthetic assets and their digests into
     # temporary test copies. Production scripts and owner PAKs are untouched.
@@ -161,6 +172,10 @@ public static class FakeChainedTogether {
     & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -ManageMod -RememberChoice
     Check ((Hash $dll) -ceq $dllHash -and -not(Test-Path $disabled)) 'Mod On restores exact DLL'
     Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2) 'Mod On restores selected PAKs'
+    & $registered -GameRoot $game -StageOnly -Selection $presetClaude.request -ManageMod -RememberChoice
+    Check ((Hash $dll) -ceq $dllHash -and (Test-Path (Join-Path $paks 'ChainedTogether-Race-1to4-GPT_P.pak')) -and (Test-Path (Join-Path $paks 'JnkProd-BHop_P.pak')) -and -not(Test-Path (Join-Path $paks 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak'))) 'Full Claude stages DLL and exactly Race plus Claude'
+    & $registered -GameRoot $game -StageOnly -Selection $presetGpt.request -ManageMod -RememberChoice
+    Check ((Hash $dll) -ceq $dllHash -and (Test-Path (Join-Path $paks 'ChainedTogether-Race-1to4-GPT_P.pak')) -and (Test-Path (Join-Path $paks 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak')) -and -not(Test-Path (Join-Path $paks 'JnkProd-BHop_P.pak'))) 'Full GPT stages DLL and exactly Race plus GPT'
     $conflict=Join-Path $paks 'UnknownRace_P.pak';[IO.File]::WriteAllText($conflict,'unknown asset')
     $failed=$false;try{& $registered -GameRoot $game -StageOnly -Selection '0 0 0' -DisableMod}catch{$failed=$true}
     Check ($failed -and (Hash $dll) -ceq $dllHash -and -not(Test-Path $disabled)) 'conflicting PAK failure rolls back DLL switch'
