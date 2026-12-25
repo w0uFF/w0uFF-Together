@@ -6,7 +6,7 @@
 
 **A Windows practice toolkit for Chained Together.**
 
-Race with friends, train difficult sections, compare your attempts and customize how you play — without replacing the game itself.
+Race against your own ghost or imported runs, unlock Race Mode for solo and smaller private lobbies, and master difficult sections with dedicated speedrun practice tools.
 
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
 [![DirectX 12](https://img.shields.io/badge/DirectX-12-107C10?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
@@ -22,11 +22,16 @@ Race with friends, train difficult sections, compare your attempts and customize
 
 ## Downloads
 
+### Recommended download — full Windows setup
+
+**Full setup EXE: public release being prepared.** The standalone installer includes the core mod, startup launcher and optional profiles. When published, its direct download will appear here first.
+
+### Alternative / manual downloads
+
 **Public build: [DEV-36-26](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-26).** This is the most recent version for which the release assets have been verified publicly. Later builds are being tested, including the standalone installer and startup selector.
 
 | File / package | What it does | Download |
 | :--- | :--- | :--- |
-| **Full setup EXE** (recommended for future releases) | Installs the DLL, launcher and approved optional profiles; detects your Steam installation and keeps settings/ghost archives. | Preparing public release |
 | **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/d3d12.dll) |
 | **Race Unlock PAK** | Optional Race unlock component for smaller private lobbies. | Preparing separate download |
 | **GPT Strict Revert PAK** | Optional B-Hop behavior profile. | Preparing separate download |
