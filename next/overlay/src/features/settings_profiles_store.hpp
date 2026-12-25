@@ -57,7 +57,12 @@ inline bool atomic_profile_json_write(const fs::path& target,const profile_json&
         if(profile_path_type(target.parent_path())!=profile_path_kind::directory)return false;
         tmp=target;tmp+="."+profile_unique_suffix()+".tmp";
         if(profile_path_type(tmp)!=profile_path_kind::missing)return false;
-        const auto bytes=json.dump(2)+"\n";
+        auto bytes=json.dump(2)+"\n";
+        // Blank lines before top-level section titles preserve valid JSON,
+        // while producing the clearly separated [CATEGORY] layout.
+        const std::string section="\n  \"[";
+        for(size_t pos=0;(pos=bytes.find(section,pos))!=std::string::npos;pos+=section.size()+1)
+            bytes.insert(pos,1,'\n');
         if(bytes.size()>2*1024*1024)return false;
         {std::ofstream out(tmp,std::ios::binary);if(!out)return false;out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));out.flush();out.close();}
         const auto check=read_json_profile_file(tmp);

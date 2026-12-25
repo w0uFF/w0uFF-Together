@@ -34,22 +34,22 @@ inline profile_json serialize_profile_json(const settings_profile& p){
     for(const auto& g:s.ghost_selection)ghosts.push_back({{"map",g.map},{"build",g.build},{"label",g.label}});
     return {
         {"schema_version",1},{"name",p.name},
-        {"Fly",{{"fly_enabled",bit(0)},{"speed",s.fly_speed},{"scroll_adjustment",s.fly_scroll},{"camera_pitch",s.fly_pitch},{"hold_to_activate",s.fly_hold}}},
-        {"Training",{{"free_camera_enabled",bit(1)},{"teleport_enabled",bit(2)}}},
-        {"HUD",{{"input_overlay",s.input},{"race_height_minimap",s.minimap},{"timer",s.timer},{"splits",s.splits},{"coordinates",bit(4)},
+        {"[FLY]",{{"fly_enabled",bit(0)},{"speed",s.fly_speed},{"scroll_adjustment",s.fly_scroll},{"camera_pitch",s.fly_pitch},{"hold_to_activate",s.fly_hold}}},
+        {"[TRAINING]",{{"free_camera_enabled",bit(1)},{"teleport_enabled",bit(2)}}},
+        {"[HUD]",{{"input_overlay",s.input},{"race_height_minimap",s.minimap},{"timer",s.timer},{"splits",s.splits},{"coordinates",bit(4)},
                 {"layout",{{"input_overlay",profile_placement_json(s.hud.input)},{"race_height_minimap",profile_placement_json(s.hud.race)},
                     {"ghost_height",profile_placement_json(s.hud.ghost)},{"timer",profile_placement_json(s.hud.timer)},
                     {"coordinates",profile_placement_json(s.hud.coordinates)},{"race_cards",profile_placement_json(s.hud.race_cards)}}}}},
-        {"Race",{{"native_race_unlock",bit(5)},{"duration_seconds",s.race_seconds}}},
-        {"Ghosts",{{"limit",s.ghost_limit},{"native_model",s.ghost_model},{"height_hud",s.ghost_height},{"race_cards",s.ghost_cards},
+        {"[RACE]",{{"native_race_unlock",bit(5)},{"duration_seconds",s.race_seconds}}},
+        {"[GHOSTS]",{{"limit",s.ghost_limit},{"native_model",s.ghost_model},{"height_hud",s.ghost_height},{"race_cards",s.ghost_cards},
                    {"opacity",s.ghost_opacity},{"cancel_on_assist",s.ghost_cancel_on_assist},{"auto_record",s.ghost_auto_record},
                    {"auto_play",s.ghost_auto_play},{"auto_best",s.ghost_auto_best},{"compatible_only",s.ghost_compatible_only},{"selected",ghosts}}},
-        {"Hotkeys",{{"fly",s.action_keys[0]},{"free_camera",s.action_keys[1]},{"save_position",s.action_keys[2]},
+        {"[HOTKEYS]",{{"fly",s.action_keys[0]},{"free_camera",s.action_keys[1]},{"save_position",s.action_keys[2]},
                    {"teleport_to_saved_position",s.action_keys[3]},{"repeat_checkpoint",s.action_keys[4]},
                    {"split",s.action_keys[5]},{"reset_timer",s.action_keys[6]}}},
-        {"Hitbox",{{"enabled",bit(3)},{"foot_position",s.foot},{"draw_hitbox",s.hitbox},{"proximity_based",s.nearby},
+        {"[HITBOX]",{{"enabled",bit(3)},{"foot_position",s.foot},{"draw_hitbox",s.hitbox},{"proximity_based",s.nearby},
                    {"radius",s.radius},{"segments",s.segments},{"color",s.color}}},
-        {"Telemetry",{{"detailed_capture",s.telemetry_detailed}}}
+        {"[TELEMETRY]",{{"detailed_capture",s.telemetry_detailed}}}
     };
 }
 template<typename T> inline bool profile_read_value(const profile_json& j,const char* key,T& out){
@@ -75,8 +75,8 @@ inline std::optional<settings_profile> deserialize_profile_json(const profile_js
             bool value=false;if(!profile_read_value(section,key,value))return false;
             if(value)s.feature_mask|=1u<<bit;return true;
         };
-        const auto& f=j.at("Fly");const auto& t=j.at("Training");const auto& h=j.at("HUD");const auto& r=j.at("Race");
-        const auto& g=j.at("Ghosts");const auto& k=j.at("Hotkeys");const auto& b=j.at("Hitbox");const auto& te=j.at("Telemetry");
+        const auto& f=j.at("[FLY]");const auto& t=j.at("[TRAINING]");const auto& h=j.at("[HUD]");const auto& r=j.at("[RACE]");
+        const auto& g=j.at("[GHOSTS]");const auto& k=j.at("[HOTKEYS]");const auto& b=j.at("[HITBOX]");const auto& te=j.at("[TELEMETRY]");
         if(!read_bit(f,"fly_enabled",0)||!read_bit(t,"free_camera_enabled",1)||!read_bit(t,"teleport_enabled",2)||
            !read_bit(b,"enabled",3)||!read_bit(h,"coordinates",4)||!read_bit(r,"native_race_unlock",5)||
            !profile_read_value(f,"speed",s.fly_speed)||!profile_read_value(f,"scroll_adjustment",s.fly_scroll)||

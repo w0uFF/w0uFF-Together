@@ -13,13 +13,13 @@ int main(){
     s.hud.ghost={true,0,100};s.hud.timer={true,34,73};s.hud.coordinates={true,60,14};s.hud.race_cards={true,81,91};
     s.foot=true;s.hitbox=true;s.nearby=true;s.radius=400.f;s.segments=66;s.color={{.1f,.2f,.3f,.4f}};
     settings_profile entry{"MyCfg1",s};
-    auto j=serialize_profile_json(entry);assert(j["Fly"]["fly_enabled"].is_boolean()&&j["Fly"]["fly_enabled"]==true);
+    auto j=serialize_profile_json(entry);assert(j["[FLY]"]["fly_enabled"].is_boolean()&&j["[FLY]"]["fly_enabled"]==true);
     auto roundtrip=deserialize_profile_json(profile_json::parse(j.dump(2)));assert(roundtrip&&*roundtrip==entry);
-    auto broken=j;broken["Fly"]["fly_enabled"]="true";assert(!deserialize_profile_json(broken));
-    broken=j;broken["Race"]["duration_seconds"]=std::uint64_t(1)<<40;assert(!deserialize_profile_json(broken));
-    broken=j;broken["HUD"]["layout"]["race_cards"]["horizontal"]=101;assert(!deserialize_profile_json(broken));
+    auto broken=j;broken["[FLY]"]["fly_enabled"]="true";assert(!deserialize_profile_json(broken));
+    broken=j;broken["[RACE]"]["duration_seconds"]=std::uint64_t(1)<<40;assert(!deserialize_profile_json(broken));
+    broken=j;broken["[HUD]"]["layout"]["race_cards"]["horizontal"]=101;assert(!deserialize_profile_json(broken));
     broken=j;broken["schema_version"]=2;assert(!deserialize_profile_json(broken));
-    broken=j;broken["Ghosts"]["limit"]=1.5;assert(!deserialize_profile_json(broken));
+    broken=j;broken["[GHOSTS]"]["limit"]=1.5;assert(!deserialize_profile_json(broken));
     assert(profile_directory_name("MyCfg1")=="MyCfg1");
     assert(profile_directory_name("../test")=="%2E%2E%2Ftest");
     assert(profile_directory_name("CON")!="CON");
@@ -35,6 +35,11 @@ int main(){
     assert(migrated&&*migrated==legacy&&fs::exists(flat));
     assert(fs::exists(temp/"Profiles"/"MyCfg1"/"settings.json"));
     assert(store.marker_exists()&&store.load()==migrated);
+    {std::ifstream input_json(store.entry_path("MyCfg1"),std::ios::binary);
+     std::string formatted((std::istreambuf_iterator<char>(input_json)),{});
+     assert(formatted.find("\n\n  \"[FLY]\"")!=std::string::npos);
+     assert(formatted.find("\n\n  \"[GHOSTS]\"")!=std::string::npos);}
+
     assert(store.migrate(legacy)==migrated); // migration idempotent
     const auto before=store.load();assert(before);
     auto changed=*before;s.fly_speed=2000;assert(changed.upsert("MyCfg1",s,true));
@@ -47,7 +52,7 @@ int main(){
     fs::copy(foreign.entry_path("Imported").parent_path(),store.entry_path("Imported").parent_path(),fs::copy_options::recursive);
     auto imported=store.load();assert(imported&&imported->find("Imported")&&*imported->find("Imported")==s);
     // External edits cannot be overwritten by a stale session.
-    auto modified=serialize_profile_json({"MyCfg1",s});modified["Fly"]["speed"]=2200;
+    auto modified=serialize_profile_json({"MyCfg1",s});modified["[FLY]"]["speed"]=2200;
     assert(atomic_profile_json_write(store.entry_path("MyCfg1"),modified));
     auto stale=*imported;s.fly_speed=3000;assert(stale.upsert("MyCfg1",s,true));assert(!store.persist(*imported,stale));
     assert(read_json_profile_file(store.entry_path("MyCfg1"))==modified);
