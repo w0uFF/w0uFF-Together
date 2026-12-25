@@ -88,7 +88,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $exports -notmatch 'D3D12CreateDevice') { throw 'Invalid proxy' }
           $gui = Get-Content -Raw -LiteralPath 'next/overlay/src/gui/gui.cpp'
           $expected = [regex]::Match($gui, 'wouff_build_id\[\]="(DEV-[0-9]+-[0-9]+)"').Groups[1].Value
-          $display = [regex]::Match($gui, 'wouff_display_build\[\]="(Beta [0-9]+-[0-9]+)"').Groups[1].Value
+          $display = [regex]::Match($gui, 'wouff_display_build\[\]="(Beta [0-9]+-[0-9]+|[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?)"').Groups[1].Value
           if (!$expected -or !$display) { throw 'Expected build labels not found in source' }
           $binaryText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll).Path))
           if (!$binaryText.Contains($expected) -or !$binaryText.Contains($display)) { throw "Compiled DLL does not contain expected labels: $expected / $display" }

@@ -39,10 +39,16 @@ internal static class SteamProfileLauncher
     // Fixed repository, fixed asset names and explicit Steam build IDs.
     // Unknown versions, offline checks and incompatible patches never force an update.
     internal sealed class Release {
-        internal string Version, Build, DllHash, SetupHash;
+        internal string Version, Build, DllHash, SetupHash, PublicVersion;
         internal long Length;
         internal int Major, Minor;
-        internal string DisplayVersion { get { return "Beta "+Major.ToString(CultureInfo.InvariantCulture)+"-"+Minor.ToString(CultureInfo.InvariantCulture); } }
+        internal string DisplayVersion {
+            get {
+                if(!String.IsNullOrEmpty(PublicVersion))return PublicVersion;
+                if(Version=="DEV-36-58")return "0.9.0-beta.1";
+                return "Beta "+Major.ToString(CultureInfo.InvariantCulture)+"-"+Minor.ToString(CultureInfo.InvariantCulture);
+            }
+        }
         internal string AssetUrl {
             get { return "https://github.com/w0uFF/w0uFF-Together/releases/download/"+Version.ToLowerInvariant()+"/WouffTogether-Setup-"+Version+".exe"; }
         }
@@ -54,6 +60,18 @@ internal static class SteamProfileLauncher
         if(String.IsNullOrEmpty(text)||text.Length>65536)return items;
         var lines=text.Replace("\r\n","\n").Split('\n');
         if(lines.Length==0||lines[0]!="WOUFF_UPDATES_V1"||lines.Length>257)return items;
+        // Old launchers ignore comment lines; keep the V1 five-field update
+        // records, ordering, asset URLs and hash validation unchanged.
+        var publicVersions=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach(var line in lines){
+            if(!line.StartsWith("# WOUFF_PUBLIC_VERSION\t",StringComparison.Ordinal))continue;
+            var fields=line.Split('\t');
+            if(fields.Length!=3||!Regex.IsMatch(fields[1],@"^DEV-[0-9]{1,6}-[0-9]{1,6}$",RegexOptions.CultureInvariant)||
+                !Regex.IsMatch(fields[2],@"^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})(-beta\.[1-9][0-9]{0,5})?$",RegexOptions.CultureInvariant)||
+                publicVersions.ContainsKey(fields[1]))
+                throw new FormatException("Invalid public version label.");
+            publicVersions.Add(fields[1],fields[2]);
+        }
         foreach(var line in lines){
             if(line=="WOUFF_UPDATES_V1"||line.Length==0||line.StartsWith("#",StringComparison.Ordinal))continue;
             var fields=line.Split('\t');
@@ -65,6 +83,7 @@ internal static class SteamProfileLauncher
                 throw new FormatException("Invalid update metadata.");
             var entry=new Release{Version=fields[0],Build=fields[1],DllHash=fields[2],SetupHash=fields[3],Length=length,
                 Major=Int32.Parse(version.Groups[1].Value,CultureInfo.InvariantCulture),Minor=Int32.Parse(version.Groups[2].Value,CultureInfo.InvariantCulture)};
+            string publicVersion;if(publicVersions.TryGetValue(entry.Version,out publicVersion))entry.PublicVersion=publicVersion;
             foreach(var old in items){
                 if(old.Version==entry.Version&&(old.DllHash!=entry.DllHash||old.SetupHash!=entry.SetupHash||old.Length!=entry.Length))
                     throw new FormatException("Conflicting release hashes.");
@@ -218,6 +237,14 @@ internal static class SteamProfileLauncher
         try{ParseManifest(input+"\nDEV-36-38\t100\t"+b+"\t"+h+"\t43");return 4;}catch(FormatException){}
         try{ParseManifest("WOUFF_UPDATES_V1\nDEV-36-99\t100\t"+a+"\t"+h+"\t999999999");return 5;}catch(FormatException){}
         if(NoUpdateStatus(records[0],"100")!="Beta 36-37 | Up to date"||NoUpdateStatus(records[0],"999")=="Beta 36-37 | Up to date")return 7;
+        var semver=input+"\n# WOUFF_PUBLIC_VERSION\tDEV-36-58\t0.9.0-beta.1\nDEV-36-58\t100\t"+h+"\t"+a+"\t45";
+        var semRecords=ParseManifest(semver);
+        var semUpdate=SelectUpdate(semRecords,a,"100");
+        if(semUpdate==null||semUpdate.Version!="DEV-36-58"||semUpdate.DisplayVersion!="0.9.0-beta.1"||
+            semUpdate.AssetUrl!="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-58/WouffTogether-Setup-DEV-36-58.exe"||
+            NoUpdateStatus(semUpdate,"100")!="0.9.0-beta.1 | Up to date")return 8;
+        try{ParseManifest(semver+"\n# WOUFF_PUBLIC_VERSION\tDEV-36-58\t0.9.0-beta.2");return 9;}catch(FormatException){}
+        try{ParseManifest(semver+"\n# WOUFF_PUBLIC_VERSION\tDEV-36-59\tinvalid");return 10;}catch(FormatException){}
         if(!AllowedUri(new Uri(ManifestUrl+"?check=12345"),true)||
            AllowedUri(new Uri(ManifestUrl+"?invalid=12345"),true)||
            AllowedUri(new Uri("https://example.com/updates-v1.tsv?check=1"),true))return 6;
