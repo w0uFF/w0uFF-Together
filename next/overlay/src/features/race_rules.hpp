@@ -106,6 +106,9 @@ public:
     }
 };
 
+// Only the authoritative gameplay mode, never the lobby selection, enables this HUD.
+inline constexpr bool race_height_mode_allowed(int active_mode) noexcept { return active_mode == 5; }
+
 struct race_height_sample { int key{}; double height_cm{}; bool local{}; };
 struct race_height_point { int key{}; double gap_cm{}, fraction{}; bool local{}; };
 struct race_height_view { bool valid{}; double low_cm{}, high_cm{}; std::vector<race_height_point> points; };
