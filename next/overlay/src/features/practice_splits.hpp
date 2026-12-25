@@ -260,6 +260,17 @@ struct basic_timer_view {
     int observed_igt_s=-1;
     int observed_countdown_s=-1;
 };
+// Only the visual RTA readout extrapolates briefly between confirmed monotonic
+// samples. Split times, native IGT/countdown and final elapsed are never altered.
+struct basic_timer_display_view {std::uint64_t elapsed_ms=0;bool stale=false;};
+inline basic_timer_display_view basic_timer_display(const basic_timer_view& view,std::uint64_t sampled_at,std::uint64_t now) noexcept {
+    constexpr std::uint64_t max_visual_age=250;
+    if(view.phase!=basic_timer_phase::running)return {view.elapsed_ms,false};
+    if(!sampled_at||now<sampled_at)return {view.elapsed_ms,true};
+    const auto age=now-sampled_at;
+    if(age>max_visual_age)return {view.elapsed_ms,true};
+    return {view.elapsed_ms+age,false};
+}
 // The native upward timer and Race countdown both start when characters
 // attach; GameBegun alone can be observed earlier. Race can begin independently
 // of that flag. No game state is written by this predicate.

@@ -6,6 +6,11 @@
 #include <sstream>
 using namespace wouff;
 int main(){
+    wouff::basic_timer_view timer{wouff::basic_timer_phase::running,1000,true,1,-1};
+    assert(wouff::basic_timer_display(timer,10000,10040).elapsed_ms==1040);
+    auto delayed=wouff::basic_timer_display(timer,10000,11000);assert(delayed.stale&&delayed.elapsed_ms==1000);
+    timer.phase=wouff::basic_timer_phase::stopped;assert(!wouff::basic_timer_display(timer,10000,11000).stale&&wouff::basic_timer_display(timer,10000,11000).elapsed_ms==1000);
+
  practice_timer t;
  split_context c{5,17,0,0,"Map",true,{0,0,0}};
  assert(t.add_segment("Map",{"Rise",split_gate::altitude,{0,0,100},500}));

@@ -14,6 +14,7 @@
 #include "features/settings_profiles.hpp"
 #include "features/frame_metrics.hpp"
 #include "features/input_overlay_sample.hpp"
+#include "features/hud_snapshot_mailbox.hpp"
 
 //Include just the files needed for faster compilation
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_structs.hpp"
@@ -330,6 +331,7 @@ namespace big
         bool input_overlay_valid=false;
         bool split_eligible=false;
         wouff::basic_timer_view basic_timer{};
+        std::uint64_t basic_timer_sample_ms=0;
         char split_map[97]{};
         bool ghost_eligible=false;
         bool ghost_floor_valid=false,ghost_race=false;double ghost_floor_cm=0;
@@ -371,7 +373,7 @@ namespace big
 	};
 
 	static game_snapshot_t g_snap{};
-    static std::mutex g_snapshot_mutex;
+    static wouff::hud_snapshot_mailbox<game_snapshot_t> g_published_snapshot;
     static wouff::character_telemetry g_character_telemetry;
     static std::atomic_bool g_character_calibration_enabled{false};
     static bool g_character_detailed_capture=true; // preference only; never auto-start CSV capture
@@ -390,24 +392,15 @@ namespace big
     static std::atomic_int g_tp_runtime_status{0}; // 0 idle, 1 arrived, 2 blocked, 3 no components, 4 location not reached
 
 
-    // All snapshot reads and writes hold the same mutex; volatile alone
-    // cannot synchronize cross-thread access in C++.
-    static bool snapshot_read(game_snapshot_t* out)
-    {
-        std::lock_guard<std::mutex> lock(g_snapshot_mutex);
-        *out = g_snap;
-        return true;
-    }
-
+    // g_snap is a game-thread-only staging object. The render/message
+    // threads consume only committed copies; heavy UE/ghost work never holds
+    // the publication lock.
+    static bool snapshot_read(game_snapshot_t* out){return g_published_snapshot.read(*out);}
     static bool snapshot_try_read(game_snapshot_t* out){
-        std::unique_lock lock(g_snapshot_mutex,std::try_to_lock);
-        if(!lock.owns_lock()){wouff::stale_snapshot_reads.fetch_add(1,std::memory_order_relaxed);return false;}
-        *out=g_snap;return true;
+        bool contended=false;const bool ok=g_published_snapshot.try_read(*out,&contended);
+        if(contended)wouff::stale_snapshot_reads.fetch_add(1,std::memory_order_relaxed);
+        return ok;
     }
-
-    static void snapshot_write_begin() { g_snapshot_mutex.lock(); }
-    static void snapshot_write_end() { g_snapshot_mutex.unlock(); }
-
     // Shared, validated position mailbox. Only the locally controlled pawn
     // is ever moved, and only from the game thread.
     static wouff::teleport_mailbox g_teleports;
@@ -2601,7 +2594,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const auto now=::GetTickCount64();
             const bool started=g_basic_timer.observe(enabled,has_game?world->Index:-1,native_running,
                 finished,native_s,now,splits&&action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running?0:action,countdown_s);
-            g_snap.basic_timer=g_basic_timer.view();
+            g_snap.basic_timer=g_basic_timer.view();g_snap.basic_timer_sample_ms=now;
             if(!enabled&&!menu_open){g_practice_timer.cancel();return;}
             wouff::split_context ctx;
             if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()&&!pawn->FlyMode){
@@ -2944,7 +2937,7 @@ static void snapshot_body()
 	// 异常时清空所有游戏对象指针、丢弃本帧快照，并保证 seqlock 正常收尾（偶数次）。
 	static void snapshot_on_game_thread()
 	{
-		snapshot_write_begin();
+		
 		__try
 		{
 			snapshot_body();
@@ -2961,6 +2954,7 @@ static void snapshot_body()
             }
             g_snap.ghost_status=g_ghost_session.status();
             g_speedrun_action.store(0);g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';
+            g_snap.basic_timer={};g_snap.basic_timer_sample_ms=0;
 			g_pawn              = nullptr;
 			g_player_controller = nullptr;
 			g_snap.pawn_valid              = false;
@@ -2974,7 +2968,7 @@ static void snapshot_body()
 			g_snap.actor_count             = 0;
 		}
         if(!g_snap.input_overlay_valid)g_input_sample.publish({});
-		snapshot_write_end();
+		g_published_snapshot.publish(g_snap);
 	}
 
 
@@ -4321,13 +4315,15 @@ static void snapshot_body()
         draw->AddRect(origin,bottom,IM_COL32(88,108,140,200),8.f);
         draw->PushClipRect(origin,bottom,true);
         draw->AddText(ImVec2{origin.x+12,origin.y+7},IM_COL32(211,224,242,255),"PRACTICE TIMER / RTA");
-        const auto current=wouff::split_time_text(static_cast<int64_t>(snapshot.basic_timer.elapsed_ms));
+        const auto display_clock=wouff::basic_timer_display(snapshot.basic_timer,snapshot.basic_timer_sample_ms,::GetTickCount64());
+        const auto current=wouff::split_time_text(static_cast<int64_t>(display_clock.elapsed_ms));
         draw->AddText(ImGui::GetFont(),26,ImVec2{origin.x+12,origin.y+27},IM_COL32(104,224,182,255),current.c_str());
         char igt[96]{};
-        if(snapshot.basic_timer.observed_countdown_s>=0&&snapshot.basic_timer.phase!=wouff::basic_timer_phase::waiting)
+        if(display_clock.stale)std::snprintf(igt,sizeof(igt),"Game data delayed - last confirmed time");
+        else if(snapshot.basic_timer.observed_countdown_s>=0&&snapshot.basic_timer.phase!=wouff::basic_timer_phase::waiting)
             std::snprintf(igt,sizeof(igt),"Race remaining %d:%02d",snapshot.basic_timer.observed_countdown_s/60,snapshot.basic_timer.observed_countdown_s%60);
         else if(snapshot.basic_timer.observed_igt_s>=0&&snapshot.basic_timer.matched_native_start)
-            std::snprintf(igt,sizeof(igt),"IGT %d s  |  Delta approx %+.2f s",snapshot.basic_timer.observed_igt_s,snapshot.basic_timer.elapsed_ms/1000.-snapshot.basic_timer.observed_igt_s);
+            std::snprintf(igt,sizeof(igt),"IGT %d s  |  Delta approx %+.2f s",snapshot.basic_timer.observed_igt_s,display_clock.elapsed_ms/1000.-snapshot.basic_timer.observed_igt_s);
         else if(snapshot.basic_timer.phase==wouff::basic_timer_phase::waiting)std::snprintf(igt,sizeof(igt),"Ready - auto start with game");
         else if(snapshot.basic_timer.observed_igt_s>=0)std::snprintf(igt,sizeof(igt),"IGT %d s  |  manual start",snapshot.basic_timer.observed_igt_s);
         else std::snprintf(igt,sizeof(igt),"RTA clock - IGT unavailable");
