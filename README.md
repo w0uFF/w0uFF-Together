@@ -24,17 +24,17 @@ Race against your own ghost or imported runs, unlock Race Mode for **1–4 playe
 </div>
 
 > [!IMPORTANT]
-> **Active development.** The mod targets the current Windows Steam build of Chained Together and uses DirectX 12. Public releases are experimental; features shown on the development branch may be newer than the downloadable build. Use modified gameplay in solo or consensual private practice, not as evidence for an unmodified official leaderboard.
+> **Active development.** The mod targets the current Windows Steam build of Chained Together and uses DirectX 12. Public releases are experimental; features shown on the development branch may be newer than the downloadable beta. Use modified gameplay in solo or consensual private practice, not as evidence for an unmodified official leaderboard.
 
 ## Downloads
 
 ### Recommended download — full Windows setup
 
-**[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-45/WouffTogether-Setup-DEV-36-45.exe)** · DEV-36-45 · Windows x64 / DirectX 12. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
+**[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-45/WouffTogether-Setup-DEV-36-45.exe)** · Beta 36-45 · Windows x64 / DirectX 12. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
 
 ### Alternative / manual downloads
 
-**Public build: [DEV-36-45](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-45).** All release assets listed below have been uploaded and checksum-verified.
+**Public beta: [Beta 36-45](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-45).** All release assets listed below have been uploaded and checksum-verified.
 
 | File / package | What it does | Download |
 | :--- | :--- | :--- |
@@ -49,7 +49,7 @@ Race against your own ghost or imported runs, unlock Race Mode for **1–4 playe
 
 ## Features
 
-The following describes the **current development edition**, not a promise that every experimental feature has been fully verified in DEV-36-45. See each release note for tested availability.
+The following describes the **current development edition**, not a promise that every experimental feature has been fully verified in Beta 36-45. See each release note for tested availability.
 
 | Area | Features |
 | :--- | :--- |
