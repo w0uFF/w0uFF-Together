@@ -163,6 +163,6 @@ The separate [Godot Practice Lab](https://github.com/w0uFF/w0uFF-Together/tree/d
 
 ## Credits & license
 
-w0uFF Together is an independently branded adaptation of [UnchainedTogether](https://github.com/xiaoxiao921/UnchainedTogether) by [xiaoxiao921](https://github.com/xiaoxiao921), extended by w0uFF. The alternative B-Hop approach is credited to **JnkProd (Claude)**.
+w0uFF Together is an independently branded adaptation of [UnchainedTogether](https://github.com/xiaoxiao921/UnchainedTogether) by [xiaoxiao921](https://github.com/xiaoxiao921), extended by **w0uFF**, with **ChatGPT** contributing to development, research, testing and documentation. The alternative B-Hop approach is credited to **JnkProd (Claude)**.
 
 The native code is distributed under [GPL-3.0](LICENSE); see [NOTICE](NOTICE.md) for attribution. Third-party components retain their own licenses. Corresponding source accompanies public native releases. Chained Together and its original game assets belong to their respective rights holders. This project is unofficial and is not affiliated with the game developer.
