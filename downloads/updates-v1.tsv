@@ -2,3 +2,4 @@ WOUFF_UPDATES_V1
 # version<TAB>Steam_build_id<TAB>dll_sha256<TAB>setup_sha256<TAB>setup_bytes
 # Only publicly downloadable, checksum-verified releases with confirmed Steam build compatibility belong here.
 DEV-36-39	27499314	3a658242f1805f1a560818515e8c1fe1ce4658c21805c7ff2b721c59b5b61b6c	647ad68ef765eb1f00c5841a26b453cc85f52e11df78eb90f93b924ca99d613b	2662590
+DEV-36-41	27499314	ae5923220aa9b9dc7fd96b2871a5596218dcf45b59dbd4c9debde39c470384a1	586320a4672e2650d64657dba91e749f97df6f55d58a6cf9685764e20bcd3081	2705649
