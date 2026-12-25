@@ -2,6 +2,10 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## Beta 36-53 packaging correction
+
+- Beta 36-51 and 36-52 were superseded because they contained an earlier native module. The corrected [Beta 36-53 release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-53) uses byte-verified source reconstruction and a compiled-version gate. Existing installations retain their configuration and ghost archives when updating.
+
 ## dev-36-21 development update
 
 - Input overlay restyled with wheel pulses, circular mouse-motion display (raw input or explicitly labelled camera fallback), correct Jump Held indicator and default bottom-right placement. HUD headers draggable with saved normalized positions. Height minimap preactivable, duplicated Race startup controls removed, console hidden by default, telemetry simplified with Explorer reveal. Existing profile launcher remains compatible.
