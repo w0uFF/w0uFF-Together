@@ -11,7 +11,7 @@
 #include "features/practice_splits.hpp"
 #include "features/livesplit_import.hpp"
 #include "features/hud_placement.hpp"
-#include "features/settings_profiles.hpp"
+#include "features/settings_profiles_store.hpp"
 #include "features/frame_metrics.hpp"
 #include "features/input_overlay_sample.hpp"
 #include "features/hud_snapshot_mailbox.hpp"
@@ -85,8 +85,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-66";
-    static constexpr char wouff_display_build[]="0.9.1-beta.8";
+    static constexpr char wouff_build_id[]="DEV-36-67";
+    static constexpr char wouff_display_build[]="0.9.1-beta.9";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -505,6 +505,12 @@ namespace big
     static std::filesystem::path mod_profile_file(){
         return g_file_manager.get_project_file("./settings_profiles_v6.txt").get_path();
     }
+    static std::filesystem::path mod_profiles_directory(){
+        return mod_profile_file().parent_path()/"Profiles";
+    }
+    static wouff::settings_profile_store mod_profile_store(){
+        return wouff::settings_profile_store(mod_profiles_directory());
+    }
     static std::array<hotkey*,7> mod_profile_keys(){
         return {{&g_wouff_fly_mode,&g_wouff_freecam_hotkey,&g_wouff_save_current_position,
             &g_wouff_tp_to_latest_saved_position,&g_repeat_checkpoint_hotkey,&g_split_action_hotkey,&g_split_reset_hotkey}};
@@ -560,44 +566,40 @@ namespace big
         return true;
     }
     static bool persist_mod_profiles(const wouff::settings_profiles& candidate){
-        if(!g_mod_profiles_writable){g_mod_profile_status="Saved profile file is unreadable. It has not been overwritten.";return false;}
-        try{
-            const auto target=mod_profile_file();
-            const auto attrs=::GetFileAttributesW(target.c_str());
-            const bool exists=attrs!=INVALID_FILE_ATTRIBUTES;
-            if(exists&&!hud_regular_file(target)){g_mod_profile_status="Profile file is not a regular file.";return false;}
-            if(!exists&&::GetLastError()!=ERROR_FILE_NOT_FOUND&&::GetLastError()!=ERROR_PATH_NOT_FOUND){g_mod_profile_status="Profile file unavailable.";return false;}
-            static unsigned seq=0;
-            const auto suffix=L"."+std::to_wstring(::GetCurrentProcessId())+L"."+std::to_wstring(::GetTickCount64())+L"."+std::to_wstring(++seq);
-            const auto tmp=std::filesystem::path(target.wstring()+suffix+L".tmp");
-            const auto backup=std::filesystem::path(target.wstring()+suffix+L".bak");
-            if(std::filesystem::exists(tmp)||std::filesystem::exists(backup))return false;
-            bool ok=false;
-            {std::ofstream out(tmp,std::ios::binary);if(out&&wouff::write_settings_profiles(out,candidate)){out.flush();ok=out.good();out.close();ok=ok&&out.good();}}
-            if(ok){std::ifstream in(tmp,std::ios::binary);auto check=wouff::read_settings_profiles(in);ok=check&&*check==candidate;}
-            if(ok)ok=exists?::ReplaceFileW(target.c_str(),tmp.c_str(),backup.c_str(),0,nullptr,nullptr)!=FALSE:
-                ::MoveFileExW(tmp.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
-            if(!ok){::DeleteFileW(tmp.c_str());g_mod_profile_status="Could not save profiles; previous file retained.";return false;}
-            g_mod_profiles=candidate;g_mod_profile_status="Profile settings saved.";return true;
-        }catch(...){g_mod_profile_status="Could not save profiles.";return false;}
+        if(!g_mod_profiles_writable){g_mod_profile_status="Saved profiles are unreadable. Files have not been overwritten.";return false;}
+        if(!mod_profile_store().persist(g_mod_profiles,candidate)){
+            g_mod_profile_status="Could not save profiles; check files or external edits. Restart before retrying.";return false;
+        }
+        g_mod_profiles=candidate;g_mod_profile_status="Profile settings saved.";return true;
     }
     static void ensure_mod_profiles_loaded(){
         if(g_mod_profiles_loaded||!mod_profile_hotkeys_ready())return;
         g_mod_profiles_loaded=true;
         try{
-            auto path=mod_profile_file();auto attr=::GetFileAttributesW(path.c_str());
-            for(const auto* fallback:{"./settings_profiles_v5.txt","./settings_profiles_v4.txt","./settings_profiles_v3.txt","./settings_profiles.txt"}){
-                if(attr!=INVALID_FILE_ATTRIBUTES||(GetLastError()!=ERROR_FILE_NOT_FOUND&&GetLastError()!=ERROR_PATH_NOT_FOUND))break;
-                path=g_file_manager.get_project_file(fallback).get_path();attr=::GetFileAttributesW(path.c_str());
+            const auto store=mod_profile_store();
+            std::optional<wouff::settings_profiles> data;
+            if(store.marker_exists()){
+                data=store.load();
+            }else{
+                auto path=mod_profile_file();auto attr=::GetFileAttributesW(path.c_str());
+                for(const auto* fallback:{"./settings_profiles_v5.txt","./settings_profiles_v4.txt","./settings_profiles_v3.txt","./settings_profiles.txt"}){
+                    if(attr!=INVALID_FILE_ATTRIBUTES||(GetLastError()!=ERROR_FILE_NOT_FOUND&&GetLastError()!=ERROR_PATH_NOT_FOUND))break;
+                    path=g_file_manager.get_project_file(fallback).get_path();attr=::GetFileAttributesW(path.c_str());
+                }
+                if(attr!=INVALID_FILE_ATTRIBUTES){
+                    if(!hud_regular_file(path)||std::filesystem::file_size(path)>2*1024*1024){g_mod_profiles_writable=false;g_mod_profile_status="Legacy profile file is unreadable. Preserved.";return;}
+                    std::ifstream in(path,std::ios::binary);auto legacy=wouff::read_settings_profiles(in);
+                    if(!legacy){g_mod_profiles_writable=false;g_mod_profile_status="Invalid legacy profile file preserved.";return;}
+                    data=store.migrate(*legacy);
+                    if(!data){data=std::move(legacy);g_mod_profiles_writable=false;g_mod_profile_status="JSON migration stopped; legacy profiles are preserved and usable for this session.";}
+                    else g_mod_profile_status="Profiles migrated to individual JSON folders. Legacy file preserved.";
+                }else{
+                    const auto error=::GetLastError();
+                    if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND){g_mod_profiles_writable=false;return;}
+                    data=store.load();
+                }
             }
-            if(attr==INVALID_FILE_ATTRIBUTES){
-                const auto error=::GetLastError();
-                if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND)g_mod_profiles_writable=false;
-                return;
-            }
-            if(!hud_regular_file(path)||std::filesystem::file_size(path)>2*1024*1024){g_mod_profiles_writable=false;return;}
-            std::ifstream in(path,std::ios::binary);auto data=wouff::read_settings_profiles(in);
-            if(!data){g_mod_profiles_writable=false;g_mod_profile_status="Invalid profiles file preserved. Default settings retained.";return;}
+            if(!data){g_mod_profiles_writable=false;g_mod_profile_status="Invalid profile JSON or folder. Files preserved.";return;}
             g_mod_profiles=*data;g_mod_profile_selected=data->startup;
             // Keep the existing global HUD/key preferences for an ordinary default launch.
             // A named startup profile expressly opts into restoring its full settings.
@@ -653,6 +655,14 @@ namespace big
                 ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
             }
         }
+        if(ImGui::Button("Open profiles folder")){
+            const auto folder=mod_profiles_directory();
+            if(wouff::ensure_profile_directory(folder)){
+                const auto result=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",folder.c_str(),nullptr,nullptr,SW_SHOWNORMAL));
+                if(result<=32)g_mod_profile_status="Could not open profiles folder.";
+            }else g_mod_profile_status="Profiles folder is unavailable.";
+        }
+        ImGui::TextDisabled("Each named profile has its own settings.json. Restart to load externally edited or imported profiles.");
         ImGui::TextDisabled("Default is all modules OFF; Speedrun Training is a built-in starting point.");
         ImGui::TextDisabled("Profiles include HUD layout, timer, Fly and practice keys. Launcher B-Hop and saved run data stay separate.");
         if(!g_mod_profile_status.empty())ImGui::TextWrapped("%s",g_mod_profile_status.c_str());

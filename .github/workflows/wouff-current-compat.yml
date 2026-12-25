@@ -29,7 +29,13 @@ jobs:
           python scripts/prepare_current_sdk.py
       - name: Portable tests
         run: |
-          cmake -S w0uFF-Together -B build-tests -DWOUFF_TESTS_ONLY=ON
+          set -euo pipefail
+          mkdir -p profile-test-deps/nlohmann
+          for archive in wouff-vendor-1.zip wouff-vendor-2.zip; do
+            if unzip -p "$archive" 'w0uFF-Together/third_party/json/single_include/nlohmann/json.hpp' > profile-test-deps/nlohmann/json.hpp 2>/dev/null; then break; fi
+          done
+          echo "aa7a7dabf17827397411f18a963d7fb8d6fc2bec81609ba0c1fc18ce953465e9  profile-test-deps/nlohmann/json.hpp" | sha256sum -c -
+          cmake -S w0uFF-Together -B build-tests -DWOUFF_TESTS_ONLY=ON -DWOUFF_PROFILE_JSON_INCLUDE_DIR="$PWD/profile-test-deps"
           cmake --build build-tests --parallel 2
           ctest --test-dir build-tests --output-on-failure
       - name: Archive source
