@@ -70,7 +70,7 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   # than presenting the PowerShell host as the application.
   try{
     if(-not ('WouffLauncherShell' -as [type])){
-      Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class WouffLauncherShell { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id); }'
+      Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class WouffLauncherShell { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id); [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetForegroundWindow(System.IntPtr hWnd); }'
     }
     [void][WouffLauncherShell]::SetCurrentProcessExplicitAppUserModelID('w0uFF.Together.Startup')
   }catch{}
@@ -112,6 +112,15 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $select.Add_SelectedIndexChanged($updateStatus)
   $vanilla.Add_Click({$mod.Checked=$false;$race.Checked=$false;$select.SelectedIndex=0}.GetNewClosure())
   & $updateStatus
+  # The wrapper may reopen this dialog behind Steam after checking or updating.
+  # Briefly lift it once, then release TopMost; never steal focus repeatedly.
+  $form.TopMost=$true
+  $frontTimer=[Windows.Forms.Timer]::new();$frontTimer.Interval=1200
+  $frontTimer.Add_Tick({$frontTimer.Stop();$form.TopMost=$false}.GetNewClosure())
+  $form.Add_Shown({
+    try{$form.BringToFront();$form.Activate();[void][WouffLauncherShell]::SetForegroundWindow($form.Handle)}catch{}
+    finally{$frontTimer.Start()}
+  }.GetNewClosure())
   try {
     $result=$form.ShowDialog()
     if($result -eq [Windows.Forms.DialogResult]::Retry -and $PrepareLaunch){
@@ -119,7 +128,7 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
     }
     if($result -ne [Windows.Forms.DialogResult]::OK){return $null}
     return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked}
-  }finally{$note.Font.Dispose();$versionLabel.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
+  }finally{$frontTimer.Stop();$frontTimer.Dispose();$note.Font.Dispose();$versionLabel.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
 }
 
 if(-not $GameRoot){$GameRoot=Find-GameRoot}
@@ -170,7 +179,7 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51')
+        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}

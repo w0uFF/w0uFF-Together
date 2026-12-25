@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
@@ -144,6 +145,9 @@ internal static class SteamProfileLauncher
         }
         throw new IOException("Too many update redirects.");
     }
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool SetForegroundWindow(IntPtr handle);
     static bool AskUpdate(Release release){
         using(var form=new Form{Text="Wouff Together Update",Width=470,Height=180,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
             var text=new Label{Text=release.Version+" is available for your installed game build ("+release.Build+").\nUpdate now, or keep your current version?"};
@@ -151,7 +155,14 @@ internal static class SteamProfileLauncher
             var yes=new Button{Text="Update",DialogResult=DialogResult.Yes};yes.SetBounds(320,92,115,31);
             var no=new Button{Text="Keep this version",DialogResult=DialogResult.No};no.SetBounds(160,92,152,31);
             form.Controls.Add(text);form.Controls.Add(yes);form.Controls.Add(no);form.CancelButton=no;form.AcceptButton=no;
-            return form.ShowDialog()==DialogResult.Yes;
+            // Make the newly opened prompt visible even when the Steam window
+            // has focus. Release TopMost shortly after display.
+            using(var frontTimer=new System.Windows.Forms.Timer{Interval=1200}){
+                form.TopMost=true;
+                frontTimer.Tick+=(sender,args)=>{frontTimer.Stop();form.TopMost=false;};
+                form.Shown+=(sender,args)=>{try{form.BringToFront();form.Activate();SetForegroundWindow(form.Handle);}finally{frontTimer.Start();}};
+                return form.ShowDialog()==DialogResult.Yes;
+            }
         }
     }
     static bool MaybeUpdate(string root,string win64,bool manual,out string status){
