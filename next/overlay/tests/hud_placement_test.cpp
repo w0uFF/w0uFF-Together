@@ -45,20 +45,26 @@ int main(){
     assert(!wouff::read_hud_layout(trailing));
     std::stringstream large(std::string(600,'x'));assert(!wouff::read_hud_layout(large));
     wouff::settings_profiles profiles;wouff::mod_settings config;
-    config.ghost_cancel_on_assist=true;config.ghost_auto_record=true;config.ghost_auto_play=true;config.ghost_auto_best=true;config.ghost_physical_pose=true;config.ghost_compatible_only=false;config.ghost_selection={{"L_Game02","SDK_27499314","Run_1"},{"Workshop_123","SDK_27499314","Run_2"}};config.ghost_model=true;config.ghost_height=false;config.ghost_cards=true;config.ghost_opacity=.71f;config.hud=settings;
+    config.ghost_cancel_on_assist=true;config.ghost_auto_record=true;config.ghost_auto_play=true;config.ghost_auto_best=true;config.ghost_compatible_only=false;config.ghost_selection={{"L_Game02","SDK_27499314","Run_1"},{"Workshop_123","SDK_27499314","Run_2"}};config.ghost_model=true;config.ghost_height=false;config.ghost_cards=true;config.ghost_opacity=.71f;config.hud=settings;
     assert(profiles.upsert("Ghost practice",config,false));
     profiles.startup="Ghost practice";
     std::stringstream profile_bytes;assert(wouff::write_settings_profiles(profile_bytes,profiles));
     auto parsed=wouff::read_settings_profiles(profile_bytes);assert(parsed&&*parsed==profiles);
+    // A former V5 physical-pose opt-in is accepted but not retained or enabled.
+    auto retired=profile_bytes.str();
+    const auto flag=retired.rfind(" 1 1 1 0 0 2 ");
+    assert(flag!=std::string::npos);retired.replace(flag,13," 1 1 1 1 0 2 ");
+    std::stringstream previous_v5(retired);auto migrated_v5=wouff::read_settings_profiles(previous_v5);
+    assert(migrated_v5&&*migrated_v5==profiles);
     // V4 migration keeps existing fields and defaults the new switches off.
     auto v4_bytes=profile_bytes.str();
-    const std::string extension=" 1 1 1 1 0 2 L_Game02 SDK_27499314 Run_1 Workshop_123 SDK_27499314 Run_2\n";
+    const std::string extension=" 1 1 1 0 0 2 L_Game02 SDK_27499314 Run_1 Workshop_123 SDK_27499314 Run_2\n";
     assert(v4_bytes.ends_with(extension));v4_bytes.erase(v4_bytes.size()-extension.size());
     v4_bytes+="\n";v4_bytes.replace(0,17,"WOUFF_SETTINGS_V4");
     std::stringstream v4(v4_bytes);auto migrated_v4=wouff::read_settings_profiles(v4);
     assert(migrated_v4&&migrated_v4->find("Ghost practice")->ghost_cancel_on_assist);
     const auto* old_settings=migrated_v4->find("Ghost practice");
-    assert(!old_settings->ghost_auto_record&&!old_settings->ghost_auto_play&&!old_settings->ghost_auto_best&&!old_settings->ghost_physical_pose&&old_settings->ghost_selection.empty());
+    assert(!old_settings->ghost_auto_record&&!old_settings->ghost_auto_play&&!old_settings->ghost_auto_best&&old_settings->ghost_selection.empty());
     // V3 migration retains user data while cancel option defaults OFF.
     auto v3_bytes=v4_bytes;v3_bytes.replace(0,17,"WOUFF_SETTINGS_V3");
     v3_bytes.erase(v3_bytes.size()-3,2);

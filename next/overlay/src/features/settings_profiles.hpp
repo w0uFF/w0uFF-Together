@@ -26,7 +26,7 @@ struct mod_settings {
     float fly_speed=600.f;
     int race_seconds=0,ghost_limit=10;
     bool ghost_model=true,ghost_height=true,ghost_cards=true,ghost_cancel_on_assist=false;float ghost_opacity=.82f;
-    bool ghost_auto_record=false,ghost_auto_play=false,ghost_auto_best=false,ghost_physical_pose=false,ghost_compatible_only=true;
+    bool ghost_auto_record=false,ghost_auto_play=false,ghost_auto_best=false,ghost_compatible_only=true;
     std::vector<ghost_profile_choice> ghost_selection;
     std::array<int,7> action_keys{{'N',118,'Z','Q',119,33,34}};
     hud_layout_settings hud{};
@@ -108,7 +108,7 @@ inline bool write_settings_profiles(std::ostream& out,const settings_profiles& p
         out<<' '<<s.foot<<' '<<s.hitbox<<' '<<s.nearby<<' '<<s.radius<<' '<<s.segments;
         for(auto c:s.color)out<<' '<<c;
         out<<' '<<s.ghost_model<<' '<<s.ghost_height<<' '<<s.ghost_cards<<' '<<s.ghost_opacity<<' '<<s.ghost_cancel_on_assist;
-        out<<' '<<s.ghost_auto_record<<' '<<s.ghost_auto_play<<' '<<s.ghost_auto_best<<' '<<s.ghost_physical_pose<<' '<<s.ghost_compatible_only<<' '<<s.ghost_selection.size();
+        out<<' '<<s.ghost_auto_record<<' '<<s.ghost_auto_play<<' '<<s.ghost_auto_best<<' '<<false<<' '<<s.ghost_compatible_only<<' '<<s.ghost_selection.size();
         for(const auto& g:s.ghost_selection)out<<' '<<g.map<<' '<<g.build<<' '<<g.label;
         out<<'\n';
     }
@@ -132,7 +132,8 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
         if((magic=="WOUFF_SETTINGS_V3"||magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5")&&!(in>>s.ghost_model>>s.ghost_height>>s.ghost_cards>>s.ghost_opacity))return {};
         if((magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5")&&!(in>>s.ghost_cancel_on_assist))return {};
         if(magic=="WOUFF_SETTINGS_V5"){
-            size_t count=0;if(!(in>>s.ghost_auto_record>>s.ghost_auto_play>>s.ghost_auto_best>>s.ghost_physical_pose>>s.ghost_compatible_only>>count)||count>10)return {};
+            size_t count=0;bool retired_physical_pose=false; // V5 legacy field: consume, never enable.
+            if(!(in>>s.ghost_auto_record>>s.ghost_auto_play>>s.ghost_auto_best>>retired_physical_pose>>s.ghost_compatible_only>>count)||count>10)return {};
             for(size_t j=0;j<count;++j){ghost_profile_choice g;if(!(in>>g.map>>g.build>>g.label))return {};s.ghost_selection.push_back(std::move(g));}
         }
         if(!p.upsert(name,s,false))return {};
