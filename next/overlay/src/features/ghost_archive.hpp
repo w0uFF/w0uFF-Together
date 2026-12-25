@@ -23,6 +23,7 @@ struct ghost_pose {
     std::uint64_t elapsed_ms{};
     double x{},y{},z{},yaw{};
     bool cut=false; // native game teleport / unobserved gap; never interpolate across it
+    double pitch=0.; // visual mesh pitch, not camera pitch
 };
 struct ghost_run {
     std::string map_key, build_key, label;
@@ -30,7 +31,7 @@ struct ghost_run {
     std::vector<ghost_pose> poses;
     std::optional<double> floor_cm;
     std::string player;
-    bool body_yaw=false;
+    bool body_yaw=false,body_pitch=false;
 };
 // GameState CalculateTeamHeight uses (pawn Z - MapLowestHeight Z) / 100.
 // Keep fractional metres for local analysis; never invent a baseline.
@@ -57,8 +58,8 @@ inline bool valid_ghost_token(std::string_view s,std::size_t max=96) {
     return std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'||c=='-';});
 }
 inline bool valid_ghost_pose(const ghost_pose& p) {
-    return p.elapsed_ms<=ghost_max_duration_ms&&std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&std::isfinite(p.yaw)&&
-           std::abs(p.x)<=1e8&&std::abs(p.y)<=1e8&&std::abs(p.z)<=1e8&&std::abs(p.yaw)<=360.;
+    return p.elapsed_ms<=ghost_max_duration_ms&&std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&std::isfinite(p.yaw)&&std::isfinite(p.pitch)&&
+           std::abs(p.x)<=1e8&&std::abs(p.y)<=1e8&&std::abs(p.z)<=1e8&&std::abs(p.yaw)<=360.&&std::abs(p.pitch)<=360.;
 }
 // A nickname is inert display metadata, not a path or identity credential.
 inline bool valid_ghost_player(std::string_view text) noexcept {
@@ -90,9 +91,9 @@ inline std::optional<std::string> decode_ghost_player(std::string_view encoded){
     for(std::size_t i=0;i<encoded.size();i+=2){auto a=nibble(encoded[i]),b=nibble(encoded[i+1]);if(a<0||b<0)return {};value+=static_cast<char>(a*16+b);}
     if(!valid_ghost_player(value))return {};return value;
 }
-struct ghost_summary {std::uint64_t duration_ms=0,peak_time_ms=0;double peak_z_cm=0;std::optional<double> floor_cm;std::string player;bool body_yaw=false;};
+struct ghost_summary {std::uint64_t duration_ms=0,peak_time_ms=0;double peak_z_cm=0;std::optional<double> floor_cm;std::string player;bool body_yaw=false,body_pitch=false;};
 inline ghost_summary summarize_ghost(const ghost_run& r){
-    ghost_summary result;result.floor_cm=r.floor_cm;result.player=r.player;result.body_yaw=r.body_yaw;
+    ghost_summary result;result.floor_cm=r.floor_cm;result.player=r.player;result.body_yaw=r.body_yaw;result.body_pitch=r.body_pitch;
     if(r.poses.empty())return result;
     result.duration_ms=r.poses.back().elapsed_ms;
     result.peak_z_cm=r.poses.front().z;
@@ -101,7 +102,7 @@ inline ghost_summary summarize_ghost(const ghost_run& r){
 }
 inline bool valid_ghost_run(const ghost_run& r) {
     if(!valid_ghost_token(r.map_key)||!valid_ghost_token(r.build_key)||!valid_ghost_token(r.label)||r.poses.empty()||r.poses.size()>ghost_max_poses)return false;
-    if(r.poses.front().elapsed_ms!=0||r.poses.front().cut||!valid_ghost_player(r.player)||(r.floor_cm&&!ghost_height_m(0,*r.floor_cm)))return false;
+    if((r.body_pitch&&!r.body_yaw)||r.poses.front().elapsed_ms!=0||r.poses.front().cut||!valid_ghost_player(r.player)||(r.floor_cm&&!ghost_height_m(0,*r.floor_cm)))return false;
     for(std::size_t i=0;i<r.poses.size();++i){
         if(!valid_ghost_pose(r.poses[i]))return false;
         // A sample must have at least 40ms separation; reject duplicate/flooded rows.
@@ -123,10 +124,10 @@ inline bool better_ghost(ghost_rank a,ghost_rank b) noexcept {
 inline bool write_ghost_archive(std::ostream& out,const ghost_run& r){
     if(!valid_ghost_run(r))return false;
     out.imbue(std::locale::classic());
-    out<<"WOUFF_GHOST_V2\n"<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
+    out<<(r.body_pitch?"WOUFF_GHOST_V3\n":"WOUFF_GHOST_V2\n")<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
     const auto summary=summarize_ghost(r);
     out<<summary.duration_ms<<' '<<summary.peak_time_ms<<' '<<summary.peak_z_cm<<' '<<(summary.floor_cm?1:0)<<' '<<summary.floor_cm.value_or(0.)<<' '<<(summary.body_yaw?1:0)<<' '<<encode_ghost_player(summary.player)<<'\n';
-    for(const auto& p:r.poses)out<<p.elapsed_ms<<' '<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.yaw<<' '<<(p.cut?1:0)<<'\n';
+    for(const auto& p:r.poses){out<<p.elapsed_ms<<' '<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.yaw<<' '<<(p.cut?1:0);if(r.body_pitch)out<<' '<<p.pitch;out<<'\n';}
     return out.good();
 }
 // Bounded line reader stops on oversized records before unbounded allocation.
@@ -152,8 +153,9 @@ struct ghost_preview {
 };
 inline bool read_ghost_meta(std::istream& in,ghost_preview& p){
     std::string line,extra;
-    if(!ghost_read_line(in,line,32)||(line!="WOUFF_GHOST_V1"&&line!="WOUFF_GHOST_V2"))return false;
-    const bool version2=line=="WOUFF_GHOST_V2";
+    if(!ghost_read_line(in,line,32)||(line!="WOUFF_GHOST_V1"&&line!="WOUFF_GHOST_V2"&&line!="WOUFF_GHOST_V3"))return false;
+    const bool version3=line=="WOUFF_GHOST_V3";
+    const bool version2=line=="WOUFF_GHOST_V2"||version3;
     if(!ghost_read_line(in,line,350))return false;
     std::istringstream meta(line);meta.imbue(std::locale::classic());
     unsigned scripted=0;
@@ -170,22 +172,22 @@ inline bool read_ghost_meta(std::istream& in,ghost_preview& p){
            (has_floor!=0&&has_floor!=1)||(body_yaw!=0&&body_yaw!=1)||!ghost_height_m(0,floor)||(!has_floor&&floor!=0.0))return false;
         auto name=decode_ghost_player(player);if(!name)return false;
         if(has_floor)value.floor_cm=floor;
-        value.player=std::move(*name);value.body_yaw=body_yaw!=0;p.summary=std::move(value);
+        value.player=std::move(*name);value.body_yaw=body_yaw!=0;value.body_pitch=version3;if(version3&&!value.body_yaw)return false;p.summary=std::move(value);
     }
     return true;
 }
-inline bool read_ghost_pose(std::istream& in,ghost_pose& p,bool version2=false){
+inline bool read_ghost_pose(std::istream& in,ghost_pose& p,bool version2=false,bool version3=false){
     std::string line,extra;
     if(!ghost_read_line(in,line,256))return false;
     std::istringstream row(line);row.imbue(std::locale::classic());
     if(!(row>>p.elapsed_ms>>p.x>>p.y>>p.z>>p.yaw))return false;
     int cut=0;if(version2&&(!(row>>cut)||(cut!=0&&cut!=1)))return false;
-    p.cut=cut!=0;
+    p.cut=cut!=0;if(version3&&!(row>>p.pitch))return false;
     return !(row>>extra)&&valid_ghost_pose(p);
 }
 inline std::optional<ghost_preview> read_ghost_preview(std::istream& in){
     ghost_preview p;
-    if(!read_ghost_meta(in,p)||!read_ghost_pose(in,p.start,p.summary.has_value())||p.start.elapsed_ms!=0||p.start.cut)return {};
+    if(!read_ghost_meta(in,p)||!read_ghost_pose(in,p.start,p.summary.has_value(),p.summary&&p.summary->body_pitch)||p.start.elapsed_ms!=0||p.start.cut)return {};
     return p;
 }
 inline bool ghost_preview_compatible(const ghost_preview& p,std::string_view map,std::string_view build,
@@ -199,11 +201,11 @@ inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
     ghost_preview preview;
     if(!read_ghost_meta(in,preview))return {};
     ghost_run r{std::move(preview.map_key),std::move(preview.build_key),std::move(preview.label),preview.scripted_tas,{}};
-    if(preview.summary){r.floor_cm=preview.summary->floor_cm;r.player=preview.summary->player;r.body_yaw=preview.summary->body_yaw;}
+    if(preview.summary){r.floor_cm=preview.summary->floor_cm;r.player=preview.summary->player;r.body_yaw=preview.summary->body_yaw;r.body_pitch=preview.summary->body_pitch;}
     r.poses.reserve(preview.pose_count);
     for(std::size_t i=0;i<preview.pose_count;++i){
         ghost_pose p;
-        if(!read_ghost_pose(in,p,preview.summary.has_value()))return {};
+        if(!read_ghost_pose(in,p,preview.summary.has_value(),r.body_pitch))return {};
         if(i&&(p.elapsed_ms<=r.poses.back().elapsed_ms||p.elapsed_ms-r.poses.back().elapsed_ms<40))return {};
         r.poses.push_back(p);
     }
@@ -217,6 +219,31 @@ inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
 // Transfer files remain inert pose data. Imported attempts get a unique label
 // to avoid collisions with personal runs; they are selectable explicitly.
 inline constexpr std::size_t ghost_transfer_max_bytes=32ull*1024*1024;
+// An assisted recording is intentionally still an ordinary pose archive.
+inline bool assisted_ghost_label(std::string_view label) noexcept {
+    while(label.starts_with("Imported_"))label.remove_prefix(9);
+    return label.starts_with("Assisted_");
+}
+// Friendly filenames have safe ASCII characters and a unique stable archive ID.
+// The original UTF-8 nickname remains in the archive and in the UI.
+inline std::string ghost_file_basename(const ghost_run& r) {
+    std::string player;
+    for(unsigned char c:r.player){
+        if(player.size()>=24)break;
+        const bool alpha=(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9');
+        if(alpha||c=='-'||c=='_')player+=static_cast<char>(c);
+        else if(player.empty()||player.back()!='_')player+='_';
+    }
+    if(player.empty()||player.find_first_not_of('_')==std::string::npos)player="Player";
+    const auto stats=summarize_ghost(r);
+    const auto height=ghost_height_m(stats.peak_z_cm,r.floor_cm.value_or(r.poses.empty()?0.:r.poses.front().z));
+    const auto rounded=static_cast<long long>(std::llround(height.value_or(0.)));
+    const auto ms=stats.duration_ms;const auto sec=ms/1000;
+    std::ostringstream name;name.imbue(std::locale::classic());
+    name<<player<<'_'<<rounded<<(r.floor_cm?"m":"m_gain")<<'_'<<std::setfill('0')<<std::setw(2)<<sec/60<<"m"<<std::setw(2)<<sec%60<<"s"<<std::setw(3)<<ms%1000<<"ms";
+    name<<'_'<<r.label;
+    return name.str();
+}
 inline bool imported_ghost_label(std::string_view label) noexcept {return label.starts_with("Imported_");}
 inline std::optional<std::string> make_imported_ghost_label(std::string_view label,std::string_view suffix){
     if(!valid_ghost_token(label)||!valid_ghost_token(suffix,30))return {};
@@ -242,7 +269,7 @@ inline std::optional<ghost_pose> ghost_sample(const ghost_run& r,std::uint64_t e
     if(b.cut){auto held=a;held.elapsed_ms=elapsed_ms;held.cut=false;return held;}
     const double t=double(elapsed_ms-a.elapsed_ms)/double(b.elapsed_ms-a.elapsed_ms);
     const auto delta=std::remainder(b.yaw-a.yaw,360.);
-    return ghost_pose{elapsed_ms,a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t,std::remainder(a.yaw+delta*t,360.)};
+    return ghost_pose{elapsed_ms,a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t,std::remainder(a.yaw+delta*t,360.),false,std::remainder(a.pitch+std::remainder(b.pitch-a.pitch,360.)*t,360.)};
 }
 inline bool ghost_compatible(const ghost_run& r,std::string_view map,std::string_view build,const ghost_pose& start,double start_tolerance_cm=200.){
     if(!valid_ghost_run(r)||!valid_ghost_pose(start)||r.map_key!=map||r.build_key!=build||!std::isfinite(start_tolerance_cm)||start_tolerance_cm<0)return false;

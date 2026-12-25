@@ -45,11 +45,17 @@ int main(){
     assert(!wouff::read_hud_layout(trailing));
     std::stringstream large(std::string(600,'x'));assert(!wouff::read_hud_layout(large));
     wouff::settings_profiles profiles;wouff::mod_settings config;
-    config.ghost_model=true;config.ghost_height=false;config.ghost_cards=true;config.ghost_opacity=.71f;config.hud=settings;
+    config.ghost_cancel_on_assist=true;config.ghost_model=true;config.ghost_height=false;config.ghost_cards=true;config.ghost_opacity=.71f;config.hud=settings;
     assert(profiles.upsert("Ghost practice",config,false));
     profiles.startup="Ghost practice";
     std::stringstream profile_bytes;assert(wouff::write_settings_profiles(profile_bytes,profiles));
     auto parsed=wouff::read_settings_profiles(profile_bytes);assert(parsed&&*parsed==profiles);
+    // V3 migration retains user data while new cancel option defaults OFF.
+    auto v3_bytes=profile_bytes.str();v3_bytes.replace(0,17,"WOUFF_SETTINGS_V3");
+    v3_bytes.erase(v3_bytes.size()-3,2);
+    std::stringstream v3(v3_bytes);auto prev=wouff::read_settings_profiles(v3);
+    assert(prev&&prev->find("Ghost practice")&&!prev->find("Ghost practice")->ghost_cancel_on_assist);
+    assert(!wouff::mod_settings{}.ghost_cancel_on_assist);
     // Format V2 profiles still load; new Race card placement and opacity use defaults.
     std::stringstream old_profile("WOUFF_SETTINGS_V2 \"Default\" 0\n");
     auto old=wouff::read_settings_profiles(old_profile);assert(old&&old->startup=="Default");

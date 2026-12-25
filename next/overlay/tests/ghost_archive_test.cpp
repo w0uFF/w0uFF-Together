@@ -85,4 +85,18 @@ int main(){
     assert(!parse_ghost_transfer(transfer.str(),"OtherSDK"));
     assert(!parse_ghost_transfer(transfer.str()+"extra",r.build_key));
     assert(!parse_ghost_transfer(std::string(ghost_transfer_max_bytes+1,'x'),r.build_key));
+    ghost_run named{"Classic","SDK","Run_123",false,{{0,0,0,0,0},{135123,0,0,24500,0}},0.,"w0uFF",false};
+    assert(ghost_file_basename(named)=="w0uFF_245m_02m15s123ms_Run_123");
+    named.player="a/b:c";named.floor_cm.reset();named.label="Assisted_Run_123";
+    assert(ghost_file_basename(named)=="a_b_c_245m_gain_02m15s123ms_Assisted_Run_123");
+    named.body_yaw=true;named.body_pitch=true;
+    named.poses.front().pitch=15.;
+    named.poses.back().pitch=45.;
+    std::stringstream pitch_archive;assert(write_ghost_archive(pitch_archive,named));
+    assert(pitch_archive.str().starts_with("WOUFF_GHOST_V3"));
+    auto pitch_run=read_ghost_archive(pitch_archive);
+    assert(pitch_run&&pitch_run->body_pitch&&pitch_run->poses.back().pitch==45.);
+    auto midpoint=ghost_sample(*pitch_run,67561);assert(!midpoint); // too large a sampling gap
+    named.poses.back().elapsed_ms=100;auto smooth=ghost_sample(named,50);assert(smooth&&smooth->pitch==30.);
+    named.body_yaw=false;assert(!valid_ghost_run(named));
 }

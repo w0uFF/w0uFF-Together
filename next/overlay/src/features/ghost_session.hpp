@@ -12,9 +12,10 @@ struct ghost_context {
     bool allowed=false;
     std::optional<double> floor_cm;
     std::string player;
-    bool body_yaw=false,native_teleport=false;
+    bool body_yaw=false,native_teleport=false,body_pitch=false;
+    bool assisted_fly=false,assisted_teleport=false,cancel_on_assist=false;
 };
-struct ghost_marker { ghost_pose pose{}; int slot=0; bool scripted=false,body_yaw=false; };
+struct ghost_marker { ghost_pose pose{}; int slot=0; bool scripted=false,body_yaw=false,body_pitch=false; };
 struct ghost_frame {
     ghost_state state=ghost_state::idle;
     std::size_t archived=0,recorded=0,selected=0,visible=0;
@@ -72,7 +73,7 @@ class ghost_session {
     ghost_state state_=ghost_state::idle;
     std::uint64_t start_ms_=0,completion_=0,last_elapsed_=0;
     std::string label_;
-    bool play_enabled_=true,bank_pinned_=false;
+    bool play_enabled_=true,bank_pinned_=false,pending_cut_=false,pending_fly_=false;
     static bool valid(const ghost_context& c) {
         return c.allowed&&c.world>=0&&c.pawn>=0&&c.mode>=0&&c.mode<=5&&valid_ghost_token(c.map)&&valid_ghost_token(c.build);
     }
@@ -82,7 +83,7 @@ class ghost_session {
     static bool active(ghost_state s) {
         return s==ghost_state::armed_record||s==ghost_state::armed_play||s==ghost_state::running_record||s==ghost_state::running_play;
     }
-    void clear_active(ghost_state next){current_.reset();playing_.clear();state_=next;last_elapsed_=0;}
+    void clear_active(ghost_state next){current_.reset();playing_.clear();pending_cut_=false;pending_fly_=false;state_=next;last_elapsed_=0;}
     bool remember(std::shared_ptr<const ghost_run> run) {
         if(!run||!valid_ghost_run(*run))return false;
         for(const auto& item:bank_)if(item->label==run->label&&item->map_key==run->map_key&&item->build_key==run->build_key)return false;
@@ -103,7 +104,7 @@ class ghost_session {
     bool finish_recording(ghost_state final_state=ghost_state::saved) {
         if(!current_||current_->poses.size()<2)return false;
         auto run=std::make_shared<const ghost_run>(std::move(*current_));
-        if(!bank_pinned_&&!remember(run))return false;
+        if(!bank_pinned_&&!assisted_ghost_label(run->label)&&!remember(run))return false;
         completed_=run;++completion_;clear_active(final_state);return true;
     }
     // A native transition, hitch, or invalid reading can arrive before the
@@ -125,7 +126,7 @@ class ghost_session {
         if(state_==ghost_state::running_play||state_==ghost_state::running_record){
             for(std::size_t i=0;i<playing_.size();++i){
                 auto p=ghost_sample(*playing_[i],last_elapsed_);
-                if(p)f.ghosts[f.visible++]={*p,static_cast<int>(i),playing_[i]->scripted_tas,playing_[i]->body_yaw};
+                if(p)f.ghosts[f.visible++]={*p,static_cast<int>(i),playing_[i]->scripted_tas,playing_[i]->body_yaw,playing_[i]->body_pitch};
             }
         }
         return f;
@@ -176,7 +177,7 @@ public:
     ghost_frame step(const ghost_context& observed,ghost_pose pose,std::uint64_t now_ms,bool begin,bool discontinuity=false,std::size_t max_ghosts=ghost_max_active) {
         std::lock_guard lock(mutex_);
         if(!active(state_))return frame();
-        if(discontinuity){clear_active(ghost_state::cancelled);return frame();}
+        if(discontinuity||((observed.assisted_fly||observed.assisted_teleport)&&observed.cancel_on_assist&&(state_==ghost_state::armed_record||state_==ghost_state::running_record))){clear_active(ghost_state::cancelled);return frame();}
         if(!same(observed,identity_)||!valid_ghost_pose(pose)){interrupt_recording();return frame();}
         if(state_==ghost_state::armed_record||state_==ghost_state::armed_play){
             if(!begin)return frame();
@@ -189,7 +190,9 @@ public:
             start_ms_=now_ms;last_elapsed_=0;
             state_=record?ghost_state::running_record:ghost_state::running_play;
             if(record){
-                current_=ghost_run{identity_.map,identity_.build,label_,false,{},identity_.floor_cm,identity_.player,identity_.body_yaw};
+                current_=ghost_run{identity_.map,identity_.build,label_,false,{},identity_.floor_cm,identity_.player,identity_.body_yaw,identity_.body_pitch&&identity_.body_yaw};
+                if(observed.assisted_fly||observed.assisted_teleport)current_->label="Assisted_"+current_->label.substr(0,87);
+                pending_fly_=observed.assisted_fly;
                 current_->poses.push_back(pose);
             }
             return frame();
@@ -202,20 +205,25 @@ public:
         last_elapsed_=now_ms-start_ms_;
         if(current_){
             if(!observed.body_yaw)current_->body_yaw=false;
+            if(!observed.body_pitch||!current_->body_yaw)current_->body_pitch=false;
+            if((observed.assisted_fly||observed.assisted_teleport)&&!assisted_ghost_label(current_->label))
+                current_->label="Assisted_"+current_->label.substr(0,87);
+            pending_cut_=pending_cut_||observed.assisted_teleport;
+            pending_fly_=pending_fly_||observed.assisted_fly;
             if(!current_->floor_cm&&observed.floor_cm&&ghost_height_m(0,*observed.floor_cm))current_->floor_cm=observed.floor_cm;
             const auto& last=current_->poses.back();
             const auto delta=last_elapsed_-last.elapsed_ms;
             if(delta>=50){
-                // Preserve only the valid prefix; never save a jump-cut ghost.
+                // Preserve known same-world teleports as hard cuts, without interpolating the jump.
                 const double distance=std::hypot(pose.x-last.x,pose.y-last.y,pose.z-last.z);
                 const bool discontinuous=delta>500||distance>std::max(500.0,15000.0*double(delta)/1000.);
                 // Native Race shortcuts teleport players instead of using lifts.
                 // Preserve same-world native movement as a hard cut. Mod-initiated
-                // Fly / checkpoint teleport still cancel before this path.
-                if(current_->poses.size()>=ghost_max_poses||(discontinuous&&observed.mode!=5&&!observed.native_teleport)){
+                // assisted movement remains opt-in for cancellation, not for recording.
+                if(current_->poses.size()>=ghost_max_poses||(discontinuous&&observed.mode!=5&&!observed.native_teleport&&!pending_cut_&&!pending_fly_)){
                     interrupt_recording();return frame();
                 }
-                pose.cut=discontinuous;
+                pose.cut=discontinuous||pending_cut_;pending_cut_=false;pending_fly_=observed.assisted_fly;
                 pose.elapsed_ms=last_elapsed_;
                 current_->poses.push_back(pose);
             }

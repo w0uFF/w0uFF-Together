@@ -80,7 +80,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-40";
+    static constexpr char wouff_build_id[]="DEV-36-41";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -269,6 +269,7 @@ namespace big
     static wouff::ghost_auto_record g_ghost_auto;
     static std::atomic_bool g_ghost_auto_record_enabled{false};
     static std::atomic_bool g_ghost_play_during_record{true};
+    static std::atomic_bool g_ghost_cancel_on_assist{false};
     static std::atomic_bool g_ghost_native_live{false};
     static std::atomic_int g_ghost_pending{0};
     static std::atomic_bool g_ghost_missed_start{false};
@@ -479,7 +480,7 @@ namespace big
     static bool g_mod_profiles_loaded=false,g_mod_profiles_writable=true;
     static std::string g_mod_profile_selected="Default",g_mod_profile_applied="Default",g_mod_profile_status;
     static std::filesystem::path mod_profile_file(){
-        return g_file_manager.get_project_file("./settings_profiles_v3.txt").get_path();
+        return g_file_manager.get_project_file("./settings_profiles_v4.txt").get_path();
     }
     static std::array<hotkey*,7> mod_profile_keys(){
         return {{&g_wouff_fly_mode,&g_wouff_freecam_hotkey,&g_wouff_save_current_position,
@@ -494,7 +495,7 @@ namespace big
         s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();
         s.fly_speed=g_fly_speed.load();s.fly_scroll=g_fly_scroll_adjust.load();s.fly_pitch=g_fly_camera_pitch.load();s.fly_hold=g_fly_hold_mode.load();
         s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();
-        s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();
+        s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();s.ghost_cancel_on_assist=g_ghost_cancel_on_assist.load();
         const auto keys=mod_profile_keys();
         for(size_t i=0;i<keys.size();++i)s.action_keys[i]=keys[i]->get_vk_value();
         s.hud=g_hud_layout;s.foot=g_draw_g_pawn_foot_pos;s.hitbox=g_draw_g_pawn_hitbox;s.nearby=g_draw_hitbox_proximity_based;
@@ -517,7 +518,7 @@ namespace big
         g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);
         g_fly_speed.store(s.fly_speed);g_fly_scroll_adjust.store(s.fly_scroll);g_fly_camera_pitch.store(s.fly_pitch);g_fly_hold_mode.store(s.fly_hold);
         g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);
-        g_ghost_native_mesh.store(s.ghost_model);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);g_ghost_mesh_opacity.store(s.ghost_opacity);
+        g_ghost_native_mesh.store(s.ghost_model);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);g_ghost_mesh_opacity.store(s.ghost_opacity);g_ghost_cancel_on_assist.store(s.ghost_cancel_on_assist);
         const auto keys=mod_profile_keys();
         for(size_t i=0;i<keys.size();++i)keys[i]->set_vk_value(static_cast<uint8_t>(s.action_keys[i]));
         normalize_timer_modifier_keys();
@@ -556,8 +557,11 @@ namespace big
         try{
             auto path=mod_profile_file();auto attr=::GetFileAttributesW(path.c_str());
             if(attr==INVALID_FILE_ATTRIBUTES&&(GetLastError()==ERROR_FILE_NOT_FOUND||GetLastError()==ERROR_PATH_NOT_FOUND)){
-                path=g_file_manager.get_project_file("./settings_profiles.txt").get_path();
+                path=g_file_manager.get_project_file("./settings_profiles_v3.txt").get_path();
                 attr=::GetFileAttributesW(path.c_str());
+                if(attr==INVALID_FILE_ATTRIBUTES&&(GetLastError()==ERROR_FILE_NOT_FOUND||GetLastError()==ERROR_PATH_NOT_FOUND)){
+                    path=g_file_manager.get_project_file("./settings_profiles.txt").get_path();attr=::GetFileAttributesW(path.c_str());
+                }
             }
             if(attr==INVALID_FILE_ATTRIBUTES){
                 const auto error=::GetLastError();
@@ -1816,7 +1820,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         int index=-1;
         SDK::UAnimationAsset* animation=nullptr;
         ULONGLONG renewed=0;bool blocked=false;float opacity=-1.f;
-        double previous_x=0,previous_y=0,previous_z=0,heading=0,zoffset=0,mesh_yaw_offset=0;
+        double previous_x=0,previous_y=0,previous_z=0,heading=0,pitch=0,zoffset=0,mesh_yaw_offset=0;
         std::uint64_t previous_ms=0;
     };
     static native_ghost_slot g_native_ghost_slots[wouff::ghost_max_active]{};
@@ -1979,12 +1983,12 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             auto* actor=valid_visual_actor(slot);
             if(!actor){
                 slot={};
-                slot.heading=marker.body_yaw?pose.yaw:source_rot.Yaw;
+                slot.heading=marker.body_yaw?pose.yaw:source_rot.Yaw;slot.pitch=marker.body_pitch?pose.pitch:0.;
                 slot.zoffset=std::clamp(dz,-200.,200.);
                 slot.mesh_yaw_offset=std::remainder(source->RelativeRotation.Yaw,360.);
                 slot.previous_x=pose.x;slot.previous_y=pose.y;slot.previous_z=pose.z;slot.previous_ms=pose.elapsed_ms;
                 const SDK::FVector location{pose.x,pose.y,pose.z+slot.zoffset};
-                const SDK::FRotator rotation{0.,slot.heading,0.};
+                const SDK::FRotator rotation{slot.pitch,slot.heading,0.};
                 actor=spawn_visual(world,slot,location,rotation,source_scale,marker.slot);
             }
             if(!actor){slot.blocked=true;continue;}
@@ -1999,15 +2003,17 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 const bool cut=pose.cut||std::hypot(delta_x,delta_y,pose.z-slot.previous_z)>std::max(500.,15000.*dt);
                 if(cut){
                     if(marker.body_yaw)slot.heading=pose.yaw;
+                    if(marker.body_pitch)slot.pitch=pose.pitch;
                 }else{
                     speed=std::hypot(delta_x,delta_y)/dt;vertical=(pose.z-slot.previous_z)/dt;
                     slot.heading=marker.body_yaw?wouff::smooth_ghost_yaw(slot.heading,pose.yaw,dt):
                         wouff::legacy_ghost_heading(slot.heading,delta_x,delta_y,dt,slot.mesh_yaw_offset);
+                    if(marker.body_pitch)slot.pitch=wouff::smooth_ghost_yaw(slot.pitch,pose.pitch,dt);
                 }
             }
             slot.previous_x=pose.x;slot.previous_y=pose.y;slot.previous_z=pose.z;slot.previous_ms=pose.elapsed_ms;
             const SDK::FVector location{pose.x,pose.y,pose.z+slot.zoffset};
-            const SDK::FRotator rotation{0.,slot.heading,0.};
+            const SDK::FRotator rotation{slot.pitch,slot.heading,0.};
             actor->K2_SetActorLocationAndRotation(location,rotation,false,nullptr,true);
             auto* anim=std::abs(vertical)>400?g_native_ghost_air:(speed>120?g_native_ghost_run:g_native_ghost_idle);
             if(anim&&actor->SkeletalMeshComponent){
@@ -2036,7 +2042,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // modify collision, replay inputs, add a network participant or alter scores.
     // The game-thread snapshot owns all UObject reads and projection calls.
     static void snapshot_practice_ghosts(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* pawn,
-                                         SDK::APlayerController* controller,bool discontinuity) {
+                                         SDK::APlayerController* controller,bool manual_teleport) {
         try {
             const int command=g_ghost_command.exchange(0);
             g_snap.ghost_eligible=false;
@@ -2062,7 +2068,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(!command&&!active&&!g_ghost_prearm.pending()&&!(g_gui&&g_gui->is_open()))return;
             wouff::ghost_context ctx;
             wouff::ghost_pose pose;
-            if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()&&!pawn->FlyMode){
+            if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()){
                 static SDK::UWorld* cached_world=nullptr;
                 static int cached_index=-1;
                 static std::string map;
@@ -2070,14 +2076,14 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     cached_world=world;cached_index=world->Index;map=world->GetName();
                 }
                 ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.native_teleport=pawn->IsRecentlyTeleported;
-                ctx.map=map;ctx.build="SDK_27499314";
+                ctx.map=map;ctx.build="SDK_27499314";ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();
                 const auto where=g_snap.pawn_location;
-                double yaw=0;
+                double yaw=0,pitch=0;
                 if(command||active||g_ghost_prearm.pending()){
-                    if(pawn->SkeletalMesh){yaw=pawn->SkeletalMesh->K2_GetComponentRotation().Yaw;ctx.body_yaw=std::isfinite(yaw);}
+                    if(pawn->SkeletalMesh){const auto body=pawn->SkeletalMesh->K2_GetComponentRotation();yaw=body.Yaw;pitch=body.Pitch;ctx.body_yaw=std::isfinite(yaw);ctx.body_pitch=ctx.body_yaw&&std::isfinite(pitch);}
                     if(!ctx.body_yaw)yaw=pawn->K2_GetActorRotation().Yaw;
                 }
-                pose={0,where.X,where.Y,where.Z,std::remainder(yaw,360.)};
+                pose={0,where.X,where.Y,where.Z,std::remainder(yaw,360.),false,ctx.body_pitch?std::remainder(pitch,360.):0.};
                 ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_ghost_token(ctx.map)&&wouff::valid_ghost_pose(pose);
                 g_snap.ghost_eligible=ctx.allowed;
                 if(ctx.allowed){
@@ -2086,7 +2092,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     if(try_map_floor(game,&floor)){ctx.floor_cm=floor;g_snap.ghost_floor_valid=true;g_snap.ghost_floor_cm=floor;}
                 }
             }
-            if(discontinuity||(active&&pawn&&pawn->FlyMode)){g_ghost_prearm.cancel();automatic_pending=false;g_ghost_session.cancel();g_ghost_pending.store(0);g_snap.ghost_status=g_ghost_session.status();return;}
+            if(ctx.cancel_on_assist&&(ctx.assisted_fly||ctx.assisted_teleport)&&
+               (prior==G::running_record||prior==G::armed_record)){
+                g_ghost_prearm.cancel();automatic_pending=false;g_ghost_session.cancel();
+                g_ghost_pending.store(0);g_snap.ghost_status=g_ghost_session.status();return;
+            }
             // A normal run boundary must save the valid prefix before a new context
             // is sampled. Explicit Cancel/teleport/Fly and invalid pose gaps remain cancellations.
             if(active&&(finished||!live||!ctx.allowed||g_ghost_session.context_changed(ctx))){
@@ -2197,7 +2207,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 if(world!=world_cache||world->Index!=world_index){
                     world_cache=world;world_index=world->Index;map=world->GetName();
                 }
-                ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.native_teleport=pawn->IsRecentlyTeleported;ctx.map=map;
+                ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.map=map;
                 if(ctx.mode>=0&&ctx.mode<5)ctx.observed_igt_s=game->Timer;
                 const auto where=g_snap.pawn_location;
                 ctx.position={where.X,where.Y,where.Z};
@@ -2284,7 +2294,7 @@ static void snapshot_body()
                 capture_native_live=wouff::practice_native_running(active_mode,active_game->GameBegun,
                     active_game->CharactersAreAttached,active_game->Timer,active_mode==5&&active_game->IsRaceScoreFinalised);
             }
-            bool ghost_discontinuity=false;
+            bool ghost_discontinuity=false,ghost_manual_teleport=false;
             snapshot_chain_probe(active_game,g_pawn);
             snapshot_race_height(World,active_game,g_pawn);
             snapshot_input_overlay(g_pawn,playerController);
@@ -2298,7 +2308,7 @@ static void snapshot_body()
                 g_pawn && g_pawn->HasAuthority();
             if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request){
                 ghost_discontinuity=true;
-                g_rescue_preview_status.store(try_rescue_preview(World,g_pawn,rescue_request,authorized_practice));
+                const int result=try_rescue_preview(World,g_pawn,rescue_request,authorized_practice);g_rescue_preview_status.store(result);ghost_manual_teleport=result==2||result==7;
             }
             if (const auto pending = g_teleports.consume(); pending)
             {
@@ -2309,7 +2319,7 @@ static void snapshot_body()
                     g_tp_runtime_status.store(3);
                 else {
                     SDK::FVector target{pending->x,pending->y,pending->z};
-                    SetPlayerPosition(g_pawn,target);
+                    ghost_manual_teleport=true;SetPlayerPosition(g_pawn,target);
                 }
             }
 
@@ -2400,7 +2410,7 @@ static void snapshot_body()
 				g_snap.pawn_location    = g_pawn->K2_GetActorLocation();
 			}
 
-            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_discontinuity);
+            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport);
             guarded_native_ghost_visuals(World,g_pawn);
             snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity);
 
@@ -2999,7 +3009,7 @@ static void snapshot_body()
                     return item.map_key==run->map_key&&item.build_key==run->build_key&&item.label==run->label;});
                 if(duplicate){if(g_ghost_manual_pick){g_ghost_archive_status="Selected archive identifiers are duplicated.";return false;}continue;}
                 if(!g_ghost_manual_pick){
-                    if(run->scripted_tas||wouff::imported_ghost_label(run->label))continue; // automatic personal ghosts are your own attempts
+                    if(run->scripted_tas||wouff::imported_ghost_label(run->label)||wouff::assisted_ghost_label(run->label))continue; // automatic personal ghosts are your own attempts
                     const auto score=wouff::rank_ghost(*run);
                     if(map_counts[run->map_key]>=per_map){
                         auto worst=selected.end();
@@ -3039,8 +3049,9 @@ static void snapshot_body()
             if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT)){
                 g_ghost_archive_status="Invalid local archive folder; run retained in memory.";return;
             }
-            const auto final=directory/(run->label+".wghost");
-            const auto temporary=directory/(run->label+".tmp");
+            const auto basename=wouff::ghost_file_basename(*run);
+            const auto final=directory/(basename+".wghost");
+            const auto temporary=directory/(basename+".tmp");
             if(std::filesystem::exists(final)||std::filesystem::exists(temporary)){
                 g_ghost_archive_status="Archive name already exists; no file overwritten.";return;
             }
@@ -3054,7 +3065,7 @@ static void snapshot_body()
             if(ec){std::filesystem::remove(temporary,ec);g_ghost_archive_status="Could not publish archive; run retained in memory.";return;}
             g_ghost_save_failed=false;
             g_ghost_loaded=false;
-            g_ghost_archive_status="Saved "+run->label+" ("+std::to_string(run->poses.size())+" samples).";
+            g_ghost_archive_status="Saved "+final.filename().string()+" ("+std::to_string(run->poses.size())+" samples).";
         }catch(...){g_ghost_archive_status="Could not save local ghost; run retained in memory.";}
     }
     // File dialogs follow the existing LiveSplit workflow. The only imported
@@ -3112,7 +3123,7 @@ static void snapshot_body()
             const auto label=wouff::make_imported_ghost_label(run->label,std::to_string(when)+"_"+std::to_string(++serial));
             if(!label){g_ghost_archive_status="Invalid imported ghost label.";return;}run->label=*label;
             std::ostringstream out;if(!wouff::write_ghost_archive(out,*run)){g_ghost_archive_status="Could not serialize imported ghost.";return;}
-            const auto dest=directory/(run->label+".wghost");
+            const auto dest=directory/(wouff::ghost_file_basename(*run)+".wghost");
             if(!create_new_ghost_file(dest,out.str())){g_ghost_archive_status="Could not save imported ghost. Existing files are unchanged.";return;}
             const bool scanned=scan_ghost_candidates(false);g_ghost_manual_pick=true;
             const auto count=std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& c){return c.selected;});
@@ -3126,7 +3137,7 @@ static void snapshot_body()
             const auto bytes=read_ghost_transfer_bytes(candidate.path);if(!bytes){g_ghost_archive_status="Selected ghost archive is unreadable.";return;}
             auto run=wouff::parse_ghost_transfer(*bytes,candidate.preview.build_key);
             if(!run||run->label!=candidate.preview.label){g_ghost_archive_status="Selected ghost was changed or is incompatible.";return;}
-            auto dest=choose_ghost_file(owner,true,candidate.path.filename().wstring());if(!dest)return;
+            auto dest=choose_ghost_file(owner,true,std::filesystem::path(wouff::ghost_file_basename(*run)+".wghost").wstring());if(!dest)return;
             if(!create_new_ghost_file(*dest,*bytes)){g_ghost_archive_status="Export failed: choose a new writable filename. No existing file overwritten.";return;}
             g_ghost_archive_status="Ghost exported. Share the .wghost file with a friend.";
         }catch(...){g_ghost_archive_status="Ghost export failed.";}
@@ -3157,16 +3168,64 @@ static void snapshot_body()
                 auto bytes=read_ghost_transfer_bytes(item->path);
                 if(!bytes){++skipped;continue;}
                 auto run=wouff::parse_ghost_transfer(*bytes,item->preview.build_key);
-                if(!run||run->label!=item->preview.label||!create_new_ghost_file(*folder/item->path.filename(),*bytes)){++skipped;continue;}
+                if(!run||run->label!=item->preview.label||!create_new_ghost_file(*folder/(wouff::ghost_file_basename(*run)+".wghost"),*bytes)){++skipped;continue;}
                 ++saved;
             }catch(...){++skipped;}
         }
         g_ghost_archive_status="Exported "+std::to_string(saved)+" ghost(s). "+std::to_string(skipped)+" skipped; no existing files overwritten.";
     }
+    // Reversible removal: move selected regular files into a local Trash folder;
+    // never follow junctions, overwrite archives or remove files outside the library.
+    struct ghost_trash_item {std::filesystem::path original,trashed;};
+    static std::vector<ghost_trash_item> g_ghost_last_removed;
+    static bool ghost_directory_plain(const std::filesystem::path& path){
+        const auto attr=::GetFileAttributesW(path.c_str());
+        return attr!=INVALID_FILE_ATTRIBUTES&&(attr&FILE_ATTRIBUTE_DIRECTORY)&&!(attr&FILE_ATTRIBUTE_REPARSE_POINT);
+    }
+    static bool delete_selected_ghosts(){
+        try{
+            const auto directory=ghost_directory(),trash=directory/L"Trash";
+            if(!ghost_directory_plain(directory)){g_ghost_archive_status="Ghost folder unavailable.";return false;}
+            std::filesystem::create_directory(trash);
+            if(!ghost_directory_plain(trash)){g_ghost_archive_status="Trash folder is not a regular directory.";return false;}
+            std::vector<ghost_trash_item> moved;
+            size_t skipped=0;static unsigned serial=0;
+            for(const auto& item:g_ghost_candidates)if(item.selected){
+                std::error_code ec;
+                if(item.path.parent_path()!=directory||item.path.extension()!=L".wghost"||!ghost_file_plain(item.path)||
+                   std::filesystem::last_write_time(item.path,ec)!=item.modified||ec){++skipped;continue;}
+                auto destination=trash/item.path.filename();
+                if(std::filesystem::exists(destination))destination=trash/(std::to_wstring(::GetTickCount64())+L"_"+std::to_wstring(++serial)+L"_"+item.path.filename().wstring());
+                if(!::MoveFileExW(item.path.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)){++skipped;continue;}
+                moved.push_back({item.path,destination});
+            }
+            const auto count=moved.size();
+            if(count)g_ghost_last_removed=std::move(moved);
+            scan_ghost_candidates(false);
+            g_ghost_archive_status="Moved "+std::to_string(count)+" ghost(s) to Trash; "+std::to_string(skipped)+" skipped. You can undo the last removal.";
+            return count!=0;
+        }catch(...){g_ghost_archive_status="Could not move selected ghosts to Trash.";scan_ghost_candidates(false);return false;}
+    }
+    static bool undo_ghost_removal(){
+        try{
+            const auto directory=ghost_directory(),trash=directory/L"Trash";
+            if(!ghost_directory_plain(directory)||!ghost_directory_plain(trash))return false;
+            size_t count=0;
+            for(auto it=g_ghost_last_removed.begin();it!=g_ghost_last_removed.end();){
+                if(it->original.parent_path()!=directory||it->trashed.parent_path()!=trash||!ghost_file_plain(it->trashed)||
+                   !::MoveFileExW(it->trashed.c_str(),it->original.c_str(),MOVEFILE_WRITE_THROUGH)){++it;continue;}
+                it=g_ghost_last_removed.erase(it);++count;
+            }
+            scan_ghost_candidates(false);
+            g_ghost_archive_status="Restored "+std::to_string(count)+" ghost(s); "+std::to_string(g_ghost_last_removed.size())+" still in Trash.";
+            return count!=0;
+        }catch(...){g_ghost_archive_status="Could not restore files; Trash retained.";return false;}
+    }
     static std::unordered_map<std::string,double> g_ghost_floor_cache;
     static std::string ghost_display_label(const ghost_candidate_t& c,const game_snapshot_t& snapshot){
         std::string name=c.preview.summary&&!c.preview.summary->player.empty()?c.preview.summary->player:
             (wouff::imported_ghost_label(c.preview.label)?"Imported ghost":"Personal ghost");
+        if(wouff::assisted_ghost_label(c.preview.label))name+=" [Assisted]";
         if(!c.preview.summary)return name+" | "+c.preview.map_key+(c.legacy_invalid?" | Invalid archive":" | Reading run details...");
         const auto& details=*c.preview.summary;
         auto floor=details.floor_cm;
@@ -3191,7 +3250,7 @@ static void snapshot_body()
             case S::saved:return "Attempt ended (full or partial)";
             case S::saved_prefix:return "Attempt interrupted: valid recorded part retained";
             case S::stopped:return "Stopped";
-            case S::cancelled:return "Cancelled: explicit cancel, Fly or teleport";
+            case S::cancelled:return "Cancelled: explicit cancel or strict recording option";
             case S::incompatible:return "No compatible archive within 2 m of this start";
             case S::invalid:return "Invalid context";
             default:return "Idle";
@@ -3231,6 +3290,10 @@ static void snapshot_body()
         }
         if(active)ImGui::EndDisabled();
         ImGui::TextDisabled("Recording is opt-in. Valid attempts save automatically when you leave or restart.");
+        bool cancel_on_assist=g_ghost_cancel_on_assist.load();
+        if(ImGui::Checkbox("Cancel recording on Fly / manual teleport",&cancel_on_assist))
+            g_ghost_cancel_on_assist.store(cancel_on_assist);
+        ImGui::TextWrapped("Off by default: assisted attempts still record. They are labelled Assisted and available for manual selection; automatic best ghosts exclude them.");
         bool model=g_ghost_native_mesh.load();
         if(ImGui::Checkbox("Experimental native 3D character",&model))g_ghost_native_mesh.store(model);
         const char* model_states[]={"Off / waiting for playback","Native visual mesh active","No compatible translucent material / animation; using markers","Native mesh unavailable in this session","Native visual error; using markers","Discovering loaded visual assets; using markers"};
@@ -3287,7 +3350,17 @@ static void snapshot_body()
         ImGui::EndChild();
         if(count==0)ImGui::BeginDisabled();
         if(ImGui::Button("Export selected ghosts"))export_selected_ghosts(g_renderer->m_window_handle);
+        ImGui::SameLine();
+        if(ImGui::Button("Delete selected ghosts"))ImGui::OpenPopup("Remove selected ghosts?");
         if(count==0)ImGui::EndDisabled();
+        if(ImGui::BeginPopupModal("Remove selected ghosts?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::Text("Move %zu selected ghost(s) to Trash?",count);
+            ImGui::TextDisabled("You can undo the last removal.");
+            if(ImGui::Button("Move to Trash")&&count){selection_changed=delete_selected_ghosts()||selection_changed;ImGui::CloseCurrentPopup();}
+            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion"))selection_changed=undo_ghost_removal()||selection_changed;
         ImGui::TextDisabled("Choose specific archives for playback, or export the same selected files. Different SDKs are export only.");
         if(active)ImGui::EndDisabled();
         if(active)ImGui::BeginDisabled();

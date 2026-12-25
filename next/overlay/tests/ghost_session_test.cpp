@@ -121,6 +121,39 @@ int main(){
     race_tp.step(race_ctx,{0,0,0,200,0},2050,true);
     assert(race_tp.step(race_ctx,{0,30000,0,20000,45},2100,true,true).state==ghost_state::cancelled);
     assert(race_tp.completed()->label=="RaceTeleport");
+    // Assist actions continue by default, including teleports between sample ticks.
+    ghost_session assisted;
+    auto training=c;training.mode=0;
+    assert(assisted.arm(training,true,"Run_Assist"));
+    assisted.step(training,{0,0,0,100,0},1000,true);
+    training.assisted_teleport=true;
+    assisted.step(training,{0,50000,0,25000,0},1010,true);
+    training.assisted_teleport=false;
+    assert(assisted.step(training,{0,50000,0,25000,0},1050,true).state==ghost_state::running_record);
+    training.assisted_fly=true;
+    assisted.step(training,{0,50000,0,40000,0},1100,true);
+    training.assisted_fly=false;
+    assisted.step(training,{0,50000,0,50000,0},1150,true);
+    assisted.stop();
+    auto assisted_run=assisted.completed();
+    assert(assisted_run&&assisted_run->poses.size()==4&&assisted_run->poses[1].cut);
+    assert(assisted_ghost_label(assisted_run->label)&&assisted_ghost_label("Imported_Assisted_Run_1"));
+    assert(assisted.status().archived==0); // don't displace unassisted automatic best runs
+    assert(ghost_sample(*assisted_run,25)->x==0&&ghost_sample(*assisted_run,50)->x==50000);
+    // Strict recording explicitly cancels, even when Fly/TP is active at GO.
+    training.cancel_on_assist=true;
+    assert(assisted.arm(training,true,"Strict"));
+    assisted.step(training,{0,0,0,100,0},2000,true);
+    training.assisted_fly=true;
+    assert(assisted.step(training,{0,0,0,100,0},2050,true).state==ghost_state::cancelled);
+    assert(assisted.completed()->label==assisted_run->label);
+    assert(assisted.arm(training,true,"StrictAtGo"));
+    assert(assisted.step(training,{0,0,0,100,0},3000,true).state==ghost_state::cancelled);
+    training.assisted_fly=false;
+    assert(assisted.arm(training,true,"StrictTP"));
+    assisted.step(training,{0,0,0,100,0},4000,true);
+    training.assisted_teleport=true;
+    assert(assisted.step(training,{0,10000,0,100,0},4050,true).state==ghost_state::cancelled);
     ghost_session ranked;
     for(int i=0;i<10;++i){auto item=*last;item.label="Best_"+std::to_string(i);item.poses.back().z=2000+i*100;assert(ranked.import_run(std::move(item)));}
     assert(ranked.arm(c,true,"Low"));ranked.step(c,{0,0,0,100,0},10000,true);ranked.step(c,{0,0,0,110,0},10050,true);ranked.stop();
