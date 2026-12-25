@@ -4903,7 +4903,7 @@ static void snapshot_body()
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "HUD / OVERLAYS");
                         bool input_overlay=g_input_overlay_requested.load();
-                        if(ImGui::Checkbox("Enable local Input Overlay",&input_overlay)){
+                        if(ImGui::Checkbox("Enable Input Overlay",&input_overlay)){
                             g_input_overlay_requested.store(input_overlay);g_input_wheel_up_until.store(0);g_input_wheel_down_until.store(0);g_mouse_raw_x.store(0);g_mouse_raw_y.store(0);g_mouse_raw_last.store(0);
                         }
                         ImGui::TextDisabled("Physical WASD / mouse buttons and native movement axes, only while the game is focused.");
