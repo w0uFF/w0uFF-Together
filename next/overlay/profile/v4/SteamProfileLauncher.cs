@@ -42,6 +42,7 @@ internal static class SteamProfileLauncher
         internal string Version, Build, DllHash, SetupHash;
         internal long Length;
         internal int Major, Minor;
+        internal string DisplayVersion { get { return "Beta "+Major.ToString(CultureInfo.InvariantCulture)+"-"+Minor.ToString(CultureInfo.InvariantCulture); } }
         internal string AssetUrl {
             get { return "https://github.com/w0uFF/w0uFF-Together/releases/download/"+Version.ToLowerInvariant()+"/WouffTogether-Setup-"+Version+".exe"; }
         }
@@ -150,7 +151,7 @@ internal static class SteamProfileLauncher
     static extern bool SetForegroundWindow(IntPtr handle);
     static bool AskUpdate(Release release){
         using(var form=new Form{Text="Wouff Together Update",Width=470,Height=180,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
-            var text=new Label{Text=release.Version+" is available for your installed game build ("+release.Build+").\nUpdate now, or keep your current version?"};
+            var text=new Label{Text=release.DisplayVersion+" is available for your installed game build ("+release.Build+").\nUpdate now, or keep your current version?"};
             text.SetBounds(18,16,420,65);
             var yes=new Button{Text="Update",DialogResult=DialogResult.Yes};yes.SetBounds(320,92,115,31);
             var no=new Button{Text="Keep this version",DialogResult=DialogResult.No};no.SetBounds(160,92,152,31);
@@ -164,6 +165,9 @@ internal static class SteamProfileLauncher
                 return form.ShowDialog()==DialogResult.Yes;
             }
         }
+    }
+    static string NoUpdateStatus(Release installed,string build){
+        return installed.DisplayVersion+(installed.Build==build?" | Up to date":" | No update for this game patch");
     }
     static bool MaybeUpdate(string root,string win64,bool manual,out string status){
         var build=ReadBuild(root);var installed=InstalledHash(win64);
@@ -180,9 +184,9 @@ internal static class SteamProfileLauncher
             release=SelectUpdate(records,installed,build);
         }catch{status="Could not check for updates (network or manifest error). Play is still available.";return false;}
         if(release==null){
-            status=installedRelease.Version+" | Steam build "+build+" | No compatible newer release.";return false;
+            status=NoUpdateStatus(installedRelease,build);return false;
         }
-        status=installedRelease.Version+" | "+release.Version+" available. Current version kept.";
+        status=installedRelease.DisplayVersion+" | "+release.DisplayVersion+" available";
         if(!AskUpdate(release))return false;
         string path=null;
         try {
@@ -213,6 +217,7 @@ internal static class SteamProfileLauncher
         if(SelectUpdate(records,a,"200").Version!="DEV-36-39"||SelectUpdate(records,a,"999")!=null)return 3;
         try{ParseManifest(input+"\nDEV-36-38\t100\t"+b+"\t"+h+"\t43");return 4;}catch(FormatException){}
         try{ParseManifest("WOUFF_UPDATES_V1\nDEV-36-99\t100\t"+a+"\t"+h+"\t999999999");return 5;}catch(FormatException){}
+        if(NoUpdateStatus(records[0],"100")!="Beta 36-37 | Up to date"||NoUpdateStatus(records[0],"999")=="Beta 36-37 | Up to date")return 7;
         if(!AllowedUri(new Uri(ManifestUrl+"?check=12345"),true)||
            AllowedUri(new Uri(ManifestUrl+"?invalid=12345"),true)||
            AllowedUri(new Uri("https://example.com/updates-v1.tsv?check=1"),true))return 6;
