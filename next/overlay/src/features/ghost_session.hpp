@@ -114,7 +114,7 @@ class ghost_session {
             if(worst==bank_.end()||better_ghost(rank_ghost(**worst),rank_ghost(**it)))worst=it;
         }
         if(group_count>=ghost_max_active){
-            // A valid recording is still saved even if it is not in the playback top ten.
+            // A valid recording is still saved even if it is not in the playback limit.
             if(!better_ghost(rank_ghost(*run),rank_ghost(**worst)))return true;
             bank_.erase(worst);
         }
@@ -124,6 +124,7 @@ class ghost_session {
     bool finish_recording(ghost_state final_state=ghost_state::saved) {
         if(!current_||current_->poses.size()<2)return false;
         if(current_->rig&&(!current_->body_pitch||current_->rig->frames.size()<2))current_->rig.reset();
+        current_->native_motion=current_->body_pitch&&!current_->rig&&std::any_of(current_->poses.begin(),current_->poses.end(),[](const auto& p){return p.motion!=ghost_anim_kind::unknown;});
         auto run=std::make_shared<const ghost_run>(std::move(*current_));
         if(!bank_pinned_&&!assisted_ghost_label(run->label)&&!remember(run))return false;
         completed_=run;++completion_;clear_active(final_state);return true;

@@ -1,4 +1,5 @@
 #include "features/ghost_archive.hpp"
+#include "features/ghost_legacy_climb.hpp"
 #include <cassert>
 #include <sstream>
 #include <limits>
@@ -135,6 +136,34 @@ int main(){
     assert(!ghost_animation_score("Run_Stop",ghost_anim_kind::run));
     assert(!ghost_animation_score("A_M_Idle",ghost_anim_kind::run));
     assert(ghost_animation_score("Jump_Loop",ghost_anim_kind::rise)>0);
+    assert(ghost_animation_score("Ladder_Climb_Loop",ghost_anim_kind::climb)>0);
+    assert(!ghost_animation_score("Ladder_Climb_Loop",ghost_anim_kind::run));
+    assert(!ghost_animation_score("Climb_Idle",ghost_anim_kind::idle));
+    ghost_native_motion real{};real.climbing=true;real.jumping=true;
+    assert(classify_native_motion(real,400.)==ghost_anim_kind::climb);
+    real.climbing=false;real.swimming=true;
+    assert(classify_native_motion(real,400.)==ghost_anim_kind::swim);
+    real.swimming=false;real.jumping=false;real.grounded=true;
+    assert(classify_native_motion(real,300.)==ghost_anim_kind::idle); // lift
+    real.moving=true;real.sprinting=true;
+    assert(classify_native_motion(real,0.)==ghost_anim_kind::sprint);
+    ghost_motion_state legacy;
+    for(int i=0;i<5;++i)legacy.observe(0,0,20,.1,false,true);
+    assert(legacy.kind==ghost_anim_kind::climb);
+    legacy.observe(0,0,20,.1,false,false);assert(legacy.kind!=ghost_anim_kind::climb);
+    assert(legacy_near_ladder("L_Game02",classic_ladders[0].x,classic_ladders[0].y,classic_ladders[0].z));
+    assert(!legacy_near_ladder("Workshop_123",classic_ladders[0].x,classic_ladders[0].y,classic_ladders[0].z));
+    auto motions=*pitch_run;motions.poses.back().elapsed_ms=100;motions.native_motion=true;
+    motions.poses.front().motion=ghost_anim_kind::climb;motions.poses.back().motion=ghost_anim_kind::run;
+    std::stringstream v5;assert(write_ghost_archive(v5,motions));
+    assert(v5.str().starts_with("WOUFF_GHOST_V5"));
+    auto v5preview=read_ghost_preview(v5);assert(v5preview&&v5preview->native_motion&&v5preview->start.motion==ghost_anim_kind::climb);
+    v5.clear();v5.seekg(0);auto real_run=read_ghost_archive(v5);
+    assert(real_run&&real_run->native_motion&&ghost_sample(*real_run,50)->motion==ghost_anim_kind::climb&&ghost_sample(*real_run,100)->motion==ghost_anim_kind::run);
+    const auto invalid_motion=v5.str().substr(0,v5.str().find_last_of(' ')+1)+"99\n";
+    std::istringstream invalid_motion_archive(invalid_motion);assert(!read_ghost_archive(invalid_motion_archive));
+    assert(pitch_run->poses.front().motion==ghost_anim_kind::unknown);
+
     assert(ghost_map_display("L_Game02")=="1st Map");
     assert(ghost_map_display("L_ReturnToHell_P")=="2nd Map");
     assert(ghost_map_display("UnknownLevel")=="UnknownLevel");

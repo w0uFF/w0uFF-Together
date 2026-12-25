@@ -80,7 +80,7 @@ int main(){
     assert(s.arm(c,true,"Run5"));s.step(c,p,2600,true);
     assert(s.step(c,p,3200,true).state==ghost_state::stopped);
     for(int i=0;i<15;++i){auto item=*last;item.label="Archive_"+std::to_string(i);assert(s.import_run(std::move(item)));}
-    assert(s.status().archived==10);
+    assert(s.status().archived==ghost_max_active);
     assert(s.arm(c,false,"Many"));assert(s.step(c,{0,0,0,100,0},4000,true,false,3).selected==3);
     s.cancel();assert(s.status().visible==0);
     assert(s.arm(c,true,"RunStopped"));s.stop();assert(s.status().completion==2);
@@ -200,11 +200,19 @@ int main(){
     assisted.step(training,{0,0,0,100,0},4000,true);
     training.assisted_teleport=true;
     assert(assisted.step(training,{0,10000,0,100,0},4050,true).state==ghost_state::cancelled);
+    ghost_session recorded_state;
+    auto cstate=c;cstate.body_yaw=cstate.body_pitch=true;
+    ghost_pose mp{0,0,0,100,0};mp.motion=ghost_anim_kind::climb;
+    assert(recorded_state.arm(cstate,true,"Motion"));
+    recorded_state.step(cstate,mp,9900,true);
+    mp.motion=ghost_anim_kind::run;recorded_state.step(cstate,mp,9950,false);recorded_state.stop();
+    assert(recorded_state.completed()&&recorded_state.completed()->native_motion);
+    assert(recorded_state.completed()->poses.front().motion==ghost_anim_kind::climb);
     ghost_session ranked;
-    for(int i=0;i<10;++i){auto item=*last;item.label="Best_"+std::to_string(i);item.poses.back().z=2000+i*100;assert(ranked.import_run(std::move(item)));}
+    for(std::size_t i=0;i<ghost_max_active;++i){auto item=*last;item.label="Best_"+std::to_string(i);item.poses.back().z=2000+i*100;assert(ranked.import_run(std::move(item)));}
     assert(ranked.arm(c,true,"Low"));ranked.step(c,{0,0,0,100,0},10000,true);ranked.step(c,{0,0,0,110,0},10050,true);ranked.stop();
-    assert(ranked.completed()&&ranked.completed()->label=="Low"&&ranked.status().archived==10);
-    assert(ranked.arm(c,false,"BestAgain"));assert(ranked.step(c,{0,0,0,100,0},11000,true).selected==10);
+    assert(ranked.completed()&&ranked.completed()->label=="Low"&&ranked.status().archived==ghost_max_active);
+    assert(ranked.arm(c,false,"BestAgain"));assert(ranked.step(c,{0,0,0,100,0},11000,true).selected==ghost_max_active);
     auto best_frame=ranked.step(c,{0,0,0,100,0},11100,true);for(size_t i=0;i<best_frame.visible;++i)assert(best_frame.ghosts[i].pose.z>=2000);
     // Recording and playback can be independently selected in the same attempt.
     ghost_session independent;assert(independent.replace_bank({*last},true));

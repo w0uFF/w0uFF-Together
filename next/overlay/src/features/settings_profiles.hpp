@@ -42,10 +42,10 @@ inline mod_settings training_settings(){
 }
 inline bool valid_mod_settings(const mod_settings& s){
     if(s.feature_mask>63||!std::isfinite(s.fly_speed)||s.fly_speed<100||s.fly_speed>100000||
-       (s.race_seconds!=0&&s.race_seconds<60)||s.ghost_limit<1||s.ghost_limit>10||
+       (s.race_seconds!=0&&s.race_seconds<60)||s.ghost_limit<1||s.ghost_limit>16||
        !std::isfinite(s.ghost_opacity)||s.ghost_opacity<.10f||s.ghost_opacity>1.f||!valid_hud_layout(s.hud)||!std::isfinite(s.radius)||s.radius<1||s.radius>5000||
        s.segments<1||s.segments>100)return false;
-    if(s.ghost_selection.size()>10)return false;
+    if(s.ghost_selection.size()>16)return false;
     for(size_t i=0;i<s.ghost_selection.size();++i){const auto& g=s.ghost_selection[i];
         if(!valid_profile_ghost_token(g.map)||!valid_profile_ghost_token(g.build)||!valid_profile_ghost_token(g.label)||
            std::find(s.ghost_selection.begin(),s.ghost_selection.begin()+i,g)!=s.ghost_selection.begin()+i)return false;
@@ -134,7 +134,7 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
         if((magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6")&&!(in>>s.ghost_cancel_on_assist))return {};
         if(magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6"){
             size_t count=0;bool retired_physical_pose=false; // V5 legacy field: consume, never enable.
-            if(!(in>>s.ghost_auto_record>>s.ghost_auto_play>>s.ghost_auto_best>>retired_physical_pose>>s.ghost_compatible_only>>count)||count>10)return {};
+            if(!(in>>s.ghost_auto_record>>s.ghost_auto_play>>s.ghost_auto_best>>retired_physical_pose>>s.ghost_compatible_only>>count)||count>16)return {};
             for(size_t j=0;j<count;++j){ghost_profile_choice g;if(!(in>>g.map>>g.build>>g.label))return {};s.ghost_selection.push_back(std::move(g));}
         }
         if(magic=="WOUFF_SETTINGS_V6"&&!(in>>s.telemetry_detailed))return {};

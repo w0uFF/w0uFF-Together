@@ -7,6 +7,7 @@
 #include "features/character_telemetry.hpp"
 #include "features/race_rules.hpp"
 #include "features/ghost_session.hpp"
+#include "features/ghost_legacy_climb.hpp"
 #include "features/practice_splits.hpp"
 #include "features/livesplit_import.hpp"
 #include "features/hud_placement.hpp"
@@ -80,8 +81,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-58";
-    static constexpr char wouff_display_build[]="0.9.0-beta.1";
+    static constexpr char wouff_build_id[]="DEV-36-59";
+    static constexpr char wouff_display_build[]="0.9.0-beta.2";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -1851,7 +1852,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     static SDK::UAnimationAsset* g_native_ghost_run=nullptr;
     static SDK::UAnimationAsset* g_native_ghost_air=nullptr;
     static SDK::UAnimationAsset* g_native_ghost_fall=nullptr;
-    static std::array<int,4> g_native_ghost_anim_scores{};
+    static std::array<int,wouff::ghost_anim_count> g_native_ghost_anim_scores{};
+    static std::array<SDK::UAnimationAsset*,wouff::ghost_anim_count> g_native_ghost_extra{};
     static ULONGLONG g_native_ghost_scan_finished=0;
     static int g_native_ghost_scan_passes=0;
     static bool g_native_ghost_assets_checked=false;
@@ -1881,12 +1883,12 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         if(g_native_ghost_asset!=mesh){
             for(auto& slot:g_native_ghost_slots)remove_visual(slot);
             g_native_ghost_asset=mesh;g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;
-            g_native_ghost_material=nullptr;g_native_ghost_idle=nullptr;g_native_ghost_run=nullptr;g_native_ghost_air=nullptr;g_native_ghost_fall=nullptr;g_native_ghost_anim_scores.fill(0);g_native_ghost_scan_passes=0;g_ghost_anim_bits.store(0);
+            g_native_ghost_material=nullptr;g_native_ghost_idle=nullptr;g_native_ghost_run=nullptr;g_native_ghost_air=nullptr;g_native_ghost_fall=nullptr;g_native_ghost_anim_scores.fill(0);g_native_ghost_extra.fill(nullptr);g_native_ghost_scan_passes=0;g_ghost_anim_bits.store(0);
         }
         if(g_native_ghost_assets_checked){
             // Locomotion clips may load only after the first actual movement.
             // Re-scan in bounded batches, without throwing away working clips.
-            if(g_native_ghost_scan_passes>=4||(g_native_ghost_material&&g_native_ghost_idle&&g_native_ghost_anim_scores[1]>=200&&g_native_ghost_anim_scores[2]>=200&&g_native_ghost_anim_scores[3]>=100))return;
+            if(g_native_ghost_scan_passes>=4)return;
             if(::GetTickCount64()-g_native_ghost_scan_finished<3500)return;
             g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;
         }
@@ -1910,19 +1912,22 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 const auto name=obj->GetName();
                 if(anim->GetPlayLength()<=0.f)continue;
                 SDK::UAnimationAsset** slots[]={&g_native_ghost_idle,&g_native_ghost_run,&g_native_ghost_air,&g_native_ghost_fall};
-                for(int i=0;i<4;++i){
+                for(std::size_t i=0;i<wouff::ghost_anim_count;++i){
                     const auto score=wouff::ghost_animation_score(name,static_cast<wouff::ghost_anim_kind>(i));
-                    if(score>g_native_ghost_anim_scores[i]){g_native_ghost_anim_scores[i]=score;*slots[i]=anim;}
+                    if(score>g_native_ghost_anim_scores[i]){g_native_ghost_anim_scores[i]=score;if(i<4)*slots[i]=anim;else g_native_ghost_extra[i]=anim;}
                 }
             }
         }
         if(g_native_ghost_scan_index>=count){
             g_native_ghost_assets_checked=true;g_native_ghost_scan_finished=::GetTickCount64();++g_native_ghost_scan_passes;
-            g_ghost_anim_bits.store((g_native_ghost_idle?1:0)|(g_native_ghost_run?2:0)|(g_native_ghost_air?4:0)|(g_native_ghost_fall?8:0));
+            int bits=(g_native_ghost_idle?1:0)|(g_native_ghost_run?2:0)|(g_native_ghost_air?4:0)|(g_native_ghost_fall?8:0);
+            for(std::size_t i=4;i<wouff::ghost_anim_count;++i)if(g_native_ghost_extra[i])bits|=1<<i;
+            g_ghost_anim_bits.store(bits);
         }
     }
     static void update_visual_material(SDK::UMeshComponent* component,int colour_slot,float opacity){
-        static constexpr SDK::FLinearColor colours[]={{1.f,.65f,.2f,1.f},{.32f,.83f,1.f,1.f},{.74f,.57f,1.f,1.f},{.42f,1.f,.63f,1.f},{1.f,.36f,.51f,1.f},{.64f,.74f,1.f,1.f},{.95f,.91f,.52f,1.f},{.29f,.79f,.75f,1.f},{.94f,.57f,.87f,1.f},{.75f,.88f,.43f,1.f}};
+        static constexpr SDK::FLinearColor colours[]={{1.f,.65f,.2f,1.f},{.32f,.83f,1.f,1.f},{.74f,.57f,1.f,1.f},{.42f,1.f,.63f,1.f},{1.f,.36f,.51f,1.f},{.64f,.74f,1.f,1.f},{.95f,.91f,.52f,1.f},{.29f,.79f,.75f,1.f},{.94f,.57f,.87f,1.f},{.75f,.88f,.43f,1.f},{1.f,.82f,.7f,1.f},{.51f,.69f,.37f,1.f},{.25f,.53f,.94f,1.f},{.91f,.38f,.9f,1.f},{.94f,.95f,.95f,1.f},{.93f,.54f,.22f,1.f}};
+        static_assert(std::size(colours)==wouff::ghost_max_active);
         auto tint=colours[colour_slot];tint.A=opacity;
         static const auto tint_name=SDK::UKismetStringLibrary::Conv_StringToName(SDK::FString(L"Tint"));
         static const auto color_name=SDK::UKismetStringLibrary::Conv_StringToName(SDK::FString(L"Color"));
@@ -2104,7 +2109,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 const auto dt=(pose.elapsed_ms-slot.previous_ms)/1000.;
                 const auto delta_x=pose.x-slot.previous_x,delta_y=pose.y-slot.previous_y;
                 const bool cut=pose.cut||std::hypot(delta_x,delta_y,pose.z-slot.previous_z)>std::max(500.,15000.*dt);
-                slot.motion.observe(delta_x,delta_y,pose.z-slot.previous_z,dt,cut);
+                slot.motion.observe(delta_x,delta_y,pose.z-slot.previous_z,dt,cut,pose.motion==wouff::ghost_anim_kind::unknown&&wouff::legacy_near_ladder(g_snap.ghost_map,pose.x,pose.y,pose.z));
                 if(cut){
                     if(marker.body_yaw)slot.heading=pose.yaw;
                     if(marker.body_pitch)slot.pitch=pose.pitch;
@@ -2119,17 +2124,36 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const SDK::FRotator rotation{slot.pitch,slot.heading,0.};
             actor->K2_SetActorLocationAndRotation(location,rotation,false,nullptr,true);
             auto* anim=g_native_ghost_idle;
+            const auto native_motion=pose.motion==wouff::ghost_anim_kind::unknown?slot.motion.kind:pose.motion;
+            // Keep a conventional locomotion fallback if the matching clip has
+            // not loaded. Never recreate the gameplay pawn or bone poses.
             switch(slot.motion.kind){
                 case wouff::ghost_anim_kind::run: if(g_native_ghost_run)anim=g_native_ghost_run;break;
                 case wouff::ghost_anim_kind::rise: if(g_native_ghost_air)anim=g_native_ghost_air;else if(g_native_ghost_fall)anim=g_native_ghost_fall;break;
                 case wouff::ghost_anim_kind::fall: if(g_native_ghost_fall)anim=g_native_ghost_fall;else if(g_native_ghost_air)anim=g_native_ghost_air;break;
                 default:break;
             }
+            switch(native_motion){
+                case wouff::ghost_anim_kind::idle:anim=g_native_ghost_idle;break;
+                case wouff::ghost_anim_kind::run:if(g_native_ghost_run)anim=g_native_ghost_run;break;
+                case wouff::ghost_anim_kind::rise:if(g_native_ghost_air)anim=g_native_ghost_air;break;
+                case wouff::ghost_anim_kind::fall:if(g_native_ghost_fall)anim=g_native_ghost_fall;break;
+                default:{
+                    const auto kind=static_cast<unsigned>(native_motion);
+                    if(kind<wouff::ghost_anim_count&&g_native_ghost_extra[kind])anim=g_native_ghost_extra[kind];
+                    else if((native_motion==wouff::ghost_anim_kind::walk||native_motion==wouff::ghost_anim_kind::sprint)&&g_native_ghost_run)anim=g_native_ghost_run;
+                    else if(kind>=4&&kind<wouff::ghost_anim_count&&g_native_ghost_assets_checked&&
+                        g_native_ghost_scan_passes<8&&now-g_native_ghost_scan_finished>=5000){
+                        g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;
+                    }
+                    break;
+                }
+            }
             if(anim&&actor->SkeletalMeshComponent){
                 // Play the selected asset through Unreal's single-node animator.
                 // Repeated snapshots must not reinitialize or freeze the clip.
                 if(anim!=slot.animation){actor->SkeletalMeshComponent->PlayAnimation(anim,true);slot.animation=anim;slot.anim_rate=1.f;}
-                const float speed_rate=slot.motion.kind==wouff::ghost_anim_kind::run?static_cast<float>(std::clamp(slot.motion.horizontal/550.,.6,1.8)):1.f;
+                const float speed_rate=(native_motion==wouff::ghost_anim_kind::run||native_motion==wouff::ghost_anim_kind::walk||native_motion==wouff::ghost_anim_kind::sprint)?static_cast<float>(std::clamp(slot.motion.horizontal/550.,.6,1.8)):1.f;
                 if(std::abs(speed_rate-slot.anim_rate)>.05f){actor->SkeletalMeshComponent->SetPlayRate(speed_rate);slot.anim_rate=speed_rate;}
             }
             for(int j=0;j<g_snap.ghost_projection_count;++j)if(g_snap.ghost_projections[j].slot==marker.slot)g_snap.ghost_projections[j].native_mesh=true;
@@ -2211,6 +2235,15 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     if(!ctx.body_yaw)yaw=pawn->K2_GetActorRotation().Yaw;
                 }
                 pose={0,where.X,where.Y,where.Z,std::remainder(yaw,360.),false,ctx.body_pitch?std::remainder(pitch,360.):0.};
+                if(ctx.body_pitch&&(active||g_ghost_prearm.pending())){
+                    wouff::ghost_native_motion movement{};
+                    movement.climbing=pawn->Climbing;movement.swimming=pawn->Swim;movement.pulling=pawn->bPull;
+                    movement.swinging=pawn->Balancier;movement.bouncing=pawn->Bouncing;movement.sliding=pawn->IsSliding;
+                    movement.looking=pawn->Look_Around;movement.zipline=pawn->CurrentTyrolienne!=nullptr;
+                    movement.grounded=pawn->Grounded;movement.moving=pawn->IsMoving;movement.jumping=pawn->IsJumping;
+                    movement.sprinting=pawn->Sprinting;movement.speed=pawn->Speed;
+                    pose.motion=wouff::classify_native_motion(movement,pawn->CharacterVelocity.Z);
+                }
                 ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_ghost_token(ctx.map)&&wouff::valid_ghost_pose(pose);
                 g_snap.ghost_eligible=ctx.allowed;
                 if(ctx.allowed){
@@ -2990,7 +3023,8 @@ static void snapshot_body()
 
     static constexpr ImU32 ghost_palette[]={IM_COL32(254,182,76,230),IM_COL32(91,212,237,230),IM_COL32(189,146,255,230),
         IM_COL32(111,224,162,230),IM_COL32(255,118,145,230),IM_COL32(165,189,255,230),IM_COL32(238,231,141,230),
-        IM_COL32(73,201,190,230),IM_COL32(240,149,225,230),IM_COL32(191,223,116,230)};
+        IM_COL32(73,201,190,230),IM_COL32(240,149,225,230),IM_COL32(191,223,116,230),IM_COL32(255,209,179,230),IM_COL32(130,176,94,230),IM_COL32(64,135,240,230),IM_COL32(232,97,230,230),IM_COL32(240,242,242,230),IM_COL32(237,138,56,230)};
+    static_assert(std::size(ghost_palette)==wouff::ghost_max_active);
     static std::filesystem::path ghost_directory(){
         return g_file_manager.get_project_file("./ghost_archive").get_path();
     }
@@ -3112,7 +3146,7 @@ static void snapshot_body()
         }
         try{
             std::vector<wouff::ghost_run> selected;
-            const size_t per_map=static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,10));
+            const size_t per_map=static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,static_cast<int>(wouff::ghost_max_active)));
             const size_t limit=manual?wouff::ghost_max_active:wouff::ghost_max_staged;
             std::unordered_map<std::string,size_t> map_counts;
             for(const auto& candidate:g_ghost_candidates){
@@ -3492,7 +3526,9 @@ static void snapshot_body()
         ImGui::TextDisabled("3D is the default. Falls back to markers if unavailable.");
         const char* model_states[]={"Off / waiting for playback","Native visual mesh active","No compatible translucent material / animation; using markers","Native mesh unavailable in this session","Native visual error; using markers","Discovering loaded visual assets; using markers"};
         ImGui::TextDisabled("%s",model_states[std::clamp(g_ghost_mesh_status.load(),0,5)]);
-        if(model){const int bits=g_ghost_anim_bits.load();ImGui::TextDisabled("Animations: Idle %s | Run %s | Jump %s | Fall %s",bits&1?"OK":"...",bits&2?"OK":"...",bits&4?"OK":"...",bits&8?"OK":"...");}
+        if(model){const int bits=g_ghost_anim_bits.load();ImGui::TextDisabled("Animations: Idle %s | Run %s | Jump %s | Fall %s",bits&1?"OK":"...",bits&2?"OK":"...",bits&4?"OK":"...",bits&8?"OK":"...");
+            ImGui::TextDisabled("Climb %s | Swim %s | Pull %s | Swing %s",bits&16?"OK":"...",bits&32?"OK":"...",bits&64?"OK":"...",bits&128?"OK":"...");
+            ImGui::TextDisabled("Animation state is recorded on new runs; old runs use estimated movement.");}
         int opacity_mode=g_ghost_mesh_opacity.load()>=.999f?1:0;
         if(ImGui::Combo("Ghost appearance",&opacity_mode,"Translucent\0Solid\0"))
             g_ghost_mesh_opacity.store(opacity_mode==1?1.f:.82f);
@@ -3510,7 +3546,7 @@ static void snapshot_body()
         if(ImGui::Checkbox("Auto-pick best ghosts only when none are selected",&g_ghost_auto_best))selection_changed=true;
         if(g_ghost_auto_best){
             int limit=g_ghost_limit.load();
-            if(ImGui::SliderInt("Max automatic ghosts",&limit,1,10)){g_ghost_limit.store(limit);selection_changed=true;}
+            if(ImGui::SliderInt("Max automatic ghosts",&limit,1,static_cast<int>(wouff::ghost_max_active))){g_ghost_limit.store(limit);selection_changed=true;}
         }
         ImGui::TextWrapped("Checked ghosts always take priority. No unchecked ghost will be added to an explicit selection.");
         ImGui::SeparatorText("Ghost library");
@@ -3518,13 +3554,13 @@ static void snapshot_body()
         if(ImGui::Button("Clear selection")){for(auto& candidate:g_ghost_candidates)candidate.selected=false;selection_changed=true;}
         size_t count=0;for(const auto& candidate:g_ghost_candidates)if(candidate.selected)++count;
         ImGui::SameLine();
-        if(ImGui::Button("Select up to 10")){
+        if(ImGui::Button("Select up to 16")){
             for(auto& candidate:g_ghost_candidates){
                 if(count>=wouff::ghost_max_active)break;
                 if(!candidate.selected&&(!g_ghost_compatible_only||candidate.preview.build_key=="SDK_27499314")){candidate.selected=true;++count;selection_changed=true;}
             }
         }
-        ImGui::SameLine();ImGui::Text("%zu / 10 selected",count);
+        ImGui::SameLine();ImGui::Text("%zu / %zu selected",count,wouff::ghost_max_active);
         if(ImGui::BeginChild("##ghost_archive_picker",ImVec2(0,200),true)){
             for(size_t i=0;i<g_ghost_candidates.size();++i){
                 auto& candidate=g_ghost_candidates[i];
@@ -3605,20 +3641,24 @@ static void snapshot_body()
         const bool preview=g_gui&&g_gui->is_open()&&count==0&&(g_ghost_pending.load()!=0||g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load());
         if(!preview&&count==0)return;
         const auto display=ImGui::GetIO().DisplaySize;if(display.x<480||display.y<370)return;
-        const int rows=preview?1:count;
-        const float width=282.f,row=72.f,gap=5.f,height=rows*(row+gap)-gap;
+        const int total=preview?1:count;
+        const float row=72.f,gap=5.f;
+        const int max_rows=std::max(1,static_cast<int>((display.y-20.f+gap)/(row+gap)));
+        const int cols=(total+max_rows-1)/max_rows,rows=(total+cols-1)/cols;
+        const float width=std::min(282.f,(display.x-20.f-(cols-1)*gap)/cols);
+        const float height=rows*(row+gap)-gap,block_width=cols*width+(cols-1)*gap;
         ImDrawList* draw=nullptr;
-        const auto origin=draggable_hud("##race_ghost_cards",display,width,height,{45.f,display.y*.41f},ghost_cards_placement,&draw);
-        for(int i=0;i<rows;++i){
+        const auto origin=draggable_hud("##race_ghost_cards",display,block_width,height,{45.f,display.y*.41f},ghost_cards_placement,&draw);
+        for(int i=0;i<total;++i){
             const auto& g=snapshot.ghost_projections[i];
-            const int slot=preview?0:g.slot;if(slot<0||slot>=10)continue;
-            const auto colour=ghost_palette[slot];const float y=origin.y+i*(row+gap);
-            draw->AddRectFilled({origin.x,y},{origin.x+width,y+row},IM_COL32(0,0,0,218),5.f);
-            draw->AddRectFilled({origin.x,y},{origin.x+5.f,y+row},colour,3.f);
+            const int slot=preview?0:g.slot;if(slot<0||slot>=static_cast<int>(wouff::ghost_max_active))continue;
+            const auto colour=ghost_palette[slot];const float y=origin.y+(i%rows)*(row+gap),x=origin.x+(i/rows)*(width+gap);
+            draw->AddRectFilled({x,y},{x+width,y+row},IM_COL32(0,0,0,218),5.f);
+            draw->AddRectFilled({x,y},{x+5.f,y+row},colour,3.f);
             char name[48]{};std::snprintf(name,sizeof(name),"GHOST %d%s",slot+1,preview?" / PREVIEW":"");
-            draw->AddText({origin.x+15.f,y+7.f},colour,name);
-            draw->AddText({origin.x+15.f,y+28.f},IM_COL32(225,227,233,255),"CURRENT");
-            draw->AddText({origin.x+15.f,y+48.f},IM_COL32(225,227,233,255),"YOUR DELTA");
+            draw->AddText({x+15.f,y+7.f},colour,name);
+            draw->AddText({x+15.f,y+28.f},IM_COL32(225,227,233,255),width<200.f?"ALT":"CURRENT");
+            draw->AddText({x+15.f,y+48.f},IM_COL32(225,227,233,255),width<200.f?"GAP":"YOUR DELTA");
             char cur[32]{},delta[32]{};
             if(preview||g.height_valid)std::snprintf(cur,sizeof(cur),"%.1f m",preview?0.:g.height_m);
             else std::snprintf(cur,sizeof(cur),"N/A");
@@ -3627,8 +3667,8 @@ static void snapshot_body()
             else std::snprintf(delta,sizeof(delta),"N/A");
             const ImU32 delta_colour=(preview||!g.lead_valid||lead==0.)?IM_COL32(225,227,233,255):
                 lead>0.?IM_COL32(114,221,151,255):IM_COL32(244,111,111,255);
-            draw->AddText({origin.x+width-12.f-ImGui::CalcTextSize(cur).x,y+28.f},colour,cur);
-            draw->AddText({origin.x+width-12.f-ImGui::CalcTextSize(delta).x,y+48.f},delta_colour,delta);
+            draw->AddText({x+width-12.f-ImGui::CalcTextSize(cur).x,y+28.f},colour,cur);
+            draw->AddText({x+width-12.f-ImGui::CalcTextSize(delta).x,y+48.f},delta_colour,delta);
         }
     }
 
@@ -3640,7 +3680,7 @@ static void snapshot_body()
         const auto count=std::clamp(snapshot.ghost_projection_count,0,static_cast<int>(wouff::ghost_max_active));
         for(int i=0;i<count;++i){
             const auto& ghost=snapshot.ghost_projections[i];
-            if(!ghost.visible||ghost.slot<0||ghost.slot>=10)continue;
+            if(!ghost.visible||ghost.slot<0||ghost.slot>=static_cast<int>(wouff::ghost_max_active))continue;
             const auto colour=ghost_palette[ghost.slot];
             const ImVec2 centre{static_cast<float>(ghost.centre.X),static_cast<float>(ghost.centre.Y)};
             if(centre.x<0||centre.x>display.x||centre.y<0||centre.y>display.y)continue;

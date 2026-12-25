@@ -73,6 +73,11 @@ int main(){
     assert(prev&&prev->find("Ghost practice")&&!prev->find("Ghost practice")->ghost_cancel_on_assist);
     auto invalid_choice=config;invalid_choice.ghost_selection.push_back(config.ghost_selection.front());
     assert(!wouff::valid_mod_settings(invalid_choice));
+    auto expanded=config;expanded.ghost_limit=16;expanded.ghost_selection.clear();
+    for(int i=0;i<16;++i)expanded.ghost_selection.push_back({"L_Game02","SDK_27499314","Run_"+std::to_string(i)});
+    assert(wouff::valid_mod_settings(expanded));
+    expanded.ghost_selection.push_back({"L_Game02","SDK_27499314","Run_extra"});
+    assert(!wouff::valid_mod_settings(expanded));
     invalid_choice=config;invalid_choice.ghost_selection.front().label="../unsafe";
     assert(!wouff::valid_mod_settings(invalid_choice));
     assert(wouff::training_settings().ghost_auto_record&&wouff::mod_settings{}.ghost_auto_record);
