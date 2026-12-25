@@ -9,6 +9,14 @@ namespace wouff {
 inline bool ghost_visual_session_allowed(bool local,bool authority,bool standalone,bool solo_start,bool steam_host) noexcept{
     return local&&(authority||standalone||solo_start||steam_host);
 }
+// Estimate a readable native text size from horizontal FOV and viewport width.
+// Location stays attached to the native mesh, irrespective of snapshot latency.
+inline std::optional<double> ghost_label_scale(double distance_cm,double fov_degrees,int width) noexcept {
+    if(!std::isfinite(distance_cm)||!std::isfinite(fov_degrees)||distance_cm<10.||fov_degrees<10.||fov_degrees>170.||width<320||width>16384)return {};
+    constexpr double pi=3.14159265358979323846;
+    const auto world_height=18.*(2.*distance_cm*std::tan(fov_degrees*pi/360.))/width;
+    return std::clamp(world_height/26.,.55,20.);
+}
 enum class ghost_state { idle, armed_record, armed_play, running_record, running_play, saved, saved_prefix, stopped, cancelled, incompatible, invalid };
 inline bool ghost_library_edit_allowed(ghost_state state,bool native_live) noexcept {
     return !native_live&&state!=ghost_state::armed_record&&state!=ghost_state::armed_play&&

@@ -56,6 +56,7 @@
 #pragma comment(lib, "ole32.lib")
 #include <future>
 #include <cstdio>
+#include <cwchar>
 #pragma comment(lib, "bcrypt.lib")
 #include <gui/widgets/imgui_hotkey.hpp>
 #include <input/hotkey.hpp>
@@ -281,7 +282,7 @@ namespace big
     static std::atomic_bool g_ghost_race_cards{true};
     static std::atomic<float> g_ghost_mesh_opacity{.82f};
     static std::atomic_int g_ghost_mesh_status{0},g_ghost_anim_bits{0};
-    struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double lead_m=0,height_m=0; bool height_valid=false,lead_valid=false,native_mesh=false; SDK::FVector2D centre{},top{},bottom{}; bool body=false; };
+    struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double lead_m=0,height_m=0; bool height_valid=false,lead_valid=false,native_mesh=false,native_label=false; SDK::FVector2D centre{},top{},bottom{}; bool body=false; };
     static std::atomic_bool g_race_height_enabled{false}; // Read-only local HUD; independent of game mode.
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_bool g_checkpoint_scan_requested{false};
@@ -1832,6 +1833,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // A native visual is a plain Engine SkeletalMeshActor, never a game
     // character, player state or pawn. Opt-in and local session only.
     // The marker is retained on every failure, including unavailable assets.
+    static constexpr ImU32 ghost_palette[]={IM_COL32(254,182,76,230),IM_COL32(91,212,237,230),IM_COL32(189,146,255,230),
+        IM_COL32(111,224,162,230),IM_COL32(255,118,145,230),IM_COL32(165,189,255,230),IM_COL32(238,231,141,230),
+        IM_COL32(73,201,190,230),IM_COL32(240,149,225,230),IM_COL32(191,223,116,230),IM_COL32(255,209,179,230),IM_COL32(130,176,94,230),IM_COL32(64,135,240,230),IM_COL32(232,97,230,230),IM_COL32(240,242,242,230),IM_COL32(237,138,56,230)};
+    static_assert(std::size(ghost_palette)==wouff::ghost_max_active);
+
     struct native_ghost_part {
         SDK::USkeletalMeshComponent* component=nullptr;
         SDK::USkeletalMeshComponent* source=nullptr;
@@ -1841,6 +1847,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     struct native_ghost_slot {
         SDK::ASkeletalMeshActor* actor=nullptr;
         int index=-1;
+        SDK::UTextRenderComponent* label=nullptr;int label_index=-1;
+        bool label_attempted=false,label_blocked=false;double label_scale=-1.;
         SDK::UAnimationAsset* animation=nullptr;
         ULONGLONG renewed=0;bool blocked=false;float opacity=-1.f;
         double previous_x=0,previous_y=0,previous_z=0,heading=0,pitch=0,zoffset=0,mesh_yaw_offset=0;
@@ -2043,6 +2051,74 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         attach_ghost_followers(actor,component,source,slot,colour_slot,slot.opacity);
         actor->SetActorHiddenInGame(false);slot.renewed=::GetTickCount64();return actor;
     }
+    // Native world-space text rides the same actor as the 3D ghost. Rendering
+    // uses Unreal's current camera, not an earlier screen-space snapshot.
+    // The simplified marker path remains available if native text cannot load.
+    static bool update_native_ghost_label(SDK::ASkeletalMeshActor* actor,native_ghost_slot& slot,
+        const wouff::ghost_marker& marker,const SDK::FVector& scale,double half_height,
+        const SDK::FVector& eye,double fov,int viewport_width){
+        if(!actor||!actor->SkeletalMeshComponent||slot.label_blocked)return false;
+        auto& objects=*(SDK::UObject::GObjects);
+        if(slot.label&&objects.GetByIndex(slot.label_index)!=slot.label){slot.label=nullptr;slot.label_blocked=true;return false;}
+        if(!slot.label){
+            if(slot.label_attempted)return false;
+            slot.label_attempted=true;
+            auto* cls=SDK::UTextRenderComponent::StaticClass();
+            auto* defaults=SDK::UTextRenderComponent::GetDefaultObj();
+            if(!cls||!defaults||!defaults->Font||!defaults->TextMaterial||!std::isfinite(scale.Z)||std::abs(scale.Z)<.01)return false;
+            const SDK::FVector local{0.,0.,(half_height-slot.zoffset+24.)/scale.Z};
+            const auto relative=SDK::UKismetMathLibrary::MakeTransform(local,SDK::FRotator{},SDK::FVector{1.,1.,1.});
+            auto* raw=actor->AddComponentByClass(cls,true,relative,true);
+            if(!raw||!raw->IsA(cls))return false;
+            auto* label=static_cast<SDK::UTextRenderComponent*>(raw);
+            label->SetVisibility(false,false);label->SetHiddenInGame(true,false);
+            label->SetIsReplicated(false);label->SetGenerateOverlapEvents(false);label->SetCollisionEnabled(SDK::ECollisionEnabled::NoCollision);
+            label->SetCastShadow(false);label->SetComponentTickEnabled(false);
+            wchar_t name[32]{};std::swprintf(name,std::size(name),marker.scripted?L"TAS ghost %d":L"Ghost %d",marker.slot+1);
+            label->SetText(SDK::UKismetTextLibrary::Conv_StringToText(SDK::FString(name)));
+            label->SetHorizontalAlignment(SDK::EHorizTextAligment::EHTA_Center);
+            label->SetVerticalAlignment(SDK::EVerticalTextAligment::EVRTA_TextCenter);
+            const auto c=ghost_palette[marker.slot];SDK::FColor rgb{};
+            rgb.R=static_cast<uint8_t>((c>>IM_COL32_R_SHIFT)&255u);rgb.G=static_cast<uint8_t>((c>>IM_COL32_G_SHIFT)&255u);
+            rgb.B=static_cast<uint8_t>((c>>IM_COL32_B_SHIFT)&255u);rgb.A=255;
+            label->SetTextRenderColor(rgb);label->SetWorldSize(26.f);
+            actor->FinishAddComponent(label,true,relative);
+            if(!label->K2_AttachToComponent(actor->SkeletalMeshComponent,SDK::FName{},SDK::EAttachmentRule::KeepRelative,
+                SDK::EAttachmentRule::KeepRelative,SDK::EAttachmentRule::KeepRelative,false)){
+                label->K2_DestroyComponent(label);return false;
+            }
+            label->SetAbsolute(false,true,true);
+            label->SetGenerateOverlapEvents(false);label->SetCollisionEnabled(SDK::ECollisionEnabled::NoCollision);
+            if(label->GetCollisionEnabled()!=SDK::ECollisionEnabled::NoCollision||!label->Font||!label->TextMaterial){
+                label->K2_DestroyComponent(label);return false;
+            }
+            slot.label=label;slot.label_index=label->Index;
+        }
+        auto* label=slot.label;
+        const auto origin=label->K2_GetComponentLocation();
+        const auto distance=std::hypot(eye.X-origin.X,eye.Y-origin.Y,eye.Z-origin.Z);
+        const auto size=wouff::ghost_label_scale(distance,fov,viewport_width);
+        if(!size){
+            if(label->IsVisible())label->SetVisibility(false,false);
+            return false;
+        }
+        const auto billboard=SDK::UKismetMathLibrary::FindLookAtRotation(origin,eye);
+        if(!std::isfinite(billboard.Yaw)||!std::isfinite(billboard.Pitch)){
+            label->SetVisibility(false,false);return false;
+        }
+        label->K2_SetWorldRotation(billboard,false,nullptr,true);
+        if(slot.label_scale<0.||std::abs(*size-slot.label_scale)>std::max(.03,slot.label_scale*.04)){
+            label->SetWorldScale3D(SDK::FVector{*size,*size,*size});slot.label_scale=*size;
+        }
+        if(!label->IsVisible()){label->SetHiddenInGame(false,false);label->SetVisibility(true,false);}
+        return true;
+    }
+    static bool guarded_update_native_ghost_label(SDK::ASkeletalMeshActor* actor,native_ghost_slot& slot,
+        const wouff::ghost_marker& marker,const SDK::FVector& scale,double half_height,
+        const SDK::FVector& eye,double fov,int viewport_width) noexcept {
+        __try{return update_native_ghost_label(actor,slot,marker,scale,half_height,eye,fov,viewport_width);}
+        __except(EXCEPTION_EXECUTE_HANDLER){slot.label_blocked=true;return false;}
+    }
     static void update_native_ghost_visuals(SDK::UWorld* world,SDK::ABP_Character_C* pawn){
         // On level travel do not dereference previous-world objects. Their
         // short lifespan and world teardown own cleanup.
@@ -2080,6 +2156,13 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         const auto pawn_pos=g_snap.pawn_location;
         const auto dx=source_pos.X-pawn_pos.X,dy=source_pos.Y-pawn_pos.Y,dz=source_pos.Z-pawn_pos.Z;
         if(!std::isfinite(dx)||!std::isfinite(dy)||!std::isfinite(dz)||std::hypot(dx,dy,dz)>400.)return;
+        SDK::FVector eye{};double fov=0.;int viewport_width=0,viewport_height=0;
+        if(g_player_controller&&g_player_controller->PlayerCameraManager){
+            auto* camera=g_player_controller->PlayerCameraManager;
+            eye=camera->GetCameraLocation();fov=camera->GetFOVAngle();
+            g_player_controller->GetViewportSize(&viewport_width,&viewport_height);
+        }
+        const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
         bool seen[wouff::ghost_max_active]{};
         int displayed=0; const auto now=::GetTickCount64();
         for(size_t i=0;i<g_snap.ghost_status.visible;++i){
@@ -2162,7 +2245,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 const float speed_rate=(native_motion==wouff::ghost_anim_kind::run||native_motion==wouff::ghost_anim_kind::walk||native_motion==wouff::ghost_anim_kind::sprint)?static_cast<float>(std::clamp(slot.motion.horizontal/550.,.6,1.8)):1.f;
                 if(std::abs(speed_rate-slot.anim_rate)>.05f){actor->SkeletalMeshComponent->SetPlayRate(speed_rate);slot.anim_rate=speed_rate;}
             }
-            for(int j=0;j<g_snap.ghost_projection_count;++j)if(g_snap.ghost_projections[j].slot==marker.slot)g_snap.ghost_projections[j].native_mesh=true;
+            const bool native_label=guarded_update_native_ghost_label(actor,slot,marker,source_scale,half_height,eye,fov,viewport_width);
+            for(int j=0;j<g_snap.ghost_projection_count;++j)if(g_snap.ghost_projections[j].slot==marker.slot){
+                g_snap.ghost_projections[j].native_mesh=true;g_snap.ghost_projections[j].native_label=native_label;
+            }
             ++displayed;
         }
         for(size_t i=0;i<wouff::ghost_max_active;++i)if(!seen[i])remove_visual(g_native_ghost_slots[i]);
@@ -2172,7 +2258,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         g_ghost_native_mesh.store(false);g_ghost_mesh_status.store(4);
         // Do not touch stale native pointers; mesh actors expire automatically.
         for(auto& slot:g_native_ghost_slots)slot={};
-        for(int i=0;i<g_snap.ghost_projection_count;++i)g_snap.ghost_projections[i].native_mesh=false;
+        for(int i=0;i<g_snap.ghost_projection_count;++i){g_snap.ghost_projections[i].native_mesh=false;g_snap.ghost_projections[i].native_label=false;}
     }
     static void safe_update_native_ghost_visuals(SDK::UWorld* world,SDK::ABP_Character_C* pawn) noexcept{
         try{update_native_ghost_visuals(world,pawn);}catch(...){reset_native_ghost_visual_error();}
@@ -3027,10 +3113,6 @@ static void snapshot_body()
 
 
 
-    static constexpr ImU32 ghost_palette[]={IM_COL32(254,182,76,230),IM_COL32(91,212,237,230),IM_COL32(189,146,255,230),
-        IM_COL32(111,224,162,230),IM_COL32(255,118,145,230),IM_COL32(165,189,255,230),IM_COL32(238,231,141,230),
-        IM_COL32(73,201,190,230),IM_COL32(240,149,225,230),IM_COL32(191,223,116,230),IM_COL32(255,209,179,230),IM_COL32(130,176,94,230),IM_COL32(64,135,240,230),IM_COL32(232,97,230,230),IM_COL32(240,242,242,230),IM_COL32(237,138,56,230)};
-    static_assert(std::size(ghost_palette)==wouff::ghost_max_active);
     static std::filesystem::path ghost_directory(){
         return g_file_manager.get_project_file("./ghost_archive").get_path();
     }
@@ -3686,7 +3768,7 @@ static void snapshot_body()
         const auto count=std::clamp(snapshot.ghost_projection_count,0,static_cast<int>(wouff::ghost_max_active));
         for(int i=0;i<count;++i){
             const auto& ghost=snapshot.ghost_projections[i];
-            if(!ghost.visible||ghost.slot<0||ghost.slot>=static_cast<int>(wouff::ghost_max_active))continue;
+            if(ghost.native_label||!ghost.visible||ghost.slot<0||ghost.slot>=static_cast<int>(wouff::ghost_max_active))continue;
             const auto colour=ghost_palette[ghost.slot];
             const ImVec2 centre{static_cast<float>(ghost.centre.X),static_cast<float>(ghost.centre.Y)};
             if(centre.x<0||centre.x>display.x||centre.y<0||centre.y>display.y)continue;

@@ -2,6 +2,14 @@
 #include <cassert>
 using namespace wouff;
 int main(){
+    const auto label_near=ghost_label_scale(500.,90.,1920);
+    const auto label_far=ghost_label_scale(1000.,90.,1920);
+    assert(label_near&&label_far&&*label_far>*label_near);
+    assert(ghost_label_scale(10000.,90.,1920).value()>*label_far);
+    assert(ghost_label_scale(10000000.,90.,1920).value()==20.);
+    assert(!ghost_label_scale(NAN,90.,1920)&&!ghost_label_scale(500.,NAN,1920));
+    assert(!ghost_label_scale(0.,90.,1920)&&!ghost_label_scale(500.,90.,0));
+
     assert(ghost_library_edit_allowed(ghost_state::idle,false));
     assert(ghost_library_edit_allowed(ghost_state::saved,false));
     assert(!ghost_library_edit_allowed(ghost_state::idle,true));
