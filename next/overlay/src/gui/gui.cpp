@@ -13,6 +13,7 @@
 #include "features/hud_placement.hpp"
 #include "features/settings_profiles.hpp"
 #include "features/frame_metrics.hpp"
+#include "features/input_overlay_sample.hpp"
 
 //Include just the files needed for faster compilation
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_structs.hpp"
@@ -83,8 +84,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-61";
-    static constexpr char wouff_display_build[]="0.9.1-beta.3";
+    static constexpr char wouff_build_id[]="DEV-36-62";
+    static constexpr char wouff_display_build[]="0.9.1-beta.4";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -177,15 +178,22 @@ namespace big
         const auto p=wouff::hud_placement::locate(display.x,display.y,width,height,{preferred.x,preferred.y},choice);
         return {p.x,p.y};
     }
+    static wouff::hud_layout_frame g_frame_hud_layout;
     // Only the header is interactive, and only while INSERT is open.
     // Store normalized positions so saved layouts adapt to resolution changes.
     static ImVec2 draggable_hud(const char* id,ImVec2 display,float width,float height,ImVec2 preferred,wouff::hud_placement& choice,ImDrawList** canvas=nullptr){
+        if(canvas)*canvas=nullptr;
+        const auto requested=placed_hud(display,width,height,preferred,choice);
+        const auto resolved=g_frame_hud_layout.resolve(display.x,display.y,width,height,{requested.x,requested.y});
+        if(!resolved)return {};
+        auto origin=ImVec2{resolved->x,resolved->y};
         if(canvas)*canvas=ImGui::GetBackgroundDrawList();
-        auto origin=placed_hud(display,width,height,preferred,choice);
         static wouff::hud_placement* active=nullptr;
         static ImVec2 offset{};
         if(!g_gui||!g_gui->is_open()||!ImGui::IsMouseDown(ImGuiMouseButton_Left))active=nullptr;
-        if(!g_gui||!g_gui->is_open())return origin;
+        if(!g_gui||!g_gui->is_open()){
+            g_frame_hud_layout.reserve({origin.x,origin.y},width,height);return origin;
+        }
         ImGui::SetNextWindowPos(origin,ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(width,height),ImGuiCond_Always);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));
@@ -200,15 +208,18 @@ namespace big
                 offset={mouse.x-origin.x,mouse.y-origin.y};
             }
             if(ImGui::IsItemHovered()||active==&choice)ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-            if(active==&choice&&ImGui::IsMouseDown(ImGuiMouseButton_Left)){
+            if(active==&choice&&ImGui::IsMouseDragging(ImGuiMouseButton_Left)){
                 const auto mouse=ImGui::GetIO().MousePos;
                 const auto next=wouff::hud_placement::from_position(display.x,display.y,width,height,{mouse.x-offset.x,mouse.y-offset.y});
                 if(next.custom&&!(next==choice)){choice=next;mark_hud_layout_dirty();}
-                origin=placed_hud(display,width,height,preferred,choice);
+                const auto preferred_drag=placed_hud(display,width,height,preferred,choice);
+                const auto adjusted_drag=g_frame_hud_layout.resolve(display.x,display.y,width,height,{preferred_drag.x,preferred_drag.y});
+                if(adjusted_drag)origin={adjusted_drag->x,adjusted_drag->y};
                 ImGui::SetWindowPos(origin);
             }
         }
         ImGui::End();ImGui::PopStyleVar();
+        g_frame_hud_layout.reserve({origin.x,origin.y},width,height);
         return origin;
     }
     static void draw_hud_placement_controls(const char* label,wouff::hud_placement& placement){
@@ -259,6 +270,8 @@ namespace big
     };
     struct race_height_player_t { int key=-1; double z=0; bool local=false; char name[96]{}; };
     static std::atomic_bool g_input_overlay_requested{false};
+    static wouff::input_overlay_mailbox g_input_sample;
+    static std::atomic_uint64_t g_input_sample_age{0},g_input_stale_frames{0},g_input_mailbox_misses{0};
     static std::atomic<ULONGLONG> g_input_wheel_up_until{0},g_input_wheel_down_until{0},g_mouse_raw_last{0};
     static std::atomic<int> g_mouse_raw_x{0},g_mouse_raw_y{0};
     static wouff::ghost_session g_ghost_session;
@@ -304,14 +317,17 @@ namespace big
         int gi_players_in_session       = 0;
         int gamestate_player_states     = 0;
         int active_player_states        = -1;
+        bool race_countdown_editable=false;
+        bool race_countdown_game_authority=false;
+        bool race_countdown_local_controller=false;
+        bool race_countdown_local_pawn=false;
+        bool race_countdown_no_remote=false;
         wouff::chain_probe_snapshot chain{};
         int race_hud_world=-1;
         int race_height_count=0;
         bool race_height_visible=false;
         race_height_player_t race_height_players[4]{};
-        bool input_overlay_valid=false, input_native_jump=false,input_sprinting=false,input_grounded=false;
-        unsigned input_keys=0;
-        double input_forward=0,input_right=0,input_yaw=0,input_pitch=0,input_speed=0;
+        bool input_overlay_valid=false;
         bool split_eligible=false;
         wouff::basic_timer_view basic_timer{};
         char split_map[97]{};
@@ -339,6 +355,8 @@ namespace big
 		int gs_game_timer            = 0;
 		SDK::FVector pawn_translation{};
 		SDK::FVector pawn_location{};
+        bool player_height_valid=false;
+        double player_height_m=0.;
 		// 脚底投影
 		bool foot_on_screen = false;
 		SDK::FVector2D foot_screen{};
@@ -1326,6 +1344,13 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
                 g_snap.gi_players_in_session = players;
             }
         }
+    }
+    __except(EXCEPTION_EXECUTE_HANDLER)
+    {
+        g_session_gi_read_faults.fetch_add(1, std::memory_order_relaxed);
+    }
+    __try
+    {
         auto* game_state = world ? world->GameState : nullptr;
         if (game_state && game_state->IsA(SDK::AGameStateBase::StaticClass()))
         {
@@ -1353,33 +1378,33 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
 
 
 
-    // Immediate local overlay, never a keyboard logger. Collect nothing when
-    // disabled, unfocused or the local pawn/controller cannot be resolved.
+    // Read game-owned values early on the game thread, independently of
+    // the heavy world snapshot. No game pointers cross the render mailbox.
     static void snapshot_input_overlay(SDK::ABP_Character_C* pawn,SDK::APlayerController* controller) noexcept {
+        wouff::input_overlay_sample sample{};
         __try {
-            if(!g_input_overlay_requested.load()||!pawn||!controller||!pawn->IsLocallyControlled())return;
-            DWORD foreground_pid=0;
-            const auto focused=::GetForegroundWindow();
-            if(!focused||!::GetWindowThreadProcessId(focused,&foreground_pid)||foreground_pid!=::GetCurrentProcessId())return;
-            const double forward=pawn->MoveForwardAxis,right=pawn->MoveRightAxis,speed=pawn->Speed;
-            const auto rotation=controller->GetControlRotation();
-            if(!std::isfinite(forward)||!std::isfinite(right)||!std::isfinite(speed)||
-               !std::isfinite(rotation.Yaw)||!std::isfinite(rotation.Pitch)||
-               std::abs(forward)>2||std::abs(right)>2||std::abs(speed)>1e8)return;
-            constexpr int keys[]={'W','A','S','D',VK_SPACE,VK_SHIFT,VK_CONTROL,VK_LBUTTON,VK_RBUTTON};
-            unsigned mask=0;
-            for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);++i)if((::GetAsyncKeyState(keys[i])&0x8000)!=0)mask|=(1u<<i);
-            const auto now=::GetTickCount64();
-            if(now<g_input_wheel_up_until.load())mask|=(1u<<9);
-            if(now<g_input_wheel_down_until.load())mask|=(1u<<10);
-            g_snap.input_keys=mask;
-            g_snap.input_forward=forward;g_snap.input_right=right;g_snap.input_speed=speed;
-            g_snap.input_yaw=rotation.Yaw;g_snap.input_pitch=rotation.Pitch;
-            g_snap.input_grounded=pawn->Grounded;g_snap.input_sprinting=pawn->Sprinting;
-            g_snap.input_native_jump=controller->IsA(SDK::APC_Game_C::StaticClass())?
-                static_cast<SDK::APC_Game_C*>(controller)->IsPressingJump:false;
-            g_snap.input_overlay_valid=true;
-        }__except(EXCEPTION_EXECUTE_HANDLER){g_snap.input_overlay_valid=false;}
+            if(g_input_overlay_requested.load()&&pawn&&controller&&pawn->IsLocallyControlled()){
+                DWORD foreground_pid=0;
+                const auto focused=::GetForegroundWindow();
+                if(focused&&::GetWindowThreadProcessId(focused,&foreground_pid)&&foreground_pid==::GetCurrentProcessId()){
+                    const double forward=pawn->MoveForwardAxis,right=pawn->MoveRightAxis,speed=pawn->Speed;
+                    const auto rotation=controller->GetControlRotation();
+                    if(std::isfinite(forward)&&std::isfinite(right)&&std::isfinite(speed)&&
+                        std::isfinite(rotation.Yaw)&&std::isfinite(rotation.Pitch)&&
+                        std::abs(forward)<=2&&std::abs(right)<=2&&std::abs(speed)<=1e8){
+                        sample.input_forward=forward;sample.input_right=right;sample.input_speed=speed;
+                        sample.input_yaw=rotation.Yaw;sample.input_pitch=rotation.Pitch;
+                        sample.input_grounded=pawn->Grounded;
+                        sample.input_native_jump=controller->IsA(SDK::APC_Game_C::StaticClass())?
+                            static_cast<SDK::APC_Game_C*>(controller)->IsPressingJump:false;
+                        sample.captured_ms=::GetTickCount64();
+                        sample.input_overlay_valid=true;
+                    }
+                }
+            }
+        }__except(EXCEPTION_EXECUTE_HANDLER){sample={};}
+        g_snap.input_overlay_valid=sample.input_overlay_valid;
+        g_input_sample.publish(sample);
     }
 
     // Read only already-replicated, active player pawns. A PlayerState alone
@@ -1733,27 +1758,40 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
     }
 }
 
-        static void apply_race_duration(SDK::UWorld* world) noexcept
+        static void apply_race_duration(SDK::UWorld* world, SDK::APlayerController* controller, SDK::ABP_Character_C* pawn) noexcept
     {
         g_race_timer_status.store(0);g_race_training_local.store(false);g_race_remaining_seconds.store(0);
+        g_snap.race_countdown_editable=false;
+        g_snap.race_countdown_game_authority=false;
+        g_snap.race_countdown_local_controller=false;
+        g_snap.race_countdown_local_pawn=false;
+        g_snap.race_countdown_no_remote=false;
         __try {
             auto* gs=world ? world->GameState : nullptr;
-            if(!gs || !gs->IsA(SDK::AGS_Game_C::StaticClass())) return;
+            if(!gs || !gs->IsA(SDK::AGS_Game_C::StaticClass())) {
+                // In the pre-game menu, keep the existing host/standalone configuration path.
+                g_snap.race_countdown_editable=wouff::race_countdown_lobby_editable(
+                    g_snap.standalone_verified,g_snap.session_gi_valid,g_snap.spawn_without_lobby,g_snap.hosting_online_session);
+                return;
+            }
             auto* game=static_cast<SDK::AGS_Game_C*>(gs);
             g_current_race_seconds.store(game->InitialCountdown);
-            static wouff::race_countdown_session countdown;
-            const auto* gi=world->OwningGameInstance;
-            const bool solo_start=gi&&gi->IsA(SDK::UCustomGI_C::StaticClass())&&
-                static_cast<const SDK::UCustomGI_C*>(gi)->SpawnWithoutLobby;
-            const bool training_solo=(!world->NetDriver&&!g_snap.hosting_online_session&&
-                (g_snap.standalone_verified||solo_start||(g_snap.session_gi_valid&&g_snap.gi_players_in_session==1)));
-            const bool permitted=wouff::race_countdown_permitted(g_snap.standalone_verified,solo_start,
-                g_snap.session_gi_valid,g_snap.hosting_online_session,world->NetDriver!=nullptr,g_snap.gi_players_in_session);
-            g_race_training_local.store(training_solo);
             g_race_remaining_seconds.store(game->Timer);
-            const auto update=countdown.observe(world->Index,game->Index,game->HasAuthority(),
-                static_cast<int>(game->Selected_Game_Mode)==5,permitted,game->CharactersAreAttached,
-                game->IsRaceScoreFinalised,game->InitialCountdown,game->Timer,g_requested_race_seconds.load(),training_solo,game->GameBegun);
+            static wouff::race_countdown_session countdown;
+            g_snap.race_countdown_game_authority=game->HasAuthority();
+            g_snap.race_countdown_local_controller=controller&&controller->IsLocalPlayerController()&&controller->HasAuthority();
+            g_snap.race_countdown_local_pawn=pawn&&pawn->IsLocallyControlled()&&pawn->HasAuthority();
+            const auto* driver=world->NetDriver;
+            g_snap.race_countdown_no_remote=!driver||(!driver->ServerConnection&&driver->ClientConnections.Num()==0);
+            const auto access=wouff::resolve_race_countdown_access(g_snap.race_countdown_game_authority,
+                g_snap.race_countdown_local_controller,g_snap.race_countdown_local_pawn,g_snap.active_player_states,
+                g_snap.race_countdown_no_remote,g_snap.standalone_verified,g_snap.spawn_without_lobby,
+                g_snap.session_gi_valid,g_snap.hosting_online_session);
+            g_snap.race_countdown_editable=access.permitted;
+            g_race_training_local.store(access.training_solo);
+            const auto update=countdown.observe(world->Index,game->Index,g_snap.race_countdown_game_authority,
+                static_cast<int>(game->Selected_Game_Mode)==5,access.permitted,game->CharactersAreAttached,
+                game->IsRaceScoreFinalised,game->InitialCountdown,game->Timer,g_requested_race_seconds.load(),access.training_solo,game->GameBegun);
             if(update.set_initial)game->InitialCountdown=update.initial;
             if(update.set_remaining){game->SetTimer(update.remaining);g_race_remaining_seconds.store(game->Timer);}
             if(update.set_initial||update.set_remaining)g_current_race_seconds.store(update.initial);
@@ -1857,6 +1895,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         wouff::ghost_motion_state motion{};
         wouff::ghost_animation_continuity continuity{};
         wouff::ghost_anim_kind displayed_motion=wouff::ghost_anim_kind::unknown;
+        bool mantle_root_mode_saved=false;SDK::ERootMotionMode mantle_previous_root_mode=SDK::ERootMotionMode::NoRootMotionExtraction;
         ULONGLONG label_last_trace=0;bool label_occluded=false;
         std::array<native_ghost_part,8> parts{};std::size_t part_count=0;
         std::uint64_t previous_ms=0;
@@ -1872,6 +1911,9 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     static SDK::UAnimationAsset* g_native_ghost_fall=nullptr;
     static std::array<int,wouff::ghost_anim_count> g_native_ghost_anim_scores{};
     static std::array<SDK::UAnimationAsset*,wouff::ghost_anim_count> g_native_ghost_extra{};
+    struct ghost_mantle_segment {SDK::UAnimationAsset* animation=nullptr;float start=0,from=0,to=0,rate=1;int loops=1;};
+    struct ghost_mantle_track {std::array<ghost_mantle_segment,8> segments{};int count=0;float length=0;};
+    static std::array<ghost_mantle_track,wouff::ghost_anim_count> g_mantle_tracks{};
     static ULONGLONG g_native_ghost_scan_finished=0;
     static int g_native_ghost_scan_passes=0;
     static bool g_native_ghost_assets_checked=false;
@@ -1901,7 +1943,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         if(g_native_ghost_asset!=mesh){
             for(auto& slot:g_native_ghost_slots)remove_visual(slot);
             g_native_ghost_asset=mesh;g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;
-            g_native_ghost_material=nullptr;g_native_ghost_idle=nullptr;g_native_ghost_run=nullptr;g_native_ghost_air=nullptr;g_native_ghost_fall=nullptr;g_native_ghost_anim_scores.fill(0);g_native_ghost_extra.fill(nullptr);g_native_ghost_scan_passes=0;g_ghost_anim_bits.store(0);
+            g_native_ghost_material=nullptr;g_native_ghost_idle=nullptr;g_native_ghost_run=nullptr;g_native_ghost_air=nullptr;g_native_ghost_fall=nullptr;g_native_ghost_anim_scores.fill(0);g_native_ghost_extra.fill(nullptr);g_mantle_tracks.fill({});g_native_ghost_scan_passes=0;g_ghost_anim_bits.store(0);
         }
         if(g_native_ghost_assets_checked){
             // Locomotion clips may load only after the first actual movement.
@@ -1934,19 +1976,25 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 if(g_native_ghost_anim_scores[index]>=2000)continue;
                 const auto& tracks=montage->SlotAnimTracks;
                 if(tracks.Num()<1||tracks.Num()>16)continue;
-                SDK::UAnimationAsset* best=nullptr;float best_length=0.f;
+                ghost_mantle_track best{};float best_coverage=0.f;
+                const float duration=montage->GetPlayLength();
+                if(!std::isfinite(duration)||duration<=0.f||duration>60.f)continue;
                 for(int t=0;t<tracks.Num();++t){
                     const auto& segments=tracks[t].AnimTrack.AnimSegments;
-                    if(segments.Num()<1||segments.Num()>32)continue;
+                    if(segments.Num()<1||segments.Num()>8)continue;
+                    ghost_mantle_track candidate{};candidate.length=duration;float coverage=0.f;
                     for(int i=0;i<segments.Num();++i){
                         const auto& segment=segments[i];
                         auto* sequence=segment.AnimReference;
                         if(!sequence||sequence->Class!=anim_class||sequence->Skeleton!=mesh->GetSkeleton())continue;
-                        const float length=segment.AnimEndTime-segment.AnimStartTime;
-                        if(std::isfinite(length)&&length>best_length&&sequence->GetPlayLength()>0.f){best=sequence;best_length=length;}
+                        const float start=segment.StartPos,from=segment.AnimStartTime,to=segment.AnimEndTime,rate=segment.AnimPlayRate;
+                        if(!std::isfinite(start)||!std::isfinite(from)||!std::isfinite(to)||!std::isfinite(rate)||start<0.f||from<0.f||to<=from||std::abs(rate)<.01f||segment.LoopingCount<1||segment.LoopingCount>16||to>sequence->GetPlayLength()+.05f)continue;
+                        candidate.segments[candidate.count++]={sequence,start,from,to,rate,segment.LoopingCount};
+                        coverage+=(to-from)/std::abs(rate)*segment.LoopingCount;
                     }
+                    if(candidate.count&&coverage>best_coverage){best=candidate;best_coverage=coverage;}
                 }
-                if(best){g_native_ghost_extra[index]=best;g_native_ghost_anim_scores[index]=2000;}
+                if(best.count){g_mantle_tracks[index]=best;g_native_ghost_extra[index]=best.segments[0].animation;g_native_ghost_anim_scores[index]=2000;}
             }else if(obj->Class==anim_class){
                 auto* anim=static_cast<SDK::UAnimationAsset*>(obj);
                 if(anim->Skeleton!=mesh->GetSkeleton())continue;
@@ -2157,13 +2205,32 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         __try{return update_native_ghost_label(actor,slot,marker,scale,half_height,eye,fov,viewport_width,pawn);}
         __except(EXCEPTION_EXECUTE_HANDLER){slot.label_blocked=true;return false;}
     }
+    static SDK::UAnimationAsset* ghost_mantle_animation(const wouff::ghost_pose& pose,wouff::ghost_anim_kind kind,float* clip_position){
+        if(!wouff::ghost_is_mantle(kind)||!clip_position)return nullptr;
+        const auto index=static_cast<std::size_t>(kind);const auto& track=g_mantle_tracks[index];
+        const auto phase=pose.mantle_position_ms>=0?static_cast<float>(pose.mantle_position_ms)/1000.f:
+            pose.inferred_mantle_progress>=0.f?pose.inferred_mantle_progress*track.length:-1.f;
+        if(track.count&&phase>=0.f){
+            // Select the native montage segment containing the recorded position.
+            const float p=std::clamp(phase,0.f,track.length);const ghost_mantle_segment* chosen=nullptr;
+            for(int i=0;i<track.count;++i){const auto& segment=track.segments[i];if(segment.start<=p&&(!chosen||segment.start>chosen->start))chosen=&segment;}
+            if(!chosen)chosen=&track.segments[0];
+            const float span=chosen->to-chosen->from,travel=std::clamp((p-chosen->start)*std::abs(chosen->rate),0.f,span*chosen->loops);
+            const float within=travel>=span*chosen->loops?span:std::fmod(travel,span);
+            *clip_position=chosen->rate>0.f?chosen->from+within:chosen->to-within;
+            return chosen->animation;
+        }
+        auto* fallback=g_native_ghost_extra[index];
+        if(fallback&&pose.inferred_mantle_progress>=0.f){*clip_position=std::clamp(pose.inferred_mantle_progress,0.f,1.f)*fallback->GetPlayLength();return fallback;}
+        return nullptr;
+    }
     static void update_native_ghost_visuals(SDK::UWorld* world,SDK::ABP_Character_C* pawn){
         // On level travel do not dereference previous-world objects. Their
         // short lifespan and world teardown own cleanup.
         if(g_native_ghost_world!=world||!world||(g_native_ghost_world_index!=world->Index)){
             for(auto& slot:g_native_ghost_slots)slot={};
             g_native_ghost_world=world;g_native_ghost_world_index=world?world->Index:-1;
-            g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;g_native_ghost_material=nullptr;g_native_ghost_asset=nullptr;
+            g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;g_native_ghost_material=nullptr;g_native_ghost_asset=nullptr;g_mantle_tracks.fill({});
         }
         if(!world)return;
         const bool requested=g_ghost_native_mesh.load();
@@ -2252,7 +2319,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             actor->K2_SetActorLocationAndRotation(location,rotation,false,nullptr,true);
             auto* anim=g_native_ghost_idle;
             const auto raw_motion=pose.motion==wouff::ghost_anim_kind::unknown?slot.motion.kind:pose.motion;
-            const auto native_motion=slot.continuity.resolve(raw_motion,slot.motion.horizontal,slot.motion.vertical,pose.elapsed_ms,pose.cut);
+            auto native_motion=slot.continuity.resolve(raw_motion,slot.motion.horizontal,slot.motion.vertical,pose.elapsed_ms,pose.cut);
+            // Physics IsSliding can remain set while normal ground locomotion
+            // is visible. Do not select an arbitrary partial-body slide clip.
+            if(native_motion==wouff::ghost_anim_kind::slide&&slot.motion.horizontal>=150.&&std::abs(slot.motion.vertical)<260.)
+                native_motion=wouff::ghost_anim_kind::run;
             // Keep a conventional locomotion fallback if the matching clip has
             // not loaded. Never recreate the gameplay pawn or bone poses.
             switch(slot.motion.kind){
@@ -2277,18 +2348,37 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     break;
                 }
             }
+            float mantle_position=-1.f;
+            auto* phased_mantle=ghost_mantle_animation(pose,native_motion,&mantle_position);
+            if(phased_mantle)anim=phased_mantle;
             if(anim&&actor->SkeletalMeshComponent){
                 // Play the selected asset through Unreal's single-node animator.
                 // Repeated snapshots must not reinitialize or freeze the clip.
                 const bool mantle=wouff::ghost_is_mantle(native_motion);
-                const auto mantle_clip=mantle&&g_native_ghost_extra[static_cast<std::size_t>(native_motion)]==anim;
+                const bool mantle_clip=mantle&&(phased_mantle||g_native_ghost_extra[static_cast<std::size_t>(native_motion)]==anim);
+                auto* component=actor->SkeletalMeshComponent;
                 if(anim!=slot.animation||(mantle_clip&&slot.displayed_motion!=native_motion)){
-                    actor->SkeletalMeshComponent->PlayAnimation(anim,!mantle_clip);
-                    slot.animation=anim;slot.anim_rate=1.f;
+                    component->PlayAnimation(anim,!mantle_clip);
+                    // Extract but never apply root motion to the local visual actor:
+                    // its world position already comes directly from the recording.
+                    if(auto* instance=component->GetAnimInstance()){
+                        if(mantle_clip){
+                            if(!slot.mantle_root_mode_saved){slot.mantle_previous_root_mode=instance->RootMotionMode;slot.mantle_root_mode_saved=true;}
+                            instance->SetRootMotionMode(SDK::ERootMotionMode::IgnoreRootMotion);
+                        }else if(slot.mantle_root_mode_saved){
+                            instance->SetRootMotionMode(slot.mantle_previous_root_mode);slot.mantle_root_mode_saved=false;
+                        }
+                    }
+                    component->SetPlayRate(1.f);slot.animation=anim;slot.anim_rate=1.f;
                 }
                 slot.displayed_motion=native_motion;
-                const float speed_rate=(native_motion==wouff::ghost_anim_kind::run||native_motion==wouff::ghost_anim_kind::walk||native_motion==wouff::ghost_anim_kind::sprint)?static_cast<float>(std::clamp(slot.motion.horizontal/550.,.6,1.8)):1.f;
-                if(std::abs(speed_rate-slot.anim_rate)>.05f){actor->SkeletalMeshComponent->SetPlayRate(speed_rate);slot.anim_rate=speed_rate;}
+                if(phased_mantle&&mantle_position>=0.f){
+                    if(slot.anim_rate!=0.f){component->SetPlayRate(0.f);slot.anim_rate=0.f;}
+                    component->SetPosition(mantle_position,false);
+                }else{
+                    const float speed_rate=wouff::ghost_is_locomotion(native_motion)?static_cast<float>(std::clamp(slot.motion.horizontal/550.,.6,1.8)):1.f;
+                    if(std::abs(speed_rate-slot.anim_rate)>.05f){component->SetPlayRate(speed_rate);slot.anim_rate=speed_rate;}
+                }
             }
             const bool native_label=guarded_update_native_ghost_label(actor,slot,marker,source_scale,half_height,eye,fov,viewport_width,pawn);
             for(int j=0;j<g_snap.ghost_projection_count;++j)if(g_snap.ghost_projections[j].slot==marker.slot){
@@ -2381,8 +2471,16 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 if(ctx.body_pitch&&(active||g_ghost_prearm.pending())){
                     wouff::ghost_native_motion movement{};
                     if(pawn->MantleTimeline&&pawn->MantleTimeline->IsPlaying()){
-                        if(auto* montage=pawn->Mantle_Params.AnimMontage_24_3C1AEF894F90C77357FC01B1216DD889)
+                        if(auto* montage=pawn->Mantle_Params.AnimMontage_24_3C1AEF894F90C77357FC01B1216DD889){
                             movement.mantle=wouff::ghost_mantle_kind(montage->GetName());
+                            if(wouff::ghost_is_mantle(movement.mantle)&&pawn->SkeletalMesh){
+                                auto* instance=pawn->SkeletalMesh->GetAnimInstance();
+                                if(instance&&instance->Montage_IsPlaying(montage)){
+                                    const float position=instance->Montage_GetPosition(montage);
+                                    if(std::isfinite(position)&&position>=0.f&&position<=60.f)pose.mantle_position_ms=static_cast<int>(std::lround(position*1000.f));
+                                }
+                            }
+                        }
                     }
                     movement.climbing=pawn->Climbing;movement.swimming=pawn->Swim;movement.pulling=pawn->bPull;
                     movement.swinging=pawn->Balancier;movement.bouncing=pawn->Bouncing;movement.sliding=pawn->IsSliding;
@@ -2550,7 +2648,6 @@ static void snapshot_body()
         g_snap.race_hud_world=-1;
         g_snap.race_height_visible=false;
         g_snap.input_overlay_valid=false;
-        g_snap.input_keys=0;
         g_snap.ghost_eligible=false;
         g_snap.ghost_projection_count=0;
         g_snap.split_eligible=false;g_snap.split_map[0]='\0';
@@ -2561,6 +2658,7 @@ static void snapshot_body()
         g_snap.pawn_source = 0;
         g_snap.player_controller_valid = false;
         g_snap.pawn_valid = false;
+        g_snap.player_height_valid=false;
         g_snap.chain={};
         update_native_main_menu(World);
         snapshot_session_state(World);
@@ -2581,7 +2679,7 @@ static void snapshot_body()
             }
             if(race_lobby_cached){apply_race_unlock(race_lobby_cached);g_snap.race_lobby_widget_found=true;}
         }
-        apply_race_duration(World);
+        if (!Level) apply_race_duration(World,nullptr,nullptr);
 
         if (Level)
         {
@@ -2589,6 +2687,8 @@ static void snapshot_body()
             playerController = resolve_local_controller(World, Level, &g_snap.controller_source);
             g_player_controller = playerController;
             g_pawn = resolve_local_pawn(World, Level, playerController, &g_snap.pawn_source);
+            snapshot_input_overlay(g_pawn,playerController);
+            apply_race_duration(World,playerController,g_pawn);
 
 			// ---- 写请求：传送（渲染/消息线程发起，这里执行；角色不在就丢弃）----
             // The replicated GameState mode is authoritative during gameplay, not the lobby's GI selection.
@@ -2603,7 +2703,6 @@ static void snapshot_body()
             bool ghost_discontinuity=false,ghost_manual_teleport=false;
             snapshot_chain_probe(active_game,g_pawn);
             snapshot_race_height(World,active_game,g_pawn);
-            snapshot_input_overlay(g_pawn,playerController);
             const bool host_authority=active_game && active_game->HasAuthority();
             g_fly_observed_mode.store(active_mode);
             g_fly_host_authority.store(host_authority);
@@ -2714,6 +2813,16 @@ static void snapshot_body()
 			{
 				g_snap.pawn_translation = g_pawn->Capsule ? g_pawn->Capsule->K2_GetComponentLocation() : g_pawn->GetTransform().Translation;
 				g_snap.pawn_location    = g_pawn->K2_GetActorLocation();
+                // Same local-pawn / native map-floor baseline as CalculateTeamHeight.
+                // This is independent of whether ghost playback is enabled.
+                if(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)){
+                    double floor=0.;
+                    if(try_map_floor(active_game,&floor)){
+                        const auto height=wouff::ghost_height_m(g_snap.pawn_location.Z,floor);
+                        g_snap.player_height_valid=height.has_value();
+                        g_snap.player_height_m=height.value_or(0.);
+                    }
+                }
 			}
 
             snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport);
@@ -2864,6 +2973,7 @@ static void snapshot_body()
 			g_snap.sphere_center_on_screen = false;
 			g_snap.actor_count             = 0;
 		}
+        if(!g_snap.input_overlay_valid)g_input_sample.publish({});
 		snapshot_write_end();
 	}
 
@@ -3821,6 +3931,7 @@ static void snapshot_body()
         const float height=rows*(row+gap)-gap,block_width=cols*width+(cols-1)*gap;
         ImDrawList* draw=nullptr;
         const auto origin=draggable_hud("##race_ghost_cards",display,block_width,height,{45.f,display.y*.41f},ghost_cards_placement,&draw);
+        if(!draw)return;
         for(int i=0;i<total;++i){
             const auto& g=snapshot.ghost_projections[i];
             const int slot=preview?0:g.slot;if(slot<0||slot>=static_cast<int>(wouff::ghost_max_active))continue;
@@ -3878,6 +3989,7 @@ static void snapshot_body()
         if(!g_ghost_height_hud.load()||(snapshot.ghost_status.state!=wouff::ghost_state::running_record&&!(g_gui&&g_gui->is_open()&&g_ghost_pending.load()!=0)))return;
         const float h=49.f;
         const ImVec2 origin=draggable_hud("##ghost_hud_drag",display,298.f,h,{display.x-318.f,display.y-h-30.f},ghost_hud_placement,&draw);
+        if(!draw)return;
         draw->AddRectFilled(origin,ImVec2{origin.x+298.f,origin.y+h},IM_COL32(13,20,30,215),7.f);
         draw->AddText(ImVec2{origin.x+10,origin.y+7},IM_COL32(226,235,247,255),"GHOST PRACTICE / LOCAL");
         char label[80]{};
@@ -4204,6 +4316,7 @@ static void snapshot_body()
         const float h=82.f+23.f*static_cast<float>(last-first);
         ImDrawList* draw=nullptr;
         const ImVec2 origin=draggable_hud("##timer_hud_drag",display,310.f,h,{20.f,155.f},timer_hud_placement,&draw),bottom{origin.x+310.f,origin.y+h};
+        if(!draw)return;
         draw->AddRectFilled(origin,bottom,IM_COL32(13,20,30,225),8.f);
         draw->AddRect(origin,bottom,IM_COL32(88,108,140,200),8.f);
         draw->PushClipRect(origin,bottom,true);
@@ -4243,6 +4356,7 @@ static void snapshot_body()
                 const auto display=ImGui::GetIO().DisplaySize;
                 ImDrawList* draw=nullptr;
                 const auto origin=draggable_hud("##race_hud_drag",display,300.f,229.f,{display.x-320.f,100.f},race_hud_placement,&draw);
+                if(!draw)return;
                 draw->AddRectFilled(origin,{origin.x+300.f,origin.y+229.f},IM_COL32(14,17,25,178),12.f);
                 draw->AddText({origin.x+14.f,origin.y+10.f},IM_COL32(230,235,245,255),"HEIGHT MAP / PREVIEW");
                 draw->AddText({origin.x+14.f,origin.y+40.f},IM_COL32(160,175,195,255),"Waiting for active players");
@@ -4264,6 +4378,7 @@ static void snapshot_body()
         const float widget_height=206.f+row_height*static_cast<float>(view.points.size());
         ImDrawList* draw=nullptr;
         const ImVec2 origin=draggable_hud("##race_hud_drag",display,width,widget_height,{display.x-width-20.f,100.f},race_hud_placement,&draw);
+        if(!draw)return;
         const ImVec2 bottom{origin.x+width,origin.y+widget_height};
         constexpr ImU32 colours[]={IM_COL32(91,212,237,255),IM_COL32(255,176,77,255),IM_COL32(189,146,255,255),IM_COL32(111,224,162,255)};
         draw->AddRectFilled({origin.x+2,origin.y+3},{bottom.x+2,bottom.y+3},IM_COL32(0,0,0,70),12.f);
@@ -4302,32 +4417,52 @@ static void snapshot_body()
     }
 
 
-    static void draw_local_input_overlay(const game_snapshot_t& sampled) {
-        static const game_snapshot_t empty{};
-        const auto& snapshot=sampled.input_overlay_valid?sampled:empty;
-        if(!g_input_overlay_requested.load()||(!snapshot.input_overlay_valid&&(!g_gui||!g_gui->is_open())))return;
-        // A foreground check on the draw side also hides the last sampled
-        // key state immediately when the user switches applications.
+    static void draw_local_input_overlay() {
+        static wouff::input_overlay_sample sampled{};
+        static const wouff::input_overlay_sample empty{};
+        if(!g_input_overlay_requested.load()){sampled={};return;}
+        // This is a foreground visual indicator, never a keyboard logger.
+        // On focus loss do not use or collect cached physical button states.
         DWORD pid=0;const auto focus=::GetForegroundWindow();
-        if(!focus||!::GetWindowThreadProcessId(focus,&pid)||pid!=::GetCurrentProcessId())return;
+        if(!focus||!::GetWindowThreadProcessId(focus,&pid)||pid!=::GetCurrentProcessId()){sampled={};return;}
+        if(!g_input_sample.try_read(sampled))g_input_mailbox_misses.fetch_add(1,std::memory_order_relaxed);
+        const auto now=::GetTickCount64();
+        const bool fresh=wouff::input_sample_fresh(sampled,now);
+        if(sampled.input_overlay_valid&&now>=sampled.captured_ms){
+            g_input_sample_age.store(now-sampled.captured_ms,std::memory_order_relaxed);
+            if(!fresh)g_input_stale_frames.fetch_add(1,std::memory_order_relaxed);
+        }else g_input_sample_age.store(0,std::memory_order_relaxed);
+        if(!sampled.input_overlay_valid&&(!g_gui||!g_gui->is_open()))return;
+        const auto& snapshot=fresh?sampled:empty;
+        // Observe only the allowlisted physical controls while a fresh local
+        // game sample is valid. Do not retain, inject or hook actual input.
+        unsigned input_keys=0;
+        if(fresh){
+            constexpr int keys[]={'W','A','S','D',VK_SPACE,VK_SHIFT,VK_CONTROL,VK_LBUTTON,VK_RBUTTON};
+            for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);++i)if((::GetAsyncKeyState(keys[i])&0x8000)!=0)input_keys|=(1u<<i);
+            if(now<g_input_wheel_up_until.load())input_keys|=(1u<<9);
+            if(now<g_input_wheel_down_until.load())input_keys|=(1u<<10);
+        }
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<400||display.y<300)return;
         constexpr float width=292.f,height=250.f;
         const ImVec2 preferred=placed_hud(display,width,height,{0,0},{true,97,86});
         ImDrawList* draw=nullptr;
         const ImVec2 origin=draggable_hud("##input_hud_drag",display,width,height,preferred,input_hud_placement,&draw),end{origin.x+width,origin.y+height};
+        if(!draw)return;
         constexpr ImU32 accent=IM_COL32(147,204,255,255), muted=IM_COL32(177,190,211,255);
         draw->AddRectFilled({origin.x+2,origin.y+3},{end.x+2,end.y+3},IM_COL32(0,0,0,70),12.f);
         draw->AddRectFilled(origin,end,IM_COL32(14,17,25,154),12.f);
         draw->AddRect(origin,end,IM_COL32(148,170,210,65),12.f);
         draw->AddText(ImVec2(origin.x+14,origin.y+10),IM_COL32(234,241,255,255),"INPUT");
         char text[128]{};
-        std::snprintf(text,sizeof(text),"%.2f m/s",snapshot.input_speed/100.);
+        if(fresh)std::snprintf(text,sizeof(text),"%.2f m/s",snapshot.input_speed/100.);
+        else std::snprintf(text,sizeof(text),"-- m/s");
         const auto speed_size=ImGui::CalcTextSize(text);
         draw->AddText(ImVec2(end.x-14-speed_size.x,origin.y+10),accent,text);
         static float level[11]{};
         const auto key=[&](const char* label,unsigned bit,float x,float y,float w){
-            const bool down=(snapshot.input_keys&(1u<<bit))!=0;
+            const bool down=(input_keys&(1u<<bit))!=0;
             const float dt=std::clamp(ImGui::GetIO().DeltaTime,0.f,.1f);
             level[bit]=down?1.f:level[bit]*std::max(0.f,1.f-dt*32.f);
             const float a=std::clamp(level[bit],0.f,1.f);
@@ -4347,18 +4482,18 @@ static void snapshot_body()
         key("SPACE",4,14,142,116);
         key("LMB",7,144,34,62);key("RMB",8,210,34,68);
         key("SCROLL UP",9,144,70,134);key("SCROLL DOWN",10,144,106,134);
-        draw->AddText(ImVec2(origin.x+144,origin.y+146),snapshot.input_native_jump?accent:muted,snapshot.input_native_jump?"Jump held":"Jump released");
-        draw->AddText(ImVec2(origin.x+144,origin.y+163),snapshot.input_grounded?muted:accent,snapshot.input_grounded?"Grounded":"Airborne");
+        draw->AddText(ImVec2(origin.x+144,origin.y+146),snapshot.input_native_jump?accent:muted,!fresh?"Jump --":snapshot.input_native_jump?"Jump held":"Jump released");
+        draw->AddText(ImVec2(origin.x+144,origin.y+163),snapshot.input_grounded?muted:accent,!fresh?"Ground --":snapshot.input_grounded?"Grounded":"Airborne");
         draw->AddLine(ImVec2(origin.x+14,origin.y+179),ImVec2(end.x-14,origin.y+179),IM_COL32(148,170,210,65),1.f);
         // Raw mouse deltas already delivered to the game; camera-angle
         // change is explicitly labelled as fallback if raw input was absent.
         static double last_yaw=0,last_pitch=0;
         static bool have_camera=false;
         static float mx=0,my=0;
-        const double yaw_delta=have_camera?std::remainder(snapshot.input_yaw-last_yaw,360.):0.;
-        const double pitch_delta=have_camera?snapshot.input_pitch-last_pitch:0.;
-        last_yaw=snapshot.input_yaw;last_pitch=snapshot.input_pitch;have_camera=true;
-        const auto now=::GetTickCount64(),raw_last=g_mouse_raw_last.load();
+        const double yaw_delta=have_camera&&fresh?std::remainder(snapshot.input_yaw-last_yaw,360.):0.;
+        const double pitch_delta=have_camera&&fresh?snapshot.input_pitch-last_pitch:0.;
+        last_yaw=snapshot.input_yaw;last_pitch=snapshot.input_pitch;have_camera=fresh;
+        const auto raw_last=g_mouse_raw_last.load();
         const int dx=g_mouse_raw_x.exchange(0),dy=g_mouse_raw_y.exchange(0);
         const bool raw=raw_last&&now-raw_last<5000;
         const float tx=raw?static_cast<float>(std::clamp(dx,-128,128))/32.f:static_cast<float>(yaw_delta)/4.f;
@@ -4376,9 +4511,11 @@ static void snapshot_body()
         draw->AddLine(centre,pointer,accent,2.f);
         draw->AddCircleFilled(pointer,4.2f,accent,16);
         draw->AddText(ImVec2(origin.x+14,origin.y+185),accent,raw?"MOUSE MOTION":"CAMERA MOTION");
-        std::snprintf(text,sizeof(text),"F %+.2f / R %+.2f",snapshot.input_forward,snapshot.input_right);
+        if(fresh)std::snprintf(text,sizeof(text),"F %+.2f / R %+.2f",snapshot.input_forward,snapshot.input_right);
+        else std::snprintf(text,sizeof(text),"Awaiting game sample");
         draw->AddText(ImVec2(origin.x+14,origin.y+203),muted,text);
-        std::snprintf(text,sizeof(text),"Yaw %.0f  Pitch %.0f",snapshot.input_yaw,snapshot.input_pitch);
+        if(fresh)std::snprintf(text,sizeof(text),"Yaw %.0f  Pitch %.0f",snapshot.input_yaw,snapshot.input_pitch);
+        else std::snprintf(text,sizeof(text),"Yaw --  Pitch --");
         draw->AddText(ImVec2(origin.x+14,origin.y+221),muted,text);
     }
 
@@ -4585,13 +4722,18 @@ static void snapshot_body()
                     if (selected_tab==5)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE — HOST SETTINGS");
-                        const bool edit_host_rules=s_snap_valid && s_snap.session_gi_valid &&
-                            (s_snap.hosting_online_session || s_snap.standalone_verified || s_snap.spawn_without_lobby || g_race_training_local.load());
+                        const bool edit_host_rules=s_snap_valid && s_snap.race_countdown_editable;
                         if (!edit_host_rules) {
                             ImGui::TextDisabled("Race rules are controlled by the lobby host.");
                             if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
                             else ImGui::TextDisabled("Active player count unavailable.");
                             ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
+                            ImGui::TextDisabled("Native authority: %s | Local controller: %s | Local pawn: %s",
+                                s_snap.race_countdown_game_authority?"yes":"no",s_snap.race_countdown_local_controller?"yes":"no",
+                                s_snap.race_countdown_local_pawn?"yes":"no");
+                            ImGui::TextDisabled("No remote connections: %s",s_snap.race_countdown_no_remote?"yes":"no");
+                            ImGui::Text("Current initial duration: %d seconds",g_current_race_seconds.load());
+                            ImGui::Text("Native remaining: %d seconds",g_race_remaining_seconds.load());
                             ImGui::TextDisabled("Host B-Hop profile synchronization is not yet available.");
                         } else {
                         ImGui::TextDisabled("HOST RULES");
@@ -4794,14 +4936,20 @@ static void snapshot_body()
                             static_cast<unsigned long long>(wouff::busy_overlay_frames.load()),
                             static_cast<unsigned long long>(wouff::empty_overlay_frames.load()),
                             static_cast<unsigned long long>(wouff::nested_present_calls.load()));
+                        ImGui::TextDisabled("Input sample age: %llu ms | stale frames: %llu | mailbox misses: %llu",
+                            static_cast<unsigned long long>(g_input_sample_age.load()),
+                            static_cast<unsigned long long>(g_input_stale_frames.load()),
+                            static_cast<unsigned long long>(g_input_mailbox_misses.load()));
                         if(ImGui::Button("Copy frame pacing diagnostics")){
                             char report[768]{};
-                            std::snprintf(report,sizeof(report),"Present mean %.2f ms p95 %.2f p99 %.2f peak %.2f; HUD CPU mean %.2f p95 %.2f peak %.2f; Snapshot CPU mean %.2f p95 %.2f peak %.2f; stale %llu busy %llu empty %llu nested %llu",
+                            std::snprintf(report,sizeof(report),"Present mean %.2f ms p95 %.2f p99 %.2f peak %.2f; HUD CPU mean %.2f p95 %.2f peak %.2f; Snapshot CPU mean %.2f p95 %.2f peak %.2f; stale %llu busy %llu empty %llu nested %llu; Input sample age %llu ms stale frames %llu mailbox misses %llu",
                                 wouff::present_perf.mean_us.load()/1000.,wouff::present_perf.p95_us.load()/1000.,wouff::present_perf.p99_us.load()/1000.,wouff::present_perf.max_us.load()/1000.,
                                 wouff::overlay_perf.mean_us.load()/1000.,wouff::overlay_perf.p95_us.load()/1000.,wouff::overlay_perf.max_us.load()/1000.,
                                 wouff::snapshot_perf.mean_us.load()/1000.,wouff::snapshot_perf.p95_us.load()/1000.,wouff::snapshot_perf.max_us.load()/1000.,
                                 static_cast<unsigned long long>(wouff::stale_snapshot_reads.load()),static_cast<unsigned long long>(wouff::busy_overlay_frames.load()),
-                                static_cast<unsigned long long>(wouff::empty_overlay_frames.load()),static_cast<unsigned long long>(wouff::nested_present_calls.load()));
+                                static_cast<unsigned long long>(wouff::empty_overlay_frames.load()),static_cast<unsigned long long>(wouff::nested_present_calls.load()),
+                                static_cast<unsigned long long>(g_input_sample_age.load()),static_cast<unsigned long long>(g_input_stale_frames.load()),
+                                static_cast<unsigned long long>(g_input_mailbox_misses.load()));
                             ImGui::SetClipboardText(report);
                         }
                         ImGui::TextDisabled("Last 144 samples. CPU timings exclude GPU execution.");
@@ -5397,19 +5545,27 @@ static void snapshot_body()
         }
         // HUD windows are submitted after the studio menu so placement
         // previews are available as independent, focusable windows.
-        draw_race_height_hud(s_snap);draw_local_input_overlay(s_snap);
+        g_frame_hud_layout.clear();
+        draw_race_height_hud(s_snap);draw_local_input_overlay();
         if(s_snap_valid){draw_practice_ghosts(s_snap);draw_race_ghost_cards(s_snap);}
         draw_speedrun_hud(s_snap);
         if(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)&&((s_snap_valid&&s_snap.pawn_valid)||m_is_open)){
             const auto display=ImGui::GetIO().DisplaySize;
             ImDrawList* draw=nullptr;
             const auto origin=draggable_hud("##coordinates_hud_drag",display,330.f,56.f,{16.f,48.f},coordinates_hud_placement,&draw);
-            draw->AddRectFilled(origin,{origin.x+330.f,origin.y+56.f},IM_COL32(13,20,30,200),7.f);
-            draw->AddText({origin.x+10.f,origin.y+6.f},IM_COL32(226,235,247,255),"COORDINATES");
-            char coords[128]{};
-            if(s_snap_valid&&s_snap.pawn_valid)std::snprintf(coords,sizeof(coords),"X: %.1f  Y: %.1f  Z: %.1f",s_snap.pawn_translation.X,s_snap.pawn_translation.Y,s_snap.pawn_translation.Z);
-            else std::snprintf(coords,sizeof(coords),"Waiting for local character");
-            draw->AddText({origin.x+10.f,origin.y+28.f},IM_COL32(170,187,209,255),coords);
+            if(draw){
+                draw->AddRectFilled(origin,{origin.x+330.f,origin.y+56.f},IM_COL32(13,20,30,200),7.f);
+                draw->AddText({origin.x+10.f,origin.y+6.f},IM_COL32(226,235,247,255),"COORDINATES");
+                char height[32]{};
+                if(s_snap_valid&&s_snap.pawn_valid&&s_snap.player_height_valid)
+                    std::snprintf(height,sizeof(height),"H: %.0f m",s_snap.player_height_m);
+                else std::snprintf(height,sizeof(height),"H: --");
+                draw->AddText({origin.x+320.f-ImGui::CalcTextSize(height).x,origin.y+6.f},IM_COL32(170,187,209,255),height);
+                char coords[128]{};
+                if(s_snap_valid&&s_snap.pawn_valid)std::snprintf(coords,sizeof(coords),"X: %.1f  Y: %.1f  Z: %.1f",s_snap.pawn_translation.X,s_snap.pawn_translation.Y,s_snap.pawn_translation.Z);
+                else std::snprintf(coords,sizeof(coords),"Waiting for local character");
+                draw->AddText({origin.x+10.f,origin.y+28.f},IM_COL32(170,187,209,255),coords);
+            }
         }
 
 		pop_theme_colors();

@@ -155,6 +155,8 @@ int main(){
     real={};real.grounded=true;real.speed=420.;
     assert(classify_native_motion(real,0.)==ghost_anim_kind::run);
     real.speed=0.;assert(classify_native_motion(real,300.)==ghost_anim_kind::idle);
+    real.sliding=true;real.speed=420.;assert(classify_native_motion(real,0.)==ghost_anim_kind::run);
+    real.grounded=false;assert(classify_native_motion(real,-400.)==ghost_anim_kind::slide);
     assert(ghost_animation_score("ALS_N_Mantle_1m",ghost_anim_kind::mantle_low)>0);
     assert(!ghost_animation_score("ALS_N_Mantle_1m",ghost_anim_kind::climb));
     assert(!ghost_animation_score("Ladder_Climb_Loop",ghost_anim_kind::mantle_high));
@@ -185,6 +187,20 @@ int main(){
     motions.poses.front().motion=ghost_anim_kind::mantle_low;motions.poses.back().motion=ghost_anim_kind::mantle_high;
     std::stringstream ledge;assert(write_ghost_archive(ledge,motions));auto ledge_run=read_ghost_archive(ledge);
     assert(ledge_run&&ledge_run->poses.front().motion==ghost_anim_kind::mantle_low&&ledge_run->poses.back().motion==ghost_anim_kind::mantle_high);
+    assert(ghost_animation_score("Ladder_Climb_Up_Loop",ghost_anim_kind::climb)>0);
+    assert(!ghost_animation_score("Arms_Sprint_Loop",ghost_anim_kind::sprint));
+    assert(ghost_animation_score("ALS_N_Sprint_F",ghost_anim_kind::sprint)>0);
+    assert(!ghost_animation_score("UpperBody_Slide",ghost_anim_kind::slide));
+    auto phase=*ledge_run;phase.poses.front().motion=ghost_anim_kind::mantle_low;phase.poses.back().motion=ghost_anim_kind::mantle_low;
+    phase.poses.front().mantle_position_ms=410;phase.poses.back().mantle_position_ms=510;phase.native_mantle_phase=true;
+    std::stringstream v6;assert(write_ghost_archive(v6,phase));assert(v6.str().starts_with("WOUFF_GHOST_V6"));
+    std::istringstream v6in(v6.str());auto phase_run=read_ghost_archive(v6in);assert(phase_run&&phase_run->native_mantle_phase);
+    auto middle=ghost_sample(*phase_run,50);assert(middle&&middle->mantle_position_ms==460);
+    phase.native_mantle_phase=false;assert(!valid_ghost_run(phase));
+    phase.poses.front().mantle_position_ms=-1;phase.poses.back().mantle_position_ms=-1;
+    auto legacy_phase=ghost_sample(phase,50);assert(legacy_phase&&legacy_phase->inferred_mantle_progress==.5f);
+    auto legacy_end=ghost_sample(phase,100);assert(legacy_end&&legacy_end->inferred_mantle_progress==1.f);
+    phase.poses.back().cut=true;assert(ghost_sample(phase,50)->inferred_mantle_progress<0.f);
     assert(pitch_run->poses.front().motion==ghost_anim_kind::unknown);
 
     assert(ghost_map_display("L_Game02")=="1st Map");

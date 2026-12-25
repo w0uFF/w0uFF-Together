@@ -52,6 +52,59 @@ struct hud_placement {
     }
 };
 
+// Transient screen-space packing. Candidate coordinates comprise every edge
+// of the forbidden rectangles and the preferred location. Therefore, a free
+// position against already-placed panels is never missed. Preferences are
+// read-only: hiding a conflicting panel restores the original position.
+struct hud_rect {
+    hud_position origin;
+    float width=0.f,height=0.f;
+};
+struct hud_layout_frame {
+    static constexpr size_t capacity=6;
+    std::array<hud_rect,capacity> occupied{};
+    size_t count=0;
+    void clear() noexcept {count=0;}
+    void reserve(hud_position pos,float width,float height) noexcept {
+        if(count<capacity)occupied[count++]={pos,width,height};
+    }
+    std::optional<hud_position> resolve(float sw,float sh,float w,float h,hud_position desired,
+                                        float margin=8.f,float gap=8.f) const noexcept {
+        if(!std::isfinite(sw)||!std::isfinite(sh)||!std::isfinite(w)||!std::isfinite(h)||
+           !std::isfinite(margin)||!std::isfinite(gap)||w<=0||h<=0||sw<w||sh<h)return {};
+        margin=std::max(0.f,margin);gap=std::max(0.f,gap);
+        const float minx=w+2*margin<=sw?margin:0.f,miny=h+2*margin<=sh?margin:0.f;
+        const float maxx=sw-w-minx,maxy=sh-h-miny;
+        desired=hud_placement::locate(sw,sh,w,h,desired,{},margin);
+        std::array<float,3+2*capacity> xs{},ys{};
+        size_t nx=0,ny=0;
+        const auto addx=[&](float v){xs[nx++]=std::clamp(v,minx,maxx);};
+        const auto addy=[&](float v){ys[ny++]=std::clamp(v,miny,maxy);};
+        addx(desired.x);addx(minx);addx(maxx);
+        addy(desired.y);addy(miny);addy(maxy);
+        for(size_t i=0;i<count;++i){
+            const auto& r=occupied[i];
+            addx(r.origin.x-w-gap);addx(r.origin.x+r.width+gap);
+            addy(r.origin.y-h-gap);addy(r.origin.y+r.height+gap);
+        }
+        std::optional<hud_position> best;
+        double best_cost=0.;
+        for(size_t i=0;i<nx;++i)for(size_t j=0;j<ny;++j){
+            const hud_position v{xs[i],ys[j]};
+            bool blocked=false;
+            for(size_t k=0;k<count;++k){
+                const auto& r=occupied[k];
+                if(v.x<r.origin.x+r.width+gap&&r.origin.x<v.x+w+gap&&
+                   v.y<r.origin.y+r.height+gap&&r.origin.y<v.y+h+gap){blocked=true;break;}
+            }
+            if(blocked)continue;
+            const double dx=v.x-desired.x,dy=v.y-desired.y,cost=dx*dx+dy*dy;
+            if(!best||cost<best_cost){best=v;best_cost=cost;}
+        }
+        return best; // no room: skip this panel for this frame, never overlap
+    }
+};
+
 struct hud_layout_settings {
     hud_placement input{false,97,86},race{false,100,10},ghost{false,100,100},timer{false,0,25},coordinates{false,0,0},race_cards{false,0,45};
     bool operator==(const hud_layout_settings&) const = default;

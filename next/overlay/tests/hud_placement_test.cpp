@@ -20,6 +20,37 @@ int main(){
     auto g=hud_placement::locate(-1,600,300,194,{0,0},{});
     assert(g.x==0&&g.y==0);
 
+    // A race map and custom timer used to share the same top-right anchor.
+    wouff::hud_layout_frame frame;
+    const auto race=frame.resolve(1280,720,300,298,{960,100});assert(race&&race->x==960&&race->y==100);
+    frame.reserve(*race,300,298);
+    const hud_placement timer_anchor{true,100,15};
+    const auto desired=hud_placement::locate(1280,720,310,197,{20,155},timer_anchor);
+    const auto timer=frame.resolve(1280,720,310,197,desired);
+    assert(timer&&(timer->y>=race->y+298+8||timer->x+310+8<=race->x));
+    assert(timer_anchor.custom&&timer_anchor.horizontal==100&&timer_anchor.vertical==15);
+    frame.clear();
+    const auto restored=frame.resolve(1280,720,310,197,desired);
+    assert(restored&&restored->x==desired.x&&restored->y==desired.y);
+    // Simulate six visible HUD panels wanting the same preferred area.
+    frame.clear();
+    const std::array<std::array<float,2>,6> sizes{{{300,229},{292,250},{298,49},{282,149},{310,197},{330,56}}};
+    for(const auto& size:sizes){
+        const auto pos=frame.resolve(1280,720,size[0],size[1],{600,180});
+        assert(pos&&pos->x>=8&&pos->y>=8&&pos->x+size[0]<=1272&&pos->y+size[1]<=712);
+        for(size_t i=0;i<frame.count;++i){
+            const auto& r=frame.occupied[i];
+            assert(pos->x+size[0]+8<=r.origin.x||r.origin.x+r.width+8<=pos->x||
+                   pos->y+size[1]+8<=r.origin.y||r.origin.y+r.height+8<=pos->y);
+        }
+        frame.reserve(*pos,size[0],size[1]);
+    }
+    // When the display cannot accommodate a panel, do not overlap or clip.
+    frame.clear();frame.reserve({8,8},284,184);
+    assert(!frame.resolve(300,200,100,100,{0,0}));
+    assert(!frame.resolve(300,200,301,100,{0,0}));
+    frame.clear();assert(frame.resolve(300,200,300,200,{99,99})->x==0);
+
     const auto mid=hud_placement::from_position(800,600,300,194,{250,203});
     assert(mid.custom&&mid.horizontal==50&&mid.vertical==50);
     const auto edge=hud_placement::from_position(800,600,300,194,{999,-80});

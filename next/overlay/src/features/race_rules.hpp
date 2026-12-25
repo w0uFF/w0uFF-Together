@@ -35,13 +35,25 @@ inline race_start_result evaluate_race_start(bool host, bool private_confirmed, 
     result.allowed=result.missing.empty();return result;
 }
 
-// A standalone Training Race does not necessarily advertise a Steam host
-// or SpawnWithoutLobby. Require the authoritative GameState and either the
-// existing host/solo metadata or a verified local world without a NetDriver.
-inline bool race_countdown_permitted(bool standalone,bool spawn_without_lobby,
-    bool valid_gi,bool hosting_online,bool has_net_driver,int gi_players) noexcept {
-    return standalone||spawn_without_lobby||(valid_gi&&hosting_online)||
-        (valid_gi&&!hosting_online&&!has_net_driver&&gi_players==1);
+// Native authority is mandatory in gameplay. A local Training world may
+// have an empty NetDriver or missing/stale CustomGI lobby metadata.
+struct race_countdown_access {
+    bool permitted=false, training_solo=false;
+};
+inline race_countdown_access resolve_race_countdown_access(bool game_authority,
+    bool local_controller_authority,bool local_pawn_authority,int active_players,
+    bool no_remote_connections,bool standalone,bool spawn_without_lobby,
+    bool valid_gi,bool hosting_online) noexcept {
+    if(!game_authority)return {};
+    const bool host=valid_gi&&hosting_online;
+    const bool local_training=!host&&no_remote_connections&&
+        ((local_controller_authority&&local_pawn_authority&&active_players==1)||
+         standalone||(valid_gi&&spawn_without_lobby));
+    return {host||local_training,local_training};
+}
+inline bool race_countdown_lobby_editable(bool standalone,bool valid_gi,
+    bool spawn_without_lobby,bool hosting_online) noexcept {
+    return standalone||(valid_gi&&(spawn_without_lobby||hosting_online));
 }
 struct race_countdown_update { int initial=0, remaining=0; bool set_initial=false,set_remaining=false; int status=0; };
 class race_countdown_session {

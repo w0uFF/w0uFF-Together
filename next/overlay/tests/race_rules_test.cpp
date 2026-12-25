@@ -42,15 +42,25 @@ int main(){
  u=solo.observe(3,4,false,true,true,true,false,1800,1800,900);assert(!u.set_initial&&!u.set_remaining);
  u=solo.observe(3,4,true,false,true,true,false,1800,1800,900);assert(!u.set_initial&&!u.set_remaining);
  u=solo.observe(3,4,true,true,false,true,false,1800,1800,900);assert(!u.set_initial&&!u.set_remaining);
- // Training solo may have neither Steam host nor SpawnWithoutLobby set.
- assert(race_countdown_permitted(false,false,true,false,false,1));
- assert(!race_countdown_permitted(false,false,true,false,true,1));
- assert(!race_countdown_permitted(false,false,true,false,false,2));
- assert(race_countdown_permitted(false,false,true,true,true,1));
+ // Training solo does not need Steam metadata, a valid GI or a null NetDriver.
+ const auto local=resolve_race_countdown_access(true,true,true,1,true,false,false,false,false);
+ assert(local.permitted&&local.training_solo);
+ const auto stale_gi=resolve_race_countdown_access(true,true,true,1,true,false,false,true,false);
+ assert(stale_gi.permitted&&stale_gi.training_solo);
+ assert(!resolve_race_countdown_access(true,true,true,2,true,false,false,false,false).permitted);
+ assert(!resolve_race_countdown_access(true,true,true,1,false,false,false,false,false).permitted);
+ assert(!resolve_race_countdown_access(true,false,true,1,true,false,false,false,false).permitted);
+ assert(!resolve_race_countdown_access(true,true,false,1,true,false,false,false,false).permitted);
+ assert(!resolve_race_countdown_access(false,true,true,1,true,true,true,true,true).permitted);
+ const auto host=resolve_race_countdown_access(true,false,false,4,false,false,false,true,true);
+ assert(host.permitted&&!host.training_solo);
+ assert(resolve_race_countdown_access(true,false,false,-1,true,true,false,false,false).training_solo);
+ assert(race_countdown_lobby_editable(false,true,false,true));
+ assert(!race_countdown_lobby_editable(false,false,false,true));
  race_countdown_session training;
- u=training.observe(6,7,true,true,true,true,false,1800,0,600,true,true);
+ u=training.observe(6,7,true,true,local.permitted,true,false,1800,0,600,local.training_solo,true);
  assert(!u.set_remaining&&u.status==0);
- u=training.observe(6,7,true,true,true,true,false,1800,1797,600,true,true);
+ u=training.observe(6,7,true,true,local.permitted,false,false,1800,1797,600,local.training_solo,true);
  assert(u.set_initial&&u.set_remaining&&u.initial==600&&u.remaining==597);
  u=training.observe(6,7,true,true,true,true,false,600,596,1200,true,true);
  assert(!u.set_initial&&!u.set_remaining);
