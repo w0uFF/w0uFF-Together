@@ -133,7 +133,13 @@ class ghost_session {
         if(!current_||current_->poses.size()<2)return false;
         if(current_->rig&&(!current_->body_pitch||current_->rig->frames.size()<2))current_->rig.reset();
         current_->native_motion=current_->body_pitch&&!current_->rig&&std::any_of(current_->poses.begin(),current_->poses.end(),[](const auto& p){return p.motion!=ghost_anim_kind::unknown;});
-        current_->native_mantle_phase=current_->native_motion&&std::any_of(current_->poses.begin(),current_->poses.end(),[](const auto& p){return p.mantle_position_ms>=0;});
+        // If native visual metadata becomes unavailable, save the valid
+        // coordinate history using the older compatible format.
+        if(!current_->native_motion)for(auto& pose:current_->poses){
+            pose.motion=ghost_anim_kind::unknown;pose.mantle_position_ms=-1;pose.swim={};
+        }
+        current_->native_swim_visual=current_->native_motion&&std::any_of(current_->poses.begin(),current_->poses.end(),[](const auto& p){return p.swim.state!=0;});
+        current_->native_mantle_phase=current_->native_swim_visual||(current_->native_motion&&std::any_of(current_->poses.begin(),current_->poses.end(),[](const auto& p){return p.mantle_position_ms>=0;}));
         auto run=std::make_shared<const ghost_run>(std::move(*current_));
         if(!bank_pinned_&&!assisted_ghost_label(run->label)&&!remember(run))return false;
         completed_=run;++completion_;clear_active(final_state);return true;

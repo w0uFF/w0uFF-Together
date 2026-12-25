@@ -85,8 +85,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-62";
-    static constexpr char wouff_display_build[]="0.9.1-beta.4";
+    static constexpr char wouff_build_id[]="DEV-36-63";
+    static constexpr char wouff_display_build[]="0.9.1-beta.5";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -318,7 +318,7 @@ namespace big
         int gi_players_in_session       = 0;
         int gamestate_player_states     = 0;
         int active_player_states        = -1;
-        bool race_countdown_editable=false;
+        bool race_countdown_editable=false,race_countdown_training_solo=false;
         bool race_countdown_game_authority=false;
         bool race_countdown_local_controller=false;
         bool race_countdown_local_pawn=false;
@@ -1755,6 +1755,7 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
     {
         g_race_timer_status.store(0);g_race_training_local.store(false);g_race_remaining_seconds.store(0);
         g_snap.race_countdown_editable=false;
+        g_snap.race_countdown_training_solo=false;
         g_snap.race_countdown_game_authority=false;
         g_snap.race_countdown_local_controller=false;
         g_snap.race_countdown_local_pawn=false;
@@ -1781,6 +1782,7 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
                 g_snap.race_countdown_no_remote,g_snap.standalone_verified,g_snap.spawn_without_lobby,
                 g_snap.session_gi_valid,g_snap.hosting_online_session);
             g_snap.race_countdown_editable=access.permitted;
+            g_snap.race_countdown_training_solo=access.training_solo;
             g_race_training_local.store(access.training_solo);
             const auto update=countdown.observe(world->Index,game->Index,g_snap.race_countdown_game_authority,
                 static_cast<int>(game->Selected_Game_Mode)==5,access.permitted,game->CharactersAreAttached,
@@ -1904,6 +1906,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     static SDK::UAnimationAsset* g_native_ghost_fall=nullptr;
     static std::array<int,wouff::ghost_anim_count> g_native_ghost_anim_scores{};
     static std::array<SDK::UAnimationAsset*,wouff::ghost_anim_count> g_native_ghost_extra{};
+    static std::array<SDK::UAnimationAsset*,wouff::ghost_swim_clip_count> g_native_ghost_swim{};
     struct ghost_mantle_segment {SDK::UAnimationAsset* animation=nullptr;float start=0,from=0,to=0,rate=1;int loops=1;};
     struct ghost_mantle_track {std::array<ghost_mantle_segment,8> segments{};int count=0;float length=0;};
     static std::array<ghost_mantle_track,wouff::ghost_anim_count> g_mantle_tracks{};
@@ -1936,7 +1939,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         if(g_native_ghost_asset!=mesh){
             for(auto& slot:g_native_ghost_slots)remove_visual(slot);
             g_native_ghost_asset=mesh;g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;
-            g_native_ghost_material=nullptr;g_native_ghost_idle=nullptr;g_native_ghost_run=nullptr;g_native_ghost_air=nullptr;g_native_ghost_fall=nullptr;g_native_ghost_anim_scores.fill(0);g_native_ghost_extra.fill(nullptr);g_mantle_tracks.fill({});g_native_ghost_scan_passes=0;g_ghost_anim_bits.store(0);
+            g_native_ghost_material=nullptr;g_native_ghost_idle=nullptr;g_native_ghost_run=nullptr;g_native_ghost_air=nullptr;g_native_ghost_fall=nullptr;g_native_ghost_anim_scores.fill(0);g_native_ghost_extra.fill(nullptr);g_native_ghost_swim.fill(nullptr);g_mantle_tracks.fill({});g_native_ghost_scan_passes=0;g_ghost_anim_bits.store(0);
         }
         if(g_native_ghost_assets_checked){
             // Locomotion clips may load only after the first actual movement.
@@ -1993,6 +1996,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 if(anim->Skeleton!=mesh->GetSkeleton())continue;
                 const auto name=obj->GetName();
                 if(anim->GetPlayLength()<=0.f)continue;
+                for(std::size_t i=0;i<wouff::ghost_swim_clip_count;++i)
+                    if(name==wouff::ghost_swim_clip_names[i])g_native_ghost_swim[i]=anim;
                 SDK::UAnimationAsset** slots[]={&g_native_ghost_idle,&g_native_ghost_run,&g_native_ghost_air,&g_native_ghost_fall};
                 for(std::size_t i=0;i<wouff::ghost_anim_count;++i){
                     const auto score=wouff::ghost_animation_score(name,static_cast<wouff::ghost_anim_kind>(i));
@@ -2267,6 +2272,13 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const auto& marker=g_snap.ghost_status.ghosts[i];
             if(marker.slot<0||marker.slot>=static_cast<int>(wouff::ghost_max_active))continue;
             const auto& pose=marker.pose;auto& slot=g_native_ghost_slots[marker.slot];seen[marker.slot]=true;
+            const bool captured_swim_offset=pose.motion==wouff::ghost_anim_kind::swim&&pose.swim.offset_valid;
+            // Do not sample the current player's spring-arm offset for a
+            // different player's swim. Reproduce the recorded body origin.
+            const auto body_location=[&](double ground_offset) {
+                if(captured_swim_offset)return SDK::FVector{pose.x+pose.swim.x,pose.y+pose.swim.y,pose.z+pose.swim.z};
+                return SDK::FVector{pose.x,pose.y,pose.z+ground_offset};
+            };
             if(slot.blocked)continue;
             auto* actor=valid_visual_actor(slot);
             if(!actor){
@@ -2275,7 +2287,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 slot.zoffset=std::clamp(dz,-200.,200.);
                 slot.mesh_yaw_offset=std::remainder(source->RelativeRotation.Yaw,360.);
                 slot.previous_x=pose.x;slot.previous_y=pose.y;slot.previous_z=pose.z;slot.previous_ms=pose.elapsed_ms;
-                const SDK::FVector location{pose.x,pose.y,pose.z+slot.zoffset};
+                const auto location=body_location(slot.zoffset);
                 const SDK::FRotator rotation{slot.pitch,slot.heading,0.};
                 actor=spawn_visual(world,slot,location,rotation,source_scale,marker.slot,source);
             }
@@ -2307,7 +2319,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 }
             }
             slot.previous_x=pose.x;slot.previous_y=pose.y;slot.previous_z=pose.z;slot.previous_ms=pose.elapsed_ms;
-            const SDK::FVector location{pose.x,pose.y,pose.z+slot.zoffset};
+            const auto location=body_location(slot.zoffset);
             const SDK::FRotator rotation{slot.pitch,slot.heading,0.};
             actor->K2_SetActorLocationAndRotation(location,rotation,false,nullptr,true);
             auto* anim=g_native_ghost_idle;
@@ -2340,6 +2352,12 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     }
                     break;
                 }
+            }
+            if(native_motion==wouff::ghost_anim_kind::swim){
+                const auto clip=wouff::select_ghost_swim_clip(pose.swim.state,slot.motion.horizontal,slot.motion.vertical,pose.pitch);
+                if(auto* exact=g_native_ghost_swim[static_cast<std::size_t>(clip)])anim=exact;
+                else if(pose.swim.state==2&&g_native_ghost_swim[static_cast<std::size_t>(wouff::ghost_swim_clip::underwater_forward)])
+                    anim=g_native_ghost_swim[static_cast<std::size_t>(wouff::ghost_swim_clip::underwater_forward)];
             }
             float mantle_position=-1.f;
             auto* phased_mantle=ghost_mantle_animation(pose,native_motion,&mantle_position);
@@ -2481,6 +2499,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     movement.grounded=pawn->Grounded;movement.moving=pawn->IsMoving;movement.jumping=pawn->IsJumping;
                     movement.sprinting=pawn->Sprinting;movement.speed=pawn->Speed;
                     pose.motion=wouff::classify_native_motion(movement,pawn->CharacterVelocity.Z);
+                    if(pose.motion==wouff::ghost_anim_kind::swim&&pawn->SkeletalMesh){
+                        const auto mesh_origin=pawn->SkeletalMesh->K2_GetComponentLocation();
+                        pose.swim=wouff::capture_ghost_swim_visual(pawn->OnWaterSurface,mesh_origin.X-where.X,mesh_origin.Y-where.Y,mesh_origin.Z-where.Z);
+                    }
                 }
                 ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_ghost_token(ctx.map)&&wouff::valid_ghost_pose(pose);
                 g_snap.ghost_eligible=ctx.allowed;
@@ -4717,7 +4739,7 @@ static void snapshot_body()
                     const auto tick_calls = g_tick_calls.load(std::memory_order_relaxed);
                     if (selected_tab==5)
                     {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE — HOST SETTINGS");
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE — SETTINGS");
                         const bool edit_host_rules=s_snap_valid && s_snap.race_countdown_editable;
                         if (!edit_host_rules) {
                             ImGui::TextDisabled("Race rules are controlled by the lobby host.");
@@ -4732,7 +4754,7 @@ static void snapshot_body()
                             ImGui::Text("Native remaining: %d seconds",g_race_remaining_seconds.load());
                             ImGui::TextDisabled("Host B-Hop profile synchronization is not yet available.");
                         } else {
-                        ImGui::TextDisabled("HOST RULES");
+                        ImGui::TextDisabled(s_snap.race_countdown_training_solo?"TRAINING SOLO RULES":"HOST RULES");
                         ImGui::Separator();
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE COUNTDOWN");
                         int duration=g_requested_race_seconds.load();
@@ -4788,7 +4810,7 @@ static void snapshot_body()
                         else if(status<0) ImGui::TextDisabled("GameState read failed; not applied.");
                         else ImGui::TextDisabled("Not applied. Solo or private host Race required.");
                         ImGui::SeparatorText("Race settings");
-                        ImGui::TextDisabled("Host-only Race controls. Use in private lobbies.");
+                        ImGui::TextDisabled(s_snap.race_countdown_training_solo?"Local Training Solo controls.":"Host-only Race controls. Use in private lobbies.");
                         bool height_hud=g_race_height_enabled.load();
                         if(ImGui::Checkbox("Height minimap",&height_hud))g_race_height_enabled.store(height_hud);
                         if(height_hud&&!s_snap.race_height_visible)ImGui::TextDisabled("Waiting for a local character.");

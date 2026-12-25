@@ -59,6 +59,39 @@ inline ghost_anim_kind classify_native_motion(const ghost_native_motion& m,doubl
     if(m.looking&&!moving)return A::look;
     return !moving?A::idle:m.sprinting?A::sprint:m.speed>0.&&m.speed<180.?A::walk:A::run;
 }
+// Exact native clips from the current SDK. Surface and underwater are
+// separate blend spaces; generic substring matching picks the wrong clip.
+enum class ghost_swim_clip : unsigned char { surface_forward, surface_idle, underwater_forward, underwater_up, underwater_down, count };
+inline constexpr std::size_t ghost_swim_clip_count=static_cast<std::size_t>(ghost_swim_clip::count);
+inline constexpr std::string_view ghost_swim_clip_names[]={
+    "Swim_Surface_Forward","Swim_Surface_Idle","Swim_Underwater_Forward","Swim_Underwater_Forward_Up","Swim_Underwater_Forward_Down"};
+static_assert(std::size(ghost_swim_clip_names)==ghost_swim_clip_count);
+inline ghost_swim_clip select_ghost_swim_clip(int state,double horizontal,double vertical,double body_pitch) noexcept {
+    // Older files only record Swim; favor surface unless movement clearly
+    // indicates a dive. Native surface/dive state always has priority.
+    const bool submerged=state==2||(state==0&&std::isfinite(body_pitch)&&std::abs(std::remainder(body_pitch,360.))>25.);
+    if(!submerged)return horizontal<35.?ghost_swim_clip::surface_idle:ghost_swim_clip::surface_forward;
+    if(vertical>80.)return ghost_swim_clip::underwater_up;
+    if(vertical<-80.)return ghost_swim_clip::underwater_down;
+    return ghost_swim_clip::underwater_forward;
+}
+struct ghost_swim_visual {
+    int state=0; // 0 unknown/legacy, 1 surface, 2 submerged
+    bool offset_valid=false;
+    int x=0,y=0,z=0; // quantized world-space mesh origin relative to pawn, cm
+};
+inline bool valid_ghost_swim_visual(const ghost_swim_visual& swim) noexcept {
+    return swim.state>=0&&swim.state<=2&&
+        (!swim.offset_valid?(swim.x==0&&swim.y==0&&swim.z==0):
+            swim.state!=0&&std::hypot(double(swim.x),double(swim.y),double(swim.z))<=400.);
+}
+inline ghost_swim_visual capture_ghost_swim_visual(bool surface,double dx,double dy,double dz) noexcept {
+    ghost_swim_visual result{surface?1:2};
+    if(std::isfinite(dx)&&std::isfinite(dy)&&std::isfinite(dz)&&std::hypot(dx,dy,dz)<=398.){
+        result.offset_valid=true;result.x=static_cast<int>(std::lround(dx));result.y=static_cast<int>(std::lround(dy));result.z=static_cast<int>(std::lround(dz));
+    }
+    return result;
+}
 struct ghost_pose {
     std::uint64_t elapsed_ms{};
     double x{},y{},z{},yaw{};
@@ -67,6 +100,7 @@ struct ghost_pose {
     ghost_anim_kind motion=ghost_anim_kind::unknown;
     int mantle_position_ms=-1; // actual native montage playback time, V6
     float inferred_mantle_progress=-1.f; // playback-only; never serialized
+    ghost_swim_visual swim{}; // V7, only affects swimming visuals
 };
 struct ghost_run {
     std::string map_key, build_key, label;
@@ -78,6 +112,7 @@ struct ghost_run {
     std::optional<ghost_rig> rig;
     bool native_motion=false;
     bool native_mantle_phase=false;
+    bool native_swim_visual=false;
 };
 // GameState CalculateTeamHeight uses (pawn Z - MapLowestHeight Z) / 100.
 // Keep fractional metres for local analysis; never invent a baseline.
@@ -162,7 +197,7 @@ inline int ghost_animation_score(std::string name,ghost_anim_kind kind){
             case ghost_anim_kind::climb:
                 if(has("climb")||has("ladder"))return loop?300:has("idle")?60:180;break;
             case ghost_anim_kind::swim:
-                if(has("swim"))return loop?300:150;break;
+                if(name=="swim_surface_forward")return 1000;if(name=="swim_underwater_forward")return 900;break;
             case ghost_anim_kind::pull:
                 if(has("pull")&&!has("pullup"))return loop?300:150;break;
             case ghost_anim_kind::swing:
@@ -213,7 +248,7 @@ inline bool valid_ghost_token(std::string_view s,std::size_t max=96) {
     return std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'||c=='-';});
 }
 inline bool valid_ghost_pose(const ghost_pose& p) {
-    return valid_ghost_motion(p.motion)&&p.mantle_position_ms>=-1&&p.mantle_position_ms<=60000&&
+    return valid_ghost_motion(p.motion)&&valid_ghost_swim_visual(p.swim)&&(p.swim.state==0||p.motion==ghost_anim_kind::swim)&&p.mantle_position_ms>=-1&&p.mantle_position_ms<=60000&&
         (p.mantle_position_ms<0||ghost_is_mantle(p.motion))&&p.elapsed_ms<=ghost_max_duration_ms&&std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&std::isfinite(p.yaw)&&std::isfinite(p.pitch)&&
            std::abs(p.x)<=1e8&&std::abs(p.y)<=1e8&&std::abs(p.z)<=1e8&&std::abs(p.yaw)<=360.&&std::abs(p.pitch)<=360.;
 }
@@ -261,9 +296,10 @@ inline bool valid_ghost_run(const ghost_run& r) {
     if((r.body_pitch&&!r.body_yaw)||r.poses.front().elapsed_ms!=0||r.poses.front().cut||!valid_ghost_player(r.player)||(r.floor_cm&&!ghost_height_m(0,*r.floor_cm)))return false;
     if(r.native_motion&&(!r.body_pitch||r.rig))return false;
     if(r.native_mantle_phase&&!r.native_motion)return false;
+    if(r.native_swim_visual&&!r.native_mantle_phase)return false;
     if(r.rig&&(!r.body_pitch||!valid_rig(*r.rig,r.poses.back().elapsed_ms)))return false;
     for(std::size_t i=0;i<r.poses.size();++i){
-        if(!valid_ghost_pose(r.poses[i])||(!r.native_mantle_phase&&r.poses[i].mantle_position_ms>=0))return false;
+        if(!valid_ghost_pose(r.poses[i])||(!r.native_mantle_phase&&r.poses[i].mantle_position_ms>=0)||(!r.native_swim_visual&&r.poses[i].swim.state!=0))return false;
         // A sample must have at least 40ms separation; reject duplicate/flooded rows.
         if(i&&(r.poses[i].elapsed_ms<=r.poses[i-1].elapsed_ms||r.poses[i].elapsed_ms-r.poses[i-1].elapsed_ms<40))return false;
     }
@@ -283,10 +319,10 @@ inline bool better_ghost(ghost_rank a,ghost_rank b) noexcept {
 inline bool write_ghost_archive(std::ostream& out,const ghost_run& r){
     if(!valid_ghost_run(r))return false;
     out.imbue(std::locale::classic());
-    out<<(r.native_mantle_phase?"WOUFF_GHOST_V6\n":r.native_motion?"WOUFF_GHOST_V5\n":r.rig?"WOUFF_GHOST_V4\n":r.body_pitch?"WOUFF_GHOST_V3\n":"WOUFF_GHOST_V2\n")<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
+    out<<(r.native_swim_visual?"WOUFF_GHOST_V7\n":r.native_mantle_phase?"WOUFF_GHOST_V6\n":r.native_motion?"WOUFF_GHOST_V5\n":r.rig?"WOUFF_GHOST_V4\n":r.body_pitch?"WOUFF_GHOST_V3\n":"WOUFF_GHOST_V2\n")<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
     const auto summary=summarize_ghost(r);
     out<<summary.duration_ms<<' '<<summary.peak_time_ms<<' '<<summary.peak_z_cm<<' '<<(summary.floor_cm?1:0)<<' '<<summary.floor_cm.value_or(0.)<<' '<<(summary.body_yaw?1:0)<<' '<<encode_ghost_player(summary.player)<<'\n';
-    for(const auto& p:r.poses){out<<p.elapsed_ms<<' '<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.yaw<<' '<<(p.cut?1:0);if(r.body_pitch)out<<' '<<p.pitch;if(r.native_motion)out<<' '<<static_cast<unsigned>(p.motion);if(r.native_mantle_phase)out<<' '<<p.mantle_position_ms;out<<'\n';}
+    for(const auto& p:r.poses){out<<p.elapsed_ms<<' '<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.yaw<<' '<<(p.cut?1:0);if(r.body_pitch)out<<' '<<p.pitch;if(r.native_motion)out<<' '<<static_cast<unsigned>(p.motion);if(r.native_mantle_phase)out<<' '<<p.mantle_position_ms;if(r.native_swim_visual)out<<' '<<p.swim.state<<' '<<(p.swim.offset_valid?1:0)<<' '<<p.swim.x<<' '<<p.swim.y<<' '<<p.swim.z;out<<'\n';}
     if(r.rig){
         out<<"RIG "<<r.rig->mesh<<' '<<r.rig->names.size()<<' '<<r.rig->frames.size()<<'\n';
         for(const auto& name:r.rig->names)out<<name<<'\n';
@@ -314,12 +350,12 @@ struct ghost_preview {
     std::size_t pose_count=0;
     ghost_pose start{};
     std::optional<ghost_summary> summary;
-    bool has_rig=false,native_motion=false,native_mantle_phase=false;
+    bool has_rig=false,native_motion=false,native_mantle_phase=false,native_swim_visual=false;
 };
 inline bool read_ghost_meta(std::istream& in,ghost_preview& p){
     std::string line,extra;
-    if(!ghost_read_line(in,line,32)||(line!="WOUFF_GHOST_V1"&&line!="WOUFF_GHOST_V2"&&line!="WOUFF_GHOST_V3"&&line!="WOUFF_GHOST_V4"&&line!="WOUFF_GHOST_V5"&&line!="WOUFF_GHOST_V6"))return false;
-    p.has_rig=line=="WOUFF_GHOST_V4";p.native_mantle_phase=line=="WOUFF_GHOST_V6";p.native_motion=line=="WOUFF_GHOST_V5"||p.native_mantle_phase;
+    if(!ghost_read_line(in,line,32)||(line!="WOUFF_GHOST_V1"&&line!="WOUFF_GHOST_V2"&&line!="WOUFF_GHOST_V3"&&line!="WOUFF_GHOST_V4"&&line!="WOUFF_GHOST_V5"&&line!="WOUFF_GHOST_V6"&&line!="WOUFF_GHOST_V7"))return false;
+    p.has_rig=line=="WOUFF_GHOST_V4";p.native_swim_visual=line=="WOUFF_GHOST_V7";p.native_mantle_phase=line=="WOUFF_GHOST_V6"||p.native_swim_visual;p.native_motion=line=="WOUFF_GHOST_V5"||p.native_mantle_phase;
     const bool version3=line=="WOUFF_GHOST_V3"||p.has_rig||p.native_motion;
     const bool version2=line=="WOUFF_GHOST_V2"||version3;
     if(!ghost_read_line(in,line,350))return false;
@@ -342,7 +378,7 @@ inline bool read_ghost_meta(std::istream& in,ghost_preview& p){
     }
     return true;
 }
-inline bool read_ghost_pose(std::istream& in,ghost_pose& p,bool version2=false,bool version3=false,bool native_motion=false,bool native_mantle_phase=false){
+inline bool read_ghost_pose(std::istream& in,ghost_pose& p,bool version2=false,bool version3=false,bool native_motion=false,bool native_mantle_phase=false,bool native_swim_visual=false){
     std::string line,extra;
     if(!ghost_read_line(in,line,256))return false;
     std::istringstream row(line);row.imbue(std::locale::classic());
@@ -351,11 +387,12 @@ inline bool read_ghost_pose(std::istream& in,ghost_pose& p,bool version2=false,b
     p.cut=cut!=0;if(version3&&!(row>>p.pitch))return false;
     if(native_motion){unsigned code=0;if(!(row>>code)||(code>=ghost_anim_count&&code!=255))return false;p.motion=static_cast<ghost_anim_kind>(code);}
     if(native_mantle_phase&&!(row>>p.mantle_position_ms))return false;
+    if(native_swim_visual){int valid=0;if(!(row>>p.swim.state>>valid>>p.swim.x>>p.swim.y>>p.swim.z)||(valid!=0&&valid!=1))return false;p.swim.offset_valid=valid==1;}
     return !(row>>extra)&&valid_ghost_pose(p);
 }
 inline std::optional<ghost_preview> read_ghost_preview(std::istream& in){
     ghost_preview p;
-    if(!read_ghost_meta(in,p)||!read_ghost_pose(in,p.start,p.summary.has_value(),p.summary&&p.summary->body_pitch,p.native_motion,p.native_mantle_phase)||p.start.elapsed_ms!=0||p.start.cut)return {};
+    if(!read_ghost_meta(in,p)||!read_ghost_pose(in,p.start,p.summary.has_value(),p.summary&&p.summary->body_pitch,p.native_motion,p.native_mantle_phase,p.native_swim_visual)||p.start.elapsed_ms!=0||p.start.cut)return {};
     return p;
 }
 inline bool ghost_preview_compatible(const ghost_preview& p,std::string_view map,std::string_view build,
@@ -370,11 +407,11 @@ inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
     if(!read_ghost_meta(in,preview))return {};
     ghost_run r{std::move(preview.map_key),std::move(preview.build_key),std::move(preview.label),preview.scripted_tas,{}};
     if(preview.summary){r.floor_cm=preview.summary->floor_cm;r.player=preview.summary->player;r.body_yaw=preview.summary->body_yaw;r.body_pitch=preview.summary->body_pitch;}
-    r.native_motion=preview.native_motion;r.native_mantle_phase=preview.native_mantle_phase;
+    r.native_motion=preview.native_motion;r.native_mantle_phase=preview.native_mantle_phase;r.native_swim_visual=preview.native_swim_visual;
     r.poses.reserve(preview.pose_count);
     for(std::size_t i=0;i<preview.pose_count;++i){
         ghost_pose p;
-        if(!read_ghost_pose(in,p,preview.summary.has_value(),r.body_pitch,r.native_motion,r.native_mantle_phase))return {};
+        if(!read_ghost_pose(in,p,preview.summary.has_value(),r.body_pitch,r.native_motion,r.native_mantle_phase,r.native_swim_visual))return {};
         if(i&&(p.elapsed_ms<=r.poses.back().elapsed_ms||p.elapsed_ms-r.poses.back().elapsed_ms<40))return {};
         r.poses.push_back(p);
     }
@@ -517,6 +554,14 @@ inline std::optional<ghost_pose> ghost_sample(const ghost_run& r,std::uint64_t e
     if(ghost_is_mantle(a.motion)&&a.mantle_position_ms>=0){
         pose.mantle_position_ms=a.mantle_position_ms;
         if(a.motion==b.motion&&b.mantle_position_ms>=a.mantle_position_ms)pose.mantle_position_ms=static_cast<int>(std::lround(a.mantle_position_ms+(b.mantle_position_ms-a.mantle_position_ms)*t));
+    }
+    if(a.motion==ghost_anim_kind::swim){
+        pose.swim=a.swim;
+        if(b.motion==a.motion&&a.swim.offset_valid&&b.swim.offset_valid){
+            pose.swim.x=static_cast<int>(std::lround(a.swim.x+(b.swim.x-a.swim.x)*t));
+            pose.swim.y=static_cast<int>(std::lround(a.swim.y+(b.swim.y-a.swim.y)*t));
+            pose.swim.z=static_cast<int>(std::lround(a.swim.z+(b.swim.z-a.swim.z)*t));
+        }
     }
     return ghost_mantle_phase(r,pose,index-1);
 }

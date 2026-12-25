@@ -37,17 +37,20 @@ inline race_start_result evaluate_race_start(bool host, bool private_confirmed, 
 
 // Native authority is mandatory in gameplay. A local Training world may
 // have an empty NetDriver or missing/stale CustomGI lobby metadata.
+// An authoritative local controller and exactly one player with no remote
+// connection suffice during initial spawn / pawn replacement. The pawn role
+// is diagnostic only; remote clients still fail the native authority gate.
 struct race_countdown_access {
     bool permitted=false, training_solo=false;
 };
 inline race_countdown_access resolve_race_countdown_access(bool game_authority,
-    bool local_controller_authority,bool local_pawn_authority,int active_players,
+    bool local_controller_authority,bool /*local_pawn_authority*/,int active_players,
     bool no_remote_connections,bool standalone,bool spawn_without_lobby,
     bool valid_gi,bool hosting_online) noexcept {
     if(!game_authority)return {};
     const bool host=valid_gi&&hosting_online;
     const bool local_training=!host&&no_remote_connections&&
-        ((local_controller_authority&&local_pawn_authority&&active_players==1)||
+        ((local_controller_authority&&active_players==1)||
          standalone||(valid_gi&&spawn_without_lobby));
     return {host||local_training,local_training};
 }

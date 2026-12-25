@@ -201,6 +201,35 @@ int main(){
     auto legacy_phase=ghost_sample(phase,50);assert(legacy_phase&&legacy_phase->inferred_mantle_progress==.5f);
     auto legacy_end=ghost_sample(phase,100);assert(legacy_end&&legacy_end->inferred_mantle_progress==1.f);
     phase.poses.back().cut=true;assert(ghost_sample(phase,50)->inferred_mantle_progress<0.f);
+    using SC=ghost_swim_clip;
+    assert(select_ghost_swim_clip(1,150.,0.,60.)==SC::surface_forward);
+    assert(select_ghost_swim_clip(1,0.,0.,0.)==SC::surface_idle);
+    assert(select_ghost_swim_clip(2,150.,0.,0.)==SC::underwater_forward);
+    assert(select_ghost_swim_clip(2,150.,120.,0.)==SC::underwater_up);
+    assert(select_ghost_swim_clip(2,150.,-120.,0.)==SC::underwater_down);
+    assert(select_ghost_swim_clip(0,150.,0.,0.)==SC::surface_forward);
+    assert(select_ghost_swim_clip(0,150.,-120.,-45.)==SC::underwater_down);
+    assert(ghost_animation_score("Swim_Surface_Forward",ghost_anim_kind::swim)>0);
+    assert(!ghost_animation_score("Swim_Underwater_Forward_Up",ghost_anim_kind::swim));
+    auto swim_run=*phase_run;swim_run.native_swim_visual=true;
+    for(auto& p:swim_run.poses){p.motion=ghost_anim_kind::swim;p.mantle_position_ms=-1;}
+    swim_run.poses.front().swim=capture_ghost_swim_visual(true,0,10,35);
+    swim_run.poses.back().swim=capture_ghost_swim_visual(false,20,30,-25);
+    std::stringstream v7;assert(write_ghost_archive(v7,swim_run));assert(v7.str().starts_with("WOUFF_GHOST_V7"));
+    auto p7=read_ghost_preview(v7);assert(p7&&p7->native_swim_visual&&p7->start.swim.state==1);
+    v7.clear();v7.seekg(0);auto decoded_swim=read_ghost_archive(v7);
+    assert(decoded_swim&&decoded_swim->poses.back().swim.state==2&&decoded_swim->poses.back().swim.z==-25);
+    auto halfway=ghost_sample(*decoded_swim,50);
+    assert(halfway&&halfway->swim.state==1&&halfway->swim.x==10&&halfway->swim.y==20&&halfway->swim.z==5);
+    assert(halfway->x==ghost_sample(*phase_run,50)->x&&halfway->z==ghost_sample(*phase_run,50)->z);
+    swim_run.poses.back().cut=true;
+    assert(ghost_sample(swim_run,50)->swim.z==35);
+    swim_run.poses.back().cut=false;
+    swim_run.poses.back().swim.z=450;assert(!valid_ghost_run(swim_run));
+    swim_run.poses.back().swim=capture_ghost_swim_visual(false,0,0,9999);
+    assert(!swim_run.poses.back().swim.offset_valid&&valid_ghost_run(swim_run));
+    swim_run.poses.back().motion=ghost_anim_kind::run;assert(!valid_ghost_run(swim_run));
+    assert(!phase_run->native_swim_visual);
     assert(pitch_run->poses.front().motion==ghost_anim_kind::unknown);
 
     assert(ghost_map_display("L_Game02")=="1st Map");

@@ -50,13 +50,25 @@ int main(){
  assert(!resolve_race_countdown_access(true,true,true,2,true,false,false,false,false).permitted);
  assert(!resolve_race_countdown_access(true,true,true,1,false,false,false,false,false).permitted);
  assert(!resolve_race_countdown_access(true,false,true,1,true,false,false,false,false).permitted);
- assert(!resolve_race_countdown_access(true,true,false,1,true,false,false,false,false).permitted);
+ // Exact Training Solo screenshot: authority and controller yes, pawn no,
+ // one player and no remote connection. Permit edits before possession.
+ const auto training_unpossessed=resolve_race_countdown_access(true,true,false,1,true,false,false,false,false);
+ assert(training_unpossessed.permitted&&training_unpossessed.training_solo);
+ assert(!resolve_race_countdown_access(true,true,false,1,false,false,false,false,false).permitted);
+ assert(!resolve_race_countdown_access(true,true,false,2,true,false,false,false,false).permitted);
+ assert(!resolve_race_countdown_access(false,true,false,1,true,false,false,false,false).permitted);
+ assert(!resolve_race_countdown_access(true,false,false,1,true,false,false,false,false).permitted);
  assert(!resolve_race_countdown_access(false,true,true,1,true,true,true,true,true).permitted);
  const auto host=resolve_race_countdown_access(true,false,false,4,false,false,false,true,true);
  assert(host.permitted&&!host.training_solo);
  assert(resolve_race_countdown_access(true,false,false,-1,true,true,false,false,false).training_solo);
  assert(race_countdown_lobby_editable(false,true,false,true));
  assert(!race_countdown_lobby_editable(false,false,false,true));
+ race_countdown_session menu_before_possession;
+ u=menu_before_possession.observe(23,24,true,true,training_unpossessed.permitted,false,false,1800,0,600,training_unpossessed.training_solo,false);
+ assert(u.set_initial&&u.initial==600&&!u.set_remaining);
+ u=menu_before_possession.observe(23,24,true,true,local.permitted,false,false,600,1798,600,local.training_solo,true);
+ assert(u.set_remaining&&u.remaining==598);
  race_countdown_session training;
  u=training.observe(6,7,true,true,local.permitted,true,false,1800,0,600,local.training_solo,true);
  assert(!u.set_remaining&&u.status==0);

@@ -216,6 +216,21 @@ int main(){
     mp.motion=ghost_anim_kind::run;recorded_state.step(cstate,mp,9950,false);recorded_state.stop();
     assert(recorded_state.completed()&&recorded_state.completed()->native_motion);
     assert(recorded_state.completed()->poses.front().motion==ghost_anim_kind::climb);
+    ghost_session swimming;auto swim_context=ec;
+    ghost_pose swim_pose{0,0,0,100,0};
+    swim_pose.motion=ghost_anim_kind::swim;
+    swim_pose.swim=capture_ghost_swim_visual(true,0,0,-12);
+    assert(swimming.arm(swim_context,true,"Swim"));
+    swimming.step(swim_context,swim_pose,10000,true);
+    swim_pose.swim=capture_ghost_swim_visual(false,0,0,-40);swim_pose.z=95;
+    swimming.step(swim_context,swim_pose,10050,false);swimming.stop();
+    auto swim_recorded=swimming.completed();assert(swim_recorded&&swim_recorded->native_swim_visual&&valid_ghost_run(*swim_recorded));
+    assert(swim_recorded->poses.back().swim.state==2);
+    ghost_session swim_partial;assert(swim_partial.arm(swim_context,true,"SwimPartial"));
+    swim_partial.step(swim_context,swim_pose,10200,true);
+    swim_context.body_pitch=false;swim_pose.motion=ghost_anim_kind::unknown;swim_pose.swim={};
+    swim_partial.step(swim_context,swim_pose,10250,false);swim_partial.stop();
+    auto partial_run=swim_partial.completed();assert(partial_run&&valid_ghost_run(*partial_run)&&!partial_run->native_swim_visual);
     ghost_session ranked;
     for(std::size_t i=0;i<ghost_max_active;++i){auto item=*last;item.label="Best_"+std::to_string(i);item.poses.back().z=2000+i*100;assert(ranked.import_run(std::move(item)));}
     assert(ranked.arm(c,true,"Low"));ranked.step(c,{0,0,0,100,0},10000,true);ranked.step(c,{0,0,0,110,0},10050,true);ranked.stop();
