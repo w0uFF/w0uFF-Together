@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.0-beta.1 — Ghost Profiles & Library Stability
+
+- Semantic public version labels with a backward-compatible update manifest and preserved internal build IDs. Ghost settings and selections persist in named profiles; Record is enabled by default, Play is not. Detailed Physics preferences are saved separately from recording actions. True-solo native visuals, ordinary ghost animations, and safer reversible library edits are included. Translucent/solid display replaces the unreliable opacity slider; existing archives are retained.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51719717398) · [Installer and migration fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51719717498) · [Launcher fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51718526699) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51718526653) · [Verified release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-58). True-solo appearance, profile restoration and repeated deletion await in-game feedback.
+
 ## Beta 36-53 packaging correction
 
 - Beta 36-51 and 36-52 were superseded because they contained an earlier native module. The corrected [Beta 36-53 release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-53) uses byte-verified source reconstruction and a compiled-version gate. Existing installations retain their configuration and ghost archives when updating.
