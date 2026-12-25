@@ -24,6 +24,32 @@ int main(){
     assert(*ghost_height_m(100,200)==-1.0);
     assert(!ghost_height_m(NAN,0));
     assert(!ghost_height_m(0,INFINITY));
+    assert(ghost_map_identity("L_Game02",false,"",false,"")=="L_Game02");
+    assert(ghost_map_identity("L_ReturnToHell_P",false,"0",false,"None")=="L_ReturnToHell_P");
+    const auto workshop_a=ghost_map_identity("L_Game02",true,"1234567890",true,"1234567890");
+    const auto workshop_b=ghost_map_identity("L_Game02",true,"1234567891",true,"1234567891");
+    assert(workshop_a=="Workshop_1234567890"&&workshop_b=="Workshop_1234567891"&&workshop_a!=workshop_b);
+    assert(ghost_map_identity("L_Game02",false,"1234567890",false,"")==workshop_a);
+    assert(ghost_map_identity("Wrapper",true,"",true,"1234567890")==workshop_a);
+    assert(ghost_map_identity("L_Game02",true,"123",true,"456").empty());
+    assert(ghost_map_identity("L_Game02",true,"",true,"").empty());
+    assert(ghost_map_identity("UnknownWrapper",false,"",false,"").empty());
+    assert(ghost_map_identity("L_Game02",true,"18446744073709551616",false,"").empty());
+    assert(ghost_map_display(workshop_a)=="Workshop 1234567890");
+    assert(ghost_map_filename("Workshop_18446744073709551615")=="Workshop_18446744073709551615");
+    ghost_run workshop_record{workshop_a,"Build","Run",false,{{0,0,0,300,0}}};
+    assert(ghost_compatible(workshop_record,workshop_a,"Build",{0,0,0,300,0}));
+    assert(!ghost_compatible(workshop_record,workshop_b,"Build",{0,0,0,300,0}));
+    assert(!ghost_compatible(workshop_record,"L_Game02","Build",{0,0,0,300,0}));
+
+    assert(ghost_player_lead_m(1230.,1000.)==2.3);
+    assert(ghost_player_lead_m(1000.,1230.)==-2.3);
+    assert(ghost_player_lead_m(1000.,1000.)==0.);
+    assert(ghost_player_lead_m(1000.,1004.)==0.);
+    assert(!std::signbit(*ghost_player_lead_m(1000.,1004.)));
+    assert(ghost_player_lead_m(-200.,-300.)==1.);
+    assert(!ghost_player_lead_m(NAN,0.));
+    assert(!ghost_player_lead_m(0.,INFINITY));
 
     ghost_run r{"Map_A","SteamBuild_123","Practice_1",false,{{0,0,0,100,170},{50,10,20,110,-170},{100,30,40,130,-160}}};
     assert(valid_ghost_run(r));

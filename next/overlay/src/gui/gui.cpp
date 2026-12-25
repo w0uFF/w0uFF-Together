@@ -80,8 +80,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-50";
-    static constexpr char wouff_display_build[]="Beta 36-50";
+    static constexpr char wouff_build_id[]="DEV-36-53";
+    static constexpr char wouff_display_build[]="Beta 36-53";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -277,10 +277,12 @@ namespace big
     static std::atomic_int g_ghost_limit{10};
     static std::atomic_bool g_ghost_height_hud{true};
     static std::atomic_bool g_ghost_native_mesh{true};
+    static std::atomic_bool g_ghost_physical_pose{false}; // experimental: opt-in for new recordings and playback
+    static std::atomic_int g_ghost_rig_status{0},g_ghost_rig_visual_count{0};
     static std::atomic_bool g_ghost_race_cards{true};
     static std::atomic<float> g_ghost_mesh_opacity{.82f};
     static std::atomic_int g_ghost_mesh_status{0},g_ghost_anim_bits{0};
-    struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double gap_cm=0,height_m=0,best_m=0; bool height_valid=false,native_mesh=false; SDK::FVector2D centre{},top{},bottom{}; bool body=false; };
+    struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double lead_m=0,height_m=0; bool height_valid=false,lead_valid=false,native_mesh=false; SDK::FVector2D centre{},top{},bottom{}; bool body=false; };
     static std::atomic_bool g_race_height_enabled{false}; // Read-only local HUD; independent of game mode.
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_bool g_checkpoint_scan_requested{false};
@@ -1816,6 +1818,53 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // A native visual is a plain Engine SkeletalMeshActor, never a game
     // character, player state or pawn. Opt-in and local session only.
     // The marker is retained on every failure, including unavailable assets.
+    struct native_rig_capture {
+        SDK::USkeletalMesh* asset=nullptr;
+        std::string mesh;
+        std::vector<std::string> names;
+        std::vector<SDK::FName> bones;
+    };
+    static native_rig_capture g_native_rig_capture;
+    static bool capture_rig_frame(SDK::USkeletalMeshComponent* mesh,bool begin){
+        if(!mesh||!mesh->GetSkeletalMeshAsset())return false;
+        auto& cache=g_native_rig_capture;
+        if(begin){
+            cache={};cache.asset=mesh->GetSkeletalMeshAsset();cache.mesh=cache.asset->GetName();
+            if(!wouff::rig_token(cache.mesh))return false;
+            const int count=mesh->GetNumBones();if(count<8||count>256)return false;
+            struct candidate{int index,priority;SDK::FName name;std::string text;};
+            std::vector<candidate> candidates;
+            for(int i=0;i<count;++i){
+                auto name=mesh->GetBoneName(i);if(name.IsNone())continue;
+                auto text=name.ToString();if(!wouff::rig_token(text))continue;
+                const int priority=wouff::rig_bone_priority(text);
+                if(priority)candidates.push_back({i,priority,name,std::move(text)});
+            }
+            if(candidates.size()<8)return false;
+            std::stable_sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.priority>b.priority;});
+            if(candidates.size()>wouff::ghost_rig_max_bones)candidates.resize(wouff::ghost_rig_max_bones);
+            std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return a.index<b.index;});
+            for(const auto& bone:candidates){cache.names.push_back(bone.text);cache.bones.push_back(bone.name);}
+        }
+        if(cache.asset!=mesh->GetSkeletalMeshAsset()||cache.bones.empty())return false;
+        wouff::ghost_rig_frame frame;
+        for(std::size_t i=0;i<cache.bones.size();++i){
+            const auto v=mesh->GetBoneTransform(cache.bones[i],SDK::ERelativeTransformSpace::RTS_ParentBoneSpace);
+            wouff::ghost_rig_transform t;
+            t.translation={v.Translation.X,v.Translation.Y,v.Translation.Z};
+            t.rotation={v.Rotation.X,v.Rotation.Y,v.Rotation.Z,v.Rotation.W};
+            t.scale={v.Scale3D.X,v.Scale3D.Y,v.Scale3D.Z};
+            auto encoded=wouff::encode_rig_bone(t);if(!encoded)return false;frame.bones[i]=*encoded;
+        }
+        return g_ghost_session.record_rig_frame(cache.mesh,cache.names,frame);
+    }
+    static bool safe_capture_rig_frame(SDK::USkeletalMeshComponent* mesh,bool begin) noexcept{
+        try{return capture_rig_frame(mesh,begin);}catch(...){return false;}
+    }
+    static bool guarded_capture_rig_frame(SDK::USkeletalMeshComponent* mesh,bool begin) noexcept{
+        __try{return safe_capture_rig_frame(mesh,begin);}
+        __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+    }
     struct native_ghost_part {
         SDK::USkeletalMeshComponent* component=nullptr;
         SDK::USkeletalMeshComponent* source=nullptr;
@@ -1832,6 +1881,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         wouff::ghost_motion_state motion{};
         std::array<native_ghost_part,8> parts{};std::size_t part_count=0;
         std::uint64_t previous_ms=0;
+        SDK::UPoseableMeshComponent* physical=nullptr;int physical_index=-1;
+        std::shared_ptr<const wouff::ghost_run> rig_run;
+        std::array<SDK::FName,wouff::ghost_rig_max_bones> rig_names{},rig_parents{};
+        ULONGLONG rig_updated=0;bool rig_blocked=false;
     };
     static native_ghost_slot g_native_ghost_slots[wouff::ghost_max_active]{};
     static SDK::UWorld* g_native_ghost_world=nullptr;
@@ -1912,7 +1965,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_ghost_anim_bits.store((g_native_ghost_idle?1:0)|(g_native_ghost_run?2:0)|(g_native_ghost_air?4:0)|(g_native_ghost_fall?8:0));
         }
     }
-    static void update_visual_material(SDK::USkeletalMeshComponent* component,int colour_slot,float opacity){
+    static void update_visual_material(SDK::UMeshComponent* component,int colour_slot,float opacity){
         static constexpr SDK::FLinearColor colours[]={{1.f,.65f,.2f,1.f},{.32f,.83f,1.f,1.f},{.74f,.57f,1.f,1.f},{.42f,1.f,.63f,1.f},{1.f,.36f,.51f,1.f},{.64f,.74f,1.f,1.f},{.95f,.91f,.52f,1.f},{.29f,.79f,.75f,1.f},{.94f,.57f,.87f,1.f},{.75f,.88f,.43f,1.f}};
         auto tint=colours[colour_slot];tint.A=opacity;
         static const auto tint_name=SDK::UKismetStringLibrary::Conv_StringToName(SDK::FString(L"Tint"));
@@ -1934,7 +1987,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         }
     }
     template<class MaterialState>
-    static bool set_ghost_materials(SDK::USkeletalMeshComponent* component,SDK::USkeletalMeshComponent* source,MaterialState& slot,int colour_slot,float opacity,bool initialize=false){
+    static bool set_ghost_materials(SDK::UMeshComponent* component,SDK::UMeshComponent* source,MaterialState& slot,int colour_slot,float opacity,bool initialize=false){
         if(!component||!source)return false;
         const int count=component->GetNumMaterials();
         if(count<1||count>32)return false;
@@ -2023,6 +2076,85 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         attach_ghost_followers(actor,component,source,slot,colour_slot,slot.opacity);
         actor->SetActorHiddenInGame(false);slot.renewed=::GetTickCount64();return actor;
     }
+    // A standalone poseable mesh is visual-only. The ordinary animated body
+    // remains ready as a fallback whenever the optional recorded track fails.
+    static void restore_animated_ghost(native_ghost_slot& slot){
+        auto* actor=valid_visual_actor(slot);if(!actor)return;
+        auto* body=actor->SkeletalMeshComponent;if(!body)return;
+        for(std::size_t i=0;i<slot.part_count;++i){auto& part=slot.parts[i];
+            if(part.component&&SDK::UObject::GObjects->GetByIndex(part.index)==part.component)
+                part.component->SetLeaderPoseComponent(body,true,false);
+        }
+        body->SetVisibility(true,false);body->SetComponentTickEnabled(true);
+        if(slot.physical&&SDK::UObject::GObjects->GetByIndex(slot.physical_index)==slot.physical){
+            slot.physical->SetVisibility(false,false);slot.physical->K2_DestroyComponent(slot.physical);
+        }
+        slot.physical=nullptr;slot.physical_index=-1;slot.rig_run.reset();slot.rig_blocked=true;slot.opacity=-1.f;
+    }
+    static bool create_physical_ghost(native_ghost_slot& slot,SDK::USkeletalMeshComponent* source,int colour_slot,
+                                      std::shared_ptr<const wouff::ghost_run> run){
+        auto* actor=valid_visual_actor(slot);
+        if(!actor||!source||!run||!run->rig||!source->GetSkeletalMeshAsset()||run->rig->mesh!=source->GetSkeletalMeshAsset()->GetName())return false;
+        const auto& rig=*run->rig;
+        const int bones=source->GetNumBones();if(bones<8||bones>256||rig.names.empty()||rig.names.size()>wouff::ghost_rig_max_bones)return false;
+        std::array<bool,wouff::ghost_rig_max_bones> found{};
+        for(int i=0;i<bones;++i){
+            const auto name=source->GetBoneName(i);const auto text=name.ToString();
+            for(std::size_t j=0;j<rig.names.size();++j)if(text==rig.names[j]){
+                slot.rig_names[j]=name;slot.rig_parents[j]=source->GetParentBone(name);found[j]=true;
+            }
+        }
+        for(std::size_t j=0;j<rig.names.size();++j)if(!found[j])return false;
+        auto* body=actor->SkeletalMeshComponent;
+        auto* cls=SDK::UPoseableMeshComponent::StaticClass();if(!body||!cls)return false;
+        const auto identity=SDK::UKismetMathLibrary::MakeTransform(SDK::FVector{},SDK::FRotator{},SDK::FVector{1.,1.,1.});
+        auto* raw=actor->AddComponentByClass(cls,true,identity,true);
+        if(!raw||!raw->IsA(cls))return false;
+        auto* visual=static_cast<SDK::UPoseableMeshComponent*>(raw);
+        visual->SetVisibility(false,false);visual->SetIsReplicated(false);
+        visual->SetGenerateOverlapEvents(false);visual->SetCollisionEnabled(SDK::ECollisionEnabled::NoCollision);visual->SetCastShadow(false);
+        visual->SetSkinnedAssetAndUpdate(source->GetSkeletalMeshAsset(),true);
+        actor->FinishAddComponent(visual,true,identity);
+        visual->SetGenerateOverlapEvents(false);visual->SetCollisionEnabled(SDK::ECollisionEnabled::NoCollision);visual->SetSimulatePhysics(false);
+        if(!visual->K2_AttachToComponent(body,SDK::FName{},SDK::EAttachmentRule::KeepRelative,SDK::EAttachmentRule::KeepRelative,SDK::EAttachmentRule::KeepRelative,false)||
+           visual->GetCollisionEnabled()!=SDK::ECollisionEnabled::NoCollision||visual->GetNumBones()!=bones||
+           !set_ghost_materials(visual,source,slot,colour_slot,g_ghost_mesh_opacity.load(),true)){
+            visual->K2_DestroyComponent(visual);return false;
+        }
+        visual->K2_SetRelativeTransform(identity,false,nullptr,true);
+        visual->SetComponentTickEnabled(true);
+        visual->VisibilityBasedAnimTickOption=SDK::EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+        slot.physical=visual;slot.physical_index=visual->Index;slot.rig_run=std::move(run);slot.rig_updated=0;
+        return true;
+    }
+    static bool apply_physical_ghost(native_ghost_slot& slot,std::uint64_t elapsed,ULONGLONG now){
+        auto* actor=valid_visual_actor(slot);auto* visual=slot.physical;
+        if(!actor||!visual||!slot.rig_run||!slot.rig_run->rig||
+           SDK::UObject::GObjects->GetByIndex(slot.physical_index)!=visual)return false;
+        if(slot.rig_updated&&now-slot.rig_updated<50)return true; // cap reflected calls to 20 Hz
+        auto sample=wouff::sample_rig(*slot.rig_run->rig,elapsed);if(!sample)return false;
+        for(std::size_t i=0;i<sample->count;++i){
+            const auto& t=sample->bones[i];SDK::FTransform local{};
+            local.Translation={t.translation[0],t.translation[1],t.translation[2]};
+            local.Rotation={t.rotation[0],t.rotation[1],t.rotation[2],t.rotation[3]};
+            local.Scale3D={t.scale[0],t.scale[1],t.scale[2]};
+            // The public Blueprint setter accepts component-space transforms.
+            // Compose with the current parent so it derives the recorded local pose.
+            const auto parent=slot.rig_parents[i];
+            const auto component=parent.IsNone()?local:SDK::UKismetMathLibrary::ComposeTransforms(local,
+                visual->GetBoneTransformByName(parent,SDK::EBoneSpaces::ComponentSpace));
+            visual->SetBoneTransformByName(slot.rig_names[i],component,SDK::EBoneSpaces::ComponentSpace);
+        }
+        if(!slot.rig_updated){
+            auto* body=actor->SkeletalMeshComponent;body->SetVisibility(false,false);body->SetComponentTickEnabled(false);
+            for(std::size_t i=0;i<slot.part_count;++i){auto& part=slot.parts[i];
+                if(part.component&&SDK::UObject::GObjects->GetByIndex(part.index)==part.component)
+                    part.component->SetLeaderPoseComponent(visual,true,false);
+            }
+            visual->SetVisibility(true,false);visual->SetHiddenInGame(false,false);
+        }
+        slot.rig_updated=now;return true;
+    }
     static void update_native_ghost_visuals(SDK::UWorld* world,SDK::ABP_Character_C* pawn){
         // On level travel do not dereference previous-world objects. Their
         // short lifespan and world teardown own cleanup.
@@ -2042,6 +2174,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         if(available)prepare_visual_assets(pawn->SkeletalMesh);
         const bool show=available&&g_snap.ghost_status.visible>0;
         if(!show){
+            g_ghost_rig_visual_count.store(0);
             for(auto& slot:g_native_ghost_slots)remove_visual(slot);
             g_ghost_mesh_status.store(requested&&wants_visual&&!permitted?3:0);return;
         }
@@ -2057,7 +2190,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         const auto dx=source_pos.X-pawn_pos.X,dy=source_pos.Y-pawn_pos.Y,dz=source_pos.Z-pawn_pos.Z;
         if(!std::isfinite(dx)||!std::isfinite(dy)||!std::isfinite(dz)||std::hypot(dx,dy,dz)>400.)return;
         bool seen[wouff::ghost_max_active]{};
-        int displayed=0; const auto now=::GetTickCount64();
+        int displayed=0,physical_count=0; const auto now=::GetTickCount64();
+        const bool physical_enabled=g_ghost_physical_pose.load();
         for(size_t i=0;i<g_snap.ghost_status.visible;++i){
             const auto& marker=g_snap.ghost_status.ghosts[i];
             if(marker.slot<0||marker.slot>=static_cast<int>(wouff::ghost_max_active))continue;
@@ -2075,10 +2209,15 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 actor=spawn_visual(world,slot,location,rotation,source_scale,marker.slot,source);
             }
             if(!actor){slot.blocked=true;continue;}
+            if(physical_enabled&&physical_count<2&&!slot.physical&&!slot.rig_blocked){
+                auto run=g_ghost_session.playback_run(static_cast<std::size_t>(marker.slot));
+                if(!run||!run->rig||!create_physical_ghost(slot,source,marker.slot,std::move(run)))slot.rig_blocked=true;
+            }
+            if(slot.physical&&(!physical_enabled||physical_count>=2))restore_animated_ghost(slot);
             if(actor->bReplicates||actor->GetActorEnableCollision()){remove_visual(slot);slot.blocked=true;continue;}
             if(now-slot.renewed>=1000){actor->SetLifeSpan(3.f);slot.renewed=now;}
             const float opacity=g_ghost_mesh_opacity.load();
-            if(actor->SkeletalMeshComponent&&opacity!=slot.opacity&&!set_ghost_materials(actor->SkeletalMeshComponent,source,slot,marker.slot,opacity)){remove_visual(slot);slot.blocked=true;continue;}
+            if(actor->SkeletalMeshComponent&&opacity!=slot.opacity&&!set_ghost_materials(slot.physical?static_cast<SDK::UMeshComponent*>(slot.physical):static_cast<SDK::UMeshComponent*>(actor->SkeletalMeshComponent),source,slot,marker.slot,opacity)){remove_visual(slot);slot.blocked=true;continue;}
             for(std::size_t part_index=0;part_index<slot.part_count;++part_index){
                 auto& part=slot.parts[part_index];if(!part.component||part.opacity==opacity)continue;
                 auto& objects=*(SDK::UObject::GObjects);
@@ -2105,6 +2244,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const SDK::FVector location{pose.x,pose.y,pose.z+slot.zoffset};
             const SDK::FRotator rotation{slot.pitch,slot.heading,0.};
             actor->K2_SetActorLocationAndRotation(location,rotation,false,nullptr,true);
+            if(slot.physical){
+                if(apply_physical_ghost(slot,pose.elapsed_ms,now))++physical_count;
+                else restore_animated_ghost(slot);
+            }
             auto* anim=g_native_ghost_idle;
             switch(slot.motion.kind){
                 case wouff::ghost_anim_kind::run: if(g_native_ghost_run)anim=g_native_ghost_run;break;
@@ -2112,7 +2255,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 case wouff::ghost_anim_kind::fall: if(g_native_ghost_fall)anim=g_native_ghost_fall;else if(g_native_ghost_air)anim=g_native_ghost_air;break;
                 default:break;
             }
-            if(anim&&actor->SkeletalMeshComponent){
+            if(!slot.physical&&anim&&actor->SkeletalMeshComponent){
                 // Play the selected asset through Unreal's single-node animator.
                 // Repeated snapshots must not reinitialize or freeze the clip.
                 if(anim!=slot.animation){actor->SkeletalMeshComponent->PlayAnimation(anim,true);slot.animation=anim;slot.anim_rate=1.f;}
@@ -2123,17 +2266,20 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             ++displayed;
         }
         for(size_t i=0;i<wouff::ghost_max_active;++i)if(!seen[i])remove_visual(g_native_ghost_slots[i]);
-        g_ghost_mesh_status.store(displayed>0?1:2);
+        g_ghost_rig_visual_count.store(physical_count);g_ghost_mesh_status.store(displayed>0?1:2);
+    }
+    static void reset_native_ghost_visual_error() noexcept{
+        g_ghost_native_mesh.store(false);g_ghost_mesh_status.store(4);g_ghost_rig_visual_count.store(0);
+        // Do not touch stale native pointers; mesh actors expire automatically.
+        for(auto& slot:g_native_ghost_slots)slot={};
+        for(int i=0;i<g_snap.ghost_projection_count;++i)g_snap.ghost_projections[i].native_mesh=false;
+    }
+    static void safe_update_native_ghost_visuals(SDK::UWorld* world,SDK::ABP_Character_C* pawn) noexcept{
+        try{update_native_ghost_visuals(world,pawn);}catch(...){reset_native_ghost_visual_error();}
     }
     static void guarded_native_ghost_visuals(SDK::UWorld* world,SDK::ABP_Character_C* pawn) noexcept {
-        __try {update_native_ghost_visuals(world,pawn);}
-        __except(EXCEPTION_EXECUTE_HANDLER){
-            g_ghost_native_mesh.store(false);g_ghost_mesh_status.store(4);
-            // Do not touch suspect object pointers in an exception handler;
-            // mesh actors expire automatically.
-            for(auto& slot:g_native_ghost_slots)slot={};
-            for(int i=0;i<g_snap.ghost_projection_count;++i)g_snap.ghost_projections[i].native_mesh=false;
-        }
+        __try {safe_update_native_ghost_visuals(world,pawn);}
+        __except(EXCEPTION_EXECUTE_HANDLER){reset_native_ghost_visual_error();}
     }
 
     // Practice ghosts are recorded poses only: never create an Unreal pawn,
@@ -2178,7 +2324,15 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     cached_world=world;cached_index=world->Index;map=world->GetName();
                 }
                 ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.native_teleport=pawn->IsRecentlyTeleported;
-                ctx.map=map;ctx.build="SDK_27499314";ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();ctx.has_gameplay_wings=pawn->HasWings;
+                auto bounded_id=[](const SDK::FString& value)->std::string{
+                    if(value.Num()<0||value.Num()>21)return "Invalid";
+                    return value.ToString();
+                };
+                const auto* gi=world->OwningGameInstance&&world->OwningGameInstance->IsA(SDK::UCustomGI_C::StaticClass())?
+                    static_cast<SDK::UCustomGI_C*>(world->OwningGameInstance):nullptr;
+                ctx.map=wouff::ghost_map_identity(map,game->InMod,bounded_id(game->SteamUGC_ID),
+                    gi&&gi->InMod,gi?bounded_id(gi->UGC_ID):std::string{});
+                ctx.build="SDK_27499314";ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();ctx.has_gameplay_wings=pawn->HasWings;
                 const auto where=g_snap.pawn_location;
                 double yaw=0,pitch=0;
                 if(command||active||g_ghost_prearm.pending()){
@@ -2207,9 +2361,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const auto now=::GetTickCount64();
             const int begin=g_ghost_prearm.observe(live,ctx.allowed,now);
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
-            static std::array<double,wouff::ghost_max_active> ghost_best_z{};
             if(begin){
-                ghost_best_z.fill(-1e9);
                 const bool from_automatic=automatic_pending;automatic_pending=false;
                 char nickname[97]{};
                 if(try_ghost_player_name(pawn,nickname,sizeof(nickname))&&wouff::valid_ghost_player(nickname))ctx.player=nickname;
@@ -2225,14 +2377,21 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             if(!ctx.allowed||!live){g_snap.ghost_status=g_ghost_session.status();return;}
             g_snap.ghost_status=g_ghost_session.step(ctx,pose,now,begin!=0,false,wouff::ghost_max_active);
+            if(begin)g_ghost_rig_status.store(0);
+            if(g_snap.ghost_status.state==G::running_record&&g_ghost_physical_pose.load()&&g_ghost_session.rig_capture_due()){
+                if(guarded_capture_rig_frame(pawn->SkeletalMesh,begin!=0))g_ghost_rig_status.store(1);
+                else{g_ghost_session.disable_rig_capture();g_ghost_rig_status.store(2);}
+            }
+
             const double map_floor=g_snap.ghost_floor_cm;
             const bool height_valid=g_snap.ghost_floor_valid;
             const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
             for(size_t i=0;i<g_snap.ghost_status.visible;++i){
                 const auto& m=g_snap.ghost_status.ghosts[i];
                 auto& p=g_snap.ghost_projections[g_snap.ghost_projection_count++];
-                p={};p.slot=m.slot;p.scripted=m.scripted;p.gap_cm=m.pose.z-pose.z;auto& best=ghost_best_z[static_cast<size_t>(m.slot)];best=std::max(best,m.pose.z);
-                if(height_valid){const auto height=wouff::ghost_height_m(m.pose.z,map_floor);p.height_valid=height.has_value();p.height_m=height.value_or(0.);p.best_m=wouff::ghost_height_m(best,map_floor).value_or(p.height_m);}
+                p={};p.slot=m.slot;p.scripted=m.scripted;
+                const auto lead=wouff::ghost_player_lead_m(pose.z,m.pose.z);p.lead_valid=lead.has_value();p.lead_m=lead.value_or(0.);
+                if(height_valid){const auto height=wouff::ghost_height_m(m.pose.z,map_floor);p.height_valid=height.has_value();p.height_m=height.value_or(0.);}
                 const SDK::FVector point{m.pose.x,m.pose.y,m.pose.z};
                 p.visible=controller->ProjectWorldLocationToScreen(point,&p.centre,true)&&
                     std::isfinite(p.centre.X)&&std::isfinite(p.centre.Y)&&std::abs(p.centre.X)<1e6&&std::abs(p.centre.Y)<1e6;
@@ -3090,6 +3249,7 @@ static void snapshot_body()
         }
         try{
             std::vector<wouff::ghost_run> selected;
+            size_t rig_bytes=0;
             const size_t per_map=static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,10));
             const size_t limit=manual?wouff::ghost_max_active:wouff::ghost_max_staged;
             std::unordered_map<std::string,size_t> map_counts;
@@ -3113,6 +3273,11 @@ static void snapshot_body()
                    run->scripted_tas!=candidate.preview.scripted_tas){
                     if(manual){g_ghost_archive_status="A selected archive could not be fully validated. Refresh and choose again.";return false;}
                     continue;
+                }
+                if(run->rig){
+                    const size_t bytes=run->rig->frames.size()*sizeof(wouff::ghost_rig_frame);
+                    if(bytes>64ull*1024*1024-rig_bytes)run->rig.reset(); // playback-only fallback
+                    else rig_bytes+=bytes;
                 }
                 const bool duplicate=std::any_of(selected.begin(),selected.end(),[&](const auto& item){
                     return item.map_key==run->map_key&&item.build_key==run->build_key&&item.label==run->label;});
@@ -3374,7 +3539,9 @@ static void snapshot_body()
         using S=wouff::ghost_state;
         const bool active=state==S::armed_record||state==S::armed_play||state==S::running_record||state==S::running_play;
         const bool pending=g_ghost_pending.load()!=0||g_ghost_command.load()==1||g_ghost_command.load()==2;
-        ImGui::TextWrapped("Shared across all game modes. Prepare in the lobby; you can change your ghost selection until the native start, even when armed.");
+        ImGui::TextWrapped("Shared across game modes. Ghost playback is locked to the exact official map or Workshop item ID.");
+        if(snapshot.ghost_eligible&&snapshot.ghost_map[0])ImGui::Text("Current map: %s",wouff::ghost_map_display(snapshot.ghost_map).c_str());
+        else ImGui::TextDisabled("Map identity is checked at GO; unknown Workshop maps cannot play ghosts.");
         const int request=g_ghost_command.load()?g_ghost_command.load():g_ghost_pending.load();
         const bool armed_record=request==1||g_ghost_auto_record_enabled.load();
         const bool armed_play=request==2||g_ghost_auto_play_enabled.load();
@@ -3407,6 +3574,13 @@ static void snapshot_body()
             model=display_mode==0;g_ghost_native_mesh.store(model);
         }
         ImGui::TextDisabled("3D is the default. Falls back to markers if unavailable.");
+        bool physical_pose=g_ghost_physical_pose.load();
+        if(ImGui::Checkbox("Recorded physical pose (experimental)",&physical_pose))g_ghost_physical_pose.store(physical_pose);
+        if(physical_pose){
+            ImGui::TextWrapped("Enable before GO to record real skeletal movement at 10 Hz. Up to two compatible ghosts use physical pose playback; older runs use animations.");
+            ImGui::TextDisabled("Pose capture: %s | Physical ghosts: %d",g_ghost_rig_status.load()==1?"Recording":g_ghost_rig_status.load()==2?"Unavailable; position recording continues":"Waiting for GO",g_ghost_rig_visual_count.load());
+        }
+
         const char* model_states[]={"Off / waiting for playback","Native visual mesh active","No compatible translucent material / animation; using markers","Native mesh unavailable in this session","Native visual error; using markers","Discovering loaded visual assets; using markers"};
         ImGui::TextDisabled("%s",model_states[std::clamp(g_ghost_mesh_status.load(),0,5)]);
         if(model){const int bits=g_ghost_anim_bits.load();ImGui::TextDisabled("Animations: Idle %s | Run %s | Jump %s | Fall %s",bits&1?"OK":"...",bits&2?"OK":"...",bits&4?"OK":"...",bits&8?"OK":"...");}
@@ -3415,6 +3589,7 @@ static void snapshot_body()
         ImGui::TextDisabled("100%% uses original materials. Lower opacity depends on the native translucent material.");
         bool cards=g_ghost_race_cards.load();
         if(ImGui::Checkbox("Show ghost height cards",&cards))g_ghost_race_cards.store(cards);
+        ImGui::TextDisabled("Your delta: positive = above the ghost, negative = below.");
         draw_hud_placement_controls("Customize ghost card placement",ghost_cards_placement);
         bool height_hud=g_ghost_height_hud.load();
         if(ImGui::Checkbox("Show ghost session status",&height_hud))g_ghost_height_hud.store(height_hud);
@@ -3444,6 +3619,7 @@ static void snapshot_body()
             for(size_t i=0;i<g_ghost_candidates.size();++i){
                 auto& candidate=g_ghost_candidates[i];
                 const bool matches=candidate.preview.build_key=="SDK_27499314";
+                const bool other_map=snapshot.ghost_eligible&&candidate.preview.map_key!=snapshot.ghost_map;
                 if(g_ghost_compatible_only&&!matches&&!candidate.selected)continue;
                 ImGui::PushID(static_cast<int>(i));
                 const bool unavailable=!candidate.selected&&count>=wouff::ghost_max_active;
@@ -3456,7 +3632,7 @@ static void snapshot_body()
                 ImGui::SameLine();
                 const auto display=ghost_display_label(candidate,snapshot);
                 ImGui::TextUnformatted(display.c_str());
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s (%zu samples)%s",candidate.preview.label.c_str(),candidate.preview.pose_count,matches?"":" / different SDK; export only");
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s (%zu samples)%s%s",candidate.preview.label.c_str(),candidate.preview.pose_count,matches?"":" / different SDK; export only",other_map?" / different map; no playback here":"");
                 ImGui::PopID();
             }
         }
@@ -3489,7 +3665,7 @@ static void snapshot_body()
         }else if(state==S::running_play){
             if(ImGui::Button("Stop playback"))g_ghost_command.store(3);
         }
-        ImGui::TextDisabled("Map / SDK / start position must match; PAK physics may differ.");
+        ImGui::TextDisabled("Exact map / Workshop ID, SDK and start position must match. PAK physics may differ.");
         if(!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
         if(!active&&g_ghost_save_failed&&snapshot.ghost_status.completion>0&&ImGui::Button("Retry save last run"))save_completed_ghost(snapshot.ghost_status.completion,true);
     }
@@ -3515,12 +3691,17 @@ static void snapshot_body()
             char name[48]{};std::snprintf(name,sizeof(name),"GHOST %d%s",slot+1,preview?" / PREVIEW":"");
             draw->AddText({origin.x+15.f,y+7.f},colour,name);
             draw->AddText({origin.x+15.f,y+28.f},IM_COL32(225,227,233,255),"CURRENT");
-            draw->AddText({origin.x+15.f,y+48.f},IM_COL32(225,227,233,255),"GHOST BEST");
-            char cur[32]{},best[32]{};
-            if(preview||g.height_valid){std::snprintf(cur,sizeof(cur),"%.1f m",preview?0.:g.height_m);std::snprintf(best,sizeof(best),"%.1f m",preview?0.:g.best_m);}
-            else{std::snprintf(cur,sizeof(cur),"N/A");std::snprintf(best,sizeof(best),"N/A");}
+            draw->AddText({origin.x+15.f,y+48.f},IM_COL32(225,227,233,255),"YOUR DELTA");
+            char cur[32]{},delta[32]{};
+            if(preview||g.height_valid)std::snprintf(cur,sizeof(cur),"%.1f m",preview?0.:g.height_m);
+            else std::snprintf(cur,sizeof(cur),"N/A");
+            const double lead=preview?0.:g.lead_m;
+            if(preview||g.lead_valid)std::snprintf(delta,sizeof(delta),lead==0.?"%.1f m":"%+.1f m",lead);
+            else std::snprintf(delta,sizeof(delta),"N/A");
+            const ImU32 delta_colour=(preview||!g.lead_valid||lead==0.)?IM_COL32(225,227,233,255):
+                lead>0.?IM_COL32(114,221,151,255):IM_COL32(244,111,111,255);
             draw->AddText({origin.x+width-12.f-ImGui::CalcTextSize(cur).x,y+28.f},colour,cur);
-            draw->AddText({origin.x+width-12.f-ImGui::CalcTextSize(best).x,y+48.f},colour,best);
+            draw->AddText({origin.x+width-12.f-ImGui::CalcTextSize(delta).x,y+48.f},delta_colour,delta);
         }
     }
 
@@ -4238,7 +4419,7 @@ static void snapshot_body()
                     ImGui::TextDisabled("NAVIGATION");
                     if (ImGui::Selectable("01  Training", selected_tab==0)) selected_tab=0;
                     if (ImGui::Selectable("02  Flight", selected_tab==1)) selected_tab=1;
-                    if (ImGui::Selectable("03  Visuals", selected_tab==2)) selected_tab=2;
+                    if (ImGui::Selectable("03  HUD", selected_tab==2)) selected_tab=2;
                     if (ImGui::Selectable("04  Race", selected_tab==5)) selected_tab=5;
                     if (ImGui::Selectable("05  Ghosts", selected_tab==9)) selected_tab=9;
                     if (ImGui::Selectable("06  B-Hop", selected_tab==7)) selected_tab=7;
@@ -4663,7 +4844,7 @@ static void snapshot_body()
                     }
                     else
                     {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "VISUALS / DEBUG");
+                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "HUD / OVERLAYS");
                         bool input_overlay=g_input_overlay_requested.load();
                         if(ImGui::Checkbox("Enable local Input Overlay",&input_overlay)){
                             g_input_overlay_requested.store(input_overlay);g_input_wheel_up_until.store(0);g_input_wheel_down_until.store(0);g_mouse_raw_x.store(0);g_mouse_raw_y.store(0);g_mouse_raw_last.store(0);
@@ -4672,9 +4853,6 @@ static void snapshot_body()
                         ImGui::TextDisabled("Optional overlays; nothing enabled automatically.");
                         draw_hud_placement_controls("Customize input overlay placement",input_hud_placement);
                         ImGui::TextDisabled("Open INSERT and drag a HUD by its title. Positions save automatically.");
-                        bool hitboxes=wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug);
-                        if(ImGui::Checkbox("Enable Hitbox Debug",&hitboxes))
-                            wouff::feature_registry::set(wouff::feature_id::hitbox_debug,hitboxes);
                         bool coords=wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud);
                         if(ImGui::Checkbox("Enable Coordinates HUD",&coords))
                             wouff::feature_registry::set(wouff::feature_id::coordinates_hud,coords);

@@ -85,7 +85,7 @@ class ghost_session {
     ghost_state state_=ghost_state::idle;
     std::uint64_t start_ms_=0,completion_=0,last_elapsed_=0;
     std::string label_;
-    bool play_enabled_=true,bank_pinned_=false,pending_cut_=false,pending_fly_=false;
+    bool play_enabled_=true,bank_pinned_=false,pending_cut_=false,pending_fly_=false,rig_cut_=false,rig_disabled_=false;
     static bool valid(const ghost_context& c) {
         return c.allowed&&c.world>=0&&c.pawn>=0&&c.mode>=0&&c.mode<=5&&valid_ghost_token(c.map)&&valid_ghost_token(c.build);
     }
@@ -95,7 +95,7 @@ class ghost_session {
     static bool active(ghost_state s) {
         return s==ghost_state::armed_record||s==ghost_state::armed_play||s==ghost_state::running_record||s==ghost_state::running_play;
     }
-    void clear_active(ghost_state next){current_.reset();playing_.clear();pending_cut_=false;pending_fly_=false;state_=next;last_elapsed_=0;}
+    void clear_active(ghost_state next){current_.reset();playing_.clear();pending_cut_=false;pending_fly_=false;rig_cut_=false;rig_disabled_=false;state_=next;last_elapsed_=0;}
     bool remember(std::shared_ptr<const ghost_run> run) {
         if(!run||!valid_ghost_run(*run))return false;
         for(const auto& item:bank_)if(item->label==run->label&&item->map_key==run->map_key&&item->build_key==run->build_key)return false;
@@ -115,6 +115,7 @@ class ghost_session {
     }
     bool finish_recording(ghost_state final_state=ghost_state::saved) {
         if(!current_||current_->poses.size()<2)return false;
+        if(current_->rig&&(!current_->body_pitch||current_->rig->frames.size()<2))current_->rig.reset();
         auto run=std::make_shared<const ghost_run>(std::move(*current_));
         if(!bank_pinned_&&!assisted_ghost_label(run->label)&&!remember(run))return false;
         completed_=run;++completion_;clear_active(final_state);return true;
@@ -237,7 +238,7 @@ public:
                 if(current_->poses.size()>=ghost_max_poses||(discontinuous&&observed.mode!=5&&!observed.native_teleport&&!pending_cut_&&!pending_fly_)){
                     interrupt_recording();return frame();
                 }
-                pose.cut=discontinuous||pending_cut_;pending_cut_=false;pending_fly_=observed.assisted_fly;
+                pose.cut=discontinuous||pending_cut_;rig_cut_=rig_cut_||pose.cut;pending_cut_=false;pending_fly_=observed.assisted_fly;
                 pose.elapsed_ms=last_elapsed_;
                 current_->poses.push_back(pose);
             }
@@ -246,6 +247,35 @@ public:
            std::all_of(playing_.begin(),playing_.end(),[&](const auto& r){return r->poses.back().elapsed_ms<last_elapsed_;}))
             clear_active(ghost_state::stopped);
         return frame();
+    }
+    // Capture only when a base sample was accepted on this tick, at 10 Hz.
+    bool rig_capture_due() const {
+        std::lock_guard lock(mutex_);
+        if(!current_||rig_disabled_||!current_->body_pitch||current_->poses.empty()||
+           current_->poses.back().elapsed_ms!=last_elapsed_)return false;
+        if(!current_->rig)return last_elapsed_==0;
+        const auto& frames=current_->rig->frames;
+        return frames.size()<ghost_rig_max_frames&&!frames.empty()&&last_elapsed_>=frames.back().ms+ghost_rig_interval_ms;
+    }
+    void disable_rig_capture(){std::lock_guard lock(mutex_);rig_disabled_=true;}
+    bool record_rig_frame(const std::string& mesh,const std::vector<std::string>& names,ghost_rig_frame frame){
+        std::lock_guard lock(mutex_);
+        if(!current_||rig_disabled_||!current_->body_pitch||current_->poses.empty()||
+           current_->poses.back().elapsed_ms!=last_elapsed_||!valid_rig_frame(frame,names.size()))return false;
+        frame.ms=static_cast<std::uint32_t>(last_elapsed_);frame.cut=rig_cut_;
+        if(!current_->rig){
+            if(frame.ms!=0)return false;
+            ghost_rig initial;initial.mesh=mesh;initial.names=names;
+            if(!valid_rig_schema(initial))return false;
+            frame.cut=false;initial.frames.push_back(frame);current_->rig=std::move(initial);rig_cut_=false;return true;
+        }
+        auto& rig=*current_->rig;
+        if(rig.mesh!=mesh||rig.names!=names||rig.frames.size()>=ghost_rig_max_frames||
+           frame.ms<rig.frames.back().ms+ghost_rig_interval_ms)return false;
+        rig.frames.push_back(frame);rig_cut_=false;return true;
+    }
+    std::shared_ptr<const ghost_run> playback_run(std::size_t slot) const {
+        std::lock_guard lock(mutex_);return slot<playing_.size()?playing_[slot]:nullptr;
     }
     ghost_frame status() const {std::lock_guard lock(mutex_);return frame();}
     std::shared_ptr<const ghost_run> completed() const {std::lock_guard lock(mutex_);return completed_;}

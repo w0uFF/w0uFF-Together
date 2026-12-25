@@ -5,3 +5,6 @@ next/overlay/profile/v4/*.ps1 text eol=lf
 next/overlay/profile/v4/*.bat text eol=lf
 next/overlay/profile/v4/*.cs text eol=lf
 next/overlay/installer/v4/*.ps1 text eol=lf
+
+# CI verifies reconstructed overlay bytes on Linux and Windows.
+next/overlay/** text=auto eol=lf

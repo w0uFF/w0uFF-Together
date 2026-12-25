@@ -49,5 +49,16 @@ with tempfile.TemporaryDirectory() as temp:
     assertions_file.write_text(assertions,encoding='utf-8')
     print('Corrected duplicate PC_Game parameter symbol at 0x06C8; retained both layout assertions.')
     shutil.rmtree(sdk);shutil.copytree(staged,sdk)
-shutil.copytree('next/overlay',root,dirs_exist_ok=True)
-print('Current SDK reconstructed and verified; runtime overlay applied.')
+# Catch source edits accidentally committed beside the reconstruction tree.
+overlay=Path('next/overlay')
+for source in overlay.rglob('*'):
+    if not source.is_file():continue
+    relative=source.relative_to(overlay)
+    if relative.parts[0] in ('src','tests') or relative==Path('CMakeLists.txt'):
+        assert not relative.is_file(),f'Ignored root source shadow: {relative}. Edit next/overlay instead.'
+shutil.copytree(overlay,root,dirs_exist_ok=True)
+for source in overlay.rglob('*'):
+    if source.is_file():
+        relative=source.relative_to(overlay)
+        assert hash_file(source)==hash_file(root/relative),f'Runtime overlay mismatch: {relative}'
+print('Current SDK reconstructed and verified; runtime overlay applied byte-for-byte.')

@@ -1,4 +1,5 @@
 #pragma once
+#include "ghost_rig.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -32,12 +33,22 @@ struct ghost_run {
     std::optional<double> floor_cm;
     std::string player;
     bool body_yaw=false,body_pitch=false;
+    std::optional<ghost_rig> rig;
 };
 // GameState CalculateTeamHeight uses (pawn Z - MapLowestHeight Z) / 100.
 // Keep fractional metres for local analysis; never invent a baseline.
 inline std::optional<double> ghost_height_m(double world_z_cm,double native_floor_cm) noexcept {
     if(!std::isfinite(world_z_cm)||!std::isfinite(native_floor_cm)||std::abs(world_z_cm)>1e8||std::abs(native_floor_cm)>1e8)return {};
     return (world_z_cm-native_floor_cm)/100.;
+}
+// Positive means the local player is above the ghost. The map floor cancels
+// out, so relative altitude remains available even without a native baseline.
+inline std::optional<double> ghost_player_lead_m(double player_z_cm,double ghost_z_cm) noexcept {
+    const auto gap=ghost_height_m(player_z_cm,ghost_z_cm);
+    if(!gap)return {};
+    // Round to the displayed precision before assigning a sign/colour.
+    const double rounded=std::round(*gap*10.)/10.;
+    return rounded==0.?0.:rounded;
 }
 // Stabilize visual yaw using the shortest arc, never accumulate full turns
 // from wrapped angle samples. Legacy pose archives can use direction of motion.
@@ -148,6 +159,7 @@ inline ghost_summary summarize_ghost(const ghost_run& r){
 inline bool valid_ghost_run(const ghost_run& r) {
     if(!valid_ghost_token(r.map_key)||!valid_ghost_token(r.build_key)||!valid_ghost_token(r.label)||r.poses.empty()||r.poses.size()>ghost_max_poses)return false;
     if((r.body_pitch&&!r.body_yaw)||r.poses.front().elapsed_ms!=0||r.poses.front().cut||!valid_ghost_player(r.player)||(r.floor_cm&&!ghost_height_m(0,*r.floor_cm)))return false;
+    if(r.rig&&(!r.body_pitch||!valid_rig(*r.rig,r.poses.back().elapsed_ms)))return false;
     for(std::size_t i=0;i<r.poses.size();++i){
         if(!valid_ghost_pose(r.poses[i]))return false;
         // A sample must have at least 40ms separation; reject duplicate/flooded rows.
@@ -169,10 +181,15 @@ inline bool better_ghost(ghost_rank a,ghost_rank b) noexcept {
 inline bool write_ghost_archive(std::ostream& out,const ghost_run& r){
     if(!valid_ghost_run(r))return false;
     out.imbue(std::locale::classic());
-    out<<(r.body_pitch?"WOUFF_GHOST_V3\n":"WOUFF_GHOST_V2\n")<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
+    out<<(r.rig?"WOUFF_GHOST_V4\n":r.body_pitch?"WOUFF_GHOST_V3\n":"WOUFF_GHOST_V2\n")<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
     const auto summary=summarize_ghost(r);
     out<<summary.duration_ms<<' '<<summary.peak_time_ms<<' '<<summary.peak_z_cm<<' '<<(summary.floor_cm?1:0)<<' '<<summary.floor_cm.value_or(0.)<<' '<<(summary.body_yaw?1:0)<<' '<<encode_ghost_player(summary.player)<<'\n';
     for(const auto& p:r.poses){out<<p.elapsed_ms<<' '<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.yaw<<' '<<(p.cut?1:0);if(r.body_pitch)out<<' '<<p.pitch;out<<'\n';}
+    if(r.rig){
+        out<<"RIG "<<r.rig->mesh<<' '<<r.rig->names.size()<<' '<<r.rig->frames.size()<<'\n';
+        for(const auto& name:r.rig->names)out<<name<<'\n';
+        if(!write_rig_frames(out,*r.rig))return false;
+    }
     return out.good();
 }
 // Bounded line reader stops on oversized records before unbounded allocation.
@@ -195,11 +212,13 @@ struct ghost_preview {
     std::size_t pose_count=0;
     ghost_pose start{};
     std::optional<ghost_summary> summary;
+    bool has_rig=false;
 };
 inline bool read_ghost_meta(std::istream& in,ghost_preview& p){
     std::string line,extra;
-    if(!ghost_read_line(in,line,32)||(line!="WOUFF_GHOST_V1"&&line!="WOUFF_GHOST_V2"&&line!="WOUFF_GHOST_V3"))return false;
-    const bool version3=line=="WOUFF_GHOST_V3";
+    if(!ghost_read_line(in,line,32)||(line!="WOUFF_GHOST_V1"&&line!="WOUFF_GHOST_V2"&&line!="WOUFF_GHOST_V3"&&line!="WOUFF_GHOST_V4"))return false;
+    p.has_rig=line=="WOUFF_GHOST_V4";
+    const bool version3=line=="WOUFF_GHOST_V3"||p.has_rig;
     const bool version2=line=="WOUFF_GHOST_V2"||version3;
     if(!ghost_read_line(in,line,350))return false;
     std::istringstream meta(line);meta.imbue(std::locale::classic());
@@ -254,7 +273,18 @@ inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
         if(i&&(p.elapsed_ms<=r.poses.back().elapsed_ms||p.elapsed_ms-r.poses.back().elapsed_ms<40))return {};
         r.poses.push_back(p);
     }
-    // Permit only an ordinary trailing newline, not additional data/rows.
+    if(preview.has_rig){
+        std::string line,tag,extra;std::size_t bones=0,frames=0;
+        ghost_rig rig;
+        if(!ghost_read_line(in,line,160))return {};
+        std::istringstream meta(line);meta.imbue(std::locale::classic());
+        if(!(meta>>tag>>rig.mesh>>bones>>frames)||meta>>extra||tag!="RIG"||bones==0||bones>ghost_rig_max_bones||
+           frames<2||frames>ghost_rig_max_frames)return {};
+        for(std::size_t i=0;i<bones;++i){if(!ghost_read_line(in,line,96)||!rig_token(line))return {};rig.names.push_back(line);}
+        if(!read_rig_frames(in,rig,frames,r.poses.back().elapsed_ms))return {};
+        r.rig=std::move(rig);
+    }
+    // Permit only ordinary trailing newline (legacy) or exact V4 rig bytes.
     if(in.peek()!=std::char_traits<char>::eof()||!valid_ghost_run(r))return {};
     if(preview.summary){const auto exact=summarize_ghost(r);
         if(exact.duration_ms!=preview.summary->duration_ms||exact.peak_time_ms!=preview.summary->peak_time_ms||exact.peak_z_cm!=preview.summary->peak_z_cm)return {};
@@ -274,14 +304,44 @@ inline bool wings_ghost_label(std::string_view label) noexcept {
     while(label.starts_with("Imported_")||label.starts_with("Assisted_"))label.remove_prefix(9);
     return label.starts_with("WINGS_");
 }
+inline bool official_ghost_map(std::string_view world) noexcept {
+    return world=="L_Game02"||world=="L_ReturnToHell_P"||world=="L_ReturnToHell";
+}
+inline std::optional<std::uint64_t> ghost_workshop_id(std::string_view text) noexcept {
+    if(text.empty()||text.size()>20)return {};
+    std::uint64_t id=0;
+    const auto parsed=std::from_chars(text.data(),text.data()+text.size(),id);
+    if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||!id)return {};
+    return id;
+}
+inline bool ghost_absent_workshop_id(std::string_view text) noexcept {
+    return text.empty()||text=="0"||text=="None";
+}
+// Workshop levels can use a common persistent world. Key the archive by its
+// actual published-file identifier, never the wrapper or a display title.
+// Do not guess if the replicated game-state and local GI disagree.
+inline std::string ghost_map_identity(std::string_view world,bool gs_mod,std::string_view gs_id,
+                                      bool gi_mod,std::string_view gi_id) {
+    if(gs_mod||gi_mod||!ghost_absent_workshop_id(gs_id)||!ghost_absent_workshop_id(gi_id)){
+        const auto game=ghost_workshop_id(gs_id),local=ghost_workshop_id(gi_id);
+        if((!game&&!ghost_absent_workshop_id(gs_id))||(!local&&!ghost_absent_workshop_id(gi_id))||
+           (game&&local&&*game!=*local)||(!game&&!local))return {};
+        // Preserve zero-padded numeric IDs canonically. Never reuse an official key.
+        return "Workshop_"+std::to_string(game?*game:*local);
+    }
+    // A mod/local custom world with no confirmed ID is not a safe playback context.
+    return official_ghost_map(world)?std::string(world):std::string{};
+}
 inline std::string ghost_map_display(std::string_view map) {
     if(map=="L_Game02")return "1st Map";
     if(map=="L_ReturnToHell_P"||map=="L_ReturnToHell")return "2nd Map";
+    if(map.starts_with("Workshop_"))return "Workshop "+std::string(map.substr(9));
     return std::string(map);
 }
 inline std::string ghost_map_filename(std::string_view map) {
     if(map=="L_Game02")return "1st_map";
     if(map=="L_ReturnToHell_P"||map=="L_ReturnToHell")return "2nd_map";
+    if(map.starts_with("Workshop_")&&ghost_workshop_id(map.substr(9)))return std::string(map);
     return valid_ghost_token(map)?std::string(map.substr(0,24)):"Unknown_map";
 }
 // Mode is written by the recorder at GO. Older archives have no mode data:
