@@ -1,0 +1,355 @@
+#pragma once
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <istream>
+#include <locale>
+#include <optional>
+#include <ostream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <utility>
+
+namespace wouff {
+// Local practice-only pose archives. Not input automation or an official run.
+inline constexpr std::size_t ghost_max_poses=144001; // 20 Hz, two hours
+inline constexpr std::uint64_t ghost_max_duration_ms=7200000;
+inline constexpr std::size_t ghost_max_active=10;
+struct ghost_pose {
+    std::uint64_t elapsed_ms{};
+    double x{},y{},z{},yaw{};
+    bool cut=false; // native game teleport / unobserved gap; never interpolate across it
+    double pitch=0.; // visual mesh pitch, not camera pitch
+};
+struct ghost_run {
+    std::string map_key, build_key, label;
+    bool scripted_tas=false;
+    std::vector<ghost_pose> poses;
+    std::optional<double> floor_cm;
+    std::string player;
+    bool body_yaw=false,body_pitch=false;
+};
+// GameState CalculateTeamHeight uses (pawn Z - MapLowestHeight Z) / 100.
+// Keep fractional metres for local analysis; never invent a baseline.
+inline std::optional<double> ghost_height_m(double world_z_cm,double native_floor_cm) noexcept {
+    if(!std::isfinite(world_z_cm)||!std::isfinite(native_floor_cm)||std::abs(world_z_cm)>1e8||std::abs(native_floor_cm)>1e8)return {};
+    return (world_z_cm-native_floor_cm)/100.;
+}
+// Positive means the local player is above the ghost. The map floor cancels
+// out, so relative altitude remains available even without a native baseline.
+inline std::optional<double> ghost_player_lead_m(double player_z_cm,double ghost_z_cm) noexcept {
+    const auto gap=ghost_height_m(player_z_cm,ghost_z_cm);
+    if(!gap)return {};
+    // Round to the displayed precision before assigning a sign/colour.
+    const double rounded=std::round(*gap*10.)/10.;
+    return rounded==0.?0.:rounded;
+}
+// Stabilize visual yaw using the shortest arc, never accumulate full turns
+// from wrapped angle samples. Legacy pose archives can use direction of motion.
+inline double smooth_ghost_yaw(double current,double target,double dt_seconds) noexcept {
+    if(!std::isfinite(current))current=0.;
+    if(!std::isfinite(target)||!std::isfinite(dt_seconds)||dt_seconds<=0.)return std::remainder(current,360.);
+    const double delta=std::remainder(target-current,360.);
+    const double limit=300.*std::min(dt_seconds,.2);
+    return std::remainder(current+std::clamp(delta,-limit,limit),360.);
+}
+inline double legacy_ghost_heading(double current,double dx,double dy,double dt,double mesh_offset) noexcept {
+    if(!std::isfinite(dx)||!std::isfinite(dy)||!std::isfinite(dt)||dt<=0.||std::hypot(dx,dy)/dt<75.)return current;
+    const auto target=std::atan2(dy,dx)*(180./3.14159265358979323846)+mesh_offset;
+    return smooth_ghost_yaw(current,target,dt);
+}
+// Local mesh playback classification. Repeated snapshots with the same
+// clock value retain the last motion state instead of flickering back to idle.
+enum class ghost_anim_kind { idle, run, rise, fall };
+struct ghost_motion_state {
+    double horizontal=0.,vertical=0.;
+    ghost_anim_kind kind=ghost_anim_kind::idle;
+    void observe(double dx,double dy,double dz,double dt,bool cut) noexcept {
+        if(cut){horizontal=vertical=0.;kind=ghost_anim_kind::idle;return;}
+        if(!std::isfinite(dt)||dt<=0.||!std::isfinite(dx)||!std::isfinite(dy)||!std::isfinite(dz))return;
+        horizontal=std::hypot(dx,dy)/dt;vertical=dz/dt;
+        if(vertical>260.)kind=ghost_anim_kind::rise;
+        else if(vertical< -260.)kind=ghost_anim_kind::fall;
+        else if(horizontal>(kind==ghost_anim_kind::run?65.:110.))kind=ghost_anim_kind::run;
+        else kind=ghost_anim_kind::idle;
+    }
+};
+inline int ghost_animation_score(std::string name,ghost_anim_kind kind){
+    for(auto& c:name)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
+    const auto has=[&](std::string_view word){return name.find(word)!=std::string::npos;};
+    if(has("additive")||has("aim")||has("montage")||has("transition")||has("ragdoll")||has("death")||has("hurt")||has("knock")||
+       has("turn")||has("pivot")||has("stop")||has("land")||has("rootmotion"))return 0;
+    const bool loop=has("loop"),forward=has("_f")||has("forward");
+    if(kind==ghost_anim_kind::idle){
+        if(name=="a_m_idle")return 1000;
+        return has("idle")&&!has("walk")&&!has("run")&&!has("jump")?(loop?100:70):0;
+    }
+    if(kind==ghost_anim_kind::run){
+        if(name=="als_n_run_f"||name=="a_m_run"||name=="a_m_run_f")return 1000;
+        if(has("start")||has("back")||has("left")||has("right")||has("_b_")||has("_l_")||has("_r_"))return 0;
+        if(has("run")||has("jog")||has("sprint"))return 200+(forward?40:0)+(loop?20:0);
+        if(has("walk")&&!has("idle"))return 50+(forward?20:0);
+        return 0;
+    }
+    if(kind==ghost_anim_kind::rise){
+        if(name=="als_n_jumploop"||name=="a_m_jump_loop")return 1000;
+        if(has("jump")&&!has("fall"))return loop?240:65;
+        if(has("air")&&loop)return 80;
+        return 0;
+    }
+    if(name=="als_n_fallloop"||name=="a_m_fall_loop")return 1000;
+    if(has("fall"))return loop?240:65;
+    if(has("air")&&loop)return 80;
+    if(has("jump")&&loop)return 40;
+    return 0;
+}
+inline bool valid_ghost_token(std::string_view s,std::size_t max=96) {
+    if(s.empty()||s.size()>max)return false;
+    return std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'||c=='-';});
+}
+inline bool valid_ghost_pose(const ghost_pose& p) {
+    return p.elapsed_ms<=ghost_max_duration_ms&&std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&std::isfinite(p.yaw)&&std::isfinite(p.pitch)&&
+           std::abs(p.x)<=1e8&&std::abs(p.y)<=1e8&&std::abs(p.z)<=1e8&&std::abs(p.yaw)<=360.&&std::abs(p.pitch)<=360.;
+}
+// A nickname is inert display metadata, not a path or identity credential.
+inline bool valid_ghost_player(std::string_view text) noexcept {
+    if(text.size()>96)return false;
+    for(std::size_t i=0;i<text.size();){
+        unsigned c=static_cast<unsigned char>(text[i++]);unsigned value=0,more=0,min=0;
+        if(c<128){if(c<32||c==127)return false;continue;}
+        if(c>=0xc2&&c<=0xdf){value=c&31;more=1;min=0x80;}
+        else if(c>=0xe0&&c<=0xef){value=c&15;more=2;min=0x800;}
+        else if(c>=0xf0&&c<=0xf4){value=c&7;more=3;min=0x10000;}
+        else return false;
+        if(i+more>text.size())return false;
+        for(unsigned j=0;j<more;++j){c=static_cast<unsigned char>(text[i++]);if((c&0xc0)!=0x80)return false;value=(value<<6)|(c&63);}
+        if(value<min||value>0x10ffff||(value>=0xd800&&value<=0xdfff)||(value>=0x80&&value<=0x9f))return false;
+    }
+    return true;
+}
+inline std::string encode_ghost_player(std::string_view player){
+    static constexpr char hex[]="0123456789abcdef";
+    if(player.empty())return "-";
+    std::string result;result.reserve(player.size()*2);
+    for(const unsigned char c:player){result+=hex[c>>4];result+=hex[c&15];}return result;
+}
+inline std::optional<std::string> decode_ghost_player(std::string_view encoded){
+    if(encoded=="-")return std::string{};
+    if(encoded.empty()||encoded.size()>192||encoded.size()%2)return {};
+    const auto nibble=[](char c)->int{if(c>='0'&&c<='9')return c-'0';if(c>='a'&&c<='f')return c-'a'+10;return -1;};
+    std::string value;value.reserve(encoded.size()/2);
+    for(std::size_t i=0;i<encoded.size();i+=2){auto a=nibble(encoded[i]),b=nibble(encoded[i+1]);if(a<0||b<0)return {};value+=static_cast<char>(a*16+b);}
+    if(!valid_ghost_player(value))return {};return value;
+}
+struct ghost_summary {std::uint64_t duration_ms=0,peak_time_ms=0;double peak_z_cm=0;std::optional<double> floor_cm;std::string player;bool body_yaw=false,body_pitch=false;};
+inline ghost_summary summarize_ghost(const ghost_run& r){
+    ghost_summary result;result.floor_cm=r.floor_cm;result.player=r.player;result.body_yaw=r.body_yaw;result.body_pitch=r.body_pitch;
+    if(r.poses.empty())return result;
+    result.duration_ms=r.poses.back().elapsed_ms;
+    result.peak_z_cm=r.poses.front().z;
+    for(const auto& pose:r.poses)if(pose.z>result.peak_z_cm){result.peak_z_cm=pose.z;result.peak_time_ms=pose.elapsed_ms;}
+    return result;
+}
+inline bool valid_ghost_run(const ghost_run& r) {
+    if(!valid_ghost_token(r.map_key)||!valid_ghost_token(r.build_key)||!valid_ghost_token(r.label)||r.poses.empty()||r.poses.size()>ghost_max_poses)return false;
+    if((r.body_pitch&&!r.body_yaw)||r.poses.front().elapsed_ms!=0||r.poses.front().cut||!valid_ghost_player(r.player)||(r.floor_cm&&!ghost_height_m(0,*r.floor_cm)))return false;
+    for(std::size_t i=0;i<r.poses.size();++i){
+        if(!valid_ghost_pose(r.poses[i]))return false;
+        // A sample must have at least 40ms separation; reject duplicate/flooded rows.
+        if(i&&(r.poses[i].elapsed_ms<=r.poses[i-1].elapsed_ms||r.poses[i].elapsed_ms-r.poses[i-1].elapsed_ms<40))return false;
+    }
+    return true;
+}
+// Race ranks vertical progress in whole metres. Equal heights prefer the
+// attempt that reached that metre first, not the most recently saved file.
+struct ghost_rank { double height_m{}; std::uint64_t time_ms{}; };
+inline ghost_rank rank_ghost(const ghost_run& r) noexcept {
+    ghost_rank result{-1e9,0};
+    for(const auto& pose:r.poses){const double height=std::floor(pose.z/100.0);if(height>result.height_m)result={height,pose.elapsed_ms};}
+    return result;
+}
+inline bool better_ghost(ghost_rank a,ghost_rank b) noexcept {
+    return a.height_m!=b.height_m?a.height_m>b.height_m:a.time_ms<b.time_ms;
+}
+inline bool write_ghost_archive(std::ostream& out,const ghost_run& r){
+    if(!valid_ghost_run(r))return false;
+    out.imbue(std::locale::classic());
+    out<<(r.body_pitch?"WOUFF_GHOST_V3\n":"WOUFF_GHOST_V2\n")<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
+    const auto summary=summarize_ghost(r);
+    out<<summary.duration_ms<<' '<<summary.peak_time_ms<<' '<<summary.peak_z_cm<<' '<<(summary.floor_cm?1:0)<<' '<<summary.floor_cm.value_or(0.)<<' '<<(summary.body_yaw?1:0)<<' '<<encode_ghost_player(summary.player)<<'\n';
+    for(const auto& p:r.poses){out<<p.elapsed_ms<<' '<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.yaw<<' '<<(p.cut?1:0);if(r.body_pitch)out<<' '<<p.pitch;out<<'\n';}
+    return out.good();
+}
+// Bounded line reader stops on oversized records before unbounded allocation.
+inline bool ghost_read_line(std::istream& in,std::string& line,std::size_t limit){
+    line.clear();
+    char c{};
+    while(in.get(c)){
+        if(c=='\n')return true;
+        if(c=='\r')return in.get(c)&&c=='\n';
+        if(line.size()>=limit)return false;
+        line.push_back(c);
+    }
+    return !line.empty()&&in.eof();
+}
+// Header/first pose preview is intentionally not full validation. It lets the
+// UI choose compatible local files without loading every long pose history.
+struct ghost_preview {
+    std::string map_key,build_key,label;
+    bool scripted_tas=false;
+    std::size_t pose_count=0;
+    ghost_pose start{};
+    std::optional<ghost_summary> summary;
+};
+inline bool read_ghost_meta(std::istream& in,ghost_preview& p){
+    std::string line,extra;
+    if(!ghost_read_line(in,line,32)||(line!="WOUFF_GHOST_V1"&&line!="WOUFF_GHOST_V2"&&line!="WOUFF_GHOST_V3"))return false;
+    const bool version3=line=="WOUFF_GHOST_V3";
+    const bool version2=line=="WOUFF_GHOST_V2"||version3;
+    if(!ghost_read_line(in,line,350))return false;
+    std::istringstream meta(line);meta.imbue(std::locale::classic());
+    unsigned scripted=0;
+    if(!(meta>>p.map_key>>p.build_key>>p.label>>scripted>>p.pose_count)||meta>>extra||scripted>1||
+       p.pose_count==0||p.pose_count>ghost_max_poses||!valid_ghost_token(p.map_key)||
+       !valid_ghost_token(p.build_key)||!valid_ghost_token(p.label))return false;
+    p.scripted_tas=scripted!=0;
+    if(version2){
+        if(!ghost_read_line(in,line,350))return false;
+        std::istringstream stats(line);stats.imbue(std::locale::classic());
+        ghost_summary value;int has_floor=0,body_yaw=0;double floor=0;std::string player;
+        if(!(stats>>value.duration_ms>>value.peak_time_ms>>value.peak_z_cm>>has_floor>>floor>>body_yaw>>player)||stats>>extra||
+           value.duration_ms>ghost_max_duration_ms||value.peak_time_ms>value.duration_ms||!ghost_height_m(value.peak_z_cm,0)||
+           (has_floor!=0&&has_floor!=1)||(body_yaw!=0&&body_yaw!=1)||!ghost_height_m(0,floor)||(!has_floor&&floor!=0.0))return false;
+        auto name=decode_ghost_player(player);if(!name)return false;
+        if(has_floor)value.floor_cm=floor;
+        value.player=std::move(*name);value.body_yaw=body_yaw!=0;value.body_pitch=version3;if(version3&&!value.body_yaw)return false;p.summary=std::move(value);
+    }
+    return true;
+}
+inline bool read_ghost_pose(std::istream& in,ghost_pose& p,bool version2=false,bool version3=false){
+    std::string line,extra;
+    if(!ghost_read_line(in,line,256))return false;
+    std::istringstream row(line);row.imbue(std::locale::classic());
+    if(!(row>>p.elapsed_ms>>p.x>>p.y>>p.z>>p.yaw))return false;
+    int cut=0;if(version2&&(!(row>>cut)||(cut!=0&&cut!=1)))return false;
+    p.cut=cut!=0;if(version3&&!(row>>p.pitch))return false;
+    return !(row>>extra)&&valid_ghost_pose(p);
+}
+inline std::optional<ghost_preview> read_ghost_preview(std::istream& in){
+    ghost_preview p;
+    if(!read_ghost_meta(in,p)||!read_ghost_pose(in,p.start,p.summary.has_value(),p.summary&&p.summary->body_pitch)||p.start.elapsed_ms!=0||p.start.cut)return {};
+    return p;
+}
+inline bool ghost_preview_compatible(const ghost_preview& p,std::string_view map,std::string_view build,
+                                     const ghost_pose& start,double tolerance_cm=200.){
+    return valid_ghost_token(p.map_key)&&valid_ghost_token(p.build_key)&&valid_ghost_token(p.label)&&
+        p.pose_count>0&&p.pose_count<=ghost_max_poses&&valid_ghost_pose(p.start)&&p.start.elapsed_ms==0&&
+        valid_ghost_pose(start)&&p.map_key==map&&p.build_key==build&&std::isfinite(tolerance_cm)&&tolerance_cm>=0.&&
+        std::hypot(p.start.x-start.x,p.start.y-start.y,p.start.z-start.z)<=tolerance_cm;
+}
+inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
+    ghost_preview preview;
+    if(!read_ghost_meta(in,preview))return {};
+    ghost_run r{std::move(preview.map_key),std::move(preview.build_key),std::move(preview.label),preview.scripted_tas,{}};
+    if(preview.summary){r.floor_cm=preview.summary->floor_cm;r.player=preview.summary->player;r.body_yaw=preview.summary->body_yaw;r.body_pitch=preview.summary->body_pitch;}
+    r.poses.reserve(preview.pose_count);
+    for(std::size_t i=0;i<preview.pose_count;++i){
+        ghost_pose p;
+        if(!read_ghost_pose(in,p,preview.summary.has_value(),r.body_pitch))return {};
+        if(i&&(p.elapsed_ms<=r.poses.back().elapsed_ms||p.elapsed_ms-r.poses.back().elapsed_ms<40))return {};
+        r.poses.push_back(p);
+    }
+    // Permit only an ordinary trailing newline, not additional data/rows.
+    if(in.peek()!=std::char_traits<char>::eof()||!valid_ghost_run(r))return {};
+    if(preview.summary){const auto exact=summarize_ghost(r);
+        if(exact.duration_ms!=preview.summary->duration_ms||exact.peak_time_ms!=preview.summary->peak_time_ms||exact.peak_z_cm!=preview.summary->peak_z_cm)return {};
+    }
+    return r;
+}
+// Transfer files remain inert pose data. Imported attempts get a unique label
+// to avoid collisions with personal runs; they are selectable explicitly.
+inline constexpr std::size_t ghost_transfer_max_bytes=32ull*1024*1024;
+// An assisted recording is intentionally still an ordinary pose archive.
+inline bool assisted_ghost_label(std::string_view label) noexcept {
+    while(label.starts_with("Imported_")||label.starts_with("WINGS_"))
+        label.remove_prefix(label.starts_with("Imported_")?9:6);
+    return label.starts_with("Assisted_");
+}
+inline bool wings_ghost_label(std::string_view label) noexcept {
+    while(label.starts_with("Imported_")||label.starts_with("Assisted_"))label.remove_prefix(9);
+    return label.starts_with("WINGS_");
+}
+inline std::string ghost_map_display(std::string_view map) {
+    if(map=="L_Game02")return "1st Map";
+    if(map=="L_ReturnToHell_P"||map=="L_ReturnToHell")return "2nd Map";
+    return std::string(map);
+}
+inline std::string ghost_map_filename(std::string_view map) {
+    if(map=="L_Game02")return "1st_map";
+    if(map=="L_ReturnToHell_P"||map=="L_ReturnToHell")return "2nd_map";
+    return valid_ghost_token(map)?std::string(map.substr(0,24)):"Unknown_map";
+}
+// Mode is written by the recorder at GO. Older archives have no mode data:
+// never infer Race from map, height, timing or an imported nickname.
+inline bool race_ghost_label(std::string_view label) noexcept {
+    while(label.starts_with("Imported_")||label.starts_with("Assisted_")||label.starts_with("WINGS_"))
+        label.remove_prefix(label.starts_with("WINGS_")?6:9);
+    return label.starts_with("RACE_Run_");
+}
+// Friendly filenames have safe ASCII characters and a unique stable archive ID.
+// The original UTF-8 nickname remains in the archive and in the UI.
+inline std::string ghost_file_basename(const ghost_run& r) {
+    std::string player;
+    for(unsigned char c:r.player){
+        if(player.size()>=24)break;
+        const bool alpha=(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9');
+        if(alpha||c=='-'||c=='_')player+=static_cast<char>(c);
+        else if(player.empty()||player.back()!='_')player+='_';
+    }
+    if(player.empty()||player.find_first_not_of('_')==std::string::npos)player="Player";
+    const auto stats=summarize_ghost(r);
+    const auto height=ghost_height_m(stats.peak_z_cm,r.floor_cm.value_or(r.poses.empty()?0.:r.poses.front().z));
+    const auto rounded=static_cast<long long>(std::llround(height.value_or(0.)));
+    const auto ms=stats.duration_ms;const auto sec=ms/1000;
+    std::ostringstream name;name.imbue(std::locale::classic());
+    name<<player<<'_'<<ghost_map_filename(r.map_key)<<'_'<<rounded<<(r.floor_cm?"m":"m_gain")<<'_'<<std::setfill('0')<<std::setw(2)<<sec/60<<"m"<<std::setw(2)<<sec%60<<"s"<<std::setw(3)<<ms%1000<<"ms";
+    name<<'_'<<r.label;
+    return name.str();
+}
+inline bool imported_ghost_label(std::string_view label) noexcept {return label.starts_with("Imported_");}
+inline std::optional<std::string> make_imported_ghost_label(std::string_view label,std::string_view suffix){
+    if(!valid_ghost_token(label)||!valid_ghost_token(suffix,30))return {};
+    constexpr std::string_view prefix="Imported_";
+    const std::size_t available=96-prefix.size()-1-suffix.size();
+    return std::string(prefix)+std::string(label.substr(0,available))+"_"+std::string(suffix);
+}
+inline std::optional<ghost_run> parse_ghost_transfer(std::string_view bytes,std::string_view expected_build){
+    if(bytes.empty()||bytes.size()>ghost_transfer_max_bytes)return {};
+    std::istringstream input{std::string(bytes)};
+    auto run=read_ghost_archive(input);
+    if(!run||run->poses.size()<2||run->build_key!=expected_build)return {};
+    return run;
+}
+inline std::optional<ghost_pose> ghost_sample(const ghost_run& r,std::uint64_t elapsed_ms){
+    if(r.poses.empty()||elapsed_ms<r.poses.front().elapsed_ms||elapsed_ms>r.poses.back().elapsed_ms)return {};
+    const auto it=std::lower_bound(r.poses.begin(),r.poses.end(),elapsed_ms,[](const auto& p,auto t){return p.elapsed_ms<t;});
+    if(it==r.poses.end())return {};
+    if(it==r.poses.begin()||it->elapsed_ms==elapsed_ms)return *it;
+    const auto& a=*(it-1);const auto& b=*it;
+    // Do not interpolate a loading gap or missing sequence as if it were movement.
+    if(b.elapsed_ms-a.elapsed_ms>500)return {};
+    if(b.cut){auto held=a;held.elapsed_ms=elapsed_ms;held.cut=false;return held;}
+    const double t=double(elapsed_ms-a.elapsed_ms)/double(b.elapsed_ms-a.elapsed_ms);
+    const auto delta=std::remainder(b.yaw-a.yaw,360.);
+    return ghost_pose{elapsed_ms,a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t,std::remainder(a.yaw+delta*t,360.),false,std::remainder(a.pitch+std::remainder(b.pitch-a.pitch,360.)*t,360.)};
+}
+inline bool ghost_compatible(const ghost_run& r,std::string_view map,std::string_view build,const ghost_pose& start,double start_tolerance_cm=200.){
+    if(!valid_ghost_run(r)||!valid_ghost_pose(start)||r.map_key!=map||r.build_key!=build||!std::isfinite(start_tolerance_cm)||start_tolerance_cm<0)return false;
+    const auto& a=r.poses.front();
+    return std::hypot(a.x-start.x,a.y-start.y,a.z-start.z)<=start_tolerance_cm;
+}
+}
