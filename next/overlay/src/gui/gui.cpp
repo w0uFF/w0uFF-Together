@@ -81,8 +81,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-59";
-    static constexpr char wouff_display_build[]="0.9.1-beta.1";
+    static constexpr char wouff_build_id[]="DEV-36-60";
+    static constexpr char wouff_display_build[]="0.9.1-beta.2";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -362,6 +362,8 @@ namespace big
     static std::atomic_int g_requested_race_seconds{0}; // 0 = vanilla duration
     static std::atomic_int g_race_timer_status{0};
     static std::atomic_int g_current_race_seconds{1800};
+    static std::atomic_int g_race_remaining_seconds{0};
+    static std::atomic_bool g_race_training_local{false};
     static std::atomic_int g_fly_runtime_status{0}; // 0 off, 1 active, 2 blocked, 3 no pawn/controller, 4 request not reflected
     static std::atomic_int g_fly_observed_mode{-1};
     static std::atomic_bool g_fly_host_authority{false};
@@ -1731,7 +1733,7 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
 
         static void apply_race_duration(SDK::UWorld* world) noexcept
     {
-        g_race_timer_status.store(0);
+        g_race_timer_status.store(0);g_race_training_local.store(false);g_race_remaining_seconds.store(0);
         __try {
             auto* gs=world ? world->GameState : nullptr;
             if(!gs || !gs->IsA(SDK::AGS_Game_C::StaticClass())) return;
@@ -1741,13 +1743,17 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
             const auto* gi=world->OwningGameInstance;
             const bool solo_start=gi&&gi->IsA(SDK::UCustomGI_C::StaticClass())&&
                 static_cast<const SDK::UCustomGI_C*>(gi)->SpawnWithoutLobby;
-            const bool permitted=g_snap.standalone_verified||solo_start||
-                (g_snap.session_gi_valid&&g_snap.hosting_online_session);
+            const bool training_solo=(!world->NetDriver&&!g_snap.hosting_online_session&&
+                (g_snap.standalone_verified||solo_start||(g_snap.session_gi_valid&&g_snap.gi_players_in_session==1)));
+            const bool permitted=wouff::race_countdown_permitted(g_snap.standalone_verified,solo_start,
+                g_snap.session_gi_valid,g_snap.hosting_online_session,world->NetDriver!=nullptr,g_snap.gi_players_in_session);
+            g_race_training_local.store(training_solo);
+            g_race_remaining_seconds.store(game->Timer);
             const auto update=countdown.observe(world->Index,game->Index,game->HasAuthority(),
                 static_cast<int>(game->Selected_Game_Mode)==5,permitted,game->CharactersAreAttached,
-                game->IsRaceScoreFinalised,game->InitialCountdown,game->Timer,g_requested_race_seconds.load());
+                game->IsRaceScoreFinalised,game->InitialCountdown,game->Timer,g_requested_race_seconds.load(),training_solo,game->GameBegun);
             if(update.set_initial)game->InitialCountdown=update.initial;
-            if(update.set_remaining)game->SetTimer(update.remaining);
+            if(update.set_remaining){game->SetTimer(update.remaining);g_race_remaining_seconds.store(game->Timer);}
             if(update.set_initial||update.set_remaining)g_current_race_seconds.store(update.initial);
             g_race_timer_status.store(update.status);
         } __except(EXCEPTION_EXECUTE_HANDLER){g_race_timer_status.store(-1);}
@@ -4411,7 +4417,7 @@ static void snapshot_body()
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE — HOST SETTINGS");
                         const bool edit_host_rules=s_snap_valid && s_snap.session_gi_valid &&
-                            (s_snap.hosting_online_session || s_snap.standalone_verified || s_snap.spawn_without_lobby);
+                            (s_snap.hosting_online_session || s_snap.standalone_verified || s_snap.spawn_without_lobby || g_race_training_local.load());
                         if (!edit_host_rules) {
                             ImGui::TextDisabled("Race rules are controlled by the lobby host.");
                             if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
@@ -4468,6 +4474,7 @@ static void snapshot_body()
                             ImGui::TextDisabled("Requested: %d seconds (maximum %d)",g_requested_race_seconds.load(),max_seconds);
                         }
                         ImGui::Text("Current initial duration: %d seconds",g_current_race_seconds.load());
+                        ImGui::Text("Native remaining: %d seconds%s",g_race_remaining_seconds.load(),g_race_training_local.load()?" | Training solo":"");
                         const auto status=g_race_timer_status.load();
                         if(status==1) ImGui::TextDisabled("Applied to the authoritative Race countdown.");
                         else if(status==2) ImGui::TextDisabled("Already started; changes apply to the next lobby.");

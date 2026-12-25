@@ -35,34 +35,57 @@ inline race_start_result evaluate_race_start(bool host, bool private_confirmed, 
     result.allowed=result.missing.empty();return result;
 }
 
-// A new Solo Race can initialize its countdown before the first mod tick.
-// Apply on authoritative start only, including the first native countdown value.
-// Never reset a running countdown in response to a UI setting change.
+// A standalone Training Race does not necessarily advertise a Steam host
+// or SpawnWithoutLobby. Require the authoritative GameState and either the
+// existing host/solo metadata or a verified local world without a NetDriver.
+inline bool race_countdown_permitted(bool standalone,bool spawn_without_lobby,
+    bool valid_gi,bool hosting_online,bool has_net_driver,int gi_players) noexcept {
+    return standalone||spawn_without_lobby||(valid_gi&&hosting_online)||
+        (valid_gi&&!hosting_online&&!has_net_driver&&gi_players==1);
+}
 struct race_countdown_update { int initial=0, remaining=0; bool set_initial=false,set_remaining=false; int status=0; };
 class race_countdown_session {
     int world_=-1,state_=-1;
     bool started_=false,overridden_=false;
     int desired_at_start_=0,original_initial_=0;
 public:
-    race_countdown_update observe(int world,int state,bool authority,bool race,bool permitted,bool attached,bool finished,int initial,int remaining,int requested) noexcept {
+    race_countdown_update observe(int world,int state,bool authority,bool race,bool permitted,bool attached,bool finished,int initial,int remaining,int requested,bool training_solo=false,bool begun=false) noexcept {
         if(world_!=world||state_!=state){world_=world;state_=state;started_=false;overridden_=false;desired_at_start_=0;original_initial_=0;}
         if(!authority||!race||!permitted||initial<0)return {};
-        if(!attached){
+        if(finished)return {initial,remaining,false,false,2};
+        const bool running=attached||(training_solo&&begun&&remaining>0);
+        if(!running){
+            if(started_&&remaining>0)return {initial,remaining,false,false,2};
             if(started_)started_=false;
             desired_at_start_=requested;
             if(requested>=60){if(!overridden_){original_initial_=initial;overridden_=true;}return {requested,0,initial!=requested,false,1};}
             if(overridden_){overridden_=false;return {original_initial_,0,initial!=original_initial_,false,0};}
             return {};
         }
-        if(finished)return {initial,remaining,false,false,2};
         if(started_)return {initial,remaining,false,false,2};
-        started_=true;
         const int chosen=desired_at_start_>=60?desired_at_start_:requested;
-        // If loaded only after native GO, tolerate at most two elapsed seconds.
-        // Preserve the elapsed countdown instead of moving the start backwards.
-        if(chosen<60||remaining<=0||remaining>initial||initial-remaining>2)return {initial,remaining,false,false,2};
-        const int target=chosen-(initial-remaining);
-        if(target<=0)return {initial,remaining,false,false,2};
+        // The solo route can expose the attachment flag before the native
+        // timer has been initialized. Keep waiting for its first positive
+        // sample; do not irrevocably mark the run as started on zero.
+        if(remaining<=0)return {initial,remaining,false,false,0};
+        started_=true;
+        if(chosen<60)return {initial,remaining,false,false,2};
+        // Training can initialize Remaining from the old duration, even
+        // after we have written InitialCountdown. Match the original or
+        // current initial close to native GO, preserving elapsed seconds.
+        // Never rebase an established run, nor change an online client's timer.
+        const int grace=training_solo?10:2;
+        const auto elapsed=[remaining,grace](int base) noexcept -> int {
+            if(base<remaining||base-remaining>grace)return -1;
+            return base-remaining;
+        };
+        int e=elapsed(initial);
+        if(training_solo&&overridden_){
+            const int original_elapsed=elapsed(original_initial_);
+            if(e<0||(original_elapsed>=0&&original_elapsed<e))e=original_elapsed;
+        }
+        if(e<0||chosen<=e)return {initial,remaining,false,false,2};
+        const int target=chosen-e;
         if(initial!=chosen&&!overridden_){original_initial_=initial;overridden_=true;}
         return {chosen,target,initial!=chosen,remaining!=target,1};
     }
