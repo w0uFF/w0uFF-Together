@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.6 — Underwater Ghost Labels
+
+- Use the existing outlined screen-space label when the ghost or local viewer swims, rather than relying on native text rendering through the water surface. Normal world-space and occlusion-aware label behavior resumes outside water. No recorded trajectory, archive format, or model animation changes; existing recordings remain usable.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51825520934) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51825520846) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51825520921) · [Verified release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-64). Windows, portable tests, source reconstruction and all eight assets verified. Beta.5 climb and swim animations verified in game; underwater labels await playtest.
+
 ## 0.9.1-beta.5 — Swimming Ghosts & Solo Race Settings
 
 - Use exact native swim sequences for surface and underwater motion. V7 archives capture the water state and bounded character mesh origin offset during swimming; older archives remain readable, with heuristic swim selection. Recorded positions and height comparisons are unchanged. Permit Training Solo countdown menu access before pawn possession when the GameState and local controller have authority, one active player is present and no remote connection exists; multiplayer guests remain restricted.
