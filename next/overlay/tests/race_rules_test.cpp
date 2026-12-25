@@ -20,6 +20,9 @@ int main(){
  p[1].local_loaded=false;assert(!check(bhop_variant::gpt_strict).allowed);
  assert(!evaluate_race_start(true,true,99,10,r,bhop_variant::vanilla,"",p,10000,true,1).allowed);
 
+ // Height minimap follows the native live game mode and fails closed during transitions.
+ for(int mode=-1;mode<=8;++mode)assert(race_height_mode_allowed(mode)==(mode==5));
+ assert(race_height_mode_allowed(5));assert(!race_height_mode_allowed(0));assert(!race_height_mode_allowed(-1));assert(race_height_mode_allowed(5));
  auto lane=make_race_height_view({{2,1000,false},{3,0,false},{1,500,true}});
  assert(lane.valid&&lane.points.size()==3&&lane.points[0].local&&lane.points[0].gap_cm==0);
  assert(lane.points[1].gap_cm==500&&lane.points[2].gap_cm==-500);
