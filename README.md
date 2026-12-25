@@ -14,7 +14,7 @@ Record, share and compete against up to ten 3D ghosts, unlock native Race Mode f
 [![Development](https://img.shields.io/badge/Status-Active%20development-f59e0b?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
 
 <p align="center">
-  <a href="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-DEV-36-53.exe"><img src="docs/download-windows.svg" alt="Download Wouff Together for Windows" width="370"></a>
+  <a href="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-Beta-36-53.exe"><img src="docs/download-windows.svg" alt="Download Wouff Together for Windows" width="370"></a>
   &nbsp;
   <a href="#installation"><img src="docs/installation-guide.svg" alt="Open the installation guide" width="250"></a>
 </p>
@@ -33,7 +33,7 @@ Record, share and compete against up to ten 3D ghosts, unlock native Race Mode f
 
 ### Recommended download — full Windows setup
 
-**[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-DEV-36-53.exe)** · Beta 36-53 · Windows x64 / DirectX 12. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
+**[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-Beta-36-53.exe)** · Beta 36-53 · Windows x64 / DirectX 12. The Beta-named EXE is byte-identical to the legacy installer asset retained for automatic updates. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
 
 ### Alternative / manual downloads
 
@@ -70,9 +70,9 @@ The following describes the **current development edition**, not a promise that 
 
 ### Option A — Full setup (recommended)
 
-[**Download Wouff Together Beta 36-53 (.EXE)**](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-DEV-36-53.exe) · [SHA-256 checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/SHA256SUMS.txt)
+[**Download Wouff Together Beta 36-53 (.EXE)**](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-Beta-36-53.exe) · [SHA-256 checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/SHA256SUMS.txt)
 
-1. Close Chained Together and run the [setup EXE](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-DEV-36-53.exe).
+1. Close Chained Together and run the [setup EXE](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-Beta-36-53.exe).
 2. Run **Install / Update**. The installer locates Steam and the game, verifies its payload, preserves known previous files and configures the startup selector. Steam may close and reopen to apply the launch option.
 3. Start Chained Together from Steam. The selector opens before the game and lets you choose the **DLL**, B-Hop profile and Race Unlock independently.
 4. Choose **Play**. Press **Insert** in-game to open Practice Studio.
