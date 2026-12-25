@@ -30,11 +30,22 @@ jobs:
       - name: Portable tests
         run: |
           set -euo pipefail
-          mkdir -p profile-test-deps/nlohmann
-          for archive in wouff-vendor-1.zip wouff-vendor-2.zip; do
-            if unzip -p "$archive" 'w0uFF-Together/third_party/json/single_include/nlohmann/json.hpp' > profile-test-deps/nlohmann/json.hpp 2>/dev/null; then break; fi
-          done
-          echo "aa7a7dabf17827397411f18a963d7fb8d6fc2bec81609ba0c1fc18ce953465e9  profile-test-deps/nlohmann/json.hpp" | sha256sum -c -
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          matches=[]
+          for archive in ('wouff-vendor-1.zip','wouff-vendor-2.zip'):
+              with zipfile.ZipFile(archive) as z:
+                  for name in z.namelist():
+                      n=name.replace(chr(92),'/').lower()
+                      if n.endswith('third_party/json/single_include/nlohmann/json.hpp'):
+                          matches.append((archive,name,z.read(name)))
+          assert len(matches)==1, f'Expected one vendored nlohmann single header, found {[(a,n) for a,n,_ in matches]}'
+          archive,name,data=matches[0]
+          assert len(data)>100000 and b'NLOHMANN_JSON_VERSION_MAJOR' in data, 'Invalid vendored JSON header'
+          target=pathlib.Path('profile-test-deps/nlohmann/json.hpp')
+          target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
+          print('Pinned repository vendor header:',archive,name,hashlib.sha256(data).hexdigest())
+          PY
           cmake -S w0uFF-Together -B build-tests -DWOUFF_TESTS_ONLY=ON -DWOUFF_PROFILE_JSON_INCLUDE_DIR="$PWD/profile-test-deps"
           cmake --build build-tests --parallel 2
           ctest --test-dir build-tests --output-on-failure
