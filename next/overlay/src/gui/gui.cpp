@@ -3335,11 +3335,11 @@ static void snapshot_body()
                     g_ghost_candidates.size(),compatible,snapshot.ghost_status.selected,snapshot.ghost_status.recorded);
         bool selection_changed=false;
         bool auto_record=g_ghost_auto_record_enabled.load();
-        if(ImGui::Checkbox("Auto-record every run",&auto_record)){
+        if(ImGui::Checkbox("Enable Record Ghost",&auto_record)){
             g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;
         }
         bool auto_play=g_ghost_auto_play_enabled.load();
-        if(ImGui::Checkbox("Auto-play ghosts",&auto_play)){
+        if(ImGui::Checkbox("Enable Play Ghost",&auto_play)){
             g_ghost_auto_play_enabled.store(auto_play);selection_changed=true;
         }
         ImGui::TextWrapped("Enable either or both before GO. Changes during a run apply to the next attempt. Recordings save when you leave or restart.");
