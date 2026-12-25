@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.3 — Ghost Animation & Sharing Fixes
+
+- Distinguish the two native ledge mantle montage states from ladder climbing in fresh recordings; single-play matching sequences and bridge brief locomotion-to-idle gaps. A previously recorded V5 archive was validated without changing it. Keep native labels when unobstructed; use an outlined screen projection when a visibility trace detects occlusion. Export selected archives in the background to Exports and open Explorer, without a modal save dialog inside the game; add Open archive folder.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51801768682) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51801768663) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51801768639) · [Verified release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-61). All eight uploaded files and installer payload checked; new mantle playback, occluded labels and Explorer export await in-game testing.
+
 ## 0.9.1-beta.2 — Training Race & Ghost Labels
 
 - Standalone Training Race countdown waits for the first valid native value, preserves elapsed time and exposes the observed remaining seconds. Native world-space labels attach to ghost meshes, retaining the original screen-space fallback; the input overlay control is now **Enable Input Overlay**.
