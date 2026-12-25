@@ -76,7 +76,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-33";
+    static constexpr char wouff_build_id[]="DEV-36-34";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -1853,7 +1853,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 }
             }
         } catch(...) {
-            g_ghost_prearm.cancel();g_ghost_pending.store(0);g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
+            g_ghost_session.interrupt();g_snap.ghost_status=g_ghost_session.status();
             g_snap.ghost_projection_count=0;g_snap.ghost_eligible=false;
         }
     }
@@ -2248,7 +2248,12 @@ static void snapshot_body()
             g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
             g_snap.race_height_visible=false;g_snap.input_overlay_valid=false;
             g_snap.ghost_eligible=false;g_snap.ghost_projection_count=0;
-            g_ghost_command.store(0);g_ghost_prearm.cancel();g_ghost_pending.store(0);g_ghost_session.cancel();g_snap.ghost_status=g_ghost_session.status();
+            if(g_ghost_command.load()==4){
+                g_ghost_command.store(0);g_ghost_prearm.cancel();g_ghost_pending.store(0);g_ghost_session.cancel();
+            }else{
+                g_ghost_session.interrupt();
+            }
+            g_snap.ghost_status=g_ghost_session.status();
             g_speedrun_action.store(0);g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';
 			g_pawn              = nullptr;
 			g_player_controller = nullptr;
@@ -2824,9 +2829,10 @@ static void snapshot_body()
             case S::armed_play:return "Armed: waiting for native start";
             case S::running_record:return "Recording local practice run";
             case S::running_play:return "Playing compatible practice ghosts";
-            case S::saved:return "Attempt archived (full or partial)";
+            case S::saved:return "Attempt ended (full or partial)";
+            case S::saved_prefix:return "Attempt interrupted: valid recorded part retained";
             case S::stopped:return "Stopped";
-            case S::cancelled:return "Cancelled: context changed, Fly/teleport, or recording gap";
+            case S::cancelled:return "Cancelled: explicit cancel, Fly or teleport";
             case S::incompatible:return "No compatible archive within 2 m of this start";
             case S::invalid:return "Invalid context";
             default:return "Idle";
@@ -3562,7 +3568,7 @@ static void snapshot_body()
             static uint64_t restaged_completion=0;
             const auto completion=s_snap.ghost_status.completion;
             if(completion&&restaged_completion!=completion&&g_ghost_auto_record_enabled.load()&&!g_ghost_native_live.load()&&
-                (s_snap.ghost_status.state==wouff::ghost_state::saved||s_snap.ghost_status.state==wouff::ghost_state::stopped)){
+                (s_snap.ghost_status.state==wouff::ghost_state::saved||s_snap.ghost_status.state==wouff::ghost_state::saved_prefix||s_snap.ghost_status.state==wouff::ghost_state::stopped)){
                 restaged_completion=completion;
                 // Manual mode pins the chosen file(s); automatic mode re-ranks after saving.
                 prepare_ghost_bank(s_snap,true);

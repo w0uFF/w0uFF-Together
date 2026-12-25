@@ -5,7 +5,7 @@
 #include <mutex>
 #include <utility>
 namespace wouff {
-enum class ghost_state { idle, armed_record, armed_play, running_record, running_play, saved, stopped, cancelled, incompatible, invalid };
+enum class ghost_state { idle, armed_record, armed_play, running_record, running_play, saved, saved_prefix, stopped, cancelled, incompatible, invalid };
 struct ghost_context {
     int world=-1,pawn=-1,mode=-1;
     std::string map,build;
@@ -97,11 +97,18 @@ class ghost_session {
         if(bank_.size()>=ghost_max_staged)bank_.erase(bank_.begin());
         bank_.push_back(std::move(run));return true;
     }
-    bool finish_recording() {
+    bool finish_recording(ghost_state final_state=ghost_state::saved) {
         if(!current_||current_->poses.size()<2)return false;
         auto run=std::make_shared<const ghost_run>(std::move(*current_));
         if(!bank_pinned_&&!remember(run))return false;
-        completed_=run;++completion_;clear_active(ghost_state::saved);return true;
+        completed_=run;++completion_;clear_active(final_state);return true;
+    }
+    // A native transition, hitch, or invalid reading can arrive before the
+    // normal end-of-run signal. Retain the already valid prefix; never append
+    // the suspect sample or resume the same recording across the gap.
+    void interrupt_recording() {
+        if(state_==ghost_state::running_record&&finish_recording(ghost_state::saved_prefix))return;
+        if(active(state_))clear_active(ghost_state::stopped);
     }
     static bool compatible_validated(const ghost_run& r,const ghost_context& identity,const ghost_pose& pose) {
         // Every immutable bank entry was fully validated when inserted.
@@ -156,13 +163,18 @@ public:
         if(state_==ghost_state::running_record&&finish_recording())return;
         if(active(state_))clear_active(ghost_state::stopped);
     }
+    void interrupt(){
+        std::lock_guard lock(mutex_);
+        interrupt_recording();
+    }
     bool context_changed(const ghost_context& observed) const {
         std::lock_guard lock(mutex_);return active(state_)&&!same(observed,identity_);
     }
     ghost_frame step(const ghost_context& observed,ghost_pose pose,std::uint64_t now_ms,bool begin,bool discontinuity=false,std::size_t max_ghosts=ghost_max_active) {
         std::lock_guard lock(mutex_);
         if(!active(state_))return frame();
-        if(discontinuity||!same(observed,identity_)||!valid_ghost_pose(pose)){clear_active(ghost_state::cancelled);return frame();}
+        if(discontinuity){clear_active(ghost_state::cancelled);return frame();}
+        if(!same(observed,identity_)||!valid_ghost_pose(pose)){interrupt_recording();return frame();}
         if(state_==ghost_state::armed_record||state_==ghost_state::armed_play){
             if(!begin)return frame();
             pose.elapsed_ms=0;
@@ -179,7 +191,7 @@ public:
             }
             return frame();
         }
-        if(now_ms<start_ms_||now_ms-start_ms_<last_elapsed_){clear_active(ghost_state::cancelled);return frame();}
+        if(now_ms<start_ms_||now_ms-start_ms_<last_elapsed_){interrupt_recording();return frame();}
         if(now_ms-start_ms_>ghost_max_duration_ms){
             if(state_==ghost_state::running_record&&finish_recording())return frame();
             clear_active(ghost_state::stopped);return frame();
@@ -189,10 +201,10 @@ public:
             const auto& last=current_->poses.back();
             const auto delta=last_elapsed_-last.elapsed_ms;
             if(delta>=50){
-                // Discard runs with large gaps or implausible movement, rather than save a jump-cut ghost.
+                // Preserve only the valid prefix; never save a jump-cut ghost.
                 const double distance=std::hypot(pose.x-last.x,pose.y-last.y,pose.z-last.z);
                 if(delta>500||distance>std::max(500.0,15000.0*double(delta)/1000.)||current_->poses.size()>=ghost_max_poses){
-                    clear_active(ghost_state::cancelled);return frame();
+                    interrupt_recording();return frame();
                 }
                 pose.elapsed_ms=last_elapsed_;
                 current_->poses.push_back(pose);

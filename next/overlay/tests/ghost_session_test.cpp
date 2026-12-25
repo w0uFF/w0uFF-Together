@@ -30,7 +30,8 @@ int main(){
     auto f=s.step(c,p,1500,true);assert(f.selected==1&&f.visible==1);
     f=s.step(c,p,1575,true);assert(f.visible==1&&f.ghosts[0].pose.z==120);
     auto wrong=c;wrong.world=6;
-    assert(s.step(wrong,p,1600,true).state==ghost_state::cancelled&&s.status().completion==1);
+    assert(s.step(wrong,p,1600,true).state==ghost_state::saved_prefix&&s.status().completion==2);
+    assert(s.replace_bank({*last}));
     assert(s.arm(c,false,"OnlyGhost"));p.x=3000;
     assert(s.step(c,p,2000,true).state==ghost_state::incompatible);
     p={0,0,0,100,0};assert(s.arm(c,false,"OnlyGhost"));
@@ -38,17 +39,17 @@ int main(){
     assert(s.step(c,p,2201,true).state==ghost_state::stopped);
     assert(s.arm(c,true,"Run3"));
     assert(s.step(c,p,2300,true).state==ghost_state::running_record);
-    p.x=50000;assert(s.step(c,p,2350,true).state==ghost_state::cancelled);
+    p.x=50000;assert(s.step(c,p,2350,true).state==ghost_state::stopped);
     p={0,0,0,100,0};assert(s.arm(c,true,"Run4"));
     s.step(c,p,2500,true);
     assert(s.step(c,p,2550,true,true).state==ghost_state::cancelled);
     assert(s.arm(c,true,"Run5"));s.step(c,p,2600,true);
-    assert(s.step(c,p,3200,true).state==ghost_state::cancelled);
+    assert(s.step(c,p,3200,true).state==ghost_state::stopped);
     for(int i=0;i<15;++i){auto item=*last;item.label="Archive_"+std::to_string(i);assert(s.import_run(std::move(item)));}
     assert(s.status().archived==10);
     assert(s.arm(c,false,"Many"));assert(s.step(c,{0,0,0,100,0},4000,true,false,3).selected==3);
     s.cancel();assert(s.status().visible==0);
-    assert(s.arm(c,true,"RunStopped"));s.stop();assert(s.status().completion==1);
+    assert(s.arm(c,true,"RunStopped"));s.stop();assert(s.status().completion==2);
     assert(s.arm(c,true,"RunImport"));assert(!s.import_run(*last));s.cancel();
     auto blocked=c;blocked.allowed=false;assert(!s.arm(blocked,true,"Blocked"));
 
@@ -92,6 +93,20 @@ int main(){
     assert(partial.completed()&&partial.completed()->poses.size()==2&&partial.status().completion==1);
     assert(partial.arm(c,true,"Cancelled"));partial.step(c,{0,0,0,100,0},2000,true);
     partial.step(c,{0,0,0,300,0},2050,true);partial.cancel();assert(partial.status().completion==1);
+    // Quit/load can first show a large movement delta or a missing pose;
+    // a valid prefix remains exportable, but explicit cancel still discards.
+    ghost_session hitch;
+    assert(hitch.arm(c,true,"Gap"));hitch.step(c,{0,0,0,100,0},3000,true);
+    hitch.step(c,{0,0,0,200,0},3050,true);
+    assert(hitch.step(c,{0,0,0,90000,0},3700,true).state==ghost_state::saved_prefix);
+    assert(hitch.completed()->poses.size()==2&&hitch.completed()->poses.back().elapsed_ms==50);
+    assert(hitch.arm(c,true,"Fault"));hitch.step(c,{0,0,0,100,0},4000,true);
+    hitch.step(c,{0,0,0,200,0},4050,true);hitch.interrupt();
+    assert(hitch.status().state==ghost_state::saved_prefix&&hitch.completed()->label=="Fault");
+    assert(hitch.arm(c,true,"Teleport"));hitch.step(c,{0,0,0,100,0},5000,true);
+    hitch.step(c,{0,0,0,200,0},5050,true);
+    assert(hitch.step(c,{0,0,0,90000,0},5100,true,true).state==ghost_state::cancelled);
+    assert(hitch.completed()->label=="Fault");
     ghost_session ranked;
     for(int i=0;i<10;++i){auto item=*last;item.label="Best_"+std::to_string(i);item.poses.back().z=2000+i*100;assert(ranked.import_run(std::move(item)));}
     assert(ranked.arm(c,true,"Low"));ranked.step(c,{0,0,0,100,0},10000,true);ranked.step(c,{0,0,0,110,0},10050,true);ranked.stop();
