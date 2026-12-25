@@ -30,8 +30,6 @@ Race against your own ghost or imported runs, unlock Race Mode for **1–4 playe
 
 ### Recommended download — full Windows setup
 
-<p align="center"><a href="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe"><img src="docs/download-windows.svg" alt="Download Wouff Together for Windows" width="370"></a></p>
-
 **[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe)** · DEV-36-39 · Windows x64 / DirectX 12. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
 
 ### Alternative / manual downloads
@@ -42,8 +40,8 @@ Race against your own ghost or imported runs, unlock Race Mode for **1–4 playe
 | :--- | :--- | :--- |
 | **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/d3d12.dll) |
 | **Race Unlock PAK** | Unlocks Race Mode for one to four players (solo, 1v1, 2v1 and 2v2). | [Download Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/ChainedTogether-Race-1to4-GPT_P.pak) |
-| **GPT Strict Revert PAK** | Optional B-Hop behavior profile. | [Download GPT Strict Revert PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak) |
-| **JnkProd (Claude) B-Hop PAK** | Alternative optional B-Hop behavior profile. Choose one B-Hop PAK, not both. | [Download JnkProd PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/JnkProd-BHop_P.pak) |
+| **GPT Strict Revert PAK** | Exact pre-update jump-trace behavior, without map-specific exceptions. | [Download GPT Strict Revert PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak) |
+| **JnkProd (Claude) B-Hop PAK** | Legacy B-Hop with additional collision validation on Return to Hell. Choose one B-Hop PAK, not both. | [Download JnkProd PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/JnkProd-BHop_P.pak) |
 | **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/SHA256SUMS.txt) |
 | **`rebuilt-source.zip`** | Corresponding GPL source for the native public build. | [Download source](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/rebuilt-source.zip) |
 
@@ -110,6 +108,20 @@ Choose the component you want:
 - [JnkProd (Claude) B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/JnkProd-BHop_P.pak)
 
 Close the game, place the selected published `*_P.pak` under `ChainedTogether\Content\Paks`, and restart. Race and B-Hop are independent components. Install **only one** B-Hop variant at a time; Vanilla means no B-Hop override. The PAKs do not provide the native Practice Studio menu. Do not mix unknown or mismatched PAK versions.
+
+### Which B-Hop profile should I choose?
+
+Both fixes aim to restore pre-update bunny hopping, but they handle jump collision detection differently.
+
+| Profile | How it works | When to choose it |
+| :--- | :--- | :--- |
+| **Vanilla** | Uses the current game's jump-trace rules, including blocking-hit and initial-overlap checks. | To keep the game's current movement unchanged. |
+| **GPT Strict Revert** | Restores the historical `JumpTraceHits` logic exactly: a contact is accepted based on the upward impact normal exceeding `MaxWalkableSlope`. Removes the newer blocking-hit and initial-overlap conditions, without any map-specific exception. It does not change jump force, pads, wings or input. | To practice the original B-Hop behavior as faithfully as possible, including on the new map. |
+| **JnkProd (Claude)** | Restores the historical slope-based logic, but adds a special case for Return to Hell (`L_ReturnToHell_P`): it checks blocking contact, and for an initial overlap performs an additional downward sphere trace and validates the resulting surface normal. | To try the alternative approach with extra collision validation tailored to the new map. |
+
+The distinction is verified from the two published PAKs' Blueprint logic. Neither profile is guaranteed to be faster or identical on every surface; test both on the same route if you want to compare their behavior. The game update also changed map geometry, so restoring the historical jump rule alone cannot guarantee identical movement everywhere.
+
+With the full installer, select your preferred B-Hop profile before launching the game. With standalone PAKs, keep exactly one B-Hop variant installed and restart the game when switching. Race Unlock is independent and can be used alongside either profile. Use modified gameplay in private practice and follow the relevant speedrun category rules.
 
 ## Quick start
 
