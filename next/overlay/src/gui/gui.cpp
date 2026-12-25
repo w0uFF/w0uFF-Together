@@ -298,7 +298,7 @@ namespace big
     static std::atomic<float> g_ghost_mesh_opacity{.82f};
     static std::atomic_int g_ghost_mesh_status{0},g_ghost_anim_bits{0};
     struct ghost_projection_t { int slot=0; bool scripted=false, visible=false; double lead_m=0,height_m=0; bool height_valid=false,lead_valid=false,native_mesh=false,native_label=false; SDK::FVector2D centre{},top{},bottom{},label_anchor{}; bool body=false,label_anchor_valid=false; };
-    static std::atomic_bool g_race_height_enabled{false}; // Read-only local HUD; independent of game mode.
+    static std::atomic_bool g_race_height_enabled{false}; // Read-only local HUD; Race gameplay only.
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_bool g_checkpoint_scan_requested{false};
     static std::atomic_uint64_t g_rescue_preview_request{0}; // world index and actor index, not UE pointers
@@ -327,6 +327,7 @@ namespace big
         int race_hud_world=-1;
         int race_height_count=0;
         bool race_height_visible=false;
+        bool race_height_mode=false;
         race_height_player_t race_height_players[4]{};
         bool input_overlay_valid=false;
         bool split_eligible=false;
@@ -1441,7 +1442,8 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
 
     static void snapshot_race_height(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* local) noexcept {
         __try {
-            if(!world||!local||!local->IsLocallyControlled()||!g_race_height_enabled.load()){
+            g_snap.race_height_mode=world&&game&&wouff::race_height_mode_allowed(static_cast<int>(game->Selected_Game_Mode));
+            if(!g_snap.race_height_mode||!local||!local->IsLocallyControlled()||!g_race_height_enabled.load()){
                 g_snap.race_height_count=0;
                 return;
             }
@@ -1495,6 +1497,7 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
             g_snap.race_height_visible=true;
         }__except(EXCEPTION_EXECUTE_HANDLER){
             g_snap.race_height_count=0;
+            g_snap.race_height_mode=false;
             g_snap.race_height_visible=false;
         }
     }
@@ -2666,6 +2669,7 @@ static void snapshot_body()
         SDK::APlayerController* playerController = nullptr;
 
         g_snap.race_hud_world=-1;
+        g_snap.race_height_mode=false;
         g_snap.race_height_visible=false;
         g_snap.input_overlay_valid=false;
         g_snap.ghost_eligible=false;
@@ -2972,7 +2976,7 @@ static void snapshot_body()
 		__except (EXCEPTION_EXECUTE_HANDLER)
 		{
             g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
-            g_snap.race_height_visible=false;g_snap.input_overlay_valid=false;
+            g_snap.race_height_mode=false;g_snap.race_height_visible=false;g_snap.input_overlay_valid=false;
             g_snap.ghost_eligible=false;g_snap.ghost_projection_count=0;
             if(g_ghost_command.load()==4){
                 g_ghost_command.store(0);g_ghost_prearm.cancel();g_ghost_pending.store(0);g_ghost_session.cancel();
@@ -4373,7 +4377,7 @@ static void snapshot_body()
     }
 
     static void draw_race_height_hud(const game_snapshot_t& snapshot) {
-        if(!g_race_height_enabled.load())return;
+        if(!g_race_height_enabled.load()||!snapshot.race_height_mode)return;
         if(!snapshot.race_height_visible||snapshot.race_hud_world<0||snapshot.race_height_count<1||snapshot.race_height_count>4){
             if(g_gui&&g_gui->is_open()){
                 const auto display=ImGui::GetIO().DisplaySize;
@@ -4818,8 +4822,9 @@ static void snapshot_body()
                         ImGui::TextDisabled(s_snap.race_countdown_training_solo?"Local Training Solo controls.":"Host-only Race controls. Use in private lobbies.");
                         bool height_hud=g_race_height_enabled.load();
                         if(ImGui::Checkbox("Height minimap",&height_hud))g_race_height_enabled.store(height_hud);
-                        if(height_hud&&!s_snap.race_height_visible)ImGui::TextDisabled("Waiting for a local character.");
-                        ImGui::TextDisabled("Shows the local character and available player positions.");
+                        if(height_hud&&!s_snap.race_height_mode)ImGui::TextDisabled("Only visible during Race gameplay.");
+                        else if(height_hud&&!s_snap.race_height_visible)ImGui::TextDisabled("Waiting for a local character.");
+                        ImGui::TextDisabled("Shows the local character and available racer positions.");
                         draw_hud_placement_controls("Customize minimap placement",race_hud_placement);
                         if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
                             else ImGui::TextDisabled("Active player count unavailable.");
