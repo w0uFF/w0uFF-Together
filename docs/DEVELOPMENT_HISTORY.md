@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.5 — Swimming Ghosts & Solo Race Settings
+
+- Use exact native swim sequences for surface and underwater motion. V7 archives capture the water state and bounded character mesh origin offset during swimming; older archives remain readable, with heuristic swim selection. Recorded positions and height comparisons are unchanged. Permit Training Solo countdown menu access before pawn possession when the GameState and local controller have authority, one active player is present and no remote connection exists; multiplayer guests remain restricted.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51815919242) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51815919225) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51815919226) · [Verified release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-63). Windows, portable tests, source reconstruction and all eight assets verified. Beta.4 Training Solo countdown, new-archive running and ladder/ledge animations verified in game; beta.5 water visibility and Training Solo menu access await playtest.
+
 ## 0.9.1-beta.4 — Ghosts, HUD & Training Race
 
 - Improved mantle playback using native montage phase (V6; older archives remain readable), restored ladder animation preference, and guarded locomotion against stale slide states. Corrected local Training Solo race authority checks, preserving multiplayer guest restrictions. Added compact coordinate height and automatic HUD panel collision avoidance. Separated game-thread snapshot publication from expensive ghost processing, with fresh local input data and bounded timer interpolation.
