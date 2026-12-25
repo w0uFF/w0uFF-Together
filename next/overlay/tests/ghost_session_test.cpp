@@ -195,4 +195,13 @@ int main(){
         auto auto_intent=automatic_ghost_intent(record,play);
         assert(auto_intent.record==record&&auto_intent.play==play);
     }
+    using P=ghost_selection_policy;
+    assert(choose_ghost_selection(1,false)==P::selected_only);
+    assert(choose_ghost_selection(1,true)==P::selected_only);
+    assert(choose_ghost_selection(0,false)==P::none);
+    assert(choose_ghost_selection(0,true)==P::automatic_best);
+    const bool checks[]{false,true,false,false,true,false};
+    std::size_t chosen=0;for(bool check:checks)if(include_ghost_candidate(choose_ghost_selection(2,true),check))++chosen;
+    assert(chosen==2);
+    assert(!include_ghost_candidate(P::none,true)&&!include_ghost_candidate(P::selected_only,false)&&include_ghost_candidate(P::automatic_best,false));
 }

@@ -80,7 +80,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-44";
+    static constexpr char wouff_build_id[]="DEV-36-45";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -2925,7 +2925,7 @@ static void snapshot_body()
         std::filesystem::file_time_type modified{};bool legacy_invalid=false;
     };
     static std::vector<ghost_candidate_t> g_ghost_candidates;
-    static bool g_ghost_manual_pick=false;
+    static bool g_ghost_auto_best=false;
     static bool g_ghost_compatible_only=true;
     static constexpr size_t ghost_preview_limit=128;
 
@@ -3019,22 +3019,29 @@ static void snapshot_body()
         const size_t previously_selected=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
             [](const auto& candidate){return candidate.selected;}));
         if(!scan_ghost_candidates(false))return false;
-        if(g_ghost_manual_pick&&previously_selected!=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
+        if(previously_selected!=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
             [](const auto& candidate){return candidate.selected;}))){
-            g_ghost_archive_status="A selected file disappeared from the recent list. Refresh and choose again.";return false;
+            g_ghost_session.replace_bank({},true);g_ghost_archive_status="A selected file disappeared from the recent list. Refresh and choose again.";return false;
+        }
+        const auto policy=wouff::choose_ghost_selection(previously_selected,g_ghost_auto_best);
+        const bool manual=policy==wouff::ghost_selection_policy::selected_only;
+        if(policy==wouff::ghost_selection_policy::none){
+            if(!g_ghost_session.replace_bank({},true))return false;
+            g_ghost_archive_status="No ghosts selected. Check one or more files, or opt into automatic best ghosts.";
+            return true;
         }
         try{
             std::vector<wouff::ghost_run> selected;
             const size_t per_map=static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,10));
-            const size_t limit=g_ghost_manual_pick?wouff::ghost_max_active:wouff::ghost_max_staged;
+            const size_t limit=manual?wouff::ghost_max_active:wouff::ghost_max_staged;
             std::unordered_map<std::string,size_t> map_counts;
             for(const auto& candidate:g_ghost_candidates){
-                if(g_ghost_manual_pick&&!candidate.selected)continue;
+                if(!wouff::include_ghost_candidate(policy,candidate.selected))continue;
                 if(candidate.preview.build_key!="SDK_27499314"){
                     continue; // can still export archives built for other versions
 
                 }
-                if(g_ghost_manual_pick&&selected.size()>=limit)break;
+                if(manual&&selected.size()>=limit)break;
                 std::optional<wouff::ghost_run> run;
                 if(ghost_file_plain(candidate.path)){
                     std::error_code ec;const auto bytes=std::filesystem::file_size(candidate.path,ec);
@@ -3046,13 +3053,13 @@ static void snapshot_body()
                 if(!run||run->map_key!=candidate.preview.map_key||run->build_key!=candidate.preview.build_key||
                    run->label!=candidate.preview.label||run->poses.size()!=candidate.preview.pose_count||
                    run->scripted_tas!=candidate.preview.scripted_tas){
-                    if(g_ghost_manual_pick){g_ghost_archive_status="A selected archive could not be fully validated. Refresh and choose again.";return false;}
+                    if(manual){g_ghost_archive_status="A selected archive could not be fully validated. Refresh and choose again.";return false;}
                     continue;
                 }
                 const bool duplicate=std::any_of(selected.begin(),selected.end(),[&](const auto& item){
                     return item.map_key==run->map_key&&item.build_key==run->build_key&&item.label==run->label;});
-                if(duplicate){if(g_ghost_manual_pick){g_ghost_archive_status="Selected archive identifiers are duplicated.";return false;}continue;}
-                if(!g_ghost_manual_pick){
+                if(duplicate){if(manual){g_ghost_archive_status="Selected archive identifiers are duplicated.";return false;}continue;}
+                if(!manual){
                     if(run->scripted_tas||wouff::imported_ghost_label(run->label)||wouff::assisted_ghost_label(run->label))continue; // automatic personal ghosts are your own attempts
                     const auto score=wouff::rank_ghost(*run);
                     if(map_counts[run->map_key]>=per_map){
@@ -3068,11 +3075,11 @@ static void snapshot_body()
                 }
                 ++map_counts[run->map_key];selected.push_back(std::move(*run));
             }
-            if(selected.empty()&&!recording){g_ghost_archive_status="No validated ghost archives for this SDK.";return false;}
+            if(selected.empty()&&!recording){g_ghost_session.replace_bank({},true);g_ghost_archive_status="No compatible validated ghosts in the requested selection.";return false;}
             const auto count=selected.size();
-            if(g_ghost_manual_pick)std::reverse(selected.begin(),selected.end());
+            if(manual)std::reverse(selected.begin(),selected.end());
             else std::stable_sort(selected.begin(),selected.end(),[](const auto& a,const auto& b){return wouff::better_ghost(wouff::rank_ghost(b),wouff::rank_ghost(a));}); // best played first in reverse iteration
-            if(!g_ghost_session.replace_bank(std::move(selected),g_ghost_manual_pick)){
+            if(!g_ghost_session.replace_bank(std::move(selected),manual)){
                 g_ghost_archive_status="Could not stage ghost selection; previous bank retained.";return false;
             }
             g_ghost_archive_status="Staged "+std::to_string(count)+" validated archives. Map and start position will be checked at GO.";
@@ -3169,7 +3176,7 @@ static void snapshot_body()
             std::ostringstream out;if(!wouff::write_ghost_archive(out,*run)){g_ghost_archive_status="Could not serialize imported ghost.";return;}
             const auto dest=directory/(wouff::ghost_file_basename(*run)+".wghost");
             if(!create_new_ghost_file(dest,out.str())){g_ghost_archive_status="Could not save imported ghost. Existing files are unchanged.";return;}
-            const bool scanned=scan_ghost_candidates(false);g_ghost_manual_pick=true;
+            const bool scanned=scan_ghost_candidates(false);
             const auto count=std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& c){return c.selected;});
             bool selected=false;
             if(scanned&&count<static_cast<std::ptrdiff_t>(wouff::ghost_max_active))for(auto& c:g_ghost_candidates)if(c.path==dest){c.selected=true;selected=true;break;}
@@ -3353,12 +3360,12 @@ static void snapshot_body()
         if(active)ImGui::BeginDisabled();
         if(ImGui::Button("Import Ghost")){import_shared_ghost(g_renderer->m_window_handle);selection_changed=true;}
         ImGui::SameLine();if(ImGui::Button("Refresh archive list")){scan_ghost_candidates();selection_changed=true;}
-        if(ImGui::Checkbox("Choose specific archives (keep same ghosts)",&g_ghost_manual_pick))selection_changed=true;
-        if(!g_ghost_manual_pick){
+        if(ImGui::Checkbox("Auto-pick best ghosts only when none are selected",&g_ghost_auto_best))selection_changed=true;
+        if(g_ghost_auto_best){
             int limit=g_ghost_limit.load();
             if(ImGui::SliderInt("Max automatic ghosts",&limit,1,10)){g_ghost_limit.store(limit);selection_changed=true;}
-            ImGui::TextDisabled("Automatic playback chooses best personal ghosts; selecting files below is also used for export.");
         }
+        ImGui::TextWrapped("Checked ghosts always take priority. No unchecked ghost will be added to an explicit selection.");
         ImGui::SeparatorText("Ghost library");
         ImGui::Checkbox("Current SDK only",&g_ghost_compatible_only);
         if(ImGui::Button("Clear selection")){for(auto& candidate:g_ghost_candidates)candidate.selected=false;selection_changed=true;}
@@ -3405,7 +3412,7 @@ static void snapshot_body()
             ImGui::EndPopup();
         }
         if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion"))selection_changed=undo_ghost_removal()||selection_changed;
-        ImGui::TextDisabled("Choose specific archives for playback, or export the same selected files. Different SDKs are export only.");
+        ImGui::TextDisabled("Checked files are used for playback and export. Different SDKs are export only.");
         if(active)ImGui::EndDisabled();
         if(!active&&selection_changed&&(auto_record||auto_play)){
             if(!prepare_ghost_bank(snapshot,auto_record)&&auto_play){

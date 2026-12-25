@@ -67,6 +67,14 @@ inline ghost_run_intent resolve_ghost_intent(int armed_command,bool auto_record,
     if(armed_command!=1&&armed_command!=2)return {};
     return {armed_command==1||auto_record,armed_command==2||play_during_record};
 }
+enum class ghost_selection_policy { none, selected_only, automatic_best };
+inline ghost_selection_policy choose_ghost_selection(std::size_t checked,bool allow_automatic_best) noexcept {
+    if(checked)return ghost_selection_policy::selected_only;
+    return allow_automatic_best?ghost_selection_policy::automatic_best:ghost_selection_policy::none;
+}
+inline bool include_ghost_candidate(ghost_selection_policy mode,bool checked) noexcept {
+    return mode==ghost_selection_policy::automatic_best||(mode==ghost_selection_policy::selected_only&&checked);
+}
 inline constexpr std::size_t ghost_max_staged=40;
 class ghost_session {
     mutable std::mutex mutex_;
