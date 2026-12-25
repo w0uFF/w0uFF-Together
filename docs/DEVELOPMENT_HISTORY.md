@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.1 — Ghost Animations & 16 Opponents
+
+- V5 archives capture compact native animation state; legacy archives remain readable and Classic ladder climbing can be estimated. Matching loaded clips are used with ordinary locomotion fallback. 16 selected ghosts maximum (10 automatic by default); new Full GPT and Full Claude startup presets retain independent component selection.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51723887316) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51723887315) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51721691890) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51721691951) · [Verified release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-59). In-game animation accuracy and performance at 16 ghosts await feedback.
+
 ## 0.9.0-beta.1 — Ghost Profiles & Library Stability
 
 - Semantic public version labels with a backward-compatible update manifest and preserved internal build IDs. Ghost settings and selections persist in named profiles; Record is enabled by default, Play is not. Detailed Physics preferences are saved separately from recording actions. True-solo native visuals, ordinary ghost animations, and safer reversible library edits are included. Translucent/solid display replaces the unreliable opacity slider; existing archives are retained.
