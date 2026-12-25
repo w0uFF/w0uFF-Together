@@ -178,7 +178,7 @@ static void BuildRendererUserData(IDXGISwapChain3* pSwapChain, int buffer_count)
     if(g_overlayRtvFormat==DXGI_FORMAT_UNKNOWN)return;
     LOG(INFO) << "Wouff DX12 overlay: resource format=" << static_cast<int>(actualFormat)
               << ", RTV/PSO format=" << static_cast<int>(g_overlayRtvFormat)
-              << ", buffers=" << buffer_count;
+              << ", buffers=" << buffer_count << ", opaque alpha cap=254";
 	gCommandAllocators.resize(buffer_count);
 	gMainRenderTargetResource.resize(buffer_count);
 	gMainRenderTargetDescriptor.resize(buffer_count);
@@ -1057,6 +1057,16 @@ namespace big
 
 			gPd3DCommandList->OMSetRenderTargets(1, &gMainRenderTargetDescriptor[backBufferIdx], FALSE, nullptr);
 			gPd3DCommandList->SetDescriptorHeaps(1, &gPd3DSrvDescHeap);
+            // Workaround for AMD DX12 corruption with an exactly opaque
+            // packed ImGui vertex color. Preserve RGB and every alpha < 255.
+            for(int listIndex=0;listIndex<draw->CmdListsCount;++listIndex){
+                auto* list=draw->CmdLists[listIndex];
+                for(int vertexIndex=0;vertexIndex<list->VtxBuffer.Size;++vertexIndex){
+                    auto& color=list->VtxBuffer[vertexIndex].col;
+                    if((color&IM_COL32_A_MASK)==IM_COL32_A_MASK)
+                        color&=~(ImU32(1)<<IM_COL32_A_SHIFT);
+                }
+            }
 			ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), gPd3DCommandList);
             ++g_overlaySubmitCount;
 			barrier.Transition.StateAfter  = D3D12_RESOURCE_STATE_PRESENT;
