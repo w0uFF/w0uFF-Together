@@ -26,6 +26,9 @@ Race against your own ghost or imported runs, unlock Race Mode for **1–4 playe
 > [!IMPORTANT]
 > **Active development.** The mod targets the current Windows Steam build of Chained Together and uses DirectX 12. Public releases are experimental; features shown on the development branch may be newer than the downloadable beta. Use modified gameplay in solo or consensual private practice, not as evidence for an unmodified official leaderboard.
 
+> [!WARNING]
+> **Beta 36-51 / 36-52 packaging issue:** these two installers verify correctly, but their native module still contains the Beta 36-50 UI. The corrected Beta 36-53 is being rebuilt with a compiled-version check. Existing installations can update normally when it is published. Until then, the advertised delta, Workshop isolation and HUD changes are not present in the downloadable module.
+
 ## Downloads
 
 ### Recommended download — full Windows setup
