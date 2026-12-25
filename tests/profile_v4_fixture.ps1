@@ -215,6 +215,21 @@ public static class FakeChainedTogether {
     & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
     Check ($LASTEXITCODE -eq 0) 'installer subprocess succeeds'
     Check ((Hash (Join-Path $setupWin 'd3d12.dll')) -ceq (Hash $candidate)) 'installer update is idempotent'
+    # Synthetic previous public registration with a valid binary marker.
+    # Refuse a modified wrapper even when its source marker is known.
+    $wrapperDir=Join-Path $setupWin 'WouffProfileLauncher/v3'
+    $sourceMarker=Join-Path $wrapperDir 'WouffSteamLauncher.source.sha256'
+    $binaryMarker=Join-Path $wrapperDir 'WouffSteamLauncher.binary.sha256'
+    $installedWrapper=Join-Path $wrapperDir 'WouffSteamLauncher.exe'
+    $priorSource='9b87d315564028b405fdb15856434c6f5ae0c8916fd6f8629b51643d507736f3'
+    [IO.File]::WriteAllText($sourceMarker,$priorSource)
+    [IO.File]::WriteAllText($binaryMarker,('0'*64))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -ne 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq $priorSource) 'modified previous public launcher refused'
+    [IO.File]::WriteAllText($binaryMarker,(Hash $installedWrapper))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'known Beta 36-53 registration upgrades to semantic launcher'
+    Check ((Get-Content -Raw $binaryMarker).Trim() -eq (Hash $installedWrapper)) 'upgraded launcher binary marker verified'
     $accountTest=Start-Process -FilePath (Resolve-Path 'dist/WouffSetupStub.exe') -ArgumentList '--test-account-selection' -Wait -PassThru
     Check ($accountTest.ExitCode -eq 0) 'unique previous registration reused; ambiguous and foreign records refused'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
