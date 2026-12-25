@@ -15,6 +15,7 @@ struct mod_settings {
     bool fly_scroll=true,fly_pitch=true,fly_hold=false;
     float fly_speed=600.f;
     int race_seconds=0,ghost_limit=10;
+    bool ghost_model=false,ghost_height=true,ghost_cards=true;float ghost_opacity=.82f;
     std::array<int,7> action_keys{{'N',118,'Z','Q',119,33,34}};
     hud_layout_settings hud{};
     bool foot=false,hitbox=false,nearby=false;
@@ -29,7 +30,7 @@ inline mod_settings training_settings(){
 inline bool valid_mod_settings(const mod_settings& s){
     if(s.feature_mask>63||!std::isfinite(s.fly_speed)||s.fly_speed<100||s.fly_speed>100000||
        (s.race_seconds!=0&&s.race_seconds<60)||s.ghost_limit<1||s.ghost_limit>10||
-       !valid_hud_layout(s.hud)||!std::isfinite(s.radius)||s.radius<1||s.radius>5000||
+       !std::isfinite(s.ghost_opacity)||s.ghost_opacity<.25f||s.ghost_opacity>.95f||!valid_hud_layout(s.hud)||!std::isfinite(s.radius)||s.radius<1||s.radius>5000||
        s.segments<1||s.segments>100)return false;
     for(int k:s.action_keys)if(k<1||k>254)return false;
     for(float c:s.color)if(!std::isfinite(c)||c<0||c>1)return false;
@@ -79,16 +80,17 @@ struct settings_profiles {
 inline bool write_settings_profiles(std::ostream& out,const settings_profiles& p){
     if(!p.contains(p.startup)||p.entries.size()>4096)return false;
     out.imbue(std::locale::classic());out<<std::setprecision(9);
-    out<<"WOUFF_SETTINGS_V2 "<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
+    out<<"WOUFF_SETTINGS_V3 "<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
     for(const auto& e:p.entries){
         const auto& s=e.settings;
         if(!valid_profile_name(e.name)||p.builtin(e.name)||!valid_mod_settings(s))return false;
         out<<std::quoted(e.name)<<' '<<s.feature_mask<<' '<<s.input<<' '<<s.minimap<<' '<<s.timer<<' '<<s.splits<<' '
            <<s.fly_scroll<<' '<<s.fly_pitch<<' '<<s.fly_hold<<' '<<s.fly_speed<<' '<<s.race_seconds<<' '<<s.ghost_limit;
         for(auto k:s.action_keys)out<<' '<<k;
-        for(auto v:{s.hud.input,s.hud.race,s.hud.ghost,s.hud.timer,s.hud.coordinates})out<<' '<<v.custom<<' '<<v.horizontal<<' '<<v.vertical;
+        for(auto v:{s.hud.input,s.hud.race,s.hud.ghost,s.hud.timer,s.hud.coordinates,s.hud.race_cards})out<<' '<<v.custom<<' '<<v.horizontal<<' '<<v.vertical;
         out<<' '<<s.foot<<' '<<s.hitbox<<' '<<s.nearby<<' '<<s.radius<<' '<<s.segments;
         for(auto c:s.color)out<<' '<<c;
+        out<<' '<<s.ghost_model<<' '<<s.ghost_height<<' '<<s.ghost_cards<<' '<<s.ghost_opacity;
         out<<'\n';
     }
     return out.good();
@@ -97,16 +99,18 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
     std::string bytes;char c;while(source.get(c)){if(bytes.size()>=2*1024*1024)return {};bytes+=c;}if(!source.eof())return {};
     std::istringstream in(bytes);in.imbue(std::locale::classic());
     settings_profiles p;std::string magic;size_t n=0;
-    if(!(in>>magic>>std::quoted(p.startup)>>n)||(magic!="WOUFF_SETTINGS_V1"&&magic!="WOUFF_SETTINGS_V2")||n>4096)return {};
+    if(!(in>>magic>>std::quoted(p.startup)>>n)||(magic!="WOUFF_SETTINGS_V1"&&magic!="WOUFF_SETTINGS_V2"&&magic!="WOUFF_SETTINGS_V3")||n>4096)return {};
     for(size_t i=0;i<n;++i){
         std::string name;mod_settings s;
         if(!(in>>std::quoted(name)>>s.feature_mask>>s.input>>s.minimap>>s.timer>>s.splits>>
              s.fly_scroll>>s.fly_pitch>>s.fly_hold>>s.fly_speed>>s.race_seconds>>s.ghost_limit))return {};
         for(auto& k:s.action_keys)if(!(in>>k))return {};
         for(auto v:{&s.hud.input,&s.hud.race,&s.hud.ghost,&s.hud.timer})if(!(in>>v->custom>>v->horizontal>>v->vertical))return {};
-        if(magic=="WOUFF_SETTINGS_V2"){auto& v=s.hud.coordinates;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
+        if(magic!="WOUFF_SETTINGS_V1"){auto& v=s.hud.coordinates;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
+        if(magic=="WOUFF_SETTINGS_V3"){auto& v=s.hud.race_cards;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
         if(!(in>>s.foot>>s.hitbox>>s.nearby>>s.radius>>s.segments))return {};
         for(auto& color:s.color)if(!(in>>color))return {};
+        if(magic=="WOUFF_SETTINGS_V3"&&!(in>>s.ghost_model>>s.ghost_height>>s.ghost_cards>>s.ghost_opacity))return {};
         if(!p.upsert(name,s,false))return {};
     }
     std::string rest;if(in>>rest||!p.contains(p.startup))return {};

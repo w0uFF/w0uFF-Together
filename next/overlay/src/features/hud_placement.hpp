@@ -53,21 +53,21 @@ struct hud_placement {
 };
 
 struct hud_layout_settings {
-    hud_placement input{false,97,86},race{false,100,10},ghost{false,100,100},timer{false,0,25},coordinates{false,0,0};
+    hud_placement input{false,97,86},race{false,100,10},ghost{false,100,100},timer{false,0,25},coordinates{false,0,0},race_cards{false,0,45};
     bool operator==(const hud_layout_settings&) const = default;
 };
 inline bool valid_hud_layout(const hud_layout_settings& s) noexcept {
     const auto valid=[](const hud_placement& p){return p.horizontal>=0&&p.horizontal<=100&&p.vertical>=0&&p.vertical<=100;};
-    return valid(s.input)&&valid(s.race)&&valid(s.ghost)&&valid(s.timer)&&valid(s.coordinates);
+    return valid(s.input)&&valid(s.race)&&valid(s.ghost)&&valid(s.timer)&&valid(s.coordinates)&&valid(s.race_cards);
 }
 inline bool write_hud_layout(std::ostream& out,const hud_layout_settings& s){
     if(!valid_hud_layout(s))return false;
     out.imbue(std::locale::classic());
-    out<<"WOUFF_HUD_LAYOUT_V2\n";
+    out<<"WOUFF_HUD_LAYOUT_V3\n";
     const auto line=[&](const char* key,const hud_placement& p){
         out<<key<<' '<<(p.custom?1:0)<<' '<<p.horizontal<<' '<<p.vertical<<'\n';
     };
-    line("input",s.input);line("race",s.race);line("ghost",s.ghost);line("timer",s.timer);line("coordinates",s.coordinates);
+    line("input",s.input);line("race",s.race);line("ghost",s.ghost);line("timer",s.timer);line("coordinates",s.coordinates);line("race_cards",s.race_cards);
     return out.good();
 }
 inline std::optional<hud_layout_settings> read_hud_layout(std::istream& in){
@@ -79,7 +79,7 @@ inline std::optional<hud_layout_settings> read_hud_layout(std::istream& in){
     if(!in.eof())return {};
     std::istringstream parser(text);parser.imbue(std::locale::classic());
     std::string header;
-    if(!(parser>>header)||(header!="WOUFF_HUD_LAYOUT_V1"&&header!="WOUFF_HUD_LAYOUT_V2"))return {};
+    if(!(parser>>header)||(header!="WOUFF_HUD_LAYOUT_V1"&&header!="WOUFF_HUD_LAYOUT_V2"&&header!="WOUFF_HUD_LAYOUT_V3"))return {};
     hud_layout_settings result;
     const auto parse=[&](const char* expected,hud_placement& p){
         std::string key;int custom=-1;
@@ -87,7 +87,8 @@ inline std::optional<hud_layout_settings> read_hud_layout(std::istream& in){
         p.custom=custom==1;return true;
     };
     if(!parse("input",result.input)||!parse("race",result.race)||!parse("ghost",result.ghost)||!parse("timer",result.timer)||
-        (header=="WOUFF_HUD_LAYOUT_V2"&&!parse("coordinates",result.coordinates))||!valid_hud_layout(result))return {};
+        (header!="WOUFF_HUD_LAYOUT_V1"&&!parse("coordinates",result.coordinates))||
+        (header=="WOUFF_HUD_LAYOUT_V3"&&!parse("race_cards",result.race_cards))||!valid_hud_layout(result))return {};
     std::string extra;if(parser>>extra)return {};
     return result;
 }

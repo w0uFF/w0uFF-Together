@@ -10,8 +10,11 @@ struct ghost_context {
     int world=-1,pawn=-1,mode=-1;
     std::string map,build;
     bool allowed=false;
+    std::optional<double> floor_cm;
+    std::string player;
+    bool body_yaw=false,native_teleport=false;
 };
-struct ghost_marker { ghost_pose pose{}; int slot=0; bool scripted=false; };
+struct ghost_marker { ghost_pose pose{}; int slot=0; bool scripted=false,body_yaw=false; };
 struct ghost_frame {
     ghost_state state=ghost_state::idle;
     std::size_t archived=0,recorded=0,selected=0,visible=0;
@@ -122,7 +125,7 @@ class ghost_session {
         if(state_==ghost_state::running_play||state_==ghost_state::running_record){
             for(std::size_t i=0;i<playing_.size();++i){
                 auto p=ghost_sample(*playing_[i],last_elapsed_);
-                if(p)f.ghosts[f.visible++]={*p,static_cast<int>(i),playing_[i]->scripted_tas};
+                if(p)f.ghosts[f.visible++]={*p,static_cast<int>(i),playing_[i]->scripted_tas,playing_[i]->body_yaw};
             }
         }
         return f;
@@ -186,7 +189,7 @@ public:
             start_ms_=now_ms;last_elapsed_=0;
             state_=record?ghost_state::running_record:ghost_state::running_play;
             if(record){
-                current_=ghost_run{identity_.map,identity_.build,label_,false,{}};
+                current_=ghost_run{identity_.map,identity_.build,label_,false,{},identity_.floor_cm,identity_.player,identity_.body_yaw};
                 current_->poses.push_back(pose);
             }
             return frame();
@@ -198,14 +201,21 @@ public:
         }
         last_elapsed_=now_ms-start_ms_;
         if(current_){
+            if(!observed.body_yaw)current_->body_yaw=false;
+            if(!current_->floor_cm&&observed.floor_cm&&ghost_height_m(0,*observed.floor_cm))current_->floor_cm=observed.floor_cm;
             const auto& last=current_->poses.back();
             const auto delta=last_elapsed_-last.elapsed_ms;
             if(delta>=50){
                 // Preserve only the valid prefix; never save a jump-cut ghost.
                 const double distance=std::hypot(pose.x-last.x,pose.y-last.y,pose.z-last.z);
-                if(delta>500||distance>std::max(500.0,15000.0*double(delta)/1000.)||current_->poses.size()>=ghost_max_poses){
+                const bool discontinuous=delta>500||distance>std::max(500.0,15000.0*double(delta)/1000.);
+                // Native Race shortcuts teleport players instead of using lifts.
+                // Preserve same-world native movement as a hard cut. Mod-initiated
+                // Fly / checkpoint teleport still cancel before this path.
+                if(current_->poses.size()>=ghost_max_poses||(discontinuous&&observed.mode!=5&&!observed.native_teleport)){
                     interrupt_recording();return frame();
                 }
+                pose.cut=discontinuous;
                 pose.elapsed_ms=last_elapsed_;
                 current_->poses.push_back(pose);
             }

@@ -5,6 +5,20 @@
 #include <random>
 using namespace wouff;
 int main(){
+    assert(std::abs(smooth_ghost_yaw(179.,-179.,.05)+179.)<1e-8);
+    assert(std::abs(legacy_ghost_heading(30.,0.,0.,.05,-90.)-30.)<1e-8);
+    assert(std::abs(legacy_ghost_heading(0.,100.,0.,.05,-90.)+15.)<1e-8);
+    ghost_run metadata{"Classic","Build","Owner",false,{{0,0,0,3000,0},{50,10,0,3100,20},{100,5000,0,9000,25,true},{150,5010,0,8900,30}}};
+    metadata.floor_cm=2790.;metadata.player="w0uFF";metadata.body_yaw=true;
+    std::stringstream v2;assert(write_ghost_archive(v2,metadata));
+    auto header=read_ghost_preview(v2);assert(header&&header->summary&&header->summary->peak_z_cm==9000&&header->summary->duration_ms==150&&header->summary->player=="w0uFF"&&header->summary->body_yaw);
+    v2.clear();v2.seekg(0);auto decoded=read_ghost_archive(v2);assert(decoded&&decoded->poses[2].cut&&decoded->body_yaw&&decoded->player=="w0uFF");
+    auto before=ghost_sample(*decoded,75);assert(before&&before->x==10&&before->z==3100);
+    auto after=ghost_sample(*decoded,100);assert(after&&after->x==5000&&after->cut);
+    assert(!valid_ghost_player("bad\nname"));assert(valid_ghost_player("w0uFF"));
+    assert(decode_ghost_player(encode_ghost_player("w0uFF")).value()=="w0uFF");
+    assert(!decode_ghost_player("ff"));
+    std::stringstream wrong_summary("WOUFF_GHOST_V2\nClassic Build A 0 2\n50 50 9999 1 0 1 -\n0 0 0 0 0 0\n50 0 0 100 0 0\n");assert(!read_ghost_archive(wrong_summary));
     assert(ghost_height_m(10958.4,2790.4).has_value());
     assert(std::abs(*ghost_height_m(10958.4,2790.4)-81.68)<1e-8);
     assert(*ghost_height_m(100,200)==-1.0);

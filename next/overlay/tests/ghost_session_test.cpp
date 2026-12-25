@@ -107,6 +107,20 @@ int main(){
     hitch.step(c,{0,0,0,200,0},5050,true);
     assert(hitch.step(c,{0,0,0,90000,0},5100,true,true).state==ghost_state::cancelled);
     assert(hitch.completed()->label=="Fault");
+    ghost_session race_tp;
+    auto race_ctx=c;race_ctx.mode=5;race_ctx.body_yaw=true;race_ctx.floor_cm=0.;race_ctx.player="w0uFF";
+    assert(race_tp.arm(race_ctx,true,"RaceTeleport"));
+    race_tp.step(race_ctx,{0,0,0,100,0},1000,true);
+    race_tp.step(race_ctx,{0,0,0,200,0},1050,true);
+    auto cut=race_tp.step(race_ctx,{0,30000,0,20000,45},1100,true);
+    assert(cut.state==ghost_state::running_record&&cut.recorded==3);
+    race_tp.step(race_ctx,{0,30100,0,20100,45},1150,true);race_tp.stop();
+    auto race_done=race_tp.completed();assert(race_done&&race_done->poses.size()==4&&race_done->poses[2].cut&&race_done->body_yaw&&race_done->player=="w0uFF");
+    assert(ghost_sample(*race_done,75)->x==0&&ghost_sample(*race_done,100)->x==30000);
+    assert(race_tp.arm(race_ctx,true,"ModTeleport"));race_tp.step(race_ctx,{0,0,0,100,0},2000,true);
+    race_tp.step(race_ctx,{0,0,0,200,0},2050,true);
+    assert(race_tp.step(race_ctx,{0,30000,0,20000,45},2100,true,true).state==ghost_state::cancelled);
+    assert(race_tp.completed()->label=="RaceTeleport");
     ghost_session ranked;
     for(int i=0;i<10;++i){auto item=*last;item.label="Best_"+std::to_string(i);item.poses.back().z=2000+i*100;assert(ranked.import_run(std::move(item)));}
     assert(ranked.arm(c,true,"Low"));ranked.step(c,{0,0,0,100,0},10000,true);ranked.step(c,{0,0,0,110,0},10050,true);ranked.stop();

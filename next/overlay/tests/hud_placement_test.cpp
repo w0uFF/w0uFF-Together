@@ -1,4 +1,5 @@
 #include "features/hud_placement.hpp"
+#include "features/settings_profiles.hpp"
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -29,7 +30,7 @@ int main(){
     assert(!invalid_drag.custom);
     wouff::hud_layout_settings settings;
     assert(settings.input.horizontal==97&&settings.input.vertical==86);
-    settings.input={true,14,83};settings.ghost={true,99,0};settings.coordinates={true,21,32};
+    settings.input={true,14,83};settings.ghost={true,99,0};settings.coordinates={true,21,32};settings.race_cards={true,5,45};
     std::stringstream saved;assert(wouff::write_hud_layout(saved,settings));
     auto loaded=wouff::read_hud_layout(saved);assert(loaded&&*loaded==settings);
     std::stringstream legacy("WOUFF_HUD_LAYOUT_V1\ninput 1 14 83\nrace 0 0 0\nghost 1 99 0\ntimer 0 0 0\n");
@@ -43,4 +44,13 @@ int main(){
     std::stringstream trailing("WOUFF_HUD_LAYOUT_V1\ninput 1 0 0\nrace 0 0 0\nghost 0 0 0\ntimer 0 0 0\nextra");
     assert(!wouff::read_hud_layout(trailing));
     std::stringstream large(std::string(600,'x'));assert(!wouff::read_hud_layout(large));
+    wouff::settings_profiles profiles;wouff::mod_settings config;
+    config.ghost_model=true;config.ghost_height=false;config.ghost_cards=true;config.ghost_opacity=.71f;config.hud=settings;
+    assert(profiles.upsert("Ghost practice",config,false));
+    profiles.startup="Ghost practice";
+    std::stringstream profile_bytes;assert(wouff::write_settings_profiles(profile_bytes,profiles));
+    auto parsed=wouff::read_settings_profiles(profile_bytes);assert(parsed&&*parsed==profiles);
+    // Format V2 profiles still load; new Race card placement and opacity use defaults.
+    std::stringstream old_profile("WOUFF_SETTINGS_V2 \"Default\" 0\n");
+    auto old=wouff::read_settings_profiles(old_profile);assert(old&&old->startup=="Default");
 }

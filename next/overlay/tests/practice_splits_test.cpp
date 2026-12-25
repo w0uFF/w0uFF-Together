@@ -76,11 +76,27 @@ int main(){
     profiles.startup="Race test";
     std::stringstream config;assert(write_settings_profiles(config,profiles));
     auto restored=read_settings_profiles(config);assert(restored&&*restored==profiles);
-    auto legacy_text=config.str();legacy_text.replace(legacy_text.find("WOUFF_SETTINGS_V2"),17,"WOUFF_SETTINGS_V1");
-    for(std::size_t pos=0;(pos=legacy_text.find(" 1 21 32",pos))!=std::string::npos;)legacy_text.erase(pos,8);
-    std::stringstream legacy_profile(legacy_text);
+    const auto legacy_bytes=[&](bool v2){
+        std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(9);
+        out<<(v2?"WOUFF_SETTINGS_V2 ":"WOUFF_SETTINGS_V1 ")<<std::quoted(profiles.startup)<<' '<<profiles.entries.size()<<'\n';
+        for(const auto& e:profiles.entries){
+            const auto& s=e.settings;
+            out<<std::quoted(e.name)<<' '<<s.feature_mask<<' '<<s.input<<' '<<s.minimap<<' '<<s.timer<<' '<<s.splits<<' '
+               <<s.fly_scroll<<' '<<s.fly_pitch<<' '<<s.fly_hold<<' '<<s.fly_speed<<' '<<s.race_seconds<<' '<<s.ghost_limit;
+            for(auto k:s.action_keys)out<<' '<<k;
+            for(auto v:{s.hud.input,s.hud.race,s.hud.ghost,s.hud.timer})out<<' '<<v.custom<<' '<<v.horizontal<<' '<<v.vertical;
+            if(v2){auto v=s.hud.coordinates;out<<' '<<v.custom<<' '<<v.horizontal<<' '<<v.vertical;}
+            out<<' '<<s.foot<<' '<<s.hitbox<<' '<<s.nearby<<' '<<s.radius<<' '<<s.segments;
+            for(auto c:s.color)out<<' '<<c;out<<'\n';
+        }
+        return out.str();
+    };
+    std::stringstream legacy_profile(legacy_bytes(false));
     auto migrated=read_settings_profiles(legacy_profile);
     assert(migrated&&migrated->choose("Race test").hud.input==settings.hud.input&&!migrated->choose("Race test").hud.coordinates.custom);
+    std::stringstream legacy_v2(legacy_bytes(true));
+    auto migrated_v2=read_settings_profiles(legacy_v2);
+    assert(migrated_v2&&migrated_v2->choose("Race test").hud.coordinates==settings.hud.coordinates&&migrated_v2->choose("Race test").ghost_opacity==.82f);
     assert(restored->choose("race TEST")==settings);assert(restored->remove("Race test")&&restored->startup=="Default");
     settings.fly_speed=0;assert(!profiles.upsert("bad",settings,false));
     std::stringstream invalid_config("WOUFF_SETTINGS_V1 \"missing\" 0");assert(!read_settings_profiles(invalid_config));
