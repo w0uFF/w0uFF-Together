@@ -173,9 +173,13 @@ public static class FakeChainedTogether {
     Check ((Hash $dll) -ceq $dllHash -and -not(Test-Path $disabled)) 'Mod On restores exact DLL'
     Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2) 'Mod On restores selected PAKs'
     & $registered -GameRoot $game -StageOnly -Selection $presetClaude.request -ManageMod -RememberChoice
-    Check ((Hash $dll) -ceq $dllHash -and (Test-Path (Join-Path $paks 'ChainedTogether-Race-1to4-GPT_P.pak')) -and (Test-Path (Join-Path $paks 'JnkProd-BHop_P.pak')) -and -not(Test-Path (Join-Path $paks 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak'))) 'Full Claude stages DLL and exactly Race plus Claude'
+    Check (@(Get-ChildItem $paks -File).Count -eq 2) 'Full Claude stages exactly two active PAKs'
+    Check ((Hash $dll) -ceq $dllHash -and (Test-Path (Join-Path $paks 'Wouff_race_P.pak')) -and (Test-Path (Join-Path $paks 'Wouff_jnkprod_P.pak')) -and -not(Test-Path (Join-Path $paks 'Wouff_gpt_P.pak'))) 'Full Claude stages DLL and exactly Race plus Claude'
+    Check (((Hash (Join-Path $paks 'Wouff_race_P.pak')) -eq (Hash (Join-Path $profiles 'ChainedTogether-Race-1to4-GPT_P.pak'))) -and ((Hash (Join-Path $paks 'Wouff_jnkprod_P.pak')) -eq (Hash (Join-Path $profiles 'JnkProd-BHop_P.pak')))) 'Full Claude exact payload hashes'
     & $registered -GameRoot $game -StageOnly -Selection $presetGpt.request -ManageMod -RememberChoice
-    Check ((Hash $dll) -ceq $dllHash -and (Test-Path (Join-Path $paks 'ChainedTogether-Race-1to4-GPT_P.pak')) -and (Test-Path (Join-Path $paks 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak')) -and -not(Test-Path (Join-Path $paks 'JnkProd-BHop_P.pak'))) 'Full GPT stages DLL and exactly Race plus GPT'
+    Check (@(Get-ChildItem $paks -File).Count -eq 2) 'Full GPT stages exactly two active PAKs'
+    Check ((Hash $dll) -ceq $dllHash -and (Test-Path (Join-Path $paks 'Wouff_race_P.pak')) -and (Test-Path (Join-Path $paks 'Wouff_gpt_P.pak')) -and -not(Test-Path (Join-Path $paks 'Wouff_jnkprod_P.pak'))) 'Full GPT stages DLL and exactly Race plus GPT'
+    Check (((Hash (Join-Path $paks 'Wouff_race_P.pak')) -eq (Hash (Join-Path $profiles 'ChainedTogether-Race-1to4-GPT_P.pak'))) -and ((Hash (Join-Path $paks 'Wouff_gpt_P.pak')) -eq (Hash (Join-Path $profiles 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak')))) 'Full GPT exact payload hashes'
     $conflict=Join-Path $paks 'UnknownRace_P.pak';[IO.File]::WriteAllText($conflict,'unknown asset')
     $failed=$false;try{& $registered -GameRoot $game -StageOnly -Selection '0 0 0' -DisableMod}catch{$failed=$true}
     Check ($failed -and (Hash $dll) -ceq $dllHash -and -not(Test-Path $disabled)) 'conflicting PAK failure rolls back DLL switch'
