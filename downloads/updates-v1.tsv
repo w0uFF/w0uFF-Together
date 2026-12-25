@@ -1,0 +1,3 @@
+WOUFF_UPDATES_V1
+# version<TAB>Steam_build_id<TAB>dll_sha256<TAB>setup_sha256<TAB>setup_bytes
+# Only publicly downloadable, checksum-verified releases with confirmed Steam build compatibility belong here.
