@@ -1,4 +1,5 @@
 #pragma once
+#include "ghost_rig.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -32,6 +33,7 @@ struct ghost_run {
     std::optional<double> floor_cm;
     std::string player;
     bool body_yaw=false,body_pitch=false;
+    std::optional<ghost_rig> rig;
 };
 // GameState CalculateTeamHeight uses (pawn Z - MapLowestHeight Z) / 100.
 // Keep fractional metres for local analysis; never invent a baseline.
@@ -157,6 +159,7 @@ inline ghost_summary summarize_ghost(const ghost_run& r){
 inline bool valid_ghost_run(const ghost_run& r) {
     if(!valid_ghost_token(r.map_key)||!valid_ghost_token(r.build_key)||!valid_ghost_token(r.label)||r.poses.empty()||r.poses.size()>ghost_max_poses)return false;
     if((r.body_pitch&&!r.body_yaw)||r.poses.front().elapsed_ms!=0||r.poses.front().cut||!valid_ghost_player(r.player)||(r.floor_cm&&!ghost_height_m(0,*r.floor_cm)))return false;
+    if(r.rig&&(!r.body_pitch||!valid_rig(*r.rig,r.poses.back().elapsed_ms)))return false;
     for(std::size_t i=0;i<r.poses.size();++i){
         if(!valid_ghost_pose(r.poses[i]))return false;
         // A sample must have at least 40ms separation; reject duplicate/flooded rows.
@@ -178,10 +181,15 @@ inline bool better_ghost(ghost_rank a,ghost_rank b) noexcept {
 inline bool write_ghost_archive(std::ostream& out,const ghost_run& r){
     if(!valid_ghost_run(r))return false;
     out.imbue(std::locale::classic());
-    out<<(r.body_pitch?"WOUFF_GHOST_V3\n":"WOUFF_GHOST_V2\n")<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
+    out<<(r.rig?"WOUFF_GHOST_V4\n":r.body_pitch?"WOUFF_GHOST_V3\n":"WOUFF_GHOST_V2\n")<<r.map_key<<' '<<r.build_key<<' '<<r.label<<' '<<(r.scripted_tas?1:0)<<' '<<r.poses.size()<<'\n'<<std::setprecision(17);
     const auto summary=summarize_ghost(r);
     out<<summary.duration_ms<<' '<<summary.peak_time_ms<<' '<<summary.peak_z_cm<<' '<<(summary.floor_cm?1:0)<<' '<<summary.floor_cm.value_or(0.)<<' '<<(summary.body_yaw?1:0)<<' '<<encode_ghost_player(summary.player)<<'\n';
     for(const auto& p:r.poses){out<<p.elapsed_ms<<' '<<p.x<<' '<<p.y<<' '<<p.z<<' '<<p.yaw<<' '<<(p.cut?1:0);if(r.body_pitch)out<<' '<<p.pitch;out<<'\n';}
+    if(r.rig){
+        out<<"RIG "<<r.rig->mesh<<' '<<r.rig->names.size()<<' '<<r.rig->frames.size()<<'\n';
+        for(const auto& name:r.rig->names)out<<name<<'\n';
+        if(!write_rig_frames(out,*r.rig))return false;
+    }
     return out.good();
 }
 // Bounded line reader stops on oversized records before unbounded allocation.
@@ -204,11 +212,13 @@ struct ghost_preview {
     std::size_t pose_count=0;
     ghost_pose start{};
     std::optional<ghost_summary> summary;
+    bool has_rig=false;
 };
 inline bool read_ghost_meta(std::istream& in,ghost_preview& p){
     std::string line,extra;
-    if(!ghost_read_line(in,line,32)||(line!="WOUFF_GHOST_V1"&&line!="WOUFF_GHOST_V2"&&line!="WOUFF_GHOST_V3"))return false;
-    const bool version3=line=="WOUFF_GHOST_V3";
+    if(!ghost_read_line(in,line,32)||(line!="WOUFF_GHOST_V1"&&line!="WOUFF_GHOST_V2"&&line!="WOUFF_GHOST_V3"&&line!="WOUFF_GHOST_V4"))return false;
+    p.has_rig=line=="WOUFF_GHOST_V4";
+    const bool version3=line=="WOUFF_GHOST_V3"||p.has_rig;
     const bool version2=line=="WOUFF_GHOST_V2"||version3;
     if(!ghost_read_line(in,line,350))return false;
     std::istringstream meta(line);meta.imbue(std::locale::classic());
@@ -263,7 +273,18 @@ inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
         if(i&&(p.elapsed_ms<=r.poses.back().elapsed_ms||p.elapsed_ms-r.poses.back().elapsed_ms<40))return {};
         r.poses.push_back(p);
     }
-    // Permit only an ordinary trailing newline, not additional data/rows.
+    if(preview.has_rig){
+        std::string line,tag,extra;std::size_t bones=0,frames=0;
+        ghost_rig rig;
+        if(!ghost_read_line(in,line,160))return {};
+        std::istringstream meta(line);meta.imbue(std::locale::classic());
+        if(!(meta>>tag>>rig.mesh>>bones>>frames)||meta>>extra||tag!="RIG"||bones==0||bones>ghost_rig_max_bones||
+           frames<2||frames>ghost_rig_max_frames)return {};
+        for(std::size_t i=0;i<bones;++i){if(!ghost_read_line(in,line,96)||!rig_token(line))return {};rig.names.push_back(line);}
+        if(!read_rig_frames(in,rig,frames,r.poses.back().elapsed_ms))return {};
+        r.rig=std::move(rig);
+    }
+    // Permit only ordinary trailing newline (legacy) or exact V4 rig bytes.
     if(in.peek()!=std::char_traits<char>::eof()||!valid_ghost_run(r))return {};
     if(preview.summary){const auto exact=summarize_ghost(r);
         if(exact.duration_ms!=preview.summary->duration_ms||exact.peak_time_ms!=preview.summary->peak_time_ms||exact.peak_z_cm!=preview.summary->peak_z_cm)return {};
