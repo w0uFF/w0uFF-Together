@@ -187,4 +187,12 @@ int main(){
     intent=resolve_ghost_intent(1,false,true);assert(intent.record&&intent.play);
     intent=resolve_ghost_intent(1,false,false);assert(intent.record&&!intent.play);
     intent=resolve_ghost_intent(0,true,true);assert(!intent.record&&!intent.play);
+    assert(automatic_ghost_command(false,false)==0);
+    assert(automatic_ghost_command(true,false)==1);
+    assert(automatic_ghost_command(false,true)==2);
+    assert(automatic_ghost_command(true,true)==1);
+    for(bool record:{false,true})for(bool play:{false,true}){
+        auto auto_intent=automatic_ghost_intent(record,play);
+        assert(auto_intent.record==record&&auto_intent.play==play);
+    }
 }

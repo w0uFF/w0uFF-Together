@@ -59,6 +59,10 @@ public:
     void suppress()noexcept{offered_=true;}
 };
 struct ghost_run_intent {bool record=false,play=false;};
+// An automatic session uses two independent preferences, not two competing
+// commands. Both can stay enabled across attempts.
+inline int automatic_ghost_command(bool record,bool play) noexcept {return record?1:(play?2:0);}
+inline ghost_run_intent automatic_ghost_intent(bool record,bool play) noexcept {return {record,play};}
 inline ghost_run_intent resolve_ghost_intent(int armed_command,bool auto_record,bool play_during_record) noexcept {
     if(armed_command!=1&&armed_command!=2)return {};
     return {armed_command==1||auto_record,armed_command==2||play_during_record};

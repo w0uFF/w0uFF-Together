@@ -80,7 +80,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-42";
+    static constexpr char wouff_build_id[]="DEV-36-43";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -268,7 +268,7 @@ namespace big
     static wouff::ghost_prearm g_ghost_prearm;
     static wouff::ghost_auto_record g_ghost_auto;
     static std::atomic_bool g_ghost_auto_record_enabled{false};
-    static std::atomic_bool g_ghost_play_during_record{true};
+    static std::atomic_bool g_ghost_auto_play_enabled{false};
     static std::atomic_bool g_ghost_cancel_on_assist{false};
     static std::atomic_bool g_ghost_native_live{false};
     static std::atomic_int g_ghost_pending{0};
@@ -2056,13 +2056,17 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const bool live=world&&game&&wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished);
             g_ghost_native_live.store(live);
             static bool automatic_pending=false;
-            const bool automatic_enabled=g_ghost_auto_record_enabled.load();
+            const bool automatic_record=g_ghost_auto_record_enabled.load(),automatic_play=g_ghost_auto_play_enabled.load();
+            const int automatic_command=wouff::automatic_ghost_command(automatic_record,automatic_play);
+            const bool automatic_enabled=automatic_command!=0;
+            if(automatic_pending&&!live&&automatic_enabled&&g_ghost_prearm.pending()!=automatic_command)
+                g_ghost_prearm.request(automatic_command,false);
             if(!automatic_enabled&&automatic_pending){g_ghost_prearm.cancel();automatic_pending=false;}
             if(command==1||command==2){g_ghost_prearm.request(command,live);automatic_pending=false;g_ghost_auto.suppress();}
             if(command==4){g_ghost_prearm.cancel();automatic_pending=false;g_ghost_auto.suppress();g_ghost_session.cancel();}
             if(command==3){g_ghost_prearm.cancel();automatic_pending=false;g_ghost_auto.suppress();g_ghost_session.stop();}
             if(g_ghost_auto.offer(automatic_enabled,live,active,g_ghost_prearm.pending()!=0)&&command==0){
-                g_ghost_prearm.request(1,false);automatic_pending=true;
+                g_ghost_prearm.request(automatic_command,false);automatic_pending=true;
             }
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
             if(!command&&!active&&!g_ghost_prearm.pending()&&!(g_gui&&g_gui->is_open()))return;
@@ -2108,7 +2112,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             static std::array<double,wouff::ghost_max_active> ghost_best_z{};
             if(begin){
                 ghost_best_z.fill(-1e9);
-                automatic_pending=false;
+                const bool from_automatic=automatic_pending;automatic_pending=false;
                 char nickname[97]{};
                 if(try_ghost_player_name(pawn,nickname,sizeof(nickname))&&wouff::valid_ghost_player(nickname))ctx.player=nickname;
                 const auto wall=std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -2118,7 +2122,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 // Recording and playback are independent. If auto-record is on,
                 // an explicit Play request records too; selecting ghosts never
                 // disables the opt-in recording.
-                const auto intent=wouff::resolve_ghost_intent(begin,automatic_enabled,g_ghost_play_during_record.load());
+                const auto intent=from_automatic?wouff::automatic_ghost_intent(automatic_record,automatic_play):wouff::resolve_ghost_intent(begin,automatic_record,automatic_play);
                 g_ghost_session.arm(ctx,intent.record,label,intent.play);
             }
             if(!ctx.allowed||!live){g_snap.ghost_status=g_ghost_session.status();return;}
@@ -2802,7 +2806,7 @@ static void snapshot_body()
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
             const bool legacy_pair=profile_script_matches(start,"68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4") &&
                 profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157");
-            const bool current_pair=(profile_script_matches(start,"8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51") || profile_script_matches(start,"11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7") || profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
+            const bool current_pair=(profile_script_matches(start,"7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4") || profile_script_matches(start,"8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51") || profile_script_matches(start,"11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7") || profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
                 profile_script_matches(apply,"9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e");
             if(!legacy_pair&&!current_pair)
                 return "Profile support is not installed or has changed. Install the private profile support pack once; the game remains open.";
@@ -3268,11 +3272,11 @@ static void snapshot_body()
         ImGui::TextWrapped("Shared across all game modes. Prepare in the lobby; you can change your ghost selection until the native start, even when armed.");
         const int request=g_ghost_command.load()?g_ghost_command.load():g_ghost_pending.load();
         const bool armed_record=request==1||g_ghost_auto_record_enabled.load();
-        const bool armed_play=request==2||g_ghost_play_during_record.load();
+        const bool armed_play=request==2||g_ghost_auto_play_enabled.load();
         const char* armed_text=armed_record?(armed_play?"Armed: record + play chosen ghosts":"Armed: record only"):"Armed: play ghosts only";
         ImGui::TextWrapped("%s",pending?armed_text:ghost_state_name(state));
-        if(!active&&!pending&&g_ghost_auto_record_enabled.load())
-            ImGui::TextDisabled("Auto-record enabled; waiting for the next native start.");
+        if(!active&&!pending&&(g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load()))
+            ImGui::TextDisabled("Automatic ghost session enabled; waiting for the next native start.");
         if(g_ghost_missed_start.load())ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Recording did not start: no local pose at GO. Retry on the next run.");
         size_t compatible=0;
         for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
@@ -3280,16 +3284,14 @@ static void snapshot_body()
                     g_ghost_candidates.size(),compatible,snapshot.ghost_status.selected,snapshot.ghost_status.recorded);
         bool selection_changed=false;
         bool auto_record=g_ghost_auto_record_enabled.load();
-        if(ImGui::Checkbox("Auto-record ghosts (this game session)",&auto_record)){
-            g_ghost_auto_record_enabled.store(auto_record);selection_changed=auto_record;
+        if(ImGui::Checkbox("Auto-record every run",&auto_record)){
+            g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;
         }
-        bool play_during_record=g_ghost_play_during_record.load();
-        if(active)ImGui::BeginDisabled();
-        if(ImGui::Checkbox("Play selected ghosts while recording",&play_during_record)){
-            g_ghost_play_during_record.store(play_during_record);selection_changed=play_during_record;
+        bool auto_play=g_ghost_auto_play_enabled.load();
+        if(ImGui::Checkbox("Auto-play ghosts",&auto_play)){
+            g_ghost_auto_play_enabled.store(auto_play);selection_changed=true;
         }
-        if(active)ImGui::EndDisabled();
-        ImGui::TextDisabled("Recording is opt-in. Valid attempts save automatically when you leave or restart.");
+        ImGui::TextWrapped("Enable either or both before GO. Changes during a run apply to the next attempt. Recordings save when you leave or restart.");
         bool cancel_on_assist=g_ghost_cancel_on_assist.load();
         if(ImGui::Checkbox("Cancel recording on Fly / manual teleport",&cancel_on_assist))
             g_ghost_cancel_on_assist.store(cancel_on_assist);
@@ -3363,18 +3365,19 @@ static void snapshot_body()
         if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion"))selection_changed=undo_ghost_removal()||selection_changed;
         ImGui::TextDisabled("Choose specific archives for playback, or export the same selected files. Different SDKs are export only.");
         if(active)ImGui::EndDisabled();
-        if(active)ImGui::BeginDisabled();
-        if(!active&&selection_changed&&(pending||auto_record))prepare_ghost_bank(snapshot,true);
-        const char* record_button=play_during_record?"Record next run + ghosts":"Record next run only";
-        if(ImGui::Button(record_button)&&prepare_ghost_bank(snapshot,true))g_ghost_command.store(1);
-        ImGui::SameLine();
-        if(ImGui::Button(auto_record?"Play + record next run":"Play ghosts next run")&&prepare_ghost_bank(snapshot,auto_record))g_ghost_command.store(2);
-        if(active)ImGui::EndDisabled();
-        if(active){
+        if(!active&&selection_changed&&(auto_record||auto_play)){
+            if(!prepare_ghost_bank(snapshot,auto_record)&&auto_play){
+                g_ghost_auto_play_enabled.store(false);
+                // Keep recording if requested, but never silently play a stale selection.
+            }
+        }
+        if(state==S::running_record){
             if(ImGui::Button("Stop & save run"))g_ghost_command.store(3);
             ImGui::SameLine();
+            if(ImGui::Button("Discard this recording"))g_ghost_command.store(4);
+        }else if(state==S::running_play){
+            if(ImGui::Button("Stop playback"))g_ghost_command.store(3);
         }
-        if(active||pending)if(ImGui::Button("Cancel ghost session"))g_ghost_command.store(4);
         ImGui::TextDisabled("Map / SDK / start position must match; PAK physics may differ.");
         if(!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
         if(!active&&g_ghost_save_failed&&snapshot.ghost_status.completion>0&&ImGui::Button("Retry save last run"))save_completed_ghost(snapshot.ghost_status.completion,true);
@@ -3385,7 +3388,7 @@ static void snapshot_body()
     static void draw_race_ghost_cards(const game_snapshot_t& snapshot){
         if(!g_ghost_race_cards.load())return;
         const int count=std::clamp(snapshot.ghost_projection_count,0,static_cast<int>(wouff::ghost_max_active));
-        const bool preview=g_gui&&g_gui->is_open()&&count==0&&(g_ghost_pending.load()!=0||g_ghost_auto_record_enabled.load());
+        const bool preview=g_gui&&g_gui->is_open()&&count==0&&(g_ghost_pending.load()!=0||g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load());
         if(!preview&&(!snapshot.ghost_race||count==0))return;
         const auto display=ImGui::GetIO().DisplaySize;if(display.x<480||display.y<370)return;
         const int rows=preview?1:count;
@@ -4052,11 +4055,11 @@ static void snapshot_body()
             save_completed_ghost(s_snap.ghost_status.completion);
             static uint64_t restaged_completion=0;
             const auto completion=s_snap.ghost_status.completion;
-            if(completion&&restaged_completion!=completion&&g_ghost_auto_record_enabled.load()&&!g_ghost_native_live.load()&&
+            if(completion&&restaged_completion!=completion&&(g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load())&&!g_ghost_native_live.load()&&
                 (s_snap.ghost_status.state==wouff::ghost_state::saved||s_snap.ghost_status.state==wouff::ghost_state::saved_prefix||s_snap.ghost_status.state==wouff::ghost_state::stopped)){
                 restaged_completion=completion;
                 // Manual mode pins the chosen file(s); automatic mode re-ranks after saving.
-                prepare_ghost_bank(s_snap,true);
+                if(!prepare_ghost_bank(s_snap,g_ghost_auto_record_enabled.load()))g_ghost_auto_play_enabled.store(false);
             }
         }
 
