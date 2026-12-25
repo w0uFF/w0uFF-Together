@@ -80,8 +80,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-56";
-    static constexpr char wouff_display_build[]="Beta 36-56";
+    static constexpr char wouff_build_id[]="DEV-36-57";
+    static constexpr char wouff_display_build[]="Beta 36-57";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -268,7 +268,7 @@ namespace big
     static std::atomic_int g_ghost_command{0};
     static wouff::ghost_prearm g_ghost_prearm;
     static wouff::ghost_auto_record g_ghost_auto;
-    static std::atomic_bool g_ghost_auto_record_enabled{false};
+    static std::atomic_bool g_ghost_auto_record_enabled{true};
     static std::atomic_bool g_ghost_auto_play_enabled{false};
     static std::atomic_bool g_ghost_cancel_on_assist{false};
     static std::atomic_bool g_ghost_native_live{false};
@@ -353,6 +353,7 @@ namespace big
     static std::mutex g_snapshot_mutex;
     static wouff::character_telemetry g_character_telemetry;
     static std::atomic_bool g_character_calibration_enabled{false};
+    static bool g_character_detailed_capture=true; // preference only; never auto-start CSV capture
     // 0 manual, 1 wait for an idle native run, 2 armed, 3 capturing a run.
     static std::atomic_int g_character_capture_state{0};
     static std::atomic_int g_requested_race_bhop{0}; // 0=vanilla, 1=GPT strict, 2=JnkProd
@@ -485,7 +486,7 @@ namespace big
     static bool g_mod_profiles_loaded=false,g_mod_profiles_writable=true;
     static std::string g_mod_profile_selected="Default",g_mod_profile_applied="Default",g_mod_profile_status;
     static std::filesystem::path mod_profile_file(){
-        return g_file_manager.get_project_file("./settings_profiles_v5.txt").get_path();
+        return g_file_manager.get_project_file("./settings_profiles_v6.txt").get_path();
     }
     static std::array<hotkey*,7> mod_profile_keys(){
         return {{&g_wouff_fly_mode,&g_wouff_freecam_hotkey,&g_wouff_save_current_position,
@@ -503,7 +504,7 @@ namespace big
         s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();s.ghost_cancel_on_assist=g_ghost_cancel_on_assist.load();
         s.ghost_auto_record=g_ghost_auto_record_enabled.load();s.ghost_auto_play=g_ghost_auto_play_enabled.load();
         s.ghost_auto_best=g_ghost_auto_best;s.ghost_compatible_only=g_ghost_compatible_only;
-        s.ghost_selection=capture_ghost_profile_choices();
+        s.ghost_selection=capture_ghost_profile_choices();s.telemetry_detailed=g_character_detailed_capture;
         const auto keys=mod_profile_keys();
         for(size_t i=0;i<keys.size();++i)s.action_keys[i]=keys[i]->get_vk_value();
         s.hud=g_hud_layout;s.foot=g_draw_g_pawn_foot_pos;s.hitbox=g_draw_g_pawn_hitbox;s.nearby=g_draw_hitbox_proximity_based;
@@ -528,7 +529,7 @@ namespace big
         g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);
         g_ghost_native_mesh.store(s.ghost_model);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);g_ghost_mesh_opacity.store(s.ghost_opacity);g_ghost_cancel_on_assist.store(s.ghost_cancel_on_assist);
         g_ghost_profile_restage.store(true);
-        g_ghost_profile_choices=s.ghost_selection;
+        g_ghost_profile_choices=s.ghost_selection;g_character_detailed_capture=s.telemetry_detailed;
         g_ghost_auto_best=s.ghost_auto_best;g_ghost_compatible_only=s.ghost_compatible_only;
         g_ghost_auto_record_enabled.store(s.ghost_auto_record);g_ghost_auto_play_enabled.store(s.ghost_auto_play);
         const auto keys=mod_profile_keys();
@@ -568,7 +569,7 @@ namespace big
         g_mod_profiles_loaded=true;
         try{
             auto path=mod_profile_file();auto attr=::GetFileAttributesW(path.c_str());
-            for(const auto* fallback:{"./settings_profiles_v4.txt","./settings_profiles_v3.txt","./settings_profiles.txt"}){
+            for(const auto* fallback:{"./settings_profiles_v5.txt","./settings_profiles_v4.txt","./settings_profiles_v3.txt","./settings_profiles.txt"}){
                 if(attr!=INVALID_FILE_ATTRIBUTES||(GetLastError()!=ERROR_FILE_NOT_FOUND&&GetLastError()!=ERROR_PATH_NOT_FOUND))break;
                 path=g_file_manager.get_project_file(fallback).get_path();attr=::GetFileAttributesW(path.c_str());
             }
@@ -579,7 +580,7 @@ namespace big
             }
             if(!hud_regular_file(path)||std::filesystem::file_size(path)>2*1024*1024){g_mod_profiles_writable=false;return;}
             std::ifstream in(path,std::ios::binary);auto data=wouff::read_settings_profiles(in);
-            if(!data){g_mod_profiles_writable=false;g_mod_profile_status="Invalid profiles file preserved. Default features are OFF.";return;}
+            if(!data){g_mod_profiles_writable=false;g_mod_profile_status="Invalid profiles file preserved. Default settings retained.";return;}
             g_mod_profiles=*data;g_mod_profile_selected=data->startup;
             // Keep the existing global HUD/key preferences for an ordinary default launch.
             // A named startup profile expressly opts into restoring its full settings.
@@ -3578,7 +3579,7 @@ static void snapshot_body()
             ImGui::EndPopup();
         }
 
-        if(!active&&selection_changed&&g_ghost_remove_request.empty()&&!g_ghost_undo_requested&&(auto_record||auto_play)){
+        if(!active&&selection_changed&&g_ghost_remove_request.empty()&&!g_ghost_undo_requested&&auto_play){
             if(!prepare_ghost_bank(snapshot,auto_record)&&auto_play){
                 // Keep the user's preference and recording; never reuse stale playback.
                 g_ghost_session.replace_bank({},true);
@@ -4248,7 +4249,7 @@ static void snapshot_body()
             process_ghost_library_edits(s_snap);
             static uint64_t restaged_completion=0;
             const auto completion=s_snap.ghost_status.completion;
-            if(completion&&restaged_completion!=completion&&(g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load())&&!g_ghost_native_live.load()&&
+            if(completion&&restaged_completion!=completion&&g_ghost_auto_play_enabled.load()&&!g_ghost_native_live.load()&&
                 (s_snap.ghost_status.state==wouff::ghost_state::saved||s_snap.ghost_status.state==wouff::ghost_state::saved_prefix||s_snap.ghost_status.state==wouff::ghost_state::stopped)){
                 restaged_completion=completion;
                 // Manual mode pins the chosen file(s); automatic mode re-ranks after saving.
@@ -4473,7 +4474,6 @@ static void snapshot_body()
                         static std::string csv_status;
                         static std::string last_csv_path;
                         static std::filesystem::path last_csv_file;
-                        static bool detailed_capture=true;
                         const auto completed=g_character_telemetry.completed_path();
                         if(!completed.empty()&&completed!=last_csv_file){
                             const auto utf8=completed.u8string();
@@ -4481,12 +4481,12 @@ static void snapshot_body()
                             csv_status="Saved: "+last_csv_path;
                         }
                         if(!g_character_telemetry.running()&&!g_character_telemetry.finalizing()){
-                            ImGui::Checkbox("Detailed physics (recommended)",&detailed_capture);
+                            ImGui::Checkbox("Detailed physics (recommended)",&g_character_detailed_capture);
                             const auto begin_capture=[&](bool next_run){
                                 try{
                                     auto fname=std::format("./character_telemetry_{}.csv",std::chrono::system_clock::now().time_since_epoch().count());
                                     auto path=g_file_manager.get_project_file(fname.c_str()).get_path();
-                                    g_character_calibration_enabled.store(detailed_capture);
+                                    g_character_calibration_enabled.store(g_character_detailed_capture);
                                     g_character_capture_state.store(next_run?1:0);
                                     if(g_character_telemetry.start(path))csv_status=next_run?"Armed for next native run.":"Recording local physics.";
                                     else csv_status="Capture could not start.";

@@ -45,26 +45,27 @@ int main(){
     assert(!wouff::read_hud_layout(trailing));
     std::stringstream large(std::string(600,'x'));assert(!wouff::read_hud_layout(large));
     wouff::settings_profiles profiles;wouff::mod_settings config;
-    config.ghost_cancel_on_assist=true;config.ghost_auto_record=true;config.ghost_auto_play=true;config.ghost_auto_best=true;config.ghost_compatible_only=false;config.ghost_selection={{"L_Game02","SDK_27499314","Run_1"},{"Workshop_123","SDK_27499314","Run_2"}};config.ghost_model=true;config.ghost_height=false;config.ghost_cards=true;config.ghost_opacity=.71f;config.hud=settings;
+    config.telemetry_detailed=false;config.ghost_cancel_on_assist=true;config.ghost_auto_record=true;config.ghost_auto_play=true;config.ghost_auto_best=true;config.ghost_compatible_only=false;config.ghost_selection={{"L_Game02","SDK_27499314","Run_1"},{"Workshop_123","SDK_27499314","Run_2"}};config.ghost_model=true;config.ghost_height=false;config.ghost_cards=true;config.ghost_opacity=.71f;config.hud=settings;
     assert(profiles.upsert("Ghost practice",config,false));
     profiles.startup="Ghost practice";
     std::stringstream profile_bytes;assert(wouff::write_settings_profiles(profile_bytes,profiles));
     auto parsed=wouff::read_settings_profiles(profile_bytes);assert(parsed&&*parsed==profiles);
     // A former V5 physical-pose opt-in is accepted but not retained or enabled.
     auto retired=profile_bytes.str();
+    assert(retired.ends_with(" 0\n"));retired.erase(retired.size()-3);retired+="\n";retired.replace(0,17,"WOUFF_SETTINGS_V5");
     const auto flag=retired.rfind(" 1 1 1 0 0 2 ");
     assert(flag!=std::string::npos);retired.replace(flag,13," 1 1 1 1 0 2 ");
     std::stringstream previous_v5(retired);auto migrated_v5=wouff::read_settings_profiles(previous_v5);
-    assert(migrated_v5&&*migrated_v5==profiles);
-    // V4 migration keeps existing fields and defaults the new switches off.
-    auto v4_bytes=profile_bytes.str();
+    auto legacy_expected=profiles;legacy_expected.entries[0].settings.telemetry_detailed=true;assert(migrated_v5&&*migrated_v5==legacy_expected);
+    // V4 migration retains data and uses the new Record-on / Play-off default.
+    auto v4_bytes=profile_bytes.str();v4_bytes.erase(v4_bytes.size()-3);v4_bytes+="\n";
     const std::string extension=" 1 1 1 0 0 2 L_Game02 SDK_27499314 Run_1 Workshop_123 SDK_27499314 Run_2\n";
     assert(v4_bytes.ends_with(extension));v4_bytes.erase(v4_bytes.size()-extension.size());
     v4_bytes+="\n";v4_bytes.replace(0,17,"WOUFF_SETTINGS_V4");
     std::stringstream v4(v4_bytes);auto migrated_v4=wouff::read_settings_profiles(v4);
     assert(migrated_v4&&migrated_v4->find("Ghost practice")->ghost_cancel_on_assist);
     const auto* old_settings=migrated_v4->find("Ghost practice");
-    assert(!old_settings->ghost_auto_record&&!old_settings->ghost_auto_play&&!old_settings->ghost_auto_best&&old_settings->ghost_selection.empty());
+    assert(old_settings->ghost_auto_record&&!old_settings->ghost_auto_play&&!old_settings->ghost_auto_best&&old_settings->ghost_selection.empty());
     // V3 migration retains user data while cancel option defaults OFF.
     auto v3_bytes=v4_bytes;v3_bytes.replace(0,17,"WOUFF_SETTINGS_V3");
     v3_bytes.erase(v3_bytes.size()-3,2);
@@ -74,7 +75,11 @@ int main(){
     assert(!wouff::valid_mod_settings(invalid_choice));
     invalid_choice=config;invalid_choice.ghost_selection.front().label="../unsafe";
     assert(!wouff::valid_mod_settings(invalid_choice));
-    assert(wouff::training_settings().ghost_auto_record&&!wouff::mod_settings{}.ghost_auto_record);
+    assert(wouff::training_settings().ghost_auto_record&&wouff::mod_settings{}.ghost_auto_record);
+    auto disabled=config;disabled.ghost_auto_record=false;disabled.ghost_auto_play=false;
+    wouff::settings_profiles optout;assert(optout.upsert("No ghosts",disabled,false));optout.startup="No ghosts";
+    std::stringstream optout_bytes;assert(wouff::write_settings_profiles(optout_bytes,optout));
+    auto optout_loaded=wouff::read_settings_profiles(optout_bytes);assert(optout_loaded&&*optout_loaded==optout&&!optout_loaded->choose(optout_loaded->startup).ghost_auto_record);
     assert(!wouff::mod_settings{}.ghost_cancel_on_assist);
     assert(wouff::mod_settings{}.ghost_model);
     // Format V2 profiles still load; new Race card placement and opacity use defaults.
