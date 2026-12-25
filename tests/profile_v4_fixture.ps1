@@ -145,11 +145,17 @@ public static class FakeChainedTogether {
     & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -DisableMod -RememberChoice
     Check (-not(Test-Path $dll)) 'Mod Off removes the active DLL'
     Check ((Hash $disabled) -ceq $dllHash) 'Mod Off preserves exact DLL bytes'
-    Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 0) 'Mod Off stages vanilla PAKs'
+    Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2) 'DLL Off retains selected standalone Race and B-Hop PAKs'
     $pref=Get-Content -Raw (Join-Path $win 'WouffLauncherSettings.json')|ConvertFrom-Json
-    Check ($pref.version -eq 2 -and -not $pref.enabled -and -not $pref.remember -and $pref.request -eq '1 1 0') 'Off preserves On profile and requires chooser next launch'
+    Check ($pref.version -eq 2 -and -not $pref.enabled -and -not $pref.remember -and $pref.request -eq '1 1 0') 'DLL Off preserves independent PAK selections and requires chooser next launch'
     & $registered -GameRoot $game -PrepareLaunch -Selection '1 1 0' -DisableMod
-    Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 0)) 'launcher PrepareLaunch stages Mod Off with no DLL or PAKs'
+    Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2)) 'launcher PrepareLaunch allows both PAKs without DLL'
+    & $registered -GameRoot $game -StageOnly -Selection '1 0 0' -DisableMod
+    Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 1)) 'Race standalone only'
+    & $registered -GameRoot $game -StageOnly -Selection '0 1 0' -DisableMod
+    Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 1)) 'B-Hop standalone only'
+    & $registered -GameRoot $game -PrepareLaunch -Selection '0 0 0' -DisableMod
+    Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 0)) 'all off preset stages truly vanilla'
     & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -ManageMod -RememberChoice
     Check ((Hash $dll) -ceq $dllHash -and -not(Test-Path $disabled)) 'Mod On restores exact DLL'
     Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2) 'Mod On restores selected PAKs'

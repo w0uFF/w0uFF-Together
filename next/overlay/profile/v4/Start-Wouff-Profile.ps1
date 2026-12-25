@@ -88,7 +88,8 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   function Place($ctrl,[int]$x,[int]$y,[int]$w,[int]$h){$ctrl.SetBounds($x,$y,$w,$h);$form.Controls.Add($ctrl)}
   $heading=[Windows.Forms.Label]::new();$heading.Text='PRACTICE STUDIO';$heading.Font=[Drawing.Font]::new('Segoe UI',22,[Drawing.FontStyle]::Bold);Place $heading 22 17 476 42
   $hint=[Windows.Forms.Label]::new();$hint.Text='Choose how Chained Together starts.';Place $hint 24 65 470 28
-  $mod=[Windows.Forms.CheckBox]::new();$mod.Text='Enable Wouff Together';$mod.Checked=$ModEnabled;Place $mod 24 96 470 32
+  $mod=[Windows.Forms.CheckBox]::new();$mod.Text='Enable Wouff Together (DLL)';$mod.Checked=$ModEnabled;Place $mod 24 96 286 32
+  $vanilla=[Windows.Forms.Button]::new();$vanilla.Text='Vanilla (all off)';$vanilla.BackColor=[Drawing.Color]::FromArgb(50,56,74);$vanilla.ForeColor=[Drawing.Color]::White;Place $vanilla 320 96 174 32
   $label=[Windows.Forms.Label]::new();$label.Text='B-Hop Profile';Place $label 24 150 470 25
   $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 178 470 32
   $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 224 470 30
@@ -100,19 +101,16 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $form.AcceptButton=$play;$form.CancelButton=$cancel
   $parts=$Initial.Split(' ');$select.SelectedIndex=[int]$parts[1];$race.Checked=$parts[0] -eq '1'
   $updateStatus={
-    $select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked
-    if($mod.Checked){
-      $raceText=if($race.Checked){'ON'}else{'OFF'}
-      $note.Text="Selected: Mod ON | Race $raceText | B-Hop $($select.SelectedItem)"
-      $note.ForeColor=[Drawing.Color]::PaleGreen
-    }else{
-      $note.Text='Selected: Mod OFF | Vanilla (no managed DLL or PAKs)'
-      $note.ForeColor=[Drawing.Color]::LightGray
-    }
+    $select.Enabled=$true;$race.Enabled=$true
+    $dllText=if($mod.Checked){'ON'}else{'OFF'}
+    $raceText=if($race.Checked){'ON'}else{'OFF'}
+    $note.Text="DLL $dllText | Race $raceText | B-Hop $($select.SelectedItem)"
+    $note.ForeColor=if($mod.Checked -or $race.Checked -or $select.SelectedIndex -ne 0){[Drawing.Color]::PaleGreen}else{[Drawing.Color]::LightGray}
   }.GetNewClosure()
   $mod.Add_CheckedChanged($updateStatus)
   $race.Add_CheckedChanged($updateStatus)
   $select.Add_SelectedIndexChanged($updateStatus)
+  $vanilla.Add_Click({$mod.Checked=$false;$race.Checked=$false;$select.SelectedIndex=0}.GetNewClosure())
   & $updateStatus
   try {
     $result=$form.ShowDialog()
@@ -278,8 +276,8 @@ else{
   if($PrepareLaunch -and $choice.update){Write-Output ("WOUFF_UPDATE_DRAFT {0} {1}" -f $choice.request,[int]$choice.enabled);exit 4}
 }
 Assert-Profile $choice.request
-# Keep the selected On profile even during a vanilla launch.
-$effectiveRequest=if($choice.enabled){$choice.request}else{'0 0 0'}
+# The DLL, Race Unlock and B-Hop PAK choice are independent.
+$effectiveRequest=$choice.request
 if($RegisterForRestart){Register-Launcher $Win64}
 $previousRequest=$null
 if(Test-Path -LiteralPath $reqPath){$previousRequest=Get-Content -Raw -LiteralPath $reqPath}
