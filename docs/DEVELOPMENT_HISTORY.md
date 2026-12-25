@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.4 — Ghosts, HUD & Training Race
+
+- Improved mantle playback using native montage phase (V6; older archives remain readable), restored ladder animation preference, and guarded locomotion against stale slide states. Corrected local Training Solo race authority checks, preserving multiplayer guest restrictions. Added compact coordinate height and automatic HUD panel collision avoidance. Separated game-thread snapshot publication from expensive ghost processing, with fresh local input data and bounded timer interpolation.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51811849568) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51811849456) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51811849435) · [Verified release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-62). Native Windows build, portable tests, exact source and eight release asset hashes verified. In-game animation, standalone countdown and HUD refresh/layout await user verification. Beta.3 Explorer export was confirmed in-game.
+
 ## 0.9.1-beta.3 — Ghost Animation & Sharing Fixes
 
 - Distinguish the two native ledge mantle montage states from ladder climbing in fresh recordings; single-play matching sequences and bridge brief locomotion-to-idle gaps. A previously recorded V5 archive was validated without changing it. Keep native labels when unobstructed; use an outlined screen projection when a visibility trace detects occlusion. Export selected archives in the background to Exports and open Explorer, without a modal save dialog inside the game; add Open archive folder.
