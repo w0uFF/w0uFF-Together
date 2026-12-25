@@ -13,7 +13,13 @@ Race against your own ghost or imported runs, unlock Race Mode for **1–4 playe
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Development](https://img.shields.io/badge/Status-Active%20development-f59e0b?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
 
-[**Downloads**](#downloads) · [**Features**](#features) · [**Install**](#installation) · [**Quick start**](#quick-start) · [**Support**](#support)
+<p align="center">
+  <a href="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe"><img src="docs/download-windows.svg" alt="Download Wouff Together for Windows" width="370"></a>
+  &nbsp;
+  <a href="#installation"><img src="docs/installation-guide.svg" alt="Open the installation guide" width="250"></a>
+</p>
+
+[**Manual downloads**](#downloads) · [**Features**](#features) · [**Quick start**](#quick-start) · [**Support**](#support)
 
 </div>
 
@@ -24,7 +30,7 @@ Race against your own ghost or imported runs, unlock Race Mode for **1–4 playe
 
 ### Recommended download — full Windows setup
 
-[![Download Wouff Together for Windows](https://img.shields.io/badge/DOWNLOAD-WOUFF%20TOGETHER%20%28Windows%29-7c3aed?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe)
+<p align="center"><a href="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe"><img src="docs/download-windows.svg" alt="Download Wouff Together for Windows" width="370"></a></p>
 
 **[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe)** · DEV-36-39 · Windows x64 / DirectX 12. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
 
