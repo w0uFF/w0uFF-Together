@@ -67,14 +67,20 @@ try {
     Check $failed 'corrupt requested profile refuses apply'
     Check ((@(Get-ChildItem $paks -File|ForEach-Object Name|Sort-Object) -join '|') -ceq ($before -join '|')) 'failed apply preserves installed PAKs'
     Check ((Get-Content -Raw (Join-Path $win 'WouffNextProfile.txt')).Trim() -ceq '0 1 0') 'failed apply preserves the previous request'
-    # Restore the known fixture, then exercise the actual start wrapper and
-    # remembered choice with a fake game executable (never the installed game).
+    # Restore the known fixture, then exercise the actual start wrapper with a fake game executable (never the installed game).
     Copy-Item (Join-Path $profiles 'JnkProd-BHop_P.pak') $asset -Force
     $flag=Join-Path $win 'WouffShowProfileChooser.txt'
     [IO.File]::WriteAllText($flag,'1')
     & $registered -GameRoot $game -StageOnly -Selection '0 1 1' -RememberChoice
     Check (Test-Path $flag) 'explicit restart preserves requested next-launch chooser'
     Remove-Item -LiteralPath $flag
+    $prefPath=Join-Path $win 'WouffLauncherSettings.json'
+    $pref=Get-Content -Raw $prefPath|ConvertFrom-Json
+    Check (-not $pref.remember) 'deprecated RememberChoice cannot enable a skip'
+    $pref.remember=$true
+    [IO.File]::WriteAllText($prefPath,($pref|ConvertTo-Json))
+    $failed=$false;try{& $registered -GameRoot $game -StageOnly}catch{$failed=$true}
+    Check $failed 'old remembered preference cannot stage without explicit selection'
     # A test-only signed-by-fixture hash marker makes the synthetic DLL known.
     $dll=Join-Path $win 'd3d12.dll'
     $disabled=Join-Path $win 'WouffDisabledD3D12.bin'
@@ -97,9 +103,24 @@ public static class FakeChainedTogether {
 '@
     $fake=Join-Path $game 'ChainedTogether.exe'
     Add-Type -TypeDefinition $fakeSource -OutputAssembly $fake -OutputType ConsoleApplication
+    # Simulate the chooser ONLY in this installed synthetic fixture, preserving
+    # the production decision logic and running the real Steam wrapper.
+    $actualScript=[IO.File]::ReadAllText($registered)
+    $signature='function Show-Chooser([string]$Initial,[bool]$ModEnabled){'
+    Check ($actualScript.Contains($signature)) 'fixture chooser target exists'
+    $simulated=$actualScript.Replace($signature,($signature+" `n"+'  [IO.File]::WriteAllText((Join-Path $GameRoot "fixture-chooser.txt"),$Initial)'+ "`n"+'  return @{request=$Initial;remember=$false;enabled=$ModEnabled}'+"`n"))
+    [IO.File]::WriteAllText($registered,$simulated,[Text.UTF8Encoding]::new($false))
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 "argument with spaces"') -Wait -PassThru
-    Check ($p.ExitCode -eq 0) 'remembered start wrapper returns successful game exit'
+    Check ($p.ExitCode -eq 0) 'start wrapper returns successful game exit'
+    Check (Test-Path (Join-Path $game 'fixture-chooser.txt')) 'old remembered preference still opens chooser'
     Check ((Get-Content -Raw (Join-Path $game 'fixture-argv.txt')) -ceq '-dx12|argument with spaces') 'wrapper forwards original game arguments'
+    Remove-Item (Join-Path $game 'fixture-argv.txt'),(Join-Path $game 'fixture-chooser.txt')
+    $cancelled=$actualScript.Replace($signature,($signature+"`n"+'  [IO.File]::WriteAllText((Join-Path $GameRoot "fixture-chooser.txt"),$Initial)'+"`n"+'  return $null'+"`n"))
+    [IO.File]::WriteAllText($registered,$cancelled,[Text.UTF8Encoding]::new($false))
+    $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
+    Check ($p.ExitCode -eq 0 -and (Test-Path (Join-Path $game 'fixture-chooser.txt'))) 'every next launch opens chooser'
+    Check (-not(Test-Path (Join-Path $game 'fixture-argv.txt'))) 'cancelled chooser never launches game'
+    [IO.File]::WriteAllText($registered,$actualScript,[Text.UTF8Encoding]::new($false))
     & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -DisableMod -RememberChoice
     Check (-not(Test-Path $dll)) 'Mod Off removes the active DLL'
     Check ((Hash $disabled) -ceq $dllHash) 'Mod Off preserves exact DLL bytes'
@@ -167,3 +188,4 @@ public static class FakeChainedTogether {
     Check ((Hash (Join-Path $setupWin 'd3d12.dll')) -ceq (Hash $candidate)) 'installer update is idempotent'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}
+

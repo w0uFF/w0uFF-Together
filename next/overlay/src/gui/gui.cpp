@@ -76,7 +76,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-36";
+    static constexpr char wouff_build_id[]="DEV-36-37";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -2722,7 +2722,7 @@ static void snapshot_body()
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
             const bool legacy_pair=profile_script_matches(start,"68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4") &&
                 profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157");
-            const bool current_pair=(profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
+            const bool current_pair=(profile_script_matches(start,"11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7") || profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
                 profile_script_matches(apply,"9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e");
             if(!legacy_pair&&!current_pair)
                 return "Profile support is not installed or has changed. Install the private profile support pack once; the game remains open.";
@@ -2744,7 +2744,7 @@ static void snapshot_body()
                selection[2]<'0' || selection[2]>'2' || selection[3]!=' ' || selection[4]<'0' || selection[4]>'1'){
                 ::DeleteFileW(ticket.c_str());return "Invalid profile selection; game remains open.";
             }
-            command+=L" -Selection \""+std::wstring(selection.begin(),selection.end())+L"\" -RememberChoice";
+            command+=L" -Selection \""+std::wstring(selection.begin(),selection.end())+L"\"";
             STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
             if(!::CreateProcessW(power.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NEW_CONSOLE,nullptr,launcher.c_str(),&si,&pi)){
                 ::DeleteFileW(ticket.c_str());
@@ -2777,16 +2777,7 @@ static void snapshot_body()
     }
 
     static void draw_show_launcher_setting(){
-        if(ImGui::Button("Show Launcher on Next Launch")){
-            try {
-                wchar_t exe[4096]{};auto len=::GetModuleFileNameW(nullptr,exe,4096);
-                if(!len||len>=4096)throw std::runtime_error("Game path unavailable");
-                auto flag=std::filesystem::path(exe).parent_path()/"WouffShowProfileChooser.txt";
-                std::ofstream out(flag,std::ios::trunc);out<<"1\n";out.flush();
-                g_profile_restart_status=out.good()?"Launcher scheduled for next launcher-enabled start.":"Could not schedule launcher.";
-            }catch(...){g_profile_restart_status="Could not schedule launcher.";}
-        }
-        if(!g_profile_restart_status.empty())ImGui::TextWrapped("%s",g_profile_restart_status.c_str());
+        ImGui::TextDisabled("Startup launcher opens before every Steam launch when installed.");
     }
 
 

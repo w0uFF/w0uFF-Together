@@ -18,7 +18,7 @@ $launcher=Join-Path $win64 'WouffProfileLauncher/v3'
 $start=Join-Path $PSScriptRoot 'Start-Wouff-Profile.ps1'
 $apply=Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1'
 $cs=Join-Path $PSScriptRoot 'SteamProfileLauncher.cs'
-if((Hash $start) -ne '0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256' -or
+if((Hash $start) -ne '11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7' -or
    (Hash $apply) -ne '9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e' -or
    (Hash $cs) -ne '2292aa238cf697ca4156b272d8901305d2507256608f592ce61eb1cfd42b39d7'){throw 'Launcher support script checksum mismatch. No files changed.'}
 $destWrapper=Join-Path $launcher 'WouffSteamLauncher.exe'

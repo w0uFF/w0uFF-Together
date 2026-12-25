@@ -61,13 +61,13 @@ function Normalize-Profile([string]$Request){
   $parts=$Request.Split(' ')
   return ('{0} {1} 0' -f $parts[0],$parts[1])
 }
-function Show-Chooser([string]$Initial,[bool]$Remember,[bool]$ModEnabled){
+function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing
   [System.Windows.Forms.Application]::EnableVisualStyles()
   $form=[Windows.Forms.Form]::new()
   $form.Text='w0uFF Together | Startup Profile';$form.StartPosition='CenterScreen'
-  $form.ClientSize=[Drawing.Size]::new(520,384);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
+  $form.ClientSize=[Drawing.Size]::new(520,350);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
   $form.BackColor=[Drawing.Color]::FromArgb(24,28,40);$form.ForeColor=[Drawing.Color]::White
   $font=[Drawing.Font]::new('Segoe UI',11);$form.Font=$font
   function Place($ctrl,[int]$x,[int]$y,[int]$w,[int]$h){$ctrl.SetBounds($x,$y,$w,$h);$form.Controls.Add($ctrl)}
@@ -77,18 +77,16 @@ function Show-Chooser([string]$Initial,[bool]$Remember,[bool]$ModEnabled){
   $label=[Windows.Forms.Label]::new();$label.Text='B-Hop Profile';Place $label 24 150 470 25
   $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 178 470 32
   $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 224 470 30
-  $rememberBox=[Windows.Forms.CheckBox]::new();$rememberBox.Text='Remember My Choice';$rememberBox.Checked=$Remember;Place $rememberBox 24 260 470 28
-  $note=[Windows.Forms.Label]::new();$note.Text='Mod Off: no Wouff DLL or practice PAKs.';$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 294 470 24
-  $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 338 124 35
-  $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::White;$cancel.BackColor=[Drawing.Color]::FromArgb(50,56,74);Place $cancel 236 338 124 35
+  $note=[Windows.Forms.Label]::new();$note.Text='Mod Off: no Wouff DLL or practice PAKs.';$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 268 470 24
+  $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 304 124 35
+  $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::White;$cancel.BackColor=[Drawing.Color]::FromArgb(50,56,74);Place $cancel 236 304 124 35
   $form.AcceptButton=$play;$form.CancelButton=$cancel
   $parts=$Initial.Split(' ');$select.SelectedIndex=[int]$parts[1];$race.Checked=$parts[0] -eq '1'
-  $select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked;$rememberBox.Enabled=$mod.Checked
-  if(-not $mod.Checked){$rememberBox.Checked=$false}
-  $mod.Add_CheckedChanged({$select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked;$rememberBox.Enabled=$mod.Checked;if(-not $mod.Checked){$rememberBox.Checked=$false}})
+  $select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked
+  $mod.Add_CheckedChanged({$select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked})
   try {
     if($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return $null}
-    return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$rememberBox.Checked;enabled=$mod.Checked}
+    return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked}
   }finally{$form.Dispose();$font.Dispose()}
 }
 
@@ -140,7 +138,7 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529')
+        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}
@@ -228,7 +226,7 @@ while(Get-Process -Name 'ChainedTogether-Win64-Shipping','ChainedTogether' -Erro
 $reqPath=Join-Path $Win64 'WouffNextProfile.txt'
 $settingsPath=Join-Path $Win64 'WouffLauncherSettings.json'
 $saved=$null
-if(Test-Path -LiteralPath $settingsPath){try{$candidate=Get-Content -Raw -LiteralPath $settingsPath|ConvertFrom-Json;if($candidate.version -in @(1,2) -and $candidate.remember -is [bool]){$candidate.request=Normalize-Profile $candidate.request;if($candidate.version -eq 1){$candidate|Add-Member -NotePropertyName enabled -NotePropertyValue $true;$candidate.remember=$false};if($candidate.enabled -is [bool]){if(-not $candidate.enabled){$candidate.remember=$false};$saved=$candidate}}}catch{Write-Warning 'Saved launcher preference is invalid; chooser will be displayed.'}}
+if(Test-Path -LiteralPath $settingsPath){try{$candidate=Get-Content -Raw -LiteralPath $settingsPath|ConvertFrom-Json;if($candidate.version -in @(1,2) -and $candidate.remember -is [bool]){$candidate.request=Normalize-Profile $candidate.request;if($candidate.version -eq 1){$candidate|Add-Member -NotePropertyName enabled -NotePropertyValue $true;$candidate.remember=$false};if($candidate.enabled -is [bool]){$candidate.remember=$false;$saved=$candidate}}}catch{Write-Warning 'Saved launcher preference is invalid; chooser will be displayed.'}}
 $requested='0 0 0'
 if($saved -and -not $saved.enabled){$requested=$saved.request}
 elseif(Test-Path -LiteralPath $reqPath){try{$r=(Get-Content -Raw -LiteralPath $reqPath).Trim();$requested=Normalize-Profile $r}catch{Write-Warning 'Pending request is invalid; safe default is Vanilla.'}}
@@ -236,10 +234,9 @@ elseif($saved){$requested=$saved.request}
 $chooserRequest=Join-Path $Win64 'WouffShowProfileChooser.txt'
 $showNext=Test-Path -LiteralPath $chooserRequest -PathType Leaf
 $choice=$null
-if($Selection){$choice=@{request=(Normalize-Profile $Selection);remember=[bool]$RememberChoice;enabled=(-not $DisableMod)}}
-elseif($saved -and $saved.remember -and -not $ForceChooser -and -not $showNext -and $requested -eq $saved.request){$choice=@{request=$saved.request;remember=$true;enabled=$saved.enabled}}
-elseif($StageOnly){throw 'StageOnly requires explicit selection or an unchanged remembered choice.'}
-else{$choice=Show-Chooser $requested ([bool]($saved -and $saved.remember)) ([bool](-not $saved -or $saved.enabled));if($null -eq $choice){if($PrepareLaunch){exit 3};return}}
+if($Selection){$choice=@{request=(Normalize-Profile $Selection);remember=$false;enabled=(-not $DisableMod)}}
+elseif($StageOnly){throw 'StageOnly requires an explicit selection.'}
+else{$choice=Show-Chooser $requested ([bool](-not $saved -or $saved.enabled));if($null -eq $choice){if($PrepareLaunch){exit 3};return}}
 Assert-Profile $choice.request
 # Keep the selected On profile even during a vanilla launch.
 $effectiveRequest=if($choice.enabled){$choice.request}else{'0 0 0'}
@@ -284,7 +281,7 @@ try{
   elseif(Test-Path -LiteralPath $reqPath){Remove-Item -LiteralPath $reqPath -Force}
   throw
 }
-Write-AtomicText $settingsPath (@{version=2;request=$choice.request;remember=[bool]($choice.enabled -and $choice.remember);enabled=[bool]$choice.enabled}|ConvertTo-Json)
+Write-AtomicText $settingsPath (@{version=2;request=$choice.request;remember=$false;enabled=[bool]$choice.enabled}|ConvertTo-Json)
 Write-Host "PROFILE_LAUNCHER_STAGED $($choice.request) remember=$($choice.remember)"
 if($showNext -and -not $Selection){Remove-Item -LiteralPath $chooserRequest -Force}
 if($StageOnly -or $PrepareLaunch){return}
