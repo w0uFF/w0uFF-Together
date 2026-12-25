@@ -1,87 +1,137 @@
+<div align="center">
+
 # w0uFF Together
 
-**An updated and expanded version of [UnchainedTogether](https://github.com/xiaoxiao921/UnchainedTogether) by [xiaoxiao921](https://github.com/xiaoxiao921), with new features and improvements for Chained Together.**
+### Practice. Refine. Race.
 
-w0uFF Together includes a **Practice Studio** for practicing cuts, moving around the map and unlocking Race mode for 1 to 4 players.
+**A Windows practice toolkit for Chained Together.**
 
-**Platform:** Windows x64 · DirectX 12
+Race with friends, train difficult sections, compare your attempts and customize how you play — without replacing the game itself.
+
+[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
+[![DirectX 12](https://img.shields.io/badge/DirectX-12-107C10?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
+[![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
+[![Development](https://img.shields.io/badge/Status-Active%20development-f59e0b?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
+
+[**Downloads**](#downloads) · [**Features**](#features) · [**Install**](#installation) · [**Quick start**](#quick-start) · [**Support**](#support)
+
+</div>
 
 > [!IMPORTANT]
-> This mod is in active development. Native Race mode is playable, including the user-tested solo races, 1v1 races and custom countdown. Experimental features and modified B-Hop Race compatibility remain under development.
+> **Active development.** The mod targets the current Windows Steam build of Chained Together and uses DirectX 12. Public releases are experimental; features shown on the development branch may be newer than the downloadable build. Use modified gameplay in solo or consensual private practice, not as evidence for an unmodified official leaderboard.
 
-## Installation
+## Downloads
 
-1. **Download `d3d12.dll`** from the [current native development release (DEV-36-26)](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-26).  
-   **Direct download (dev-36-26):** [d3d12.dll](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/d3d12.dll)
-2. Open your Chained Together game folder:
-   ```text
-   Steam\steamapps\common\ChainedTogether\ChainedTogether\Binaries\Win64
-   ```
-   In Steam, you can find the game directory via **Chained Together → Properties → Installed Files → Browse**.
-3. **Copy `d3d12.dll` into the `Win64` folder.** If the file already exists, back it up before replacing it.
+**Public build: [DEV-36-26](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-26).** This is the most recent version for which the release assets have been verified publicly. Later builds are being tested, including the standalone installer and startup selector.
 
-   Completely close the game before replacing the DLL. In PowerShell opened in that exact `Win64` folder, run `Get-FileHash -LiteralPath .\d3d12.dll -Algorithm SHA256` and compare it with the release's `SHA256SUMS.txt`. After launching, verify the `DEV-...` identifier in Wouff Together. A matching checksum confirms file integrity, not a reason to ignore a security warning.
-4. Launch the game with dx12 through Steam.
-5. Press **`INSERT`** in-game to open the w0uFF Together menu.
+| File / package | What it does | Download |
+| :--- | :--- | :--- |
+| **Full setup EXE** (recommended for future releases) | Installs the DLL, launcher and approved optional profiles; detects your Steam installation and keeps settings/ghost archives. | Preparing public release |
+| **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/d3d12.dll) |
+| **Race Unlock PAK** | Optional Race unlock component for smaller private lobbies. | Preparing separate download |
+| **GPT Strict Revert PAK** | Optional B-Hop behavior profile. | Preparing separate download |
+| **JnkProd (Claude) B-Hop PAK** | Alternative optional B-Hop behavior profile. Choose one B-Hop PAK, not both. | Preparing separate download |
+| **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/SHA256SUMS.txt) |
+| **`rebuilt-source.zip`** | Corresponding GPL source for the native public build. | [Download source](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/rebuilt-source.zip) |
 
-> [!NOTE]
-> Close the game before replacing the DLL. Previous builds remain available from the [Releases page](https://github.com/w0uFF/w0uFF-Together/releases).
+[**View all releases and previous versions →**](https://github.com/w0uFF/w0uFF-Together/releases)
 
 ## Features
 
-- **Practice / checkpoints:** Save positions and teleport back to practice difficult cuts. In Training, open the Checkpoint Browser to search native rescue points and choose a destination. Explicit checkpoint browser clicks do not require arming the checkpoint hotkeys.
-- **Fly mode:** Enable Fly in Flight, choose Toggle or Hold, then use **`N`** by default. Camera-relative movement, adjustable speed (quick slider 100–3,000 cm/s; custom numeric field 100–100,000 cm/s), **`Space`** up / **`Ctrl`** down, mouse-wheel speed. Host-owned character only in local or private practice, including Race practice. Non-host activation is blocked. Shift temporarily multiplies Fly speed by 1.5 without changing the configured base speed. Modified practice runs are not official records.
-- **Free camera and visuals:** Free Camera has its own Flight toggle and default **`F7`** shortcut, with a binding conflict guard. Visuals contains Hitbox Debug and Coordinates HUD toggles.
-- **Race:** Private 1–4 player races use the native game scoring, countdown and end screen. Select the Race startup profile if needed for smaller multiplayer lobbies. DEV-36-26 adds a native **Solo Mode → Race Mode** candidate; direct solo launch still needs in-game validation.
-- The previous custom "05 1v1 Lobby" staging tab (experimental Steam P2P handshake) has been removed; its diagnostics now live under **Settings → Runtime diagnostics**.
+The following describes the **current development edition**, not a promise that every feature is already in DEV-36-26. See each release note for tested availability.
 
-- **B-Hop profiles:** Vanilla, GPT Strict Revert and JnkProd (Claude). Use the startup selector with the private profile support kit, or B-Hop → Apply & Restart. Remember My Choice skips the selector, and Show Launcher on Next Launch reopens it. Steam Play integration requires a one-time launch option and real Steam verification. Live profile switching is not implemented.
-- **Personal Ghost Practice:** Prepare **Record next run + ghosts** or **Play ghosts next run** before starting. Compare up to ten compatible saved local runs as visual markers, matched to the actual map and start position.
-- **Speedrun:** Independent stopwatch synchronized to the native start, including Race countdown. Optional automatic map-specific positional splits, personal comparisons and LiveSplit import/export.
-- **Settings profiles:** Load Default or Speedrun Training, save your own named settings, and choose a profile to restore at startup.
-- **Visuals:** Optional input overlay and customizable HUD positioning. In OBS Game Capture properties, enable **Capture third-party overlays (such as Steam)** to include Wouff Together HUDs in recordings.
+| Area | Features |
+| :--- | :--- |
+| **Race Mode** | Native solo Race and private multiplayer with up to four players; adjustable countdown; optional Race height map. |
+| **Ghost practice** | Record your attempts, race your own ghosts or import a shared `.wghost` file; compare up to ten compatible saved attempts with distinct colors. Automatic recording and playback can run together in newer builds. Translucent 3D ghosts are experimental. |
+| **Speedrun tools** | Independent real-time stopwatch synchronized to the native start, optional map-specific automatic splits, separate game timer comparison, LiveSplit import/export and adjustable hotkeys. |
+| **Training** | Saved positions, repeatable cuts and a native checkpoint browser. |
+| **Flight & camera** | Host-controlled Fly in local/private practice; camera-relative flight, adjustable speed; independent Free Camera. |
+| **B-Hop** | Vanilla, GPT Strict Revert and JnkProd (Claude) options; profiles are selected before launch and require a restart to change. |
+| **Visuals** | Input overlay, coordinates, hitbox debug and movable HUDs; OBS capture support. |
+| **Character logs** | Detailed physics/position capture and CSV export for studying movement and practice runs. |
+| **Settings** | Named configuration profiles, custom hotkeys and saved HUD positions. Default starts with gameplay modules disabled. |
 
-Features may vary by release. Read the [release notes](https://github.com/w0uFF/w0uFF-Together/releases) for available features. Use local or private consenting practice only; official runs must follow the category rules.
+## Installation
 
-## Controls
+### Option A — Full setup (recommended when available)
+
+Once the EXE appears in the release downloads:
+
+1. Close Chained Together. Download the setup EXE for your game build.
+2. Run **Install / Update**. The installer locates Steam and the game, verifies its payload, preserves known previous files and configures the startup selector. Steam may close and reopen to apply the launch option.
+3. Start Chained Together from Steam. The selector opens before the game and lets you choose **Mod On / Off**, B-Hop profile and Race Unlock.
+4. Choose **Play**. Press **Insert** in-game to open Practice Studio.
+
+**Mod Off** launches without the managed mod DLL or optional PAKs, while preserving your configuration and recordings. The selector opens each Steam launch in the upcoming edition. Select a compatible build; do not install a DLL intended for another game patch.
+
+### Option B — DLL only (available now)
+
+1. Close the game.
+2. Download `d3d12.dll` from the exact release above and its checksum.
+3. In Steam, open **Chained Together → Properties → Installed Files → Browse**.
+4. Open `ChainedTogether\Binaries\Win64` inside the installation directory. Back up any existing DLL of the same name before copying the downloaded file.
+5. Launch with the Steam launch option `-dx12` and press **Insert**.
+
+```text
+Steam library\steamapps\common\ChainedTogether\
+  ChainedTogether\
+    Binaries\Win64\d3d12.dll
+    Content\Paks\
+```
+
+With PowerShell in the DLL folder, check the exact SHA-256 against the release's checksum file:
+
+```powershell
+Get-FileHash -LiteralPath .\d3d12.dll -Algorithm SHA256
+```
+
+A matching hash verifies integrity, not trustworthiness. Do not ignore a security warning without investigating it.
+
+### Option C — Optional PAKs only (when separately published)
+
+Close the game, place the selected published `*_P.pak` under `ChainedTogether\Content\Paks`, and restart. Race and B-Hop are independent components. Install **only one** B-Hop variant at a time; Vanilla means no B-Hop override. The PAKs do not provide the native Practice Studio menu. Do not mix unknown or mismatched PAK versions.
+
+## Quick start
+
+| I want to… | Where to go |
+| :--- | :--- |
+| Practice a difficult jump | **Training** → Checkpoint Browser / save and recall a position |
+| Fly or capture a cinematic view | **Flight** → Enable Fly / Free Camera |
+| See my inputs or coordinates | **Visuals** → Input Overlay / Coordinates HUD |
+| Run a private race | **Race** → Countdown and Height Map; select Race Mode in the game |
+| Start a personal stopwatch | **Speedrun** → Enable Practice Timer; optional map splits |
+| Race against a recorded attempt | **Ghosts** in newer builds → choose a saved ghost before GO; arm or enable Auto-record for your next attempt |
+| Save my configuration | **Settings/Config** → create, load or save a named profile |
+| Analyze movement | **Character Logs** → record Detailed Physics and export the capture |
+
+### Default controls
 
 | Key | Action |
-| --- | --- |
-| `INSERT` | Open or close the mod menu |
-| `N` | Fly toggle/hold (when Enable Fly hotkey is selected) |
-| `F7` | Free Camera (when enabled; default binding) |
-| `W/A/S/D` | Camera-relative Fly movement |
-| `Z` | Save current position (when Teleport is enabled) |
-| `Q` | Recall last saved position (when Teleport is enabled) |
-| `F8` | Repeat the selected calibrated cut (when Teleport is enabled) |
-| `Space` / `Ctrl` | Fly up / down |
-| `Shift` | Temporary Fly speed boost (1.5×) |
-| Mouse wheel | Adjust Fly base speed across 100–100,000 cm/s |
+| :--- | :--- |
+| `Insert` | Toggle Practice Studio menu |
+| `N` | Fly toggle / hold, when enabled |
+| `F7` | Free Camera, when enabled |
+| `W A S D` | Camera-relative flight movement |
+| `Space` / `Ctrl` | Ascend / descend in Fly |
+| `Shift` | Temporary Fly speed boost |
+| Mouse wheel | Adjust Fly base speed when enabled |
+| `F8` | Repeat chosen practice cut |
 
-Activate each feature in its own tab: **Training**, **Flight**, **Visuals**, **Race**, **B-Hop**, or **Speedrun**. Settings contains general options and runtime diagnostics. The menu header displays the loaded build identifier. Existing custom keybindings may override defaults.
+Bindings and settings can vary with the installed version or saved profiles. Check the in-game menu before using an action. Open the mod menu to move supported HUDs with the mouse.
 
-## Builds and downloads
+### Recording in OBS
 
-Windows development builds are published through **[GitHub Releases](https://github.com/w0uFF/w0uFF-Together/releases)** after automated checks succeed. A prerelease may include:
+Open the properties of **Game Capture** and enable **Capture third-party overlays (such as Steam)** if the HUDs are missing from your recording.
 
-- `d3d12.dll` — Windows x64 mod binary
-- `rebuilt-source.zip` — reconstructed GPL source
-- `SHA256SUMS.txt` — hashes for file integrity verification
+## Support
 
-**A successful automated build does not mean every feature has been verified in-game.** Development releases are marked experimental.
+Found a bug? [Open an issue](https://github.com/w0uFF/w0uFF-Together/issues) with the mod version shown in the menu, your game build, game mode, steps to reproduce and a screenshot or relevant log. The [development history](docs/DEVELOPMENT_HISTORY.md) contains technical checks and release notes.
 
-## Separate Godot Practice Lab
+The separate [Godot Practice Lab](https://github.com/w0uFF/w0uFF-Together/tree/dev/godot-practice-simulator/godot) is a paused research project and is not required for this mod.
 
-The [Godot Lab](https://github.com/w0uFF/w0uFF-Together/tree/dev/godot-practice-simulator/godot) is a separate, paused research project. It is not needed to install or use this mod.
+## Credits & license
 
-For technical changes and test evidence, see [Development history](docs/DEVELOPMENT_HISTORY.md).
+w0uFF Together is an independently branded adaptation of [UnchainedTogether](https://github.com/xiaoxiao921/UnchainedTogether) by [xiaoxiao921](https://github.com/xiaoxiao921), extended by w0uFF. The alternative B-Hop approach is credited to **JnkProd (Claude)**.
 
-## Credits and licensing
-
-w0uFF Together is based on **[UnchainedTogether](https://github.com/xiaoxiao921/UnchainedTogether)**, originally created by **xiaoxiao921**. Thanks to the original author for making this project possible.
-
-w0uFF Together retains and extends GPL-licensed code from the original project and includes additional work by w0uFF. The alternative B-Hop approach is credited to **JnkProd (Claude)**. See the repository's `LICENSE` and `NOTICE.md` for the GPL-3.0 terms, attribution and notices for included third-party components.
-
-## Feedback and issues
-
-Found a bug or a broken feature? [Open a GitHub issue](https://github.com/w0uFF/w0uFF-Together/issues) and include the release tag, game version, steps to reproduce and any relevant screenshots or error messages.
+The native code is distributed under [GPL-3.0](LICENSE); see [NOTICE](NOTICE.md) for attribution. Third-party components retain their own licenses. Corresponding source accompanies public native releases. Chained Together and its original game assets belong to their respective rights holders. This project is unofficial and is not affiliated with the game developer.
