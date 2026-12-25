@@ -54,7 +54,7 @@ The following describes the **current development edition**, not a promise that 
 | Area | Features |
 | :--- | :--- |
 | **Race Mode** | Unlock native Race Mode for 1–4 players (solo, 1v1, 2v1, 2v2); adjustable countdown; optional Race height map. |
-| **Ghost practice** | Record your attempts, race your own ghosts or import a shared `.wghost` file; compare up to ten compatible saved attempts with distinct colors and live height differences (green ahead, red behind). Playback requires the exact official map or Workshop item ID, SDK and spawn; legacy Workshop archives without a verified ID are export only. Use **Enable Record Ghost** to record attempts and **Enable Play Ghost** to compete against selected ghosts. Both can run at the same time. Native 3D character display by default, with a simplified marker option, movement animations and translucent or solid appearance; compatible modular head/clothing from the local loaded character; shared archive library with player name, map (1st/2nd), height, timer, a RACE tag for Race recordings and WINGS only for actual gameplay wings, bulk export and reversible deletion. |
+| **Ghost practice** | Record and race up to ten personal or imported ghosts, with animated 3D characters, live height comparisons and a shareable run library. |
 | **Speedrun tools** | Independent real-time stopwatch synchronized to the native start, optional map-specific automatic splits, separate game timer comparison, LiveSplit import/export and adjustable hotkeys. |
 | **Training** | Saved positions, repeatable cuts and a native checkpoint browser. |
 | **Flight & camera** | Host-controlled Fly in local/private practice; camera-relative flight, adjustable speed; independent Free Camera. |
@@ -62,6 +62,16 @@ The following describes the **current development edition**, not a promise that 
 | **HUD** | Input overlay, coordinates and movable HUDs; OBS capture support. |
 | **Character logs** | Detailed physics/position capture and CSV export for studying movement and practice runs. |
 | **Settings** | Named configuration profiles, custom hotkeys and saved HUD positions. Default starts with gameplay modules disabled. |
+
+### Ghost practice in detail
+
+- **Record and race:** record your own attempt while competing against a previous run. Use **Enable Record Ghost** and **Enable Play Ghost** independently or together.
+- **Choose your opponents:** select up to ten saved ghosts, including imported `.wghost` files. Automatic selection of your best attempts is optional.
+- **Compare in real time:** each ghost has its own color and live height difference. Green means you're ahead; red means you're behind.
+- **See your ghosts in 3D:** animated characters with translucent or solid appearance, or a simplified marker if you prefer.
+- **Share and manage runs:** import and export `.wghost` files, select multiple recordings and move unwanted ghosts to Trash. Each run shows the player's name, map, maximum height and time, with RACE and WINGS tags when applicable.
+
+Ghosts play only on the matching map, game version and starting position. Official maps and individual Steam Workshop maps are kept separate.
 
 ## Installation
 
