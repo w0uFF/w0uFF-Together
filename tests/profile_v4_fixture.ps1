@@ -189,6 +189,8 @@ public static class FakeChainedTogether {
     & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
     Check ($LASTEXITCODE -eq 0) 'installer subprocess succeeds'
     Check ((Hash (Join-Path $setupWin 'd3d12.dll')) -ceq (Hash $candidate)) 'installer update is idempotent'
+    $accountTest=Start-Process -FilePath (Resolve-Path 'dist/WouffSetupStub.exe') -ArgumentList '--test-account-selection' -Wait -PassThru
+    Check ($accountTest.ExitCode -eq 0) 'unique previous registration reused; ambiguous and foreign records refused'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}
 

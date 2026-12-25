@@ -64,8 +64,21 @@ function Normalize-Profile([string]$Request){
 function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing
+  # Give this WinForms window its own Windows taskbar identity, rather
+  # than presenting the PowerShell host as the application.
+  try{
+    if(-not ('WouffLauncherShell' -as [type])){
+      Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class WouffLauncherShell { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id); }'
+    }
+    [void][WouffLauncherShell]::SetCurrentProcessExplicitAppUserModelID('w0uFF.Together.Startup')
+  }catch{}
   [System.Windows.Forms.Application]::EnableVisualStyles()
   $form=[Windows.Forms.Form]::new()
+  $gameIcon=$null
+  foreach($iconExe in @((Join-Path $GameRoot 'ChainedTogether.exe'),(Join-Path $GameRoot 'ChainedTogether/Binaries/Win64/ChainedTogether-Win64-Shipping.exe'))){
+    if(-not(Test-Path -LiteralPath $iconExe -PathType Leaf)){continue}
+    try{$gameIcon=[Drawing.Icon]::ExtractAssociatedIcon($iconExe);if($gameIcon){$form.Icon=$gameIcon;break}}catch{}
+  }
   $form.Text='w0uFF Together | Startup Profile';$form.StartPosition='CenterScreen'
   $form.ClientSize=[Drawing.Size]::new(520,350);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
   $form.BackColor=[Drawing.Color]::FromArgb(24,28,40);$form.ForeColor=[Drawing.Color]::White
@@ -77,17 +90,30 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $label=[Windows.Forms.Label]::new();$label.Text='B-Hop Profile';Place $label 24 150 470 25
   $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 178 470 32
   $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 224 470 30
-  $note=[Windows.Forms.Label]::new();$note.Text='Mod Off: no Wouff DLL or practice PAKs.';$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 268 470 24
+  $note=[Windows.Forms.Label]::new();$note.Text='';$note.Font=[Drawing.Font]::new('Segoe UI',10);$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 268 470 24
   $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 304 124 35
   $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::White;$cancel.BackColor=[Drawing.Color]::FromArgb(50,56,74);Place $cancel 236 304 124 35
   $form.AcceptButton=$play;$form.CancelButton=$cancel
   $parts=$Initial.Split(' ');$select.SelectedIndex=[int]$parts[1];$race.Checked=$parts[0] -eq '1'
-  $select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked
-  $mod.Add_CheckedChanged({$select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked})
+  $updateStatus={
+    $select.Enabled=$mod.Checked;$race.Enabled=$mod.Checked
+    if($mod.Checked){
+      $raceText=if($race.Checked){'ON'}else{'OFF'}
+      $note.Text="Selected: Mod ON | Race $raceText | B-Hop $($select.SelectedItem)"
+      $note.ForeColor=[Drawing.Color]::PaleGreen
+    }else{
+      $note.Text='Selected: Mod OFF | Vanilla (no managed DLL or PAKs)'
+      $note.ForeColor=[Drawing.Color]::LightGray
+    }
+  }.GetNewClosure()
+  $mod.Add_CheckedChanged($updateStatus)
+  $race.Add_CheckedChanged($updateStatus)
+  $select.Add_SelectedIndexChanged($updateStatus)
+  & $updateStatus
   try {
     if($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return $null}
     return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked}
-  }finally{$form.Dispose();$font.Dispose()}
+  }finally{$note.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
 }
 
 if(-not $GameRoot){$GameRoot=Find-GameRoot}
@@ -138,7 +164,7 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256')
+        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}

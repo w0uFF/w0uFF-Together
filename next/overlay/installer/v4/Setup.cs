@@ -137,6 +137,51 @@ namespace WouffInstaller {
             }catch{}
             return result;
         }
+        // A previous verified installation is useful when Steam is closed
+        // or its ActiveUser registry value no longer identifies one account.
+        // Never choose an account from a foreign registration record.
+        internal static SteamAccount PreviouslyRegistered(string game,List<SteamAccount> accounts){
+            var launcher=Path.Combine(game,@"ChainedTogether\Binaries\Win64\WouffProfileLauncher\v3");
+            var matched=new List<SteamAccount>();
+            foreach(var account in accounts){
+                try{
+                    uint id;if(!UInt32.TryParse(account.Id,out id)||id==0)continue;
+                    var record=Path.Combine(launcher,"SteamRegistration-"+account.Id+".bin");
+                    var info=new FileInfo(record);
+                    if(!info.Exists||info.Length>16384||(info.Attributes&FileAttributes.ReparsePoint)!=0)continue;
+                    using(var file=File.OpenRead(record))using(var reader=new BinaryReader(file)){
+                        if(reader.ReadString()!="WOUFF_STEAM_V1")continue;
+                        var path=reader.ReadString();
+                        if(String.Equals(Path.GetFullPath(path),Path.GetFullPath(account.Config),StringComparison.OrdinalIgnoreCase))matched.Add(account);
+                    }
+                }catch{}
+            }
+            return matched.Count==1?matched[0]:null;
+        }
+        internal static int TestAccountSelection(){
+            var root=Path.Combine(Path.GetTempPath(),"WouffSteamAccountTest-"+Guid.NewGuid().ToString("N"));
+            var folder=Path.Combine(root,@"ChainedTogether\Binaries\Win64\WouffProfileLauncher\v3");
+            Directory.CreateDirectory(folder);
+            try{
+                var a=new SteamAccount{Id="1",Config=Path.Combine(root,"account1.vdf")};
+                var b=new SteamAccount{Id="2",Config=Path.Combine(root,"account2.vdf")};
+                var accounts=new List<SteamAccount>{a,b};
+                if(PreviouslyRegistered(root,accounts)!=null)return 1;
+                using(var writer=new BinaryWriter(File.Create(Path.Combine(folder,"SteamRegistration-1.bin")))){
+                    writer.Write("WOUFF_STEAM_V1");writer.Write(a.Config);
+                }
+                if(PreviouslyRegistered(root,accounts)!=a)return 2;
+                using(var writer=new BinaryWriter(File.Create(Path.Combine(folder,"SteamRegistration-2.bin")))){
+                    writer.Write("WOUFF_STEAM_V1");writer.Write(b.Config);
+                }
+                if(PreviouslyRegistered(root,accounts)!=null)return 3;
+                using(var writer=new BinaryWriter(File.Create(Path.Combine(folder,"SteamRegistration-2.bin")))){
+                    writer.Write("WOUFF_STEAM_V1");writer.Write(a.Config);
+                }
+                if(PreviouslyRegistered(root,accounts)!=a)return 4;
+                return 0;
+            }finally{Directory.Delete(root,true);}
+        }
         public static string ActiveUser(){
             try{using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam\ActiveProcess")){
                 if(key!=null){var value=key.GetValue("ActiveUser",0);if(value is int)return unchecked((uint)(int)value).ToString();}
@@ -254,6 +299,7 @@ namespace WouffInstaller {
         SteamAccount ChooseAccount(){
             var accounts=SteamInstall.Accounts(steam);if(accounts.Count==0)throw new IOException("No Steam account configuration found. Sign into Steam once and open the game library.");
             var active=accounts.FirstOrDefault(x=>x.Id==SteamInstall.ActiveUser());if(active!=null)return active;
+            var registered=SteamInstall.PreviouslyRegistered(Path.GetFullPath(game.Text),accounts);if(registered!=null)return registered;
             var recent=accounts.Where(x=>x.Recent).ToList();if(recent.Count==1)return recent[0];if(accounts.Count==1)return accounts[0];
             using(var dialog=new Form{Text="Choose Steam account",Width=420,Height=165,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog}){
                 var choice=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};choice.SetBounds(15,15,370,28);
@@ -281,6 +327,7 @@ namespace WouffInstaller {
             finally{install.Enabled=browse.Enabled=game.Enabled=true;}
         }
         [STAThread] public static int Main(string[] args){
+            if(args.Length==1&&args[0]=="--test-account-selection")return SteamInstall.TestAccountSelection();
             if(args.Length==2&&args[0]=="--test-payload"){try{var temp=Path.Combine(Path.GetTempPath(),"WouffPayloadTest-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);try{Payload.Extract(args[1],temp);return 0;}finally{Directory.Delete(temp,true);}}catch{return 1;}}
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             if(args.Length==3&&args[0]=="--launcher-update"){
