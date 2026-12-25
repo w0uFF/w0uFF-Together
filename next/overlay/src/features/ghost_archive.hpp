@@ -269,6 +269,22 @@ inline bool assisted_ghost_label(std::string_view label) noexcept {
     while(label.starts_with("Imported_"))label.remove_prefix(9);
     return label.starts_with("Assisted_");
 }
+inline std::string ghost_map_display(std::string_view map) {
+    if(map=="L_Game02")return "1st Map";
+    if(map=="L_ReturnToHell_P"||map=="L_ReturnToHell")return "2nd Map";
+    return std::string(map);
+}
+inline std::string ghost_map_filename(std::string_view map) {
+    if(map=="L_Game02")return "1st_map";
+    if(map=="L_ReturnToHell_P"||map=="L_ReturnToHell")return "2nd_map";
+    return valid_ghost_token(map)?std::string(map.substr(0,24)):"Unknown_map";
+}
+// Mode is written by the recorder at GO. Older archives have no mode data:
+// never infer Race from map, height, timing or an imported nickname.
+inline bool race_ghost_label(std::string_view label) noexcept {
+    while(label.starts_with("Imported_")||label.starts_with("Assisted_"))label.remove_prefix(9);
+    return label.starts_with("RACE_Run_");
+}
 // Friendly filenames have safe ASCII characters and a unique stable archive ID.
 // The original UTF-8 nickname remains in the archive and in the UI.
 inline std::string ghost_file_basename(const ghost_run& r) {
@@ -285,7 +301,7 @@ inline std::string ghost_file_basename(const ghost_run& r) {
     const auto rounded=static_cast<long long>(std::llround(height.value_or(0.)));
     const auto ms=stats.duration_ms;const auto sec=ms/1000;
     std::ostringstream name;name.imbue(std::locale::classic());
-    name<<player<<'_'<<rounded<<(r.floor_cm?"m":"m_gain")<<'_'<<std::setfill('0')<<std::setw(2)<<sec/60<<"m"<<std::setw(2)<<sec%60<<"s"<<std::setw(3)<<ms%1000<<"ms";
+    name<<player<<'_'<<ghost_map_filename(r.map_key)<<'_'<<rounded<<(r.floor_cm?"m":"m_gain")<<'_'<<std::setfill('0')<<std::setw(2)<<sec/60<<"m"<<std::setw(2)<<sec%60<<"s"<<std::setw(3)<<ms%1000<<"ms";
     name<<'_'<<r.label;
     return name.str();
 }

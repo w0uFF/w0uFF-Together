@@ -80,7 +80,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-47";
+    static constexpr char wouff_build_id[]="DEV-36-48";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -2161,7 +2161,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 const auto wall=std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 static unsigned serial=0;
-                const std::string label="Run_"+std::to_string(wall)+"_"+std::to_string(++serial);
+                const std::string label=std::string(ctx.mode==5?"RACE_Run_":"Run_")+std::to_string(wall)+"_"+std::to_string(++serial);
                 // Recording and playback are independent. If auto-record is on,
                 // an explicit Play request records too; selecting ghosts never
                 // disables the opt-in recording.
@@ -3280,7 +3280,7 @@ static void snapshot_body()
         std::string name=c.preview.summary&&!c.preview.summary->player.empty()?c.preview.summary->player:
             (wouff::imported_ghost_label(c.preview.label)?"Imported ghost":"Personal ghost");
         if(wouff::assisted_ghost_label(c.preview.label))name+=" [Assisted]";
-        if(!c.preview.summary)return name+" | "+c.preview.map_key+(c.legacy_invalid?" | Invalid archive":" | Reading run details...");
+        if(!c.preview.summary)return name+" | "+wouff::ghost_map_display(c.preview.map_key)+(wouff::race_ghost_label(c.preview.label)?" | RACE":"")+(c.legacy_invalid?" | Invalid archive":" | Reading run details...");
         const auto& details=*c.preview.summary;
         auto floor=details.floor_cm;
         if(!floor&&snapshot.ghost_floor_valid&&c.preview.map_key==snapshot.ghost_map)floor=snapshot.ghost_floor_cm;
@@ -3291,8 +3291,8 @@ static void snapshot_body()
         if(height)std::snprintf(stats,sizeof(stats)," | %.1f m%s | %02llu:%02llu.%01llu",*height,floor?" max":" gain",
             static_cast<unsigned long long>(secs/60),static_cast<unsigned long long>(secs%60),static_cast<unsigned long long>((details.duration_ms%1000)/100));
         else std::snprintf(stats,sizeof(stats)," | Height N/A | %02llu:%02llu",static_cast<unsigned long long>(secs/60),static_cast<unsigned long long>(secs%60));
-        const auto map=c.preview.map_key=="L_Game02"?"Classic":c.preview.map_key;
-        return name+stats+" | "+map;
+        const auto map=wouff::ghost_map_display(c.preview.map_key);
+        return name+stats+" | "+map+(wouff::race_ghost_label(c.preview.label)?" | RACE":"");
     }
     static const char* ghost_state_name(wouff::ghost_state state){
         using S=wouff::ghost_state;

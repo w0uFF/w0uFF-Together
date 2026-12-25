@@ -85,10 +85,10 @@ int main(){
     assert(!parse_ghost_transfer(transfer.str(),"OtherSDK"));
     assert(!parse_ghost_transfer(transfer.str()+"extra",r.build_key));
     assert(!parse_ghost_transfer(std::string(ghost_transfer_max_bytes+1,'x'),r.build_key));
-    ghost_run named{"Classic","SDK","Run_123",false,{{0,0,0,0,0},{135123,0,0,24500,0}},0.,"w0uFF",false};
-    assert(ghost_file_basename(named)=="w0uFF_245m_02m15s123ms_Run_123");
+    ghost_run named{"L_Game02","SDK","Run_123",false,{{0,0,0,0,0},{135123,0,0,24500,0}},0.,"w0uFF",false};
+    assert(ghost_file_basename(named)=="w0uFF_1st_map_245m_02m15s123ms_Run_123");
     named.player="a/b:c";named.floor_cm.reset();named.label="Assisted_Run_123";
-    assert(ghost_file_basename(named)=="a_b_c_245m_gain_02m15s123ms_Assisted_Run_123");
+    assert(ghost_file_basename(named)=="a_b_c_1st_map_245m_gain_02m15s123ms_Assisted_Run_123");
     named.body_yaw=true;named.body_pitch=true;
     named.poses.front().pitch=15.;
     named.poses.back().pitch=45.;
@@ -109,4 +109,12 @@ int main(){
     assert(!ghost_animation_score("Run_Stop",ghost_anim_kind::run));
     assert(!ghost_animation_score("A_M_Idle",ghost_anim_kind::run));
     assert(ghost_animation_score("Jump_Loop",ghost_anim_kind::rise)>0);
+    assert(ghost_map_display("L_Game02")=="1st Map");
+    assert(ghost_map_display("L_ReturnToHell_P")=="2nd Map");
+    assert(ghost_map_display("UnknownLevel")=="UnknownLevel");
+    assert(!race_ghost_label("Run_123")&&!race_ghost_label("Imported_Run_123"));
+    assert(race_ghost_label("Imported_Assisted_RACE_Run_123"));
+    named.map_key="L_ReturnToHell_P";named.label="RACE_Run_456";
+    assert(ghost_file_basename(named).find("_2nd_map_")!=std::string::npos);
+    assert(ghost_file_basename(named).find("_RACE_Run_456")!=std::string::npos);
 }
