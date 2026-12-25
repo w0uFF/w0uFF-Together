@@ -6,7 +6,7 @@
 
 **A Windows practice toolkit for Chained Together.**
 
-Race against your own ghost or imported runs, unlock Race Mode for solo and smaller private lobbies, and master difficult sections with dedicated speedrun practice tools.
+Race against your own ghost or imported runs, unlock Race Mode for **1–4 players (solo, 1v1, 2v1 or 2v2)**, and master difficult sections with dedicated speedrun practice tools.
 
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
 [![DirectX 12](https://img.shields.io/badge/DirectX-12-107C10?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
@@ -33,7 +33,7 @@ Race against your own ghost or imported runs, unlock Race Mode for solo and smal
 | File / package | What it does | Download |
 | :--- | :--- | :--- |
 | **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/d3d12.dll) |
-| **Race Unlock PAK** | Optional Race unlock component for smaller private lobbies. | Preparing separate download |
+| **Race Unlock PAK** | Unlocks Race Mode for one to four players (solo, 1v1, 2v1 and 2v2). | Preparing separate download |
 | **GPT Strict Revert PAK** | Optional B-Hop behavior profile. | Preparing separate download |
 | **JnkProd (Claude) B-Hop PAK** | Alternative optional B-Hop behavior profile. Choose one B-Hop PAK, not both. | Preparing separate download |
 | **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/SHA256SUMS.txt) |
@@ -47,7 +47,7 @@ The following describes the **current development edition**, not a promise that 
 
 | Area | Features |
 | :--- | :--- |
-| **Race Mode** | Native solo Race and private multiplayer with up to four players; adjustable countdown; optional Race height map. |
+| **Race Mode** | Unlock native Race Mode for 1–4 players (solo, 1v1, 2v1, 2v2); adjustable countdown; optional Race height map. |
 | **Ghost practice** | Record your attempts, race your own ghosts or import a shared `.wghost` file; compare up to ten compatible saved attempts with distinct colors. Automatic recording and playback can run together in newer builds. Translucent 3D ghosts are experimental. |
 | **Speedrun tools** | Independent real-time stopwatch synchronized to the native start, optional map-specific automatic splits, separate game timer comparison, LiveSplit import/export and adjustable hotkeys. |
 | **Training** | Saved positions, repeatable cuts and a native checkpoint browser. |
