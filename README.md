@@ -63,19 +63,19 @@ The following describes the **current development edition**, not a promise that 
 
 ### Option A — Full setup (recommended)
 
-Download the EXE above:
+[**Download WouffTogether-Setup-DEV-36-39.exe**](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe) · [SHA-256 checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/SHA256SUMS.txt)
 
-1. Close Chained Together. Download the setup EXE for your game build.
+1. Close Chained Together and run the [setup EXE](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe).
 2. Run **Install / Update**. The installer locates Steam and the game, verifies its payload, preserves known previous files and configures the startup selector. Steam may close and reopen to apply the launch option.
 3. Start Chained Together from Steam. The selector opens before the game and lets you choose **Mod On / Off**, B-Hop profile and Race Unlock.
 4. Choose **Play**. Press **Insert** in-game to open Practice Studio.
 
-**Mod Off** launches without the managed mod DLL or optional PAKs, while preserving your configuration and recordings. The selector opens each Steam launch. Select a compatible build; do not install a DLL intended for another game patch.
+**Mod Off** launches without the managed mod DLL or optional PAKs, while preserving your configuration and recordings. The selector opens each Steam launch. Select a compatible build; do not install a DLL intended for another game patch. The launcher checks for compatible updates and lets you choose **Update** or **Keep this version**. Current supported Steam build: 27499314.
 
-### Option B — DLL only (available now)
+### Option B — DLL only
 
 1. Close the game.
-2. Download `d3d12.dll` from the exact release above and its checksum.
+2. Download [`d3d12.dll`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/d3d12.dll) and [`SHA256SUMS.txt`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/SHA256SUMS.txt).
 3. In Steam, open **Chained Together → Properties → Installed Files → Browse**.
 4. Open `ChainedTogether\Binaries\Win64` inside the installation directory. Back up any existing DLL of the same name before copying the downloaded file.
 5. Launch with the Steam launch option `-dx12` and press **Insert**.
@@ -96,6 +96,12 @@ Get-FileHash -LiteralPath .\d3d12.dll -Algorithm SHA256
 A matching hash verifies integrity, not trustworthiness. Do not ignore a security warning without investigating it.
 
 ### Option C — Optional PAKs only
+
+Choose the component you want:
+
+- [Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/ChainedTogether-Race-1to4-GPT_P.pak)
+- [GPT Strict Revert B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak)
+- [JnkProd (Claude) B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/JnkProd-BHop_P.pak)
 
 Close the game, place the selected published `*_P.pak` under `ChainedTogether\Content\Paks`, and restart. Race and B-Hop are independent components. Install **only one** B-Hop variant at a time; Vanilla means no B-Hop override. The PAKs do not provide the native Practice Studio menu. Do not mix unknown or mismatched PAK versions.
 
