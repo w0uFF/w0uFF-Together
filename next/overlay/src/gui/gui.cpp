@@ -12,6 +12,7 @@
 #include "features/livesplit_import.hpp"
 #include "features/hud_placement.hpp"
 #include "features/settings_profiles_store.hpp"
+#include "features/ghost_library_policy.hpp"
 #include "features/frame_metrics.hpp"
 #include "features/input_overlay_sample.hpp"
 #include "features/hud_snapshot_mailbox.hpp"
@@ -85,8 +86,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-67";
-    static constexpr char wouff_display_build[]="0.9.1-beta.9";
+    static constexpr char wouff_build_id[]="DEV-36-68";
+    static constexpr char wouff_display_build[]="0.9.1-beta.10";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -579,7 +580,7 @@ namespace big
             const auto store=mod_profile_store();
             std::optional<wouff::settings_profiles> data;
             if(store.marker_exists()){
-                data=store.load();
+                data=store.upgrade_layout();
             }else{
                 auto path=mod_profile_file();auto attr=::GetFileAttributesW(path.c_str());
                 for(const auto* fallback:{"./settings_profiles_v5.txt","./settings_profiles_v4.txt","./settings_profiles_v3.txt","./settings_profiles.txt"}){
@@ -592,11 +593,11 @@ namespace big
                     if(!legacy){g_mod_profiles_writable=false;g_mod_profile_status="Invalid legacy profile file preserved.";return;}
                     data=store.migrate(*legacy);
                     if(!data){data=std::move(legacy);g_mod_profiles_writable=false;g_mod_profile_status="JSON migration stopped; legacy profiles are preserved and usable for this session.";}
-                    else g_mod_profile_status="Profiles migrated to individual JSON folders. Legacy file preserved.";
+                    else g_mod_profile_status="Profiles migrated to individual JSON files. Legacy file preserved.";
                 }else{
                     const auto error=::GetLastError();
                     if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND){g_mod_profiles_writable=false;return;}
-                    data=store.load();
+                    data=store.upgrade_layout();
                 }
             }
             if(!data){g_mod_profiles_writable=false;g_mod_profile_status="Invalid profile JSON or folder. Files preserved.";return;}
@@ -662,7 +663,7 @@ namespace big
                 if(result<=32)g_mod_profile_status="Could not open profiles folder.";
             }else g_mod_profile_status="Profiles folder is unavailable.";
         }
-        ImGui::TextDisabled("Each named profile has its own settings.json. Restart to load externally edited or imported profiles.");
+        ImGui::TextDisabled("Each named profile is a separate .json file. Restart to load externally edited or imported profiles.");
         ImGui::TextDisabled("Default is all modules OFF; Speedrun Training is a built-in starting point.");
         ImGui::TextDisabled("Profiles include HUD layout, timer, Fly and practice keys. Launcher B-Hop and saved run data stay separate.");
         if(!g_mod_profile_status.empty())ImGui::TextWrapped("%s",g_mod_profile_status.c_str());
@@ -3331,10 +3332,32 @@ static void snapshot_body()
     static std::vector<ghost_candidate_t> g_ghost_candidates;
     static constexpr size_t ghost_preview_limit=128;
 
+    static wouff::ghost_library_policy g_ghost_library_policy;
+    static bool g_ghost_policy_loaded=false,g_ghost_policy_valid=false;
+    static bool g_ghost_favorites_only=false;
+    static std::string g_ghost_cleanup_status;
+    static bool g_ghost_cleanup_pending=true;
+    static auto ghost_policy_path(){return ghost_directory()/L"library.json";}
+    static void ensure_ghost_policy_loaded(){
+        if(g_ghost_policy_loaded)return;
+        g_ghost_policy_loaded=true;
+        const auto p=wouff::load_ghost_library_policy(ghost_policy_path());
+        g_ghost_policy_valid=p.has_value();
+        if(p)g_ghost_library_policy=*p;
+        else g_ghost_cleanup_status="Library settings unreadable. Automatic deletion disabled.";
+    }
+    static bool save_ghost_policy(const wouff::ghost_library_policy& next){
+        if(!g_ghost_policy_valid||!wouff::save_ghost_library_policy(ghost_policy_path(),g_ghost_library_policy,next)){
+            g_ghost_policy_valid=false;g_ghost_cleanup_status="Could not save library settings. Automatic deletion disabled until restart.";return false;
+        }
+        g_ghost_library_policy=next;return true;
+    }
+
     // File operations run only on the UI side; all paths are local app-owned
     // names, and existing archives or unrelated files are never overwritten.
     static bool scan_ghost_candidates(bool announce=true){
         g_ghost_loaded=true;
+        ensure_ghost_policy_loaded();
         try{
             const auto directory=ghost_directory();
             std::error_code ec;
@@ -3360,11 +3383,12 @@ static void snapshot_body()
             std::sort(files.begin(),files.end(),[](const auto& a,const auto& b){if(a.time!=b.time)return a.time>b.time;return a.path>b.path;});
             std::vector<ghost_candidate_t> previews;
             for(const auto& file:files){
-                if(previews.size()>=ghost_preview_limit)break;
+                if(previews.size()>=ghost_preview_limit&&g_ghost_library_policy.favorites.empty())break;
                 std::ifstream in(file.path,std::ios::binary);
                 if(!in)continue;
                 auto preview=wouff::read_ghost_preview(in);
                 if(!preview)continue;
+                if(previews.size()>=ghost_preview_limit&&!g_ghost_library_policy.is_favorite(wouff::ghost_identity(*preview)))continue;
                 const auto old=std::find_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
                     [&](const auto& item){return item.path==file.path&&item.modified==file.time;});
                 const bool selected=old!=g_ghost_candidates.end()&&old->selected;
@@ -3373,7 +3397,7 @@ static void snapshot_body()
                 previews.push_back({file.path,std::move(*preview),selected,file.time,invalid});
             }
             g_ghost_candidates.swap(previews);
-            if(announce)g_ghost_archive_status="Indexed "+std::to_string(g_ghost_candidates.size())+" recent archive headers (up to 128).";
+            if(announce)g_ghost_archive_status="Indexed "+std::to_string(g_ghost_candidates.size())+" archive headers (128 recent plus favorites).";
             return true;
         }catch(...){g_ghost_archive_status="Could not inspect local ghost archives; previous selection retained.";return false;}
     }
@@ -3621,9 +3645,8 @@ static void snapshot_body()
             g_ghost_archive_status="Imported "+run->label+(selected?". Selected for next run; map and start checked at GO.":". Saved; choose it in the archive list when a playback slot is available.");
         }catch(...){g_ghost_archive_status="Import failed. Existing archives are unchanged.";}
     }
-    // Export deliberately has no modal picker in the injected render callback.
-    // Copy an immutable selection on the worker, then open Explorer on the
-    // separate export folder. Neither the archive bank nor the game is blocked.
+    // Export presents the original files in Explorer, with no archive copies.
+    // COM shell work runs on a worker rather than the render callback.
     static std::future<std::string> g_ghost_export_future;
     static bool ghost_export_busy(){return g_ghost_export_future.valid();}
     static bool ghost_open_folder(const std::filesystem::path& directory){
@@ -3654,34 +3677,41 @@ static void snapshot_body()
     }
     static void export_selected_ghosts(){
         if(ghost_export_busy())return;
-        std::vector<ghost_candidate_t> selected;
-        for(const auto& item:g_ghost_candidates)if(item.selected)selected.push_back(item);
+        std::vector<std::filesystem::path> selected;
+        for(const auto& item:g_ghost_candidates)if(item.selected)selected.push_back(item.path);
         if(selected.empty()||selected.size()>wouff::ghost_max_active)return;
         try{
-            const auto directory=ghost_directory(),folder=directory/L"Exports";
-            g_ghost_archive_status="Exporting selected ghosts...";
-            g_ghost_export_future=std::async(std::launch::async,[directory,folder,selected=std::move(selected)]{
+            const auto directory=ghost_directory();
+            g_ghost_archive_status="Opening selected original ghosts...";
+            g_ghost_export_future=std::async(std::launch::async,[directory,selected=std::move(selected)]{
+                const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+                if(FAILED(init))return std::string("Could not initialise Explorer. Original archives unchanged.");
+                struct com_scope{~com_scope(){::CoUninitialize();}} scope;
+                struct shell_ids{
+                    PIDLIST_ABSOLUTE folder=nullptr;
+                    std::vector<PIDLIST_ABSOLUTE> files;
+                    ~shell_ids(){for(auto id:files)::CoTaskMemFree(id);::CoTaskMemFree(folder);}
+                } ids;
                 try{
-                    if(!ghost_export_regular_directory(directory))return std::string("Archive folder unavailable.");
-                    std::filesystem::create_directories(folder);
-                    if(!ghost_export_regular_directory(folder))return std::string("Export folder is not a regular directory.");
-                    size_t saved=0,skipped=0;
-                    for(const auto& item:selected){
-                        try{
-                            if(item.path.parent_path()!=directory){++skipped;continue;}
-                            auto bytes=read_ghost_transfer_bytes(item.path);
-                            if(!bytes){++skipped;continue;}
-                            auto run=wouff::parse_ghost_transfer(*bytes,item.preview.build_key);
-                            if(!run||run->label!=item.preview.label||!create_new_ghost_file(folder/(wouff::ghost_file_basename(*run)+".wghost"),*bytes)){++skipped;continue;}
-                            ++saved;
-                        }catch(...){++skipped;}
+                    if(!ghost_export_regular_directory(directory)||
+                       FAILED(::SHParseDisplayName(directory.c_str(),nullptr,&ids.folder,0,nullptr)))
+                        return std::string("Archive folder unavailable.");
+                    std::vector<PCUITEMID_CHILD> children;
+                    ids.files.reserve(selected.size());children.reserve(selected.size());
+                    for(const auto& path:selected){
+                        if(path.parent_path()!=directory||path.extension()!=L".wghost"||!ghost_file_plain(path))continue;
+                        PIDLIST_ABSOLUTE item=nullptr;
+                        if(FAILED(::SHParseDisplayName(path.c_str(),nullptr,&item,0,nullptr)))continue;
+                        ids.files.push_back(item);
+                        children.push_back(reinterpret_cast<PCUITEMID_CHILD>(::ILFindLastID(item)));
                     }
-                    const bool opened=ghost_open_folder(folder);
-                    return "Exported "+std::to_string(saved)+" ghost(s). "+std::to_string(skipped)+" skipped; existing files unchanged. "+
-                        (opened?"Explorer opened the Exports folder.":"Find the files in ghost_archive/Exports.");
-                }catch(...){return std::string("Ghost export failed. Original archives unchanged.");}
+                    if(children.empty())return std::string("No selected archive files found.");
+                    const HRESULT result=::SHOpenFolderAndSelectItems(ids.folder,static_cast<UINT>(children.size()),children.data(),0);
+                    if(FAILED(result))return std::string("Could not select files in Explorer. Original archives unchanged.");
+                    return std::to_string(children.size())+" original ghost(s) selected in Explorer. Drag or copy them to share; no duplicates created.";
+                }catch(...){return std::string("Could not show original archives.");}
             });
-        }catch(...){g_ghost_archive_status="Could not start ghost export. Original archives unchanged.";}
+        }catch(...){g_ghost_archive_status="Could not open selected ghost files.";}
     }
     // Reversible removal: move selected regular files into a local Trash folder;
     // never follow junctions, overwrite archives or remove files outside the library.
@@ -3752,6 +3782,95 @@ static void snapshot_body()
         if(g_ghost_auto_play_enabled.load()&&ghost_edit_idle())
             if(!prepare_ghost_bank(snapshot,g_ghost_auto_record_enabled.load(),false))g_ghost_session.replace_bank({},true);
         g_ghost_archive_status=result;
+    }
+    // Age-based permanent cleanup is opt-in and runs once per session, in
+    // menus/lobby only, a few directory entries per frame. Never touches
+    // Exports, Trash, other folders, invalid files, favorites or saved picks.
+    static void process_ghost_auto_cleanup(const game_snapshot_t& snapshot){
+        ensure_ghost_policy_loaded();
+        static std::optional<std::filesystem::directory_iterator> cursor;
+        static uint64_t freed=0;static size_t removed=0;
+        static std::vector<wouff::ghost_profile_choice> saved_picks;
+        if(!g_ghost_policy_valid||!g_ghost_library_policy.auto_cleanup){
+            cursor.reset();return;
+        }
+        if(!g_mod_profiles_loaded||!g_mod_profiles_writable||g_ghost_profile_restage.load()||
+           !snapshot.world_valid||snapshot.gs_game_valid||snapshot.ghost_eligible||!ghost_edit_idle()||
+           ghost_export_busy()||!g_ghost_remove_request.empty()||g_ghost_undo_requested)return;
+        try{
+            const auto directory=ghost_directory();
+            if(g_ghost_cleanup_pending){
+                cursor.reset();freed=0;removed=0;
+                // Re-read persisted settings; if externally changed, fail closed.
+                const auto policy=wouff::load_ghost_library_policy(ghost_policy_path());
+                const auto profiles=mod_profile_store().load();
+                if(!policy||*policy!=g_ghost_library_policy||!profiles){
+                    g_ghost_policy_valid=false;g_ghost_cleanup_status="Cleanup skipped: settings changed or unreadable. Restart to reload.";return;
+                }
+                saved_picks.clear();
+                for(const auto& p:profiles->entries)
+                    for(const auto& id:p.settings.ghost_selection)saved_picks.push_back(id);
+                if(!ghost_directory_plain(directory)){g_ghost_cleanup_pending=false;return;}
+                cursor.emplace(directory);g_ghost_cleanup_pending=false;
+                g_ghost_cleanup_status="Checking old archives...";
+            }
+            if(!cursor)return;
+            const auto persisted=wouff::load_ghost_library_policy(ghost_policy_path());
+            if(!persisted||*persisted!=g_ghost_library_policy){
+                cursor.reset();g_ghost_policy_valid=false;g_ghost_cleanup_status="Cleanup skipped: library settings changed. Restart to reload.";return;
+            }
+            for(int n=0;n<4&&*cursor!=std::filesystem::directory_iterator{};++n){
+                if(!ghost_edit_idle()||!ghost_directory_plain(directory))return;
+                const auto item=**cursor;++*cursor;
+                auto protected_ids=saved_picks;
+                for(const auto& c:g_ghost_candidates)if(c.selected)protected_ids.push_back(wouff::ghost_identity(c.preview));
+                for(const auto& p:g_mod_profiles.entries)
+                    for(const auto& pick:p.settings.ghost_selection)protected_ids.push_back(pick);
+                // Recheck the policy before any destructive operation; cross-session
+                // edits or an unreadable policy must stop automatic cleanup.
+                const auto guard=[&]{
+                    return ghost_edit_idle()&&g_ghost_policy_valid&&
+                        g_ghost_library_policy.auto_cleanup;
+                };
+                if(const auto bytes=wouff::expire_ghost_file(directory,item.path(),g_ghost_library_policy,protected_ids,
+                      std::filesystem::file_time_type::clock::now(),guard)){++removed;freed+=*bytes;}
+
+            }
+            if(*cursor==std::filesystem::directory_iterator{}){
+                cursor.reset();
+                if(removed)scan_ghost_candidates(false);
+                g_ghost_cleanup_status="Automatic cleanup: "+std::to_string(removed)+" old ghost(s) removed, "+
+                    std::to_string(freed/1024/1024)+" MiB freed. Favorites and saved selections protected.";
+            }
+        }catch(...){cursor.reset();g_ghost_cleanup_pending=false;g_ghost_cleanup_status="Cleanup interrupted. Remaining archives unchanged.";}
+    }
+    static void draw_ghost_library_policy(){
+        ensure_ghost_policy_loaded();
+        if(!g_ghost_policy_valid){ImGui::TextWrapped("%s",g_ghost_cleanup_status.c_str());return;}
+        bool enabled=g_ghost_library_policy.auto_cleanup;
+        if(ImGui::Checkbox("Automatically clean old ghosts",&enabled)){
+            if(enabled)ImGui::OpenPopup("Enable automatic ghost cleanup?");
+            else {auto next=g_ghost_library_policy;next.auto_cleanup=false;save_ghost_policy(next);}
+        }
+        static int days=g_ghost_library_policy.retention_days;
+        ImGui::SliderInt("Keep ghosts (days)",&days,1,365);
+        if(ImGui::IsItemDeactivatedAfterEdit()&&days!=g_ghost_library_policy.retention_days){
+            auto next=g_ghost_library_policy;next.retention_days=days;
+            if(save_ghost_policy(next))g_ghost_cleanup_pending=true;
+        }
+        if(ImGui::BeginPopupModal("Enable automatic ghost cleanup?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Permanently delete archives older than %d days in the lobby. Favorites and saved selections are protected. Mark important ghosts as favorites first.",g_ghost_library_policy.retention_days);
+            if(ImGui::Button("Enable cleanup")){
+                auto next=g_ghost_library_policy;next.auto_cleanup=true;
+                if(save_ghost_policy(next))g_ghost_cleanup_pending=true;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        ImGui::Checkbox("Favorites only",&g_ghost_favorites_only);
+        ImGui::TextDisabled("Favorites are global across profiles. Automatic cleanup only runs outside a game.");
+        if(!g_ghost_cleanup_status.empty())ImGui::TextWrapped("%s",g_ghost_cleanup_status.c_str());
     }
     static std::unordered_map<std::string,double> g_ghost_floor_cache;
     static std::string ghost_display_label(const ghost_candidate_t& c,const game_snapshot_t& snapshot){
@@ -3859,6 +3978,7 @@ static void snapshot_body()
         }
         ImGui::TextWrapped("Checked ghosts always take priority. No unchecked ghost will be added to an explicit selection.");
         ImGui::SeparatorText("Ghost library");
+        draw_ghost_library_policy();
         ImGui::Checkbox("Current SDK only",&g_ghost_compatible_only);
         ImGui::SameLine();const bool folder_busy=ghost_export_busy();
         if(folder_busy)ImGui::BeginDisabled();
@@ -3870,13 +3990,16 @@ static void snapshot_body()
         if(ImGui::Button("Select up to 16")){
             for(auto& candidate:g_ghost_candidates){
                 if(count>=wouff::ghost_max_active)break;
-                if(!candidate.selected&&(!g_ghost_compatible_only||candidate.preview.build_key=="SDK_27499314")){candidate.selected=true;++count;selection_changed=true;}
+                if(!candidate.selected&&(!g_ghost_favorites_only||g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)))&&(!g_ghost_compatible_only||candidate.preview.build_key=="SDK_27499314")){candidate.selected=true;++count;selection_changed=true;}
             }
         }
         ImGui::SameLine();ImGui::Text("%zu / %zu selected",count,wouff::ghost_max_active);
         if(ImGui::BeginChild("##ghost_archive_picker",ImVec2(0,200),true)){
             for(size_t i=0;i<g_ghost_candidates.size();++i){
                 auto& candidate=g_ghost_candidates[i];
+                const auto id=wouff::ghost_identity(candidate.preview);
+                const bool favorite=g_ghost_library_policy.is_favorite(id);
+                if(g_ghost_favorites_only&&!favorite)continue;
                 const bool matches=candidate.preview.build_key=="SDK_27499314";
                 const bool other_map=snapshot.ghost_eligible&&candidate.preview.map_key!=snapshot.ghost_map;
                 if(g_ghost_compatible_only&&!matches&&!candidate.selected)continue;
@@ -3889,6 +4012,16 @@ static void snapshot_body()
                 }
                 if(unavailable)ImGui::EndDisabled();
                 ImGui::SameLine();
+                const bool favorite_disabled=!g_ghost_policy_valid;
+                if(favorite_disabled)ImGui::BeginDisabled();
+                if(ImGui::SmallButton(favorite?"Unfavorite":"Favorite")){
+                    auto next=g_ghost_library_policy;
+                    if(favorite)next.favorites.erase(std::remove(next.favorites.begin(),next.favorites.end(),id),next.favorites.end());
+                    else next.favorites.push_back(id);
+                    save_ghost_policy(next);
+                }
+                if(favorite_disabled)ImGui::EndDisabled();
+                ImGui::SameLine();
                 const auto display=ghost_display_label(candidate,snapshot);
                 ImGui::TextUnformatted(display.c_str());
                 if(ImGui::IsItemHovered())ImGui::SetTooltip("%s (%zu samples)%s%s",candidate.preview.label.c_str(),candidate.preview.pose_count,matches?"":" / different SDK; export only",other_map?" / different map; no playback here":"");
@@ -3900,7 +4033,7 @@ static void snapshot_body()
         const bool export_busy=ghost_export_busy();
         if(export_busy)ImGui::BeginDisabled();
         if(ImGui::Button("Export selected ghosts"))export_selected_ghosts();
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Copies selected files to Exports and opens Explorer. No in-game file dialog.");
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Selects the original files in Explorer for sharing. No duplicate files are created.");
         if(export_busy)ImGui::EndDisabled();
         ImGui::SameLine();
         const bool edit_allowed=ghost_edit_idle();
@@ -4636,6 +4769,7 @@ static void snapshot_body()
             save_completed_ghost(s_snap.ghost_status.completion);
             restore_ghost_profile_choices(s_snap);
             process_ghost_library_edits(s_snap);
+            process_ghost_auto_cleanup(s_snap);
             static uint64_t restaged_completion=0;
             const auto completion=s_snap.ghost_status.completion;
             if(completion&&restaged_completion!=completion&&g_ghost_auto_play_enabled.load()&&!g_ghost_native_live.load()&&

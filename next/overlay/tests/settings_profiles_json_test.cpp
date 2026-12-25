@@ -1,4 +1,5 @@
 #include "features/settings_profiles_store.hpp"
+#include "features/ghost_library_policy.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -33,7 +34,7 @@ int main(){
     std::ifstream input(flat);const auto loaded_legacy=read_settings_profiles(input);assert(loaded_legacy&&*loaded_legacy==legacy);
     settings_profile_store store(temp/"Profiles");auto migrated=store.migrate(*loaded_legacy);
     assert(migrated&&*migrated==legacy&&fs::exists(flat));
-    assert(fs::exists(temp/"Profiles"/"MyCfg1"/"settings.json"));
+    assert(fs::exists(temp/"Profiles"/"MyCfg1.json"));
     assert(store.marker_exists()&&store.load()==migrated);
     {std::ifstream input_json(store.entry_path("MyCfg1"),std::ios::binary);
      std::string formatted((std::istreambuf_iterator<char>(input_json)),{});
@@ -47,9 +48,9 @@ int main(){
     assert(store.persist(*before,changed));assert(store.load()==changed);
     assert(read_json_profile_file(store.entry_path("MyCfg2"))==untouched);
     auto next=changed;next.startup="MyCfg2";assert(store.persist(changed,next));assert(store.load()==next);
-    // Copy an independent profile directory while the game is closed.
+    // Copy an independent profile JSON while the game is closed.
     settings_profile_store foreign(temp/"External");assert(foreign.write_entry({"Imported",s}));
-    fs::copy(foreign.entry_path("Imported").parent_path(),store.entry_path("Imported").parent_path(),fs::copy_options::recursive);
+    fs::copy_file(foreign.entry_path("Imported"),store.entry_path("Imported"));
     auto imported=store.load();assert(imported&&imported->find("Imported")&&*imported->find("Imported")==s);
     // External edits cannot be overwritten by a stale session.
     auto modified=serialize_profile_json({"MyCfg1",s});modified["[FLY]"]["speed"]=2200;
@@ -60,12 +61,71 @@ int main(){
     auto removed=*actual;assert(removed.remove("MyCfg2"));assert(removed.startup=="Default");
     assert(store.persist(*actual,removed));assert(store.load()==removed);assert(!fs::exists(store.entry_path("MyCfg2")));
     bool backup=false;for(auto& file:fs::directory_iterator(store.entry_path("MyCfg2").parent_path()))if(file.path().extension()==".bak")backup=true;assert(backup);
+    // Migrate the previous private nested JSON layout without losing startup.
+    settings_profile_store old_layout(temp/"OldLayout");
+    assert(ensure_profile_directory(temp/"OldLayout"));
+    for(const auto& e:legacy.entries){
+        auto path=temp/"OldLayout"/profile_directory_name(e.name);
+        assert(ensure_profile_directory(path));
+        assert(atomic_profile_json_write(path/"settings.json",serialize_profile_json(e)));
+    }
+    assert(atomic_profile_json_write(old_layout.startup_path(),{{"schema_version",1},{"startup_profile","MyCfg1"}}));
+    assert(old_layout.upgrade_layout()==legacy);
+    assert(fs::exists(old_layout.entry_path("MyCfg1"))&&fs::exists(temp/"OldLayout"/"MyCfg1"/"settings.json"));
+    auto old_deleted=*old_layout.load();assert(old_deleted.remove("MyCfg2"));
+    assert(old_layout.persist(legacy,old_deleted));assert(old_layout.upgrade_layout()==old_deleted);
+    assert(old_layout.write_entry({"startup",s}));
+    assert(old_layout.entry_path("startup")!=old_layout.startup_path());
+    assert(old_layout.load()->find("startup"));
     // Conflicting migration preserves existing JSON and the original legacy.
     settings_profile_store conflicting(temp/"Conflict");assert(conflicting.write_entry({"MyCfg1",mod_settings{}}));
     assert(!conflicting.migrate(legacy));assert(!conflicting.marker_exists());assert(conflicting.load()->choose("MyCfg1")==mod_settings{});
     // Malformed data remains intact and must not be accepted or overwritten.
     {std::ofstream out(store.entry_path("Imported"));out<<"{invalid";}
     assert(!store.load());assert(!store.write_entry({"Imported",s}));
+    const auto policy_path=temp/"GhostLibrary"/"library.json";
+    const auto default_policy=load_ghost_library_policy(policy_path);assert(default_policy&&!default_policy->auto_cleanup);
+    auto policy=*default_policy;policy.auto_cleanup=true;policy.retention_days=30;
+    const ghost_profile_choice favorite{"Classic","SDK_27499314","Favorite"},old{"Classic","SDK_27499314","Old"},saved{"Classic","SDK_27499314","Saved"};
+    policy.favorites.push_back(favorite);
+    assert(save_ghost_library_policy(policy_path,*default_policy,policy));
+    assert(load_ghost_library_policy(policy_path)==policy);
+    const auto now=fs::file_time_type::clock::now();
+    assert(ghost_cleanup_due(policy,old,now-std::chrono::hours(24*31),now,{}));
+    assert(!ghost_cleanup_due(policy,favorite,now-std::chrono::hours(24*31),now,{}));
+    assert(!ghost_cleanup_due(policy,saved,now-std::chrono::hours(24*31),now,{saved}));
+    assert(!ghost_cleanup_due(policy,old,now-std::chrono::hours(24*29),now,{}));
+    assert(!ghost_cleanup_due(*default_policy,old,now-std::chrono::hours(24*300),now,{}));
+    assert(!ghost_cleanup_due(policy,old,now+std::chrono::hours(24),now,{}));
+    const auto archive=policy_path.parent_path();
+    const auto make_ghost=[&](const std::string& label,int age){
+        auto path=archive/(label+".wghost");
+        ghost_run run{"Classic","SDK_27499314",label,false,{{0,0,0,100,0},{50,10,0,110,0}}};
+        {std::ofstream f(path);assert(write_ghost_archive(f,run));}
+        fs::last_write_time(path,now-std::chrono::hours(24LL*age));
+        return path;
+    };
+    const auto fpath=make_ghost("Favorite",60),spath=make_ghost("Saved",60),opath=make_ghost("Old",60),recent=make_ghost("Recent",2);
+    const auto idle=[](){return true;};
+    assert(!expire_ghost_file(archive,fpath,policy,{},now,idle)&&fs::exists(fpath));
+    assert(!expire_ghost_file(archive,spath,policy,{saved},now,idle)&&fs::exists(spath));
+    assert(!expire_ghost_file(archive,recent,policy,{},now,idle)&&fs::exists(recent));
+    assert(!expire_ghost_file(archive,opath,*default_policy,{},now,idle)&&fs::exists(opath));
+    assert(!expire_ghost_file(archive,opath,policy,{},now,[]{return false;})&&fs::exists(opath));
+    const auto size=fs::file_size(opath);
+    assert(expire_ghost_file(archive,opath,policy,{},now,idle)==size&&!fs::exists(opath));
+    auto outside=temp/"Outside.wghost";fs::copy_file(fpath,outside);
+    assert(!expire_ghost_file(archive,outside,policy,{},now,idle)&&fs::exists(outside));
+    const auto invalid=archive/"invalid.wghost";{std::ofstream f(invalid);f<<"unrelated";}
+    fs::last_write_time(invalid,now-std::chrono::hours(24*60));
+    assert(!expire_ghost_file(archive,invalid,policy,{},now,idle)&&fs::exists(invalid));
+    assert(!save_ghost_library_policy(policy_path,*default_policy,policy)); // stale disk state
+    auto bad=serialize_ghost_library_policy(policy);bad["retention_days"]=0;
+    assert(!deserialize_ghost_library_policy(bad));
+    bad=serialize_ghost_library_policy(policy);bad["favorites"].push_back(bad["favorites"][0]);
+    assert(!deserialize_ghost_library_policy(bad));
+    {std::ofstream out(policy_path);out<<"{invalid";}
+    assert(!load_ghost_library_policy(policy_path));
     fs::remove_all(temp);
     std::cout<<"settings profiles JSON tests passed\n";
 }

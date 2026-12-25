@@ -82,40 +82,69 @@ inline bool atomic_profile_json_write(const fs::path& target,const profile_json&
 }
 class settings_profile_store {
     fs::path root_;
-    static profile_json startup_json(const std::string& n){return {{"schema_version",1},{"startup_profile",n}};}
+    static profile_json startup_json(const std::string& n){return {{"schema_version",2},{"startup_profile",n}};}
 public:
     explicit settings_profile_store(fs::path p):root_(std::move(p)){}
     fs::path startup_path()const{return root_/"startup.json";}
-    fs::path entry_path(const std::string& name)const{return root_/profile_directory_name(name)/"settings.json";}
+    fs::path entry_path(const std::string& name)const{
+        auto stem=profile_directory_name(name);
+        // Keep the metadata filename reserved, including case variants.
+        if(profile_key(stem)=="startup"){
+            constexpr char hex[]="0123456789ABCDEF";
+            const auto c=static_cast<unsigned char>(stem[0]);
+            stem="%"+std::string{hex[c>>4],hex[c&15]}+stem.substr(1);
+        }
+        return root_/(stem+".json");
+    }
     bool marker_exists()const{return profile_path_type(startup_path())==profile_path_kind::regular;}
-    std::optional<settings_profiles> load()const{
+    std::optional<settings_profiles> load(bool include_legacy_folders=false)const{
         try{
             settings_profiles out;
             const auto root_type=profile_path_type(root_);
             if(root_type==profile_path_kind::missing)return out;
             if(root_type!=profile_path_kind::directory)return {};
             for(const auto& entry:fs::directory_iterator(root_)){
-                // Never traverse symlinks, junctions or unrelated directories.
-                if(profile_path_type(entry.path())!=profile_path_kind::directory)continue;
-                const auto p=entry.path()/"settings.json";
-                const auto kind=profile_path_type(p);
-                if(kind==profile_path_kind::missing)continue;
-                if(kind!=profile_path_kind::regular)return {};
+                const auto kind=profile_path_type(entry.path());
+                const bool nested=include_legacy_folders&&kind==profile_path_kind::directory;
+                const auto p=nested?entry.path()/"settings.json":entry.path();
+                if(!nested&&(profile_key(p.extension().string())!=".json"||
+                    profile_key(p.filename().string())=="startup.json"))continue;
+                const auto file_kind=profile_path_type(p);
+                if(nested&&file_kind==profile_path_kind::missing)continue;
+                if(file_kind!=profile_path_kind::regular)return {};
                 const auto json=read_json_profile_file(p);
                 const auto profile=json?deserialize_profile_json(*json):std::nullopt;
-                if(!profile||profile_key(entry.path().filename().string())!=profile_key(profile_directory_name(profile->name))||
-                   !out.upsert(profile->name,profile->settings,false))return {};
+                if(!profile)return {};
+                const auto expected=nested?profile_directory_name(profile->name):entry_path(profile->name).filename().string();
+                if(profile_key(entry.path().filename().string())!=profile_key(expected))return {};
+                const auto* old=out.find(profile->name);
+                if(old){if(*old!=profile->settings)return {};}
+                else if(!out.upsert(profile->name,profile->settings,false))return {};
             }
             std::sort(out.entries.begin(),out.entries.end(),[](const auto& a,const auto& b){return profile_key(a.name)<profile_key(b.name);});
-            const auto marker=profile_path_type(startup_path());
-            if(marker==profile_path_kind::missing)return out;
+            if(profile_path_type(startup_path())==profile_path_kind::missing)return out;
             auto meta=read_json_profile_file(startup_path());int version=0;std::string selected;
-            if(!meta||!profile_read_value(*meta,"schema_version",version)||version!=1||
+            if(!meta||!profile_read_value(*meta,"schema_version",version)||(version!=2&&version!=1)||
                 !profile_read_value(*meta,"startup_profile",selected)||!valid_profile_name(selected))return {};
-            // A user can remove a copied profile directory manually.
             if(out.contains(selected))out.startup=selected;
             return out;
         }catch(...){return {};}
+    }
+    // Upgrade the unpublished nested JSON layout exactly once. Preserve
+    // old directories as backups; the v2 marker prevents deleted profiles
+    // from being resurrected on subsequent launches.
+    std::optional<settings_profiles> upgrade_layout()const{
+        const auto kind=profile_path_type(startup_path());
+        if(kind==profile_path_kind::regular){
+            auto meta=read_json_profile_file(startup_path());int version=0;
+            if(!meta||!profile_read_value(*meta,"schema_version",version))return {};
+            if(version==2)return load();
+            if(version!=1)return {};
+        }else if(kind!=profile_path_kind::missing)return {};
+        auto merged=load(true);if(!merged)return {};
+        for(const auto& p:merged->entries)if(!write_entry(p))return {};
+        if(!write_startup(*merged))return {};
+        return merged;
     }
     bool write_startup(const settings_profiles& value)const{
         return value.contains(value.startup)&&ensure_profile_directory(root_)&&atomic_profile_json_write(startup_path(),startup_json(value.startup));
@@ -143,8 +172,8 @@ public:
     // Migrating is additive: don't touch old V1-V6 flat files or overwrite
     // an existing conflicting JSON profile. Startup marker is committed last.
     std::optional<settings_profiles> migrate(const settings_profiles& legacy)const{
-        if(marker_exists())return load();
-        auto merged=load();if(!merged)return {};
+        if(marker_exists())return upgrade_layout();
+        auto merged=load(true);if(!merged)return {};
         for(const auto& p:legacy.entries){
             const auto* old=merged->find(p.name);
             if(old&&*old!=p.settings)return {};
@@ -157,7 +186,7 @@ public:
         return merged;
     }
     // A named profile can be changed, created, or removed by a single UI
-    // action. Do not rewrite unrelated settings.json files.
+    // action. Do not rewrite unrelated named JSON files.
     bool persist(const settings_profiles& before,const settings_profiles& after)const{
         if(!after.contains(after.startup))return false;
         try{
