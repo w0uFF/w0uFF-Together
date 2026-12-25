@@ -6,7 +6,7 @@
 
 **A Windows practice toolkit for Chained Together.**
 
-Race against your own ghost or imported runs, unlock Race Mode for **1–4 players (solo, 1v1, 2v1 or 2v2)**, and master difficult sections with dedicated speedrun practice tools.
+Record, share and compete against up to ten 3D ghosts, unlock native Race Mode for **1–4 players (solo, 1v1, 2v1 or 2v2)**, and restore classic movement with selectable B-Hop profiles. Practice checkpoints and repeat cuts with Fly, teleport and Free Camera. Track your runs with a synchronized timer and LiveSplit splits, study movement with input and coordinate HUDs and detailed physics exports, save custom profiles, and manage components and updates through the startup launcher.
 
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
 [![DirectX 12](https://img.shields.io/badge/DirectX-12-107C10?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
