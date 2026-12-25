@@ -155,6 +155,45 @@ namespace WouffInstaller {
             foreach(char ch in value){if(ch=='\\'){slash++;continue;}if(ch=='"'){b.Append('\\',slash*2+1).Append('"');slash=0;continue;}b.Append('\\',slash).Append(ch);slash=0;}
             b.Append('\\',slash*2).Append('"');return b.ToString();
         }
+        // A launcher-approved update must not shut Steam down or edit unrelated
+        // launch options. The existing wrapper exits before its file is replaced.
+        public static void UpdateFromLauncher(string game,int parentId){
+            if(!IsGame(game)||GameRunning())throw new IOException("Close Chained Together before installing the update.");
+            var expected=Path.Combine(game,@"ChainedTogether\Binaries\Win64\WouffProfileLauncher\v3\WouffSteamLauncher.exe");
+            if(parentId<=0)throw new IOException("Invalid launcher update request.");
+            try{
+                using(var old=Process.GetProcessById(parentId)){
+                    // A reused PID is never terminated or waited on as a launcher.
+                    if(!old.HasExited){
+                        string executable;
+                        try{executable=old.MainModule.FileName;}
+                        catch(InvalidOperationException){if(!old.HasExited)throw;executable=expected;}
+                        if(!String.Equals(executable,expected,StringComparison.OrdinalIgnoreCase))
+                            throw new IOException("Unexpected launcher process.");
+                        if(!old.WaitForExit(20000))throw new IOException("Previous launcher is still open. Retry the update.");
+                    }
+                }
+            }catch(ArgumentException){} // the intended wrapper already exited
+            if(GameRunning())throw new IOException("Game started during the update. Close it and retry.");
+            var temp=Path.Combine(Path.GetTempPath(),"WouffUpdate-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temp);
+            try{
+                Payload.Extract(typeof(SetupForm).Assembly.Location,temp);
+                string sha=File.ReadAllText(Path.Combine(temp,"DLLSHA256.txt")).Trim();
+                string power=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
+                string args="-NoLogo -NoProfile -File "+QuoteArg(Path.Combine(temp,"Install-Wouff-Together.ps1"))+
+                    " -GameRoot "+QuoteArg(game)+" -CandidateDll "+QuoteArg(Path.Combine(temp,"d3d12.dll"))+" -ExpectedDllSha256 "+QuoteArg(sha);
+                var info=new ProcessStartInfo(power,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=temp};
+                using(var child=Process.Start(info)){
+                    var output=child.StandardOutput.ReadToEndAsync();var error=child.StandardError.ReadToEndAsync();
+                    child.WaitForExit();Task.WaitAll(output,error);
+                    if(child.ExitCode!=0||!output.Result.Contains("WOUFF_INSTALL_FILES_OK"))throw new IOException("Mod update failed: "+error.Result+" "+output.Result);
+                }
+            }finally{try{Directory.Delete(temp,true);}catch{}}
+            // Re-enter Steam's installed launch wrapper. It opens the chooser
+            // again and does not start the game until Play is confirmed.
+            Process.Start(new ProcessStartInfo("steam://run/2567870"){UseShellExecute=true});
+        }
         public static void Install(string game,string steam,SteamAccount account,Action<string> progress){
             if(GameRunning())throw new IOException("Close Chained Together before installing.");
             CloseSteam(steam);
@@ -244,6 +283,12 @@ namespace WouffInstaller {
         [STAThread] public static int Main(string[] args){
             if(args.Length==2&&args[0]=="--test-payload"){try{var temp=Path.Combine(Path.GetTempPath(),"WouffPayloadTest-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);try{Payload.Extract(args[1],temp);return 0;}finally{Directory.Delete(temp,true);}}catch{return 1;}}
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+            if(args.Length==3&&args[0]=="--launcher-update"){
+                try{
+                    int parent;if(!Int32.TryParse(args[2],out parent))throw new IOException("Invalid launcher update process.");
+                    SteamInstall.UpdateFromLauncher(Path.GetFullPath(args[1]),parent);return 0;
+                }catch(Exception ex){MessageBox.Show("Update not completed. "+ex.Message,"Wouff Together",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}
+            }
             Application.Run(new SetupForm());return 0;
         }
     }

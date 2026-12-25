@@ -91,6 +91,9 @@ try {
     $wrapper=Join-Path $win 'WouffProfileLauncher/v3/WouffSteamLauncher.exe'
     Add-Type -Path $wrapperSource -OutputAssembly $wrapper -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll'
     Check (Test-Path $wrapper -PathType Leaf) 'Steam wrapper compiles'
+    $protocol=Start-Process -FilePath $wrapper -ArgumentList '--test-update-protocol' -Wait -PassThru
+    Check ($protocol.ExitCode -eq 0) 'update protocol rejects incompatible patches, unknown installs and malformed metadata'
+
     $fakeSource=@'
 using System;
 using System.IO;

@@ -1,6 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Text;
 using System.Windows.Forms;
 
@@ -30,9 +35,167 @@ internal static class SteamProfileLauncher
         var si=new ProcessStartInfo(filename,args){UseShellExecute=false,WorkingDirectory=directory,CreateNoWindow=String.Equals(Path.GetFileName(filename),"powershell.exe",StringComparison.OrdinalIgnoreCase)};
         using(var p=Process.Start(si)){if(p==null)throw new IOException("Unable to start process.");p.WaitForExit();return p.ExitCode;}
     }
+    // Fixed repository, fixed asset names and explicit Steam build IDs.
+    // Unknown versions, offline checks and incompatible patches never force an update.
+    internal sealed class Release {
+        internal string Version, Build, DllHash, SetupHash;
+        internal long Length;
+        internal int Major, Minor;
+        internal string AssetUrl {
+            get { return "https://github.com/w0uFF/w0uFF-Together/releases/download/"+Version.ToLowerInvariant()+"/WouffTogether-Setup-"+Version+".exe"; }
+        }
+    }
+    const string ManifestUrl="https://raw.githubusercontent.com/w0uFF/w0uFF-Together/main/downloads/updates-v1.tsv";
+    static bool IsHash(string value){return Regex.IsMatch(value??"","^[0-9a-f]{64}$",RegexOptions.CultureInvariant);}
+    static List<Release> ParseManifest(string text){
+        var items=new List<Release>();
+        if(String.IsNullOrEmpty(text)||text.Length>65536)return items;
+        var lines=text.Replace("\r\n","\n").Split('\n');
+        if(lines.Length==0||lines[0]!="WOUFF_UPDATES_V1"||lines.Length>257)return items;
+        foreach(var line in lines){
+            if(line=="WOUFF_UPDATES_V1"||line.Length==0||line.StartsWith("#",StringComparison.Ordinal))continue;
+            var fields=line.Split('\t');
+            if(fields.Length!=5)throw new FormatException("Invalid update entry.");
+            var version=Regex.Match(fields[0],@"^DEV-([0-9]{1,6})-([0-9]{1,6})$",RegexOptions.CultureInvariant);
+            long length;
+            if(!version.Success||!Regex.IsMatch(fields[1],@"^[1-9][0-9]{0,11}$")||!IsHash(fields[2])||!IsHash(fields[3])||
+                !Int64.TryParse(fields[4],NumberStyles.None,CultureInfo.InvariantCulture,out length)||length<=0||length>64*1024*1024)
+                throw new FormatException("Invalid update metadata.");
+            var entry=new Release{Version=fields[0],Build=fields[1],DllHash=fields[2],SetupHash=fields[3],Length=length,
+                Major=Int32.Parse(version.Groups[1].Value,CultureInfo.InvariantCulture),Minor=Int32.Parse(version.Groups[2].Value,CultureInfo.InvariantCulture)};
+            foreach(var old in items){
+                if(old.Version==entry.Version&&(old.DllHash!=entry.DllHash||old.SetupHash!=entry.SetupHash||old.Length!=entry.Length))
+                    throw new FormatException("Conflicting release hashes.");
+                if(old.Version==entry.Version&&old.Build==entry.Build)throw new FormatException("Duplicate release entry.");
+                if(old.DllHash==entry.DllHash&&old.Version!=entry.Version)throw new FormatException("Ambiguous installed version.");
+            }
+            items.Add(entry);
+        }
+        return items;
+    }
+    static bool Newer(Release candidate,Release current){
+        return candidate.Major>current.Major||(candidate.Major==current.Major&&candidate.Minor>current.Minor);
+    }
+    static Release SelectUpdate(List<Release> releases,string installedHash,string build){
+        if(!IsHash(installedHash)||String.IsNullOrEmpty(build))return null;
+        Release installed=null,best=null;
+        foreach(var r in releases)if(r.DllHash==installedHash)installed=r;
+        if(installed==null)return null; // private or modified builds are never downgraded
+        foreach(var r in releases)if(r.Build==build&&Newer(r,installed)&&(best==null||Newer(r,best)))best=r;
+        return best;
+    }
+    static string ReadBuild(string root){
+        try {
+            var steamApps=Directory.GetParent(Directory.GetParent(root).FullName).FullName;
+            var manifest=Path.Combine(steamApps,"appmanifest_2567870.acf");
+            var fi=new FileInfo(manifest);
+            if(!fi.Exists||fi.Length>1024*1024||(fi.Attributes&FileAttributes.ReparsePoint)!=0)return null;
+            var text=File.ReadAllText(manifest);
+            var app=Regex.Matches(text,"(?im)^\\s*\"appid\"\\s+\"2567870\"\\s*$");
+            var builds=Regex.Matches(text,"(?im)^\\s*\"buildid\"\\s+\"([1-9][0-9]{0,11})\"\\s*$");
+            var dirs=Regex.Matches(text,"(?im)^\\s*\"installdir\"\\s+\"([^\"]+)\"\\s*$");
+            if(app.Count!=1||builds.Count!=1||dirs.Count!=1||!String.Equals(Path.GetFileName(root),dirs[0].Groups[1].Value,StringComparison.OrdinalIgnoreCase))return null;
+            return builds[0].Groups[1].Value;
+        }catch{return null;}
+    }
+    static string Hash(string path){
+        using(var sha=SHA256.Create())using(var stream=File.OpenRead(path))return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
+    }
+    static string InstalledHash(string win64){
+        try {
+            var marker=Path.Combine(win64,"WouffInstalledDll.sha256");
+            var fi=new FileInfo(marker);if(!fi.Exists||fi.Length>256||(fi.Attributes&FileAttributes.ReparsePoint)!=0)return null;
+            var expected=File.ReadAllText(marker).Trim().ToLowerInvariant();if(!IsHash(expected))return null;
+            var active=Path.Combine(win64,"d3d12.dll");var disabled=Path.Combine(win64,"WouffDisabledD3D12.bin");
+            foreach(var p in new[]{active,disabled}){
+                var info=new FileInfo(p);if(info.Exists&&info.Length<=32*1024*1024&&(info.Attributes&FileAttributes.ReparsePoint)==0&&Hash(p)==expected)return expected;
+            }
+        }catch{}
+        return null;
+    }
+    static bool AllowedUri(Uri uri,bool manifest){
+        if(uri.Scheme!=Uri.UriSchemeHttps||!uri.IsDefaultPort||!String.IsNullOrEmpty(uri.UserInfo))return false;
+        if(manifest)return String.Equals(uri.AbsoluteUri,ManifestUrl,StringComparison.Ordinal);
+        return uri.Host=="github.com"||uri.Host=="release-assets.githubusercontent.com"||uri.Host=="objects.githubusercontent.com";
+    }
+    static byte[] Download(string url,int limit,int totalMs,bool manifest){
+        var timer=Stopwatch.StartNew();
+        var uri=new Uri(url);
+        for(int redirect=0;redirect<5;redirect++){
+            if(!AllowedUri(uri,manifest)||timer.ElapsedMilliseconds>=totalMs)throw new IOException("Unexpected update URL.");
+            var request=(HttpWebRequest)WebRequest.Create(uri);
+            request.UserAgent="WouffTogether-Launcher";
+            request.AllowAutoRedirect=false;request.Timeout=Math.Min(5000,Math.Max(1,totalMs-(int)timer.ElapsedMilliseconds));
+            request.ReadWriteTimeout=Math.Min(5000,totalMs);request.CachePolicy=new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            using(var response=(HttpWebResponse)request.GetResponse()){
+                int code=(int)response.StatusCode;
+                if(code>=300&&code<400){if(manifest||String.IsNullOrEmpty(response.Headers["Location"]))throw new IOException("Unexpected manifest redirect.");uri=new Uri(uri,response.Headers["Location"]);continue;}
+                if(code!=200||response.ContentLength>limit)throw new IOException("Update response exceeds limits.");
+                using(var stream=response.GetResponseStream())using(var memory=new MemoryStream()){
+                    var buffer=new byte[32768];int n;
+                    while((n=stream.Read(buffer,0,buffer.Length))>0){
+                        if(memory.Length+n>limit||timer.ElapsedMilliseconds>=totalMs)throw new IOException("Update download exceeded limits.");
+                        memory.Write(buffer,0,n);
+                    }
+                    return memory.ToArray();
+                }
+            }
+        }
+        throw new IOException("Too many update redirects.");
+    }
+    static bool AskUpdate(Release release){
+        using(var form=new Form{Text="Wouff Together Update",Width=470,Height=180,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+            var text=new Label{Text=release.Version+" is available for your installed game build ("+release.Build+").\nUpdate now, or keep your current version?"};
+            text.SetBounds(18,16,420,65);
+            var yes=new Button{Text="Update",DialogResult=DialogResult.Yes};yes.SetBounds(320,92,115,31);
+            var no=new Button{Text="Keep this version",DialogResult=DialogResult.No};no.SetBounds(160,92,152,31);
+            form.Controls.Add(text);form.Controls.Add(yes);form.Controls.Add(no);form.CancelButton=no;form.AcceptButton=no;
+            return form.ShowDialog()==DialogResult.Yes;
+        }
+    }
+    static bool MaybeUpdate(string root,string win64){
+        var build=ReadBuild(root);var installed=InstalledHash(win64);if(build==null||installed==null)return false;
+        Release release;
+        try {
+            ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
+            var manifest=Download(ManifestUrl,65536,3500,true);
+            release=SelectUpdate(ParseManifest(new UTF8Encoding(false,true).GetString(manifest)),installed,build);
+        }catch{return false;} // unavailable network does not block Play
+        if(release==null||!AskUpdate(release))return false;
+        string path=null;
+        try {
+            var bytes=Download(release.AssetUrl,(int)release.Length,60000,false);
+            if(bytes.LongLength!=release.Length)throw new IOException("Update length mismatch.");
+            path=Path.Combine(Path.GetTempPath(),"WouffSetup-"+Guid.NewGuid().ToString("N")+".exe");
+            using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))output.Write(bytes,0,bytes.Length);
+            if(Hash(path)!=release.SetupHash)throw new IOException("Update checksum mismatch.");
+            var args="--launcher-update "+Quote(root)+" "+Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture);
+            using(var updater=Process.Start(new ProcessStartInfo(path,args){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(path)})){
+                if(updater==null)throw new IOException("Unable to start verified update.");
+            }
+            return true; // exit the old wrapper before replacing its executable
+        }catch(Exception e){
+            if(path!=null)try{File.Delete(path);}catch{}
+            MessageBox.Show("The update could not be downloaded or verified. Keeping the current version.\n"+e.Message,"Wouff Together",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            return false;
+        }
+    }
+    internal static int TestUpdates(){
+        var a=new string('a',64);var b=new string('b',64);var c=new string('c',64);
+        var h=new string('d',64);
+        var input="WOUFF_UPDATES_V1\nDEV-36-37\t100\t"+a+"\t"+h+"\t42\nDEV-36-38\t100\t"+b+"\t"+h+"\t43\nDEV-36-39\t200\t"+c+"\t"+h+"\t44";
+        var records=ParseManifest(input);
+        if(SelectUpdate(records,a,"100").Version!="DEV-36-38")return 1;
+        if(SelectUpdate(records,b,"100")!=null||SelectUpdate(records,c,"100")!=null||SelectUpdate(records,h,"100")!=null)return 2;
+        if(SelectUpdate(records,a,"200").Version!="DEV-36-39"||SelectUpdate(records,a,"999")!=null)return 3;
+        try{ParseManifest(input+"\nDEV-36-38\t100\t"+b+"\t"+h+"\t43");return 4;}catch(FormatException){}
+        try{ParseManifest("WOUFF_UPDATES_V1\nDEV-36-99\t100\t"+a+"\t"+h+"\t999999999");return 5;}catch(FormatException){}
+        return 0;
+    }
     [STAThread]
     public static int Main(string[] args)
     {
+        if(args.Length==1&&args[0]=="--test-update-protocol")return TestUpdates();
         try {
             var dir=Path.GetDirectoryName(typeof(SteamProfileLauncher).Assembly.Location);
             var win64=Directory.GetParent(Directory.GetParent(dir).FullName).FullName;
@@ -44,6 +207,7 @@ internal static class SteamProfileLauncher
             if(!String.Equals(exe,rootExe,StringComparison.OrdinalIgnoreCase)&&!String.Equals(exe,shipping,StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Unexpected Steam executable; the game has not been started.");
             if(!File.Exists(exe))throw new FileNotFoundException("Game executable not found.",exe);
+            if(MaybeUpdate(root,win64))return 0;
             var power=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
             var script=Path.Combine(dir,"Start-Wouff-Profile.ps1");
             var result=Run(power,"-NoLogo -NoProfile -File "+Quote(script)+" -GameRoot "+Quote(root)+" -PrepareLaunch",dir);
