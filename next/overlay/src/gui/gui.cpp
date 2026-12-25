@@ -80,8 +80,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-49";
-    static constexpr char wouff_display_build[]="Beta 36-49";
+    static constexpr char wouff_build_id[]="DEV-36-50";
+    static constexpr char wouff_display_build[]="Beta 36-50";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -1816,6 +1816,12 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // A native visual is a plain Engine SkeletalMeshActor, never a game
     // character, player state or pawn. Opt-in and local session only.
     // The marker is retained on every failure, including unavailable assets.
+    struct native_ghost_part {
+        SDK::USkeletalMeshComponent* component=nullptr;
+        SDK::USkeletalMeshComponent* source=nullptr;
+        int index=-1,source_index=-1;
+        bool opaque=false;float opacity=-1.f;
+    };
     struct native_ghost_slot {
         SDK::ASkeletalMeshActor* actor=nullptr;
         int index=-1;
@@ -1824,6 +1830,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         double previous_x=0,previous_y=0,previous_z=0,heading=0,pitch=0,zoffset=0,mesh_yaw_offset=0;
         bool opaque=false;float anim_rate=1.f;
         wouff::ghost_motion_state motion{};
+        std::array<native_ghost_part,8> parts{};std::size_t part_count=0;
         std::uint64_t previous_ms=0;
     };
     static native_ghost_slot g_native_ghost_slots[wouff::ghost_max_active]{};
@@ -1926,7 +1933,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             mid->SetScalarParameterValue(transparency,1.f-opacity);
         }
     }
-    static bool set_ghost_materials(SDK::USkeletalMeshComponent* component,SDK::USkeletalMeshComponent* source,native_ghost_slot& slot,int colour_slot,float opacity,bool initialize=false){
+    template<class MaterialState>
+    static bool set_ghost_materials(SDK::USkeletalMeshComponent* component,SDK::USkeletalMeshComponent* source,MaterialState& slot,int colour_slot,float opacity,bool initialize=false){
         if(!component||!source)return false;
         const int count=component->GetNumMaterials();
         if(count<1||count>32)return false;
@@ -1942,6 +1950,43 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         slot.opaque=opaque;slot.opacity=opacity;
         if(!opaque)update_visual_material(component,colour_slot,opacity);
         return true;
+    }
+    // The game's AddCloth Blueprint attaches modular skeletal meshes directly
+    // to the body and makes them follow its leader pose. Recreate only those
+    // cosmetic follower components; never spawn a gameplay character or chain.
+    static void attach_ghost_followers(SDK::ASkeletalMeshActor* actor,SDK::USkeletalMeshComponent* body,SDK::USkeletalMeshComponent* source,native_ghost_slot& slot,int colour_slot,float opacity){
+        if(!actor||!body||!source)return;
+        const auto& children=source->AttachChildren;
+        if(children.Num()<0||children.Num()>64)return;
+        auto* owner=source->GetOwner();
+        auto* cls=SDK::USkeletalMeshComponent::StaticClass();
+        for(int i=0;i<children.Num()&&slot.part_count<slot.parts.size();++i){
+            auto* child=children[i];
+            if(!child||!child->IsA(cls)||!child->IsVisible()||child->GetOwner()!=owner)continue;
+            auto* original=static_cast<SDK::USkeletalMeshComponent*>(child);
+            if(original->LeaderPoseComponent.Get()!=source||original->GetAttachParent()!=source)continue;
+            auto* mesh=original->GetSkeletalMeshAsset();
+            if(!mesh||original->GetNumMaterials()<1||original->GetNumMaterials()>32)continue;
+            const auto relative=original->GetRelativeTransform();
+            auto* raw=actor->AddComponentByClass(cls,true,relative,true);
+            if(!raw||!raw->IsA(cls))continue;
+            auto* copy=static_cast<SDK::USkeletalMeshComponent*>(raw);
+            copy->SetIsReplicated(false);copy->SetGenerateOverlapEvents(false);copy->SetCollisionEnabled(SDK::ECollisionEnabled::NoCollision);
+            copy->SetCastShadow(false);copy->SetSkeletalMeshAsset(mesh);
+            actor->FinishAddComponent(copy,true,relative);
+            copy->SetGenerateOverlapEvents(false);copy->SetCollisionEnabled(SDK::ECollisionEnabled::NoCollision);copy->SetSimulatePhysics(false);
+            if(!copy->K2_AttachToComponent(body,original->GetAttachSocketName(),SDK::EAttachmentRule::KeepRelative,SDK::EAttachmentRule::KeepRelative,SDK::EAttachmentRule::KeepRelative,false)){
+                copy->K2_DestroyComponent(copy);continue;
+            }
+            copy->K2_SetRelativeTransform(relative,false,nullptr,true);
+            copy->SetLeaderPoseComponent(body,true,false);
+            copy->SetComponentTickEnabled(false);
+            native_ghost_part part{copy,original,copy->Index,original->Index};
+            if(!set_ghost_materials(copy,original,part,colour_slot,opacity,true)){copy->K2_DestroyComponent(copy);continue;}
+            if(copy->GetCollisionEnabled()!=SDK::ECollisionEnabled::NoCollision){copy->K2_DestroyComponent(copy);continue;}
+            copy->SetVisibility(true,false);copy->SetHiddenInGame(false,false);
+            slot.parts[slot.part_count++]=part;
+        }
     }
     static SDK::ASkeletalMeshActor* spawn_visual(SDK::UWorld* world,native_ghost_slot& slot,const SDK::FVector& loc,const SDK::FRotator& rot,const SDK::FVector& scale,int colour_slot,SDK::USkeletalMeshComponent* source){
         auto* cls=SDK::ASkeletalMeshActor::StaticClass();
@@ -1975,6 +2020,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         component->SetComponentTickEnabled(true);
         component->SetAnimationMode(SDK::EAnimationMode::AnimationSingleNode,true);
         component->PlayAnimation(g_native_ghost_idle,true);slot.animation=g_native_ghost_idle;
+        attach_ghost_followers(actor,component,source,slot,colour_slot,slot.opacity);
         actor->SetActorHiddenInGame(false);slot.renewed=::GetTickCount64();return actor;
     }
     static void update_native_ghost_visuals(SDK::UWorld* world,SDK::ABP_Character_C* pawn){
@@ -2033,6 +2079,14 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(now-slot.renewed>=1000){actor->SetLifeSpan(3.f);slot.renewed=now;}
             const float opacity=g_ghost_mesh_opacity.load();
             if(actor->SkeletalMeshComponent&&opacity!=slot.opacity&&!set_ghost_materials(actor->SkeletalMeshComponent,source,slot,marker.slot,opacity)){remove_visual(slot);slot.blocked=true;continue;}
+            for(std::size_t part_index=0;part_index<slot.part_count;++part_index){
+                auto& part=slot.parts[part_index];if(!part.component||part.opacity==opacity)continue;
+                auto& objects=*(SDK::UObject::GObjects);
+                if(objects.GetByIndex(part.index)!=part.component){part.component=nullptr;continue;}
+                if(objects.GetByIndex(part.source_index)!=part.source||!set_ghost_materials(part.component,part.source,part,marker.slot,opacity)){
+                    part.component->K2_DestroyComponent(part.component);part.component=nullptr;
+                }
+            }
             if(pose.elapsed_ms>slot.previous_ms){
                 const auto dt=(pose.elapsed_ms-slot.previous_ms)/1000.;
                 const auto delta_x=pose.x-slot.previous_x,delta_y=pose.y-slot.previous_y;
@@ -2124,7 +2178,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     cached_world=world;cached_index=world->Index;map=world->GetName();
                 }
                 ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.native_teleport=pawn->IsRecentlyTeleported;
-                ctx.map=map;ctx.build="SDK_27499314";ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();
+                ctx.map=map;ctx.build="SDK_27499314";ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();ctx.has_gameplay_wings=pawn->HasWings;
                 const auto where=g_snap.pawn_location;
                 double yaw=0,pitch=0;
                 if(command||active||g_ghost_prearm.pending()){
@@ -3281,7 +3335,7 @@ static void snapshot_body()
         std::string name=c.preview.summary&&!c.preview.summary->player.empty()?c.preview.summary->player:
             (wouff::imported_ghost_label(c.preview.label)?"Imported ghost":"Personal ghost");
         if(wouff::assisted_ghost_label(c.preview.label))name+=" [Assisted]";
-        if(!c.preview.summary)return name+" | "+wouff::ghost_map_display(c.preview.map_key)+(wouff::race_ghost_label(c.preview.label)?" | RACE":"")+(c.legacy_invalid?" | Invalid archive":" | Reading run details...");
+        if(!c.preview.summary)return name+" | "+wouff::ghost_map_display(c.preview.map_key)+(wouff::race_ghost_label(c.preview.label)?" | RACE":"")+(wouff::wings_ghost_label(c.preview.label)?" | WINGS":"")+(c.legacy_invalid?" | Invalid archive":" | Reading run details...");
         const auto& details=*c.preview.summary;
         auto floor=details.floor_cm;
         if(!floor&&snapshot.ghost_floor_valid&&c.preview.map_key==snapshot.ghost_map)floor=snapshot.ghost_floor_cm;
@@ -3293,7 +3347,7 @@ static void snapshot_body()
             static_cast<unsigned long long>(secs/60),static_cast<unsigned long long>(secs%60),static_cast<unsigned long long>((details.duration_ms%1000)/100));
         else std::snprintf(stats,sizeof(stats)," | Height N/A | %02llu:%02llu",static_cast<unsigned long long>(secs/60),static_cast<unsigned long long>(secs%60));
         const auto map=wouff::ghost_map_display(c.preview.map_key);
-        return name+stats+" | "+map+(wouff::race_ghost_label(c.preview.label)?" | RACE":"");
+        return name+stats+" | "+map+(wouff::race_ghost_label(c.preview.label)?" | RACE":"")+(wouff::wings_ghost_label(c.preview.label)?" | WINGS":"");
     }
     static const char* ghost_state_name(wouff::ghost_state state){
         using S=wouff::ghost_state;

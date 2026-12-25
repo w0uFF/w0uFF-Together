@@ -13,7 +13,7 @@ struct ghost_context {
     std::optional<double> floor_cm;
     std::string player;
     bool body_yaw=false,native_teleport=false,body_pitch=false;
-    bool assisted_fly=false,assisted_teleport=false,cancel_on_assist=false;
+    bool assisted_fly=false,assisted_teleport=false,cancel_on_assist=false,has_gameplay_wings=false;
 };
 struct ghost_marker { ghost_pose pose{}; int slot=0; bool scripted=false,body_yaw=false,body_pitch=false; };
 struct ghost_frame {
@@ -204,6 +204,7 @@ public:
             if(record){
                 current_=ghost_run{identity_.map,identity_.build,label_,false,{},identity_.floor_cm,identity_.player,identity_.body_yaw,identity_.body_pitch&&identity_.body_yaw};
                 if(observed.assisted_fly||observed.assisted_teleport)current_->label="Assisted_"+current_->label.substr(0,87);
+                if(observed.has_gameplay_wings)current_->label="WINGS_"+current_->label.substr(0,90);
                 pending_fly_=observed.assisted_fly;
                 current_->poses.push_back(pose);
             }
@@ -220,6 +221,7 @@ public:
             if(!observed.body_pitch||!current_->body_yaw)current_->body_pitch=false;
             if((observed.assisted_fly||observed.assisted_teleport)&&!assisted_ghost_label(current_->label))
                 current_->label="Assisted_"+current_->label.substr(0,87);
+            if(observed.has_gameplay_wings&&!wings_ghost_label(current_->label))current_->label="WINGS_"+current_->label.substr(0,90);
             pending_cut_=pending_cut_||observed.assisted_teleport;
             pending_fly_=pending_fly_||observed.assisted_fly;
             if(!current_->floor_cm&&observed.floor_cm&&ghost_height_m(0,*observed.floor_cm))current_->floor_cm=observed.floor_cm;

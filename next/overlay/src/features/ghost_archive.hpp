@@ -266,8 +266,13 @@ inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
 inline constexpr std::size_t ghost_transfer_max_bytes=32ull*1024*1024;
 // An assisted recording is intentionally still an ordinary pose archive.
 inline bool assisted_ghost_label(std::string_view label) noexcept {
-    while(label.starts_with("Imported_"))label.remove_prefix(9);
+    while(label.starts_with("Imported_")||label.starts_with("WINGS_"))
+        label.remove_prefix(label.starts_with("Imported_")?9:6);
     return label.starts_with("Assisted_");
+}
+inline bool wings_ghost_label(std::string_view label) noexcept {
+    while(label.starts_with("Imported_")||label.starts_with("Assisted_"))label.remove_prefix(9);
+    return label.starts_with("WINGS_");
 }
 inline std::string ghost_map_display(std::string_view map) {
     if(map=="L_Game02")return "1st Map";
@@ -282,7 +287,8 @@ inline std::string ghost_map_filename(std::string_view map) {
 // Mode is written by the recorder at GO. Older archives have no mode data:
 // never infer Race from map, height, timing or an imported nickname.
 inline bool race_ghost_label(std::string_view label) noexcept {
-    while(label.starts_with("Imported_")||label.starts_with("Assisted_"))label.remove_prefix(9);
+    while(label.starts_with("Imported_")||label.starts_with("Assisted_")||label.starts_with("WINGS_"))
+        label.remove_prefix(label.starts_with("WINGS_")?6:9);
     return label.starts_with("RACE_Run_");
 }
 // Friendly filenames have safe ASCII characters and a unique stable archive ID.

@@ -204,4 +204,14 @@ int main(){
     std::size_t chosen=0;for(bool check:checks)if(include_ghost_candidate(choose_ghost_selection(2,true),check))++chosen;
     assert(chosen==2);
     assert(!include_ghost_candidate(P::none,true)&&!include_ghost_candidate(P::selected_only,false)&&include_ghost_candidate(P::automatic_best,false));
+    // Actual gameplay wings flag, not a cosmetic, controls the optional tag.
+    ghost_session wings;auto wing_ctx=c;wing_ctx.mode=5;
+    assert(wings.arm(wing_ctx,true,"RACE_Run_Wing"));
+    wings.step(wing_ctx,{0,0,0,100,0},1000,true);
+    wing_ctx.has_gameplay_wings=true;
+    wings.step(wing_ctx,{0,0,0,200,0},1050,true);
+    wing_ctx.assisted_fly=true;
+    wings.step(wing_ctx,{0,0,0,300,0},1100,true);wings.stop();
+    auto wingrun=wings.completed();assert(wingrun&&wings_ghost_label(wingrun->label)&&race_ghost_label(wingrun->label)&&assisted_ghost_label(wingrun->label));
+    assert(!wings_ghost_label("RACE_Run_NoWings")&&!wings_ghost_label("Imported_RACE_Run_123"));
 }
