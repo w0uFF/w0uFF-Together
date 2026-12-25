@@ -24,26 +24,28 @@ Race against your own ghost or imported runs, unlock Race Mode for **1–4 playe
 
 ### Recommended download — full Windows setup
 
-**Full setup EXE: public release being prepared.** The standalone installer includes the core mod, startup launcher and optional profiles. When published, its direct download will appear here first.
+[![Download Wouff Together for Windows](https://img.shields.io/badge/DOWNLOAD-WOUFF%20TOGETHER%20%28Windows%29-7c3aed?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe)
+
+**[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/WouffTogether-Setup-DEV-36-39.exe)** · DEV-36-39 · Windows x64 / DirectX 12. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
 
 ### Alternative / manual downloads
 
-**Public build: [DEV-36-26](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-26).** This is the most recent version for which the release assets have been verified publicly. Later builds are being tested, including the standalone installer and startup selector.
+**Public build: [DEV-36-39](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-39).** All release assets listed below have been uploaded and checksum-verified.
 
 | File / package | What it does | Download |
 | :--- | :--- | :--- |
-| **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/d3d12.dll) |
-| **Race Unlock PAK** | Unlocks Race Mode for one to four players (solo, 1v1, 2v1 and 2v2). | Preparing separate download |
-| **GPT Strict Revert PAK** | Optional B-Hop behavior profile. | Preparing separate download |
-| **JnkProd (Claude) B-Hop PAK** | Alternative optional B-Hop behavior profile. Choose one B-Hop PAK, not both. | Preparing separate download |
-| **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/SHA256SUMS.txt) |
-| **`rebuilt-source.zip`** | Corresponding GPL source for the native public build. | [Download source](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-26/rebuilt-source.zip) |
+| **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/d3d12.dll) |
+| **Race Unlock PAK** | Unlocks Race Mode for one to four players (solo, 1v1, 2v1 and 2v2). | [Download Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/ChainedTogether-Race-1to4-GPT_P.pak) |
+| **GPT Strict Revert PAK** | Optional B-Hop behavior profile. | [Download GPT Strict Revert PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak) |
+| **JnkProd (Claude) B-Hop PAK** | Alternative optional B-Hop behavior profile. Choose one B-Hop PAK, not both. | [Download JnkProd PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/JnkProd-BHop_P.pak) |
+| **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/SHA256SUMS.txt) |
+| **`rebuilt-source.zip`** | Corresponding GPL source for the native public build. | [Download source](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-39/rebuilt-source.zip) |
 
 [**View all releases and previous versions →**](https://github.com/w0uFF/w0uFF-Together/releases)
 
 ## Features
 
-The following describes the **current development edition**, not a promise that every feature is already in DEV-36-26. See each release note for tested availability.
+The following describes the **current development edition**, not a promise that every experimental feature has been fully verified in DEV-36-39. See each release note for tested availability.
 
 | Area | Features |
 | :--- | :--- |
@@ -59,16 +61,16 @@ The following describes the **current development edition**, not a promise that 
 
 ## Installation
 
-### Option A — Full setup (recommended when available)
+### Option A — Full setup (recommended)
 
-Once the EXE appears in the release downloads:
+Download the EXE above:
 
 1. Close Chained Together. Download the setup EXE for your game build.
 2. Run **Install / Update**. The installer locates Steam and the game, verifies its payload, preserves known previous files and configures the startup selector. Steam may close and reopen to apply the launch option.
 3. Start Chained Together from Steam. The selector opens before the game and lets you choose **Mod On / Off**, B-Hop profile and Race Unlock.
 4. Choose **Play**. Press **Insert** in-game to open Practice Studio.
 
-**Mod Off** launches without the managed mod DLL or optional PAKs, while preserving your configuration and recordings. The selector opens each Steam launch in the upcoming edition. Select a compatible build; do not install a DLL intended for another game patch.
+**Mod Off** launches without the managed mod DLL or optional PAKs, while preserving your configuration and recordings. The selector opens each Steam launch. Select a compatible build; do not install a DLL intended for another game patch.
 
 ### Option B — DLL only (available now)
 
@@ -93,7 +95,7 @@ Get-FileHash -LiteralPath .\d3d12.dll -Algorithm SHA256
 
 A matching hash verifies integrity, not trustworthiness. Do not ignore a security warning without investigating it.
 
-### Option C — Optional PAKs only (when separately published)
+### Option C — Optional PAKs only
 
 Close the game, place the selected published `*_P.pak` under `ChainedTogether\Content\Paks`, and restart. Race and B-Hop are independent components. Install **only one** B-Hop variant at a time; Vanilla means no B-Hop override. The PAKs do not provide the native Practice Studio menu. Do not mix unknown or mismatched PAK versions.
 
