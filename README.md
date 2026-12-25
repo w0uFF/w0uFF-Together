@@ -26,9 +26,6 @@ Record, share and compete against up to ten 3D ghosts, unlock native Race Mode f
 > [!IMPORTANT]
 > **Active development.** The mod targets the current Windows Steam build of Chained Together and uses DirectX 12. Public releases are experimental; features shown on the development branch may be newer than the downloadable beta. Use modified gameplay in solo or consensual private practice, not as evidence for an unmodified official leaderboard.
 
-> [!NOTE]
-> Beta 36-51 and 36-52 contained an earlier native module due to a packaging issue. **Beta 36-53 corrects this**, with byte-verified source reconstruction and a compiled-version gate. Existing installs can update normally; profiles and archive files are retained.
-
 ## Downloads
 
 ### Recommended download — full Windows setup
