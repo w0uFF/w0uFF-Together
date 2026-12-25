@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.8 — DirectX 12 GUI Compatibility
+
+- Read the actual backbuffer format and use it consistently for ImGui and the render target. Log resource and pipeline formats, avoid incompatible submissions after a format change, and restart the game if the overlay is disabled by a format change. Clamp exactly opaque vertex alpha from 255 to 254 as an extra compatibility workaround, preserving RGB and existing lower alpha levels.
+- [Final native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51855244241) · [Unchanged Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51853424971) · [Unchanged LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51853425001) · [Verified release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-66). The renderer-only final change passed Windows and portable tests; the other fixtures passed on the preceding candidate with unchanged inputs. Local alpha testing, source reconstruction and all eight assets verified. AMD runtime verification remains pending.
+
 ## 0.9.1-beta.7 — Race-only Height Minimap
 
 - Gate the height minimap on the authoritative native Race game mode, both when collecting the snapshot and when rendering; clear the mode state on failed reads and world transitions. The height-map preview is hidden outside Race. Existing Ghost recording/playback, B-Hop physics and Race timer behavior remain unchanged.
