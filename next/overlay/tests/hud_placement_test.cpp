@@ -56,6 +56,7 @@ int main(){
     std::stringstream v3(v3_bytes);auto prev=wouff::read_settings_profiles(v3);
     assert(prev&&prev->find("Ghost practice")&&!prev->find("Ghost practice")->ghost_cancel_on_assist);
     assert(!wouff::mod_settings{}.ghost_cancel_on_assist);
+    assert(wouff::mod_settings{}.ghost_model);
     // Format V2 profiles still load; new Race card placement and opacity use defaults.
     std::stringstream old_profile("WOUFF_SETTINGS_V2 \"Default\" 0\n");
     auto old=wouff::read_settings_profiles(old_profile);assert(old&&old->startup=="Default");

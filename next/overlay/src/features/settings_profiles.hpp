@@ -15,7 +15,7 @@ struct mod_settings {
     bool fly_scroll=true,fly_pitch=true,fly_hold=false;
     float fly_speed=600.f;
     int race_seconds=0,ghost_limit=10;
-    bool ghost_model=false,ghost_height=true,ghost_cards=true,ghost_cancel_on_assist=false;float ghost_opacity=.82f;
+    bool ghost_model=true,ghost_height=true,ghost_cards=true,ghost_cancel_on_assist=false;float ghost_opacity=.82f;
     std::array<int,7> action_keys{{'N',118,'Z','Q',119,33,34}};
     hud_layout_settings hud{};
     bool foot=false,hitbox=false,nearby=false;

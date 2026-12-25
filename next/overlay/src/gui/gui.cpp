@@ -80,7 +80,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-46";
+    static constexpr char wouff_build_id[]="DEV-36-47";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -275,7 +275,7 @@ namespace big
     static std::atomic_bool g_ghost_missed_start{false};
     static std::atomic_int g_ghost_limit{10};
     static std::atomic_bool g_ghost_height_hud{true};
-    static std::atomic_bool g_ghost_native_mesh{false};
+    static std::atomic_bool g_ghost_native_mesh{true};
     static std::atomic_bool g_ghost_race_cards{true};
     static std::atomic<float> g_ghost_mesh_opacity{.82f};
     static std::atomic_int g_ghost_mesh_status{0},g_ghost_anim_bits{0};
@@ -1988,12 +1988,15 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         const bool requested=g_ghost_native_mesh.load();
         const bool permitted=g_snap.standalone_verified||g_snap.spawn_without_lobby||
             (g_snap.session_gi_valid&&g_snap.hosting_online_session);
-        const bool available=requested&&permitted&&pawn&&pawn->IsLocallyControlled()&&pawn->SkeletalMesh;
+        // A 3D display preference is not a request to render or scan assets
+        // during ordinary play. Prewarm only when playback is requested.
+        const bool wants_visual=g_snap.ghost_status.visible>0||(g_ghost_auto_play_enabled.load()&&g_ghost_pending.load()!=0);
+        const bool available=requested&&wants_visual&&permitted&&pawn&&pawn->IsLocallyControlled()&&pawn->SkeletalMesh;
         if(available)prepare_visual_assets(pawn->SkeletalMesh);
         const bool show=available&&g_snap.ghost_status.visible>0;
         if(!show){
             for(auto& slot:g_native_ghost_slots)remove_visual(slot);
-            g_ghost_mesh_status.store(requested&&!permitted?3:0);return;
+            g_ghost_mesh_status.store(requested&&wants_visual&&!permitted?3:0);return;
         }
         auto* source=pawn->SkeletalMesh;
         if((!g_native_ghost_material&&g_ghost_mesh_opacity.load()<.999f)||!g_native_ghost_idle||!g_native_ghost_asset){
@@ -3344,7 +3347,11 @@ static void snapshot_body()
             g_ghost_cancel_on_assist.store(cancel_on_assist);
         ImGui::TextWrapped("Off by default: assisted attempts still record. They are labelled Assisted and available for manual selection; automatic best ghosts exclude them.");
         bool model=g_ghost_native_mesh.load();
-        if(ImGui::Checkbox("Experimental native 3D character",&model))g_ghost_native_mesh.store(model);
+        int display_mode=model?0:1;
+        if(ImGui::Combo("Ghost display",&display_mode,"3D character\0Simplified marker\0")){
+            model=display_mode==0;g_ghost_native_mesh.store(model);
+        }
+        ImGui::TextDisabled("3D is the default. Falls back to markers if unavailable.");
         const char* model_states[]={"Off / waiting for playback","Native visual mesh active","No compatible translucent material / animation; using markers","Native mesh unavailable in this session","Native visual error; using markers","Discovering loaded visual assets; using markers"};
         ImGui::TextDisabled("%s",model_states[std::clamp(g_ghost_mesh_status.load(),0,5)]);
         if(model){const int bits=g_ghost_anim_bits.load();ImGui::TextDisabled("Animations: Idle %s | Run %s | Jump %s | Fall %s",bits&1?"OK":"...",bits&2?"OK":"...",bits&4?"OK":"...",bits&8?"OK":"...");}
