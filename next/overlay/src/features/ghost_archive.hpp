@@ -53,6 +53,51 @@ inline double legacy_ghost_heading(double current,double dx,double dy,double dt,
     const auto target=std::atan2(dy,dx)*(180./3.14159265358979323846)+mesh_offset;
     return smooth_ghost_yaw(current,target,dt);
 }
+// Local mesh playback classification. Repeated snapshots with the same
+// clock value retain the last motion state instead of flickering back to idle.
+enum class ghost_anim_kind { idle, run, rise, fall };
+struct ghost_motion_state {
+    double horizontal=0.,vertical=0.;
+    ghost_anim_kind kind=ghost_anim_kind::idle;
+    void observe(double dx,double dy,double dz,double dt,bool cut) noexcept {
+        if(cut){horizontal=vertical=0.;kind=ghost_anim_kind::idle;return;}
+        if(!std::isfinite(dt)||dt<=0.||!std::isfinite(dx)||!std::isfinite(dy)||!std::isfinite(dz))return;
+        horizontal=std::hypot(dx,dy)/dt;vertical=dz/dt;
+        if(vertical>260.)kind=ghost_anim_kind::rise;
+        else if(vertical< -260.)kind=ghost_anim_kind::fall;
+        else if(horizontal>(kind==ghost_anim_kind::run?65.:110.))kind=ghost_anim_kind::run;
+        else kind=ghost_anim_kind::idle;
+    }
+};
+inline int ghost_animation_score(std::string name,ghost_anim_kind kind){
+    for(auto& c:name)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
+    const auto has=[&](std::string_view word){return name.find(word)!=std::string::npos;};
+    if(has("additive")||has("aim")||has("montage")||has("transition")||has("ragdoll")||has("death")||has("hurt")||has("knock")||
+       has("turn")||has("pivot")||has("stop")||has("land")||has("rootmotion"))return 0;
+    const bool loop=has("loop"),forward=has("_f")||has("forward");
+    if(kind==ghost_anim_kind::idle){
+        if(name=="a_m_idle")return 1000;
+        return has("idle")&&!has("walk")&&!has("run")&&!has("jump")?(loop?100:70):0;
+    }
+    if(kind==ghost_anim_kind::run){
+        if(name=="als_n_run_f"||name=="a_m_run"||name=="a_m_run_f")return 1000;
+        if(has("start")||has("back")||has("left")||has("right")||has("_b_")||has("_l_")||has("_r_"))return 0;
+        if(has("run")||has("jog")||has("sprint"))return 200+(forward?40:0)+(loop?20:0);
+        if(has("walk")&&!has("idle"))return 50+(forward?20:0);
+        return 0;
+    }
+    if(kind==ghost_anim_kind::rise){
+        if(name=="als_n_jumploop"||name=="a_m_jump_loop")return 1000;
+        if(has("jump")&&!has("fall"))return loop?240:65;
+        if(has("air")&&loop)return 80;
+        return 0;
+    }
+    if(name=="als_n_fallloop"||name=="a_m_fall_loop")return 1000;
+    if(has("fall"))return loop?240:65;
+    if(has("air")&&loop)return 80;
+    if(has("jump")&&loop)return 40;
+    return 0;
+}
 inline bool valid_ghost_token(std::string_view s,std::size_t max=96) {
     if(s.empty()||s.size()>max)return false;
     return std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'||c=='-';});

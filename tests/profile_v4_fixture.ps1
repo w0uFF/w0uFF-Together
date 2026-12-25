@@ -18,6 +18,8 @@ try {
         Check ($errors.Count -eq 0) "production $script parses"
         Copy-Item $path (Join-Path $kit $script)
     }
+    $launcherText=Get-Content -Raw (Join-Path $source 'Start-Wouff-Profile.ps1')
+    Check ($launcherText.Contains('Check for updates') -and $launcherText.Contains('Vanilla (all off)')) 'manual update and Vanilla controls present'
     Copy-Item (Join-Path $source 'Start-Wouff-Profile.bat') $kit
     # Public fixture only: substitute synthetic assets and their digests into
     # temporary test copies. Production scripts and owner PAKs are untouched.

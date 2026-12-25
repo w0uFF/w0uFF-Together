@@ -99,4 +99,14 @@ int main(){
     auto midpoint=ghost_sample(*pitch_run,67561);assert(!midpoint); // too large a sampling gap
     named.poses.back().elapsed_ms=100;auto smooth=ghost_sample(named,50);assert(smooth&&smooth->pitch==30.);
     named.body_yaw=false;assert(!valid_ghost_run(named));
+    ghost_motion_state motion;
+    motion.observe(55,0,0,.1,false);assert(motion.kind==ghost_anim_kind::run);
+    motion.observe(0,0,0,0,false);assert(motion.kind==ghost_anim_kind::run);
+    motion.observe(0,0,40,.1,false);assert(motion.kind==ghost_anim_kind::rise);
+    motion.observe(0,0,-40,.1,false);assert(motion.kind==ghost_anim_kind::fall);
+    motion.observe(1000,0,0,.1,true);assert(motion.kind==ghost_anim_kind::idle);
+    assert(ghost_animation_score("ALS_N_Run_F",ghost_anim_kind::run)>ghost_animation_score("A_M_Walk",ghost_anim_kind::run));
+    assert(!ghost_animation_score("Run_Stop",ghost_anim_kind::run));
+    assert(!ghost_animation_score("A_M_Idle",ghost_anim_kind::run));
+    assert(ghost_animation_score("Jump_Loop",ghost_anim_kind::rise)>0);
 }

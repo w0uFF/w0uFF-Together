@@ -30,7 +30,7 @@ inline mod_settings training_settings(){
 inline bool valid_mod_settings(const mod_settings& s){
     if(s.feature_mask>63||!std::isfinite(s.fly_speed)||s.fly_speed<100||s.fly_speed>100000||
        (s.race_seconds!=0&&s.race_seconds<60)||s.ghost_limit<1||s.ghost_limit>10||
-       !std::isfinite(s.ghost_opacity)||s.ghost_opacity<.25f||s.ghost_opacity>.95f||!valid_hud_layout(s.hud)||!std::isfinite(s.radius)||s.radius<1||s.radius>5000||
+       !std::isfinite(s.ghost_opacity)||s.ghost_opacity<.10f||s.ghost_opacity>1.f||!valid_hud_layout(s.hud)||!std::isfinite(s.radius)||s.radius<1||s.radius>5000||
        s.segments<1||s.segments>100)return false;
     for(int k:s.action_keys)if(k<1||k>254)return false;
     for(float c:s.color)if(!std::isfinite(c)||c<0||c>1)return false;
