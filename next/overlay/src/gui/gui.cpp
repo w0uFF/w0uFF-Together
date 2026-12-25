@@ -80,8 +80,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-53";
-    static constexpr char wouff_display_build[]="Beta 36-53";
+    static constexpr char wouff_build_id[]="DEV-36-54";
+    static constexpr char wouff_display_build[]="Beta 36-54";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -480,10 +480,14 @@ namespace big
     // Only configuration is saved; Fly activation, teleport requests, recording
     // sessions, elapsed run time and actual game objects are never restored.
     static wouff::settings_profiles g_mod_profiles;
+    static bool g_ghost_auto_best=false,g_ghost_compatible_only=true;
+    static std::atomic_bool g_ghost_profile_restage{false};
+    static std::vector<wouff::ghost_profile_choice> g_ghost_profile_choices;
+    static std::vector<wouff::ghost_profile_choice> capture_ghost_profile_choices();
     static bool g_mod_profiles_loaded=false,g_mod_profiles_writable=true;
     static std::string g_mod_profile_selected="Default",g_mod_profile_applied="Default",g_mod_profile_status;
     static std::filesystem::path mod_profile_file(){
-        return g_file_manager.get_project_file("./settings_profiles_v4.txt").get_path();
+        return g_file_manager.get_project_file("./settings_profiles_v5.txt").get_path();
     }
     static std::array<hotkey*,7> mod_profile_keys(){
         return {{&g_wouff_fly_mode,&g_wouff_freecam_hotkey,&g_wouff_save_current_position,
@@ -499,6 +503,9 @@ namespace big
         s.fly_speed=g_fly_speed.load();s.fly_scroll=g_fly_scroll_adjust.load();s.fly_pitch=g_fly_camera_pitch.load();s.fly_hold=g_fly_hold_mode.load();
         s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();
         s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();s.ghost_cancel_on_assist=g_ghost_cancel_on_assist.load();
+        s.ghost_auto_record=g_ghost_auto_record_enabled.load();s.ghost_auto_play=g_ghost_auto_play_enabled.load();
+        s.ghost_auto_best=g_ghost_auto_best;s.ghost_physical_pose=g_ghost_physical_pose.load();s.ghost_compatible_only=g_ghost_compatible_only;
+        s.ghost_selection=capture_ghost_profile_choices();
         const auto keys=mod_profile_keys();
         for(size_t i=0;i<keys.size();++i)s.action_keys[i]=keys[i]->get_vk_value();
         s.hud=g_hud_layout;s.foot=g_draw_g_pawn_foot_pos;s.hitbox=g_draw_g_pawn_hitbox;s.nearby=g_draw_hitbox_proximity_based;
@@ -522,6 +529,11 @@ namespace big
         g_fly_speed.store(s.fly_speed);g_fly_scroll_adjust.store(s.fly_scroll);g_fly_camera_pitch.store(s.fly_pitch);g_fly_hold_mode.store(s.fly_hold);
         g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);
         g_ghost_native_mesh.store(s.ghost_model);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);g_ghost_mesh_opacity.store(s.ghost_opacity);g_ghost_cancel_on_assist.store(s.ghost_cancel_on_assist);
+        g_ghost_profile_restage.store(true);
+        g_ghost_profile_choices=s.ghost_selection;
+        g_ghost_auto_best=s.ghost_auto_best;g_ghost_compatible_only=s.ghost_compatible_only;
+        g_ghost_auto_record_enabled.store(s.ghost_auto_record);g_ghost_auto_play_enabled.store(s.ghost_auto_play);
+        g_ghost_physical_pose.store(s.ghost_physical_pose);
         const auto keys=mod_profile_keys();
         for(size_t i=0;i<keys.size();++i)keys[i]->set_vk_value(static_cast<uint8_t>(s.action_keys[i]));
         normalize_timer_modifier_keys();
@@ -559,12 +571,9 @@ namespace big
         g_mod_profiles_loaded=true;
         try{
             auto path=mod_profile_file();auto attr=::GetFileAttributesW(path.c_str());
-            if(attr==INVALID_FILE_ATTRIBUTES&&(GetLastError()==ERROR_FILE_NOT_FOUND||GetLastError()==ERROR_PATH_NOT_FOUND)){
-                path=g_file_manager.get_project_file("./settings_profiles_v3.txt").get_path();
-                attr=::GetFileAttributesW(path.c_str());
-                if(attr==INVALID_FILE_ATTRIBUTES&&(GetLastError()==ERROR_FILE_NOT_FOUND||GetLastError()==ERROR_PATH_NOT_FOUND)){
-                    path=g_file_manager.get_project_file("./settings_profiles.txt").get_path();attr=::GetFileAttributesW(path.c_str());
-                }
+            for(const auto* fallback:{"./settings_profiles_v4.txt","./settings_profiles_v3.txt","./settings_profiles.txt"}){
+                if(attr!=INVALID_FILE_ATTRIBUTES||(GetLastError()!=ERROR_FILE_NOT_FOUND&&GetLastError()!=ERROR_PATH_NOT_FOUND))break;
+                path=g_file_manager.get_project_file(fallback).get_path();attr=::GetFileAttributesW(path.c_str());
             }
             if(attr==INVALID_FILE_ATTRIBUTES){
                 const auto error=::GetLastError();
@@ -2165,12 +2174,16 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         }
         if(!world)return;
         const bool requested=g_ghost_native_mesh.load();
-        const bool permitted=g_snap.standalone_verified||g_snap.spawn_without_lobby||
-            (g_snap.session_gi_valid&&g_snap.hosting_online_session);
+        // SoloPlay may use a local authority world without setting either
+        // Steam host metadata or SpawnWithoutLobby. This is purely visual;
+        // never change the independent Race/teleport authority gates.
+        const bool local=pawn&&pawn->IsLocallyControlled();
+        const bool permitted=wouff::ghost_visual_session_allowed(local,local&&pawn->HasAuthority(),
+            g_snap.standalone_verified,g_snap.spawn_without_lobby,g_snap.session_gi_valid&&g_snap.hosting_online_session);
         // A 3D display preference is not a request to render or scan assets
         // during ordinary play. Prewarm only when playback is requested.
         const bool wants_visual=g_snap.ghost_status.visible>0||(g_ghost_auto_play_enabled.load()&&g_ghost_pending.load()!=0);
-        const bool available=requested&&wants_visual&&permitted&&pawn&&pawn->IsLocallyControlled()&&pawn->SkeletalMesh;
+        const bool available=requested&&wants_visual&&permitted&&pawn&&pawn->SkeletalMesh;
         if(available)prepare_visual_assets(pawn->SkeletalMesh);
         const bool show=available&&g_snap.ghost_status.visible>0;
         if(!show){
@@ -2300,7 +2313,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const bool live=world&&game&&wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished);
             g_ghost_native_live.store(live);
             static bool automatic_pending=false;
-            const bool automatic_record=g_ghost_auto_record_enabled.load(),automatic_play=g_ghost_auto_play_enabled.load();
+            const bool profile_ready=!g_ghost_profile_restage.load();
+            const bool automatic_record=profile_ready&&g_ghost_auto_record_enabled.load(),automatic_play=profile_ready&&g_ghost_auto_play_enabled.load();
             const int automatic_command=wouff::automatic_ghost_command(automatic_record,automatic_play);
             const bool automatic_enabled=automatic_command!=0;
             if(automatic_pending&&!live&&automatic_enabled&&g_ghost_prearm.pending()!=automatic_command)
@@ -3142,8 +3156,6 @@ static void snapshot_body()
         std::filesystem::file_time_type modified{};bool legacy_invalid=false;
     };
     static std::vector<ghost_candidate_t> g_ghost_candidates;
-    static bool g_ghost_auto_best=false;
-    static bool g_ghost_compatible_only=true;
     static constexpr size_t ghost_preview_limit=128;
 
     // File operations run only on the UI side; all paths are local app-owned
@@ -3310,6 +3322,41 @@ static void snapshot_body()
         }catch(...){g_ghost_archive_status="Could not validate selected ghost files; previous bank retained.";return false;}
     }
 
+    static std::vector<wouff::ghost_profile_choice> capture_ghost_profile_choices(){
+        if(g_ghost_profile_restage.load())return g_ghost_profile_choices;
+        std::vector<wouff::ghost_profile_choice> saved;
+        for(const auto& c:g_ghost_candidates)if(c.selected&&saved.size()<wouff::ghost_max_active)
+            saved.push_back({c.preview.map_key,c.preview.build_key,c.preview.label});
+        return saved;
+    }
+    static void restore_ghost_profile_choices(const game_snapshot_t& snapshot){
+        if(!g_ghost_profile_restage.load()||g_ghost_native_live.load())return;
+        using S=wouff::ghost_state;const auto state=snapshot.ghost_status.state;
+        if(state==S::armed_record||state==S::armed_play||state==S::running_record||state==S::running_play)return;
+        // Never start from a previous profile's staged bank.
+        if(!g_ghost_session.replace_bank({},true))return;
+        if(!scan_ghost_candidates(false)){
+            g_ghost_archive_status="Could not restore saved ghost selection; no previous ghosts will play.";
+            g_ghost_profile_restage.store(false);return;
+        }
+        size_t restored=0;
+        for(auto& c:g_ghost_candidates){
+            const wouff::ghost_profile_choice id{c.preview.map_key,c.preview.build_key,c.preview.label};
+            c.selected=restored<wouff::ghost_max_active&&std::find(g_ghost_profile_choices.begin(),g_ghost_profile_choices.end(),id)!=g_ghost_profile_choices.end();
+            if(c.selected)++restored;
+        }
+        const bool missing=restored!=g_ghost_profile_choices.size();
+        if(g_ghost_auto_play_enabled.load()&&!missing){
+            if(!prepare_ghost_bank(snapshot,g_ghost_auto_record_enabled.load())){
+                g_ghost_session.replace_bank({},true);
+                g_ghost_archive_status="Saved ghost settings restored; select available archives before GO.";
+            }
+        }else if(missing){
+            g_ghost_archive_status="Some saved ghosts are missing; review the restored selection before playback.";
+        }
+        g_ghost_profile_choices.clear();
+        g_ghost_profile_restage.store(false);
+    }
     static void save_completed_ghost(uint64_t completion,bool retry=false){
         if(!completion||(!retry&&completion==g_ghost_attempted))return;
         g_ghost_attempted=completion;
@@ -3654,8 +3701,8 @@ static void snapshot_body()
         if(active)ImGui::EndDisabled();
         if(!active&&selection_changed&&(auto_record||auto_play)){
             if(!prepare_ghost_bank(snapshot,auto_record)&&auto_play){
-                g_ghost_auto_play_enabled.store(false);
-                // Keep recording if requested, but never silently play a stale selection.
+                // Keep the user's preference and recording; never reuse stale playback.
+                g_ghost_session.replace_bank({},true);
             }
         }
         if(state==S::running_record){
@@ -4318,13 +4365,14 @@ static void snapshot_body()
         ensure_mod_profiles_loaded();flush_hud_layout();
         if(s_snap_valid){
             save_completed_ghost(s_snap.ghost_status.completion);
+            restore_ghost_profile_choices(s_snap);
             static uint64_t restaged_completion=0;
             const auto completion=s_snap.ghost_status.completion;
             if(completion&&restaged_completion!=completion&&(g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load())&&!g_ghost_native_live.load()&&
                 (s_snap.ghost_status.state==wouff::ghost_state::saved||s_snap.ghost_status.state==wouff::ghost_state::saved_prefix||s_snap.ghost_status.state==wouff::ghost_state::stopped)){
                 restaged_completion=completion;
                 // Manual mode pins the chosen file(s); automatic mode re-ranks after saving.
-                if(!prepare_ghost_bank(s_snap,g_ghost_auto_record_enabled.load()))g_ghost_auto_play_enabled.store(false);
+                if(!prepare_ghost_bank(s_snap,g_ghost_auto_record_enabled.load()))g_ghost_session.replace_bank({},true);
             }
         }
 

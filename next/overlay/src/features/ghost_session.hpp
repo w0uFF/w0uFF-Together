@@ -5,6 +5,10 @@
 #include <mutex>
 #include <utility>
 namespace wouff {
+// Only gate visual rendering; never use this to authorize gameplay changes.
+inline bool ghost_visual_session_allowed(bool local,bool authority,bool standalone,bool solo_start,bool steam_host) noexcept{
+    return local&&(authority||standalone||solo_start||steam_host);
+}
 enum class ghost_state { idle, armed_record, armed_play, running_record, running_play, saved, saved_prefix, stopped, cancelled, incompatible, invalid };
 struct ghost_context {
     int world=-1,pawn=-1,mode=-1;

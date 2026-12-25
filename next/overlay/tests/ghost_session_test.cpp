@@ -2,6 +2,12 @@
 #include <cassert>
 using namespace wouff;
 int main(){
+    assert(ghost_visual_session_allowed(true,true,false,false,false)); // true solo without lobby flags
+    assert(ghost_visual_session_allowed(true,false,false,true,false)); // solo-start metadata
+    assert(ghost_visual_session_allowed(true,false,false,false,true)); // private lobby host
+    assert(!ghost_visual_session_allowed(true,false,false,false,false)); // remote client unless allowed later
+    assert(!ghost_visual_session_allowed(false,true,true,true,true)); // never remote pawn
+
     ghost_prearm waiting;
     waiting.request(1,false);
     assert(waiting.observe(false,false,100)==0&&waiting.pending()==1);

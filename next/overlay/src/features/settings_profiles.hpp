@@ -1,6 +1,8 @@
 #pragma once
 #include "hud_placement.hpp"
 #include <array>
+#include <algorithm>
+#include <string_view>
 #include <cmath>
 #include <iomanip>
 #include <locale>
@@ -8,6 +10,14 @@
 #include <string>
 #include <vector>
 namespace wouff {
+struct ghost_profile_choice {
+    std::string map,build,label;
+    bool operator==(const ghost_profile_choice&)const=default;
+};
+inline bool valid_profile_ghost_token(std::string_view token) noexcept{
+    if(token.empty()||token.size()>96)return false;
+    return std::all_of(token.begin(),token.end(),[](char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-';});
+}
 struct mod_settings {
     // feature gates are indexed by the registry; no transient action state.
     unsigned feature_mask=0;
@@ -16,6 +26,8 @@ struct mod_settings {
     float fly_speed=600.f;
     int race_seconds=0,ghost_limit=10;
     bool ghost_model=true,ghost_height=true,ghost_cards=true,ghost_cancel_on_assist=false;float ghost_opacity=.82f;
+    bool ghost_auto_record=false,ghost_auto_play=false,ghost_auto_best=false,ghost_physical_pose=false,ghost_compatible_only=true;
+    std::vector<ghost_profile_choice> ghost_selection;
     std::array<int,7> action_keys{{'N',118,'Z','Q',119,33,34}};
     hud_layout_settings hud{};
     bool foot=false,hitbox=false,nearby=false;
@@ -25,13 +37,18 @@ struct mod_settings {
 };
 inline mod_settings training_settings(){
     mod_settings s;s.feature_mask=(1u<<0)|(1u<<2);
-    s.input=true;s.timer=true;s.splits=true;return s;
+    s.input=true;s.timer=true;s.splits=true;s.ghost_auto_record=true;return s;
 }
 inline bool valid_mod_settings(const mod_settings& s){
     if(s.feature_mask>63||!std::isfinite(s.fly_speed)||s.fly_speed<100||s.fly_speed>100000||
        (s.race_seconds!=0&&s.race_seconds<60)||s.ghost_limit<1||s.ghost_limit>10||
        !std::isfinite(s.ghost_opacity)||s.ghost_opacity<.10f||s.ghost_opacity>1.f||!valid_hud_layout(s.hud)||!std::isfinite(s.radius)||s.radius<1||s.radius>5000||
        s.segments<1||s.segments>100)return false;
+    if(s.ghost_selection.size()>10)return false;
+    for(size_t i=0;i<s.ghost_selection.size();++i){const auto& g=s.ghost_selection[i];
+        if(!valid_profile_ghost_token(g.map)||!valid_profile_ghost_token(g.build)||!valid_profile_ghost_token(g.label)||
+           std::find(s.ghost_selection.begin(),s.ghost_selection.begin()+i,g)!=s.ghost_selection.begin()+i)return false;
+    }
     for(int k:s.action_keys)if(k<1||k>254)return false;
     for(float c:s.color)if(!std::isfinite(c)||c<0||c>1)return false;
     return true;
@@ -80,7 +97,7 @@ struct settings_profiles {
 inline bool write_settings_profiles(std::ostream& out,const settings_profiles& p){
     if(!p.contains(p.startup)||p.entries.size()>4096)return false;
     out.imbue(std::locale::classic());out<<std::setprecision(9);
-    out<<"WOUFF_SETTINGS_V4 "<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
+    out<<"WOUFF_SETTINGS_V5 "<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
     for(const auto& e:p.entries){
         const auto& s=e.settings;
         if(!valid_profile_name(e.name)||p.builtin(e.name)||!valid_mod_settings(s))return false;
@@ -91,6 +108,8 @@ inline bool write_settings_profiles(std::ostream& out,const settings_profiles& p
         out<<' '<<s.foot<<' '<<s.hitbox<<' '<<s.nearby<<' '<<s.radius<<' '<<s.segments;
         for(auto c:s.color)out<<' '<<c;
         out<<' '<<s.ghost_model<<' '<<s.ghost_height<<' '<<s.ghost_cards<<' '<<s.ghost_opacity<<' '<<s.ghost_cancel_on_assist;
+        out<<' '<<s.ghost_auto_record<<' '<<s.ghost_auto_play<<' '<<s.ghost_auto_best<<' '<<s.ghost_physical_pose<<' '<<s.ghost_compatible_only<<' '<<s.ghost_selection.size();
+        for(const auto& g:s.ghost_selection)out<<' '<<g.map<<' '<<g.build<<' '<<g.label;
         out<<'\n';
     }
     return out.good();
@@ -99,7 +118,7 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
     std::string bytes;char c;while(source.get(c)){if(bytes.size()>=2*1024*1024)return {};bytes+=c;}if(!source.eof())return {};
     std::istringstream in(bytes);in.imbue(std::locale::classic());
     settings_profiles p;std::string magic;size_t n=0;
-    if(!(in>>magic>>std::quoted(p.startup)>>n)||(magic!="WOUFF_SETTINGS_V1"&&magic!="WOUFF_SETTINGS_V2"&&magic!="WOUFF_SETTINGS_V3"&&magic!="WOUFF_SETTINGS_V4")||n>4096)return {};
+    if(!(in>>magic>>std::quoted(p.startup)>>n)||(magic!="WOUFF_SETTINGS_V1"&&magic!="WOUFF_SETTINGS_V2"&&magic!="WOUFF_SETTINGS_V3"&&magic!="WOUFF_SETTINGS_V4"&&magic!="WOUFF_SETTINGS_V5")||n>4096)return {};
     for(size_t i=0;i<n;++i){
         std::string name;mod_settings s;
         if(!(in>>std::quoted(name)>>s.feature_mask>>s.input>>s.minimap>>s.timer>>s.splits>>
@@ -107,11 +126,15 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
         for(auto& k:s.action_keys)if(!(in>>k))return {};
         for(auto v:{&s.hud.input,&s.hud.race,&s.hud.ghost,&s.hud.timer})if(!(in>>v->custom>>v->horizontal>>v->vertical))return {};
         if(magic!="WOUFF_SETTINGS_V1"){auto& v=s.hud.coordinates;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
-        if(magic=="WOUFF_SETTINGS_V3"||magic=="WOUFF_SETTINGS_V4"){auto& v=s.hud.race_cards;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
+        if(magic=="WOUFF_SETTINGS_V3"||magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5"){auto& v=s.hud.race_cards;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
         if(!(in>>s.foot>>s.hitbox>>s.nearby>>s.radius>>s.segments))return {};
         for(auto& color:s.color)if(!(in>>color))return {};
-        if((magic=="WOUFF_SETTINGS_V3"||magic=="WOUFF_SETTINGS_V4")&&!(in>>s.ghost_model>>s.ghost_height>>s.ghost_cards>>s.ghost_opacity))return {};
-        if(magic=="WOUFF_SETTINGS_V4"&&!(in>>s.ghost_cancel_on_assist))return {};
+        if((magic=="WOUFF_SETTINGS_V3"||magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5")&&!(in>>s.ghost_model>>s.ghost_height>>s.ghost_cards>>s.ghost_opacity))return {};
+        if((magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5")&&!(in>>s.ghost_cancel_on_assist))return {};
+        if(magic=="WOUFF_SETTINGS_V5"){
+            size_t count=0;if(!(in>>s.ghost_auto_record>>s.ghost_auto_play>>s.ghost_auto_best>>s.ghost_physical_pose>>s.ghost_compatible_only>>count)||count>10)return {};
+            for(size_t j=0;j<count;++j){ghost_profile_choice g;if(!(in>>g.map>>g.build>>g.label))return {};s.ghost_selection.push_back(std::move(g));}
+        }
         if(!p.upsert(name,s,false))return {};
     }
     std::string rest;if(in>>rest||!p.contains(p.startup))return {};
