@@ -14,7 +14,7 @@ Record, share and compete against up to sixteen 3D ghosts, unlock native Race Mo
 [![Development](https://img.shields.io/badge/Status-Active%20development-f59e0b?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
 
 <p align="center">
-  <a href="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/WouffTogether-Setup-0.9.1-beta.6.exe"><img src="docs/download-windows.svg" alt="Download Wouff Together for Windows" width="370"></a>
+  <a href="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/WouffTogether-Setup-0.9.1-beta.7.exe"><img src="docs/download-windows.svg" alt="Download Wouff Together for Windows" width="370"></a>
   &nbsp;
   <a href="#installation"><img src="docs/installation-guide.svg" alt="Open the installation guide" width="250"></a>
 </p>
@@ -30,30 +30,30 @@ Record, share and compete against up to sixteen 3D ghosts, unlock native Race Mo
 
 ### Recommended download — full Windows setup
 
-**[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/WouffTogether-Setup-0.9.1-beta.6.exe)** · 0.9.1-beta.6 · Windows x64 / DirectX 12. The recommended EXE and the legacy updater-compatible EXE are byte-identical. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
+**[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/WouffTogether-Setup-0.9.1-beta.7.exe)** · 0.9.1-beta.7 · Windows x64 / DirectX 12. The recommended EXE and the legacy updater-compatible EXE are byte-identical. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
 
 ### Alternative / manual downloads
 
-**Public beta: [0.9.1-beta.6](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-64).** All release assets listed below have been uploaded and checksum-verified.
+**Public beta: [0.9.1-beta.7](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-65).** All release assets listed below have been uploaded and checksum-verified.
 
 | File / package | What it does | Download |
 | :--- | :--- | :--- |
-| **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/d3d12.dll) |
-| **Race Unlock PAK** | Unlocks Race Mode for one to four players (solo, 1v1, 2v1 and 2v2). | [Download Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/ChainedTogether-Race-1to4-GPT_P.pak) |
-| **GPT Strict Revert PAK** | Exact pre-update jump-trace behavior, without map-specific exceptions. | [Download GPT Strict Revert PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak) |
-| **JnkProd (Claude) B-Hop PAK** | Legacy B-Hop with additional collision validation on "The Corporate Ladder" (the new map). Choose one B-Hop PAK, not both. | [Download JnkProd PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/JnkProd-BHop_P.pak) |
-| **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/SHA256SUMS.txt) |
-| **`rebuilt-source.zip`** | Corresponding GPL source for the native public build. | [Download source](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/rebuilt-source.zip) |
+| **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/d3d12.dll) |
+| **Race Unlock PAK** | Unlocks Race Mode for one to four players (solo, 1v1, 2v1 and 2v2). | [Download Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/ChainedTogether-Race-1to4-GPT_P.pak) |
+| **GPT Strict Revert PAK** | Exact pre-update jump-trace behavior, without map-specific exceptions. | [Download GPT Strict Revert PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak) |
+| **JnkProd (Claude) B-Hop PAK** | Legacy B-Hop with additional collision validation on "The Corporate Ladder" (the new map). Choose one B-Hop PAK, not both. | [Download JnkProd PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/JnkProd-BHop_P.pak) |
+| **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/SHA256SUMS.txt) |
+| **`rebuilt-source.zip`** | Corresponding GPL source for the native public build. | [Download source](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/rebuilt-source.zip) |
 
 [**View all releases and previous versions →**](https://github.com/w0uFF/w0uFF-Together/releases)
 
 ## Features
 
-The following describes **0.9.1-beta.6**. See its release notes for verified checks and features still awaiting in-game feedback.
+The following describes **0.9.1-beta.7**. See its release notes for verified checks and features still awaiting in-game feedback.
 
 | Area | Features |
 | :--- | :--- |
-| **Race Mode** | Unlock native Race Mode for 1–4 players (solo, 1v1, 2v1, 2v2); adjustable countdown in hosted Race and Training Solo Race; Training Solo settings available before character possession (menu access awaiting playtest); optional Race height map. |
+| **Race Mode** | Unlock native Race Mode for 1–4 players (solo, 1v1, 2v1, 2v2); adjustable countdown in hosted Race and Training Solo Race; Training Solo settings available before character possession (menu access awaiting playtest); optional height minimap visible only during active Race gameplay. |
 | **Ghost practice** | Record and race up to sixteen personal or imported ghosts, with animated 3D characters, live height comparisons and a shareable run library. |
 | **Speedrun tools** | Independent real-time stopwatch synchronized to the native start, optional map-specific automatic splits, separate game timer comparison, LiveSplit import/export and adjustable hotkeys. |
 | **Training** | Saved positions, repeatable cuts and a native checkpoint browser. |
@@ -77,9 +77,9 @@ Ghosts play only on the matching map, game version and starting position. Offici
 
 ### Option A — Full setup (recommended)
 
-[**Download Wouff Together 0.9.1-beta.6 (.EXE)**](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/WouffTogether-Setup-0.9.1-beta.6.exe) · [SHA-256 checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/SHA256SUMS.txt)
+[**Download Wouff Together 0.9.1-beta.7 (.EXE)**](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/WouffTogether-Setup-0.9.1-beta.7.exe) · [SHA-256 checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/SHA256SUMS.txt)
 
-1. Close Chained Together and run the [setup EXE](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/WouffTogether-Setup-0.9.1-beta.6.exe).
+1. Close Chained Together and run the [setup EXE](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/WouffTogether-Setup-0.9.1-beta.7.exe).
 2. Run **Install / Update**. The installer locates Steam and the game, verifies its payload, preserves known previous files and configures the startup selector. Steam may close and reopen to apply the launch option.
 3. Start Chained Together from Steam. The selector opens before the game and lets you choose the **DLL**, B-Hop profile and Race Unlock independently.
 4. Choose **Play**. Press **Insert** in-game to open Practice Studio.
@@ -89,7 +89,7 @@ Ghosts play only on the matching map, game version and starting position. Offici
 ### Option B — DLL only
 
 1. Close the game.
-2. Download [`d3d12.dll`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/d3d12.dll) and [`SHA256SUMS.txt`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/SHA256SUMS.txt).
+2. Download [`d3d12.dll`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/d3d12.dll) and [`SHA256SUMS.txt`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/SHA256SUMS.txt).
 3. In Steam, open **Chained Together → Properties → Installed Files → Browse**.
 4. Open `ChainedTogether\Binaries\Win64` inside the installation directory. Back up any existing DLL of the same name before copying the downloaded file.
 5. Launch with the Steam launch option `-dx12` and press **Insert**.
@@ -113,9 +113,9 @@ A matching hash verifies integrity, not trustworthiness. Do not ignore a securit
 
 Choose the component you want:
 
-- [Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/ChainedTogether-Race-1to4-GPT_P.pak)
-- [GPT Strict Revert B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak)
-- [JnkProd (Claude) B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-64/JnkProd-BHop_P.pak)
+- [Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/ChainedTogether-Race-1to4-GPT_P.pak)
+- [GPT Strict Revert B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak)
+- [JnkProd (Claude) B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-65/JnkProd-BHop_P.pak)
 
 Close the game, place the selected published `*_P.pak` under `ChainedTogether\Content\Paks`, and restart. Race and B-Hop are independent components. Install **only one** B-Hop variant at a time; Vanilla means no B-Hop override. The PAKs do not provide the native Practice Studio menu. Do not mix unknown or mismatched PAK versions.
 
