@@ -70,7 +70,7 @@ The following describes the **current development edition**, not a promise that 
 
 ### Option A — Full setup (recommended)
 
-[**Download WouffTogether-Setup-DEV-36-53.exe**](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-DEV-36-53.exe) · [SHA-256 checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/SHA256SUMS.txt)
+[**Download Wouff Together Beta 36-53 (.EXE)**](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-DEV-36-53.exe) · [SHA-256 checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/SHA256SUMS.txt)
 
 1. Close Chained Together and run the [setup EXE](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-53/WouffTogether-Setup-DEV-36-53.exe).
 2. Run **Install / Update**. The installer locates Steam and the game, verifies its payload, preserves known previous files and configures the startup selector. Steam may close and reopen to apply the launch option.
