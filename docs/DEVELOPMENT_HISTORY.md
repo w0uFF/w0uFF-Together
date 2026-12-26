@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.15 — Full Reset Loading Status
+
+- A centered animated loading panel remains on rendered frames until the native character-selection lobby is visible. The full-reset travel, manual Play and original confirmation remain unchanged.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51985933179) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51985938417) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51985944140) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-73). In-game visual handoff still requires validation.
+
 ## 0.9.1-beta.14 — Simplified Full Reset
 
 - Single native Reset Game action reloads the map and returns to character selection; the player starts the next run with Play. Removes the redundant second button and automatic launch logic, maps legacy reset behavior to the full reload, preserves the original confirmation dialogue, releases the loading screen at lobby arrival and keeps the original reset opt-out.
