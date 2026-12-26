@@ -65,3 +65,6 @@ DEV-36-80	27499314	6041bbf883fdcc86cb5db0bdbb7fa835dd0dd31832514f7026f05127880ab
 # WOUFF_PUBLIC_VERSION	DEV-36-81	0.9.2-beta.3
 # WOUFF_UPDATE_SUMMARY	DEV-36-81	Clear timing history: choose Original map, Corporate Ladder or Both maps, then confirm. | Independent backups preserve split routes; no other map is affected.
 DEV-36-81	27499314	1ef768ba737002f93a433c0140439b8972c95cb31fee4a03a67777171ae4af4f	96c9a279f90eb36689dc9f655557fe6f2b563b13b5eb0a98e02b952baf907ef8	2868744
+# WOUFF_PUBLIC_VERSION	DEV-36-82	0.9.2-beta.4
+# WOUFF_UPDATE_SUMMARY	DEV-36-82	Discord Rich Presence: opt-in live map, mode, party, height, run peak, timer and FLYING flag. | No extra login; turn it off anytime in Settings/Config.
+DEV-36-82	27499314	219dfd6f66009791222cf711a652d8b443a013749bc7b5a0ebd10c3fa4166871	7dbbd86a7e9f87a148558408970390c77adf0451dc8d93a51b4aba0d708a791f	2884084

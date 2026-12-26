@@ -2,6 +2,13 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.2-beta.4 — Discord Rich Presence
+
+- Chained Together Speedrun Rich Presence: map, game mode, group, current height, run peak, native run elapsed or Race countdown, active FLYING flag and assisted training status.
+- Explicit one-time choice, saved independently of gameplay presets; Discord privacy remains controlled by the local client. The mod uses only local documented RPC and the game process ID. No server, login, account IDs, names or invite secrets.
+- Model tests validate peak/reset, timing and player counts; Windows CI exercises framed handshake, READY, activity acknowledgement, ping/pong and clearing with a mock pipe.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52011304039) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52011312207) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52011321336) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52011327426) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-82). Real Discord visibility requires in-game verification.
+
 ## 0.9.2-beta.3 — Clear timing history scope
 
 - Choose Original map, The Corporate Ladder or Both maps with one click, then confirm the explicit choice. No intermediate checkbox or submit.

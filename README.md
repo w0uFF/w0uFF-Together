@@ -14,7 +14,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 [![Development](https://img.shields.io/badge/Status-Active%20development-f59e0b?style=flat-square)](https://github.com/w0uFF/w0uFF-Together/releases)
 
 <p align="center">
-  <a href="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/WouffTogether-Setup-0.9.2-beta.3.exe"><img src="docs/download-windows.svg" alt="Download Wouff Together for Windows" width="370"></a>
+  <a href="https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/WouffTogether-Setup-0.9.2-beta.4.exe"><img src="docs/download-windows.svg" alt="Download Wouff Together for Windows" width="370"></a>
   &nbsp;
   <a href="#installation"><img src="docs/installation-guide.svg" alt="Open the installation guide" width="250"></a>
 </p>
@@ -30,26 +30,26 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ### Recommended download — full Windows setup
 
-**[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/WouffTogether-Setup-0.9.2-beta.3.exe)** · 0.9.2-beta.3 · Windows x64 / DirectX 12. The recommended EXE and the legacy updater-compatible EXE are byte-identical. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
+**[Download the full installer (.EXE)](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/WouffTogether-Setup-0.9.2-beta.4.exe)** · 0.9.2-beta.4 · Windows x64 / DirectX 12. The recommended EXE and the legacy updater-compatible EXE are byte-identical. The recommended setup includes the core DLL, startup launcher and optional PAK profiles. Close the game, run Install / Update, then launch from Steam.
 
 ### Alternative / manual downloads
 
-**Public beta: [0.9.2-beta.3](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-81).** All release assets listed below have been uploaded and checksum-verified.
+**Public beta: [0.9.2-beta.4](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-82).** All release assets listed below have been uploaded and checksum-verified.
 
 | File / package | What it does | Download |
 | :--- | :--- | :--- |
-| **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/d3d12.dll) |
-| **Race Unlock PAK** | Unlocks Race Mode for one to four players (solo, 1v1, 2v1 and 2v2). | [Download Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/ChainedTogether-Race-1to4-GPT_P.pak) |
-| **GPT Strict Revert PAK** | Exact pre-update jump-trace behavior, without map-specific exceptions. | [Download GPT Strict Revert PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak) |
-| **JnkProd (Claude) B-Hop PAK** | Legacy B-Hop with additional collision validation on "The Corporate Ladder" (the new map). Choose one B-Hop PAK, not both. | [Download JnkProd PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/JnkProd-BHop_P.pak) |
-| **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/SHA256SUMS.txt) |
-| **`rebuilt-source.zip`** | Corresponding GPL source for the native public build. | [Download source](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/rebuilt-source.zip) |
+| **`d3d12.dll`** | Core native Practice Studio: menu, practice tools, timer and visual overlays. Manual installation; does not include the startup launcher or independent PAKs. | [Download DLL](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/d3d12.dll) |
+| **Race Unlock PAK** | Unlocks Race Mode for one to four players (solo, 1v1, 2v1 and 2v2). | [Download Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/ChainedTogether-Race-1to4-GPT_P.pak) |
+| **GPT Strict Revert PAK** | Exact pre-update jump-trace behavior, without map-specific exceptions. | [Download GPT Strict Revert PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak) |
+| **JnkProd (Claude) B-Hop PAK** | Legacy B-Hop with additional collision validation on "The Corporate Ladder" (the new map). Choose one B-Hop PAK, not both. | [Download JnkProd PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/JnkProd-BHop_P.pak) |
+| **`SHA256SUMS.txt`** | Integrity checks for the exact published files. | [Download checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/SHA256SUMS.txt) |
+| **`rebuilt-source.zip`** | Corresponding GPL source for the native public build. | [Download source](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/rebuilt-source.zip) |
 
 [**View all releases and previous versions →**](https://github.com/w0uFF/w0uFF-Together/releases)
 
 ## Features
 
-The following describes **0.9.2-beta.3**. The Ghost library now supports an optional minimum height or duration for saved recordings, favorites and automatic cleanup. Named profiles use individual JSON files. The DirectX 12 GUI uses the game's backbuffer format and caps fully opaque GUI colors at alpha 254 for AMD compatibility; AMD in-game verification is pending. See the release notes for verified checks.
+The following describes **0.9.2-beta.4**. The Ghost library now supports an optional minimum height or duration for saved recordings, favorites and automatic cleanup. Named profiles use individual JSON files. The DirectX 12 GUI uses the game's backbuffer format and caps fully opaque GUI colors at alpha 254 for AMD compatibility; AMD in-game verification is pending. See the release notes for verified checks.
 
 | Area | Features |
 | :--- | :--- |
@@ -89,7 +89,7 @@ Use **Save recordings only if** in the Ghosts menu to save every run (default), 
 
 ### LiveSplit and automatic timing saves
 
-The redesigned **Speedrun** page puts Run controls first (Start, Split, Stop, Reset). The timer still starts automatically with the native game, passes automatically configured gates, and stops at the last split. Reset returns the clock to zero until the next native or manual start. Choose either official map in the lobby's Split plan section, without starting a game. Import, Load, Save and Export are directly available even if the split HUD is disabled. Switching maps preserves each map's draft; imports save the selected map's local plan by default. Manual controls are locked during active attempts with an explanatory status. The comparison table, attempt count, PB and sum of best precede the collapsible route editor, shortcuts and HUD settings. The HUD continuously displays the next PB target and updates the live delta when the segment starts losing time. Green and red distinguish pace, gold highlights improved segments, and blue marks a new PB. The reference PB is frozen at the start of the attempt so winning deltas stay visible after completion. Between gates, the target countdown is not a measurement of spatial progress. Native IGT is shown separately as a whole-second observation without a misleading RTA-versus-IGT delta. Split deltas appear only when PB comparison data exists. The HUD uses a bounded per-route name column width to keep long checkpoint names readable. Corporate Ladder uses concise route labels, ending with Lightbringer. Legacy names are recognized automatically without changing checkpoint gates or timing history. Clear timing history first offers Original map, The Corporate Ladder or Both maps, then a separate confirmation; each affected plan is backed up and linked LiveSplit files remain read-only.
+The redesigned **Speedrun** page puts Run controls first (Start, Split, Stop, Reset). The timer still starts automatically with the native game, passes automatically configured gates, and stops at the last split. Reset returns the clock to zero until the next native or manual start. Choose either official map in the lobby's Split plan section, without starting a game. Import, Load, Save and Export are directly available even if the split HUD is disabled. Switching maps preserves each map's draft; imports save the selected map's local plan by default. Manual controls are locked during active attempts with an explanatory status. The comparison table, attempt count, PB and sum of best precede the collapsible route editor, shortcuts and HUD settings. The HUD continuously displays the next PB target and updates the live delta when the segment starts losing time. Green and red distinguish pace, gold highlights improved segments, and blue marks a new PB. The reference PB is frozen at the start of the attempt so winning deltas stay visible after completion. Between gates, the target countdown is not a measurement of spatial progress. Native IGT is shown separately as a whole-second observation without a misleading RTA-versus-IGT delta. Split deltas appear only when PB comparison data exists. The HUD uses a bounded per-route name column width to keep long checkpoint names readable. Corporate Ladder uses concise route labels, ending with Lightbringer. Legacy names are recognized automatically without changing checkpoint gates or timing history. Clear timing history first offers Original map, The Corporate Ladder or Both maps, then a separate confirmation; each affected plan is backed up and linked LiveSplit files remain read-only. Optional Discord Rich Presence shares live run stats only after a one-time opt-in. It sends map/mode, player count, current height, run peak, timer and training flag over the local Discord client IPC; no accounts, player names, join secrets or third-party server are used. Disable anytime in Settings/Config.
 
 Auto-save split times is on by default. Imported plans, attempts, best segments and completed personal-best times are saved even when the run is reset or the timer HUD is hidden. Disable the option in Speedrun to stop automatic writes; Save local plan remains available. Import selects a local LiveSplit file asynchronously. A linked file is read-only: the mod saves its own comparisons under practice_splits.
 
@@ -119,9 +119,9 @@ Each named configuration is saved in `ReturnOfModding/Profiles/<name>.json`, wit
 
 ### Option A — Full setup (recommended)
 
-[**Download Wouff Together 0.9.2-beta.3 (.EXE)**](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/WouffTogether-Setup-0.9.2-beta.3.exe) · [SHA-256 checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/SHA256SUMS.txt)
+[**Download Wouff Together 0.9.2-beta.4 (.EXE)**](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/WouffTogether-Setup-0.9.2-beta.4.exe) · [SHA-256 checksums](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/SHA256SUMS.txt)
 
-1. Close Chained Together and run the [setup EXE](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/WouffTogether-Setup-0.9.2-beta.3.exe).
+1. Close Chained Together and run the [setup EXE](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/WouffTogether-Setup-0.9.2-beta.4.exe).
 2. Run **Install / Update**. The installer locates Steam and the game, verifies its payload, preserves known previous files and configures the startup selector. Steam may close and reopen to apply the launch option.
 3. Start Chained Together from Steam. The selector opens before the game and lets you choose the **DLL**, B-Hop profile and Race Unlock independently.
 4. Choose **Play**. Press **Insert** in-game to open Practice Studio.
@@ -131,7 +131,7 @@ Each named configuration is saved in `ReturnOfModding/Profiles/<name>.json`, wit
 ### Option B — DLL only
 
 1. Close the game.
-2. Download [`d3d12.dll`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/d3d12.dll) and [`SHA256SUMS.txt`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/SHA256SUMS.txt).
+2. Download [`d3d12.dll`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/d3d12.dll) and [`SHA256SUMS.txt`](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/SHA256SUMS.txt).
 3. In Steam, open **Chained Together → Properties → Installed Files → Browse**.
 4. Open `ChainedTogether\Binaries\Win64` inside the installation directory. Back up any existing DLL of the same name before copying the downloaded file.
 5. Launch with the Steam launch option `-dx12` and press **Insert**.
@@ -155,9 +155,9 @@ A matching hash verifies integrity, not trustworthiness. Do not ignore a securit
 
 Choose the component you want:
 
-- [Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/ChainedTogether-Race-1to4-GPT_P.pak)
-- [GPT Strict Revert B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak)
-- [JnkProd (Claude) B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-81/JnkProd-BHop_P.pak)
+- [Race Unlock PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/ChainedTogether-Race-1to4-GPT_P.pak)
+- [GPT Strict Revert B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak)
+- [JnkProd (Claude) B-Hop PAK](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-82/JnkProd-BHop_P.pak)
 
 Close the game, place the selected published `*_P.pak` under `ChainedTogether\Content\Paks`, and restart. Race and B-Hop are independent components. Install **only one** B-Hop variant at a time; Vanilla means no B-Hop override. The PAKs do not provide the native Practice Studio menu. Do not mix unknown or mismatched PAK versions.
 
