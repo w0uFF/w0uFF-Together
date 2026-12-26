@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.16 — Race Reset and Launcher Improvements
+
+- Host-only Restart Race reveals the existing native reload button; full map reload, original confirmation, manual Play and countdown/ghost boundaries remain the same. The launcher displays optional plain-text update summaries. Bulk archive selection and export are no longer tied to the 16-ghost playback limit. Removes the custom Loading overlay at the owner’s request.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51989610381) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51989618740) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51989632871) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51989641191) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-74). In-game behavior still requires validation.
+
 ## 0.9.1-beta.15 — Full Reset Loading Status
 
 - A centered animated loading panel remains on rendered frames until the native character-selection lobby is visible. The full-reset travel, manual Play and original confirmation remain unchanged.

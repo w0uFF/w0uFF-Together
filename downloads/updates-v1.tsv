@@ -41,3 +41,6 @@ DEV-36-71	27499314	d9b1fe5ba5a838823e96791b2ba0a9ffbd520f39dfff635dd2a0282d3f71b
 DEV-36-72	27499314	fa490594cd9006c9b592702721439ba1a3eaaf48ac138378d14de804d1f35ad4	96f38bccfe602a4b4d559b762964da556b74c75d5c1458baf409e77198e81200	2824868
 # WOUFF_PUBLIC_VERSION	DEV-36-73	0.9.1-beta.15
 DEV-36-73	27499314	7d098fc627a7886c54b63267f585d6db123442ffc8244acf1225c1ff2f447b6b	4bb793cb5882573287664d29d89eafcf3e7c445024d441117ea7c6547df8bae3	2824304
+# WOUFF_PUBLIC_VERSION	DEV-36-74	0.9.1-beta.16
+# WOUFF_UPDATE_SUMMARY	DEV-36-74	Restart Race: full map reload and return to character selection. | Select all ghosts for export and reversible deletion; 16 playback slots. | Launcher: brief update summaries with Update and Later. | Removed the experimental custom loading overlay.
+DEV-36-74	27499314	bdd1343d4993424270b378f5ef72539357b44cce0986bab136c7a3f495e276fb	0696f6bfdb1fc481e142b5b219b258397cb2df214d1e0d864ef519eb76164ccb	2826428
