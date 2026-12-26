@@ -11,6 +11,7 @@
 #include "features/ghost_legacy_climb.hpp"
 #include "features/practice_splits.hpp"
 #include "features/livesplit_import.hpp"
+#include "features/split_export_windows.hpp"
 #include "features/hud_placement.hpp"
 #include "features/settings_profiles_store.hpp"
 #include "features/ghost_library_policy.hpp"
@@ -87,8 +88,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-76";
-    static constexpr char wouff_display_build[]="0.9.1-beta.18";
+    static constexpr char wouff_build_id[]="DEV-36-77";
+    static constexpr char wouff_display_build[]="0.9.1-beta.19";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -4414,24 +4415,45 @@ static void snapshot_body()
             return wouff::write_split_plan(a,view.plan)&&wouff::write_split_plan(b,*saved)&&a.str()==b.str();
         }catch(...){return false;}
     }
-    static void export_split_lss(const wouff::split_view& view){
+    static std::future<std::string> g_split_export_future;
+    static bool split_export_busy(){return g_split_export_future.valid();}
+    static void poll_split_export(){
+        if(!split_export_busy()||g_split_export_future.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)return;
+        try{g_split_file_status=g_split_export_future.get();}
+        catch(...){g_split_file_status="LiveSplit export failed. Current plan unchanged.";}
+    }
+    static void export_split_lss(HWND owner,const wouff::split_view& view){
+        if(split_export_busy())return;
         if(!wouff::valid_split_plan(view.plan)){g_split_file_status="No split plan to export.";return;}
         try{
-            const auto directory=split_directory();
-            if(!prepare_split_directory(directory)){g_split_file_status="Invalid split archive directory.";return;}
-            const auto suffix=split_unique_suffix();
-            const auto destination=directory/(view.plan.map+"_"+suffix+".lss");
-            const auto temporary=directory/(view.plan.map+"_"+suffix+".tmp");
-            if(std::filesystem::exists(destination)||std::filesystem::exists(temporary)){g_split_file_status="Export name collision.";return;}
-            bool ok=false;
-            {
-                std::ofstream out(temporary,std::ios::binary|std::ios::trunc);
-                if(out&&wouff::export_practice_lss(out,view.plan)){out.flush();ok=out.good();out.close();ok=ok&&out.good();}
-            }
-            if(ok)ok=::MoveFileExW(temporary.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
-            if(!ok){std::error_code ec;std::filesystem::remove(temporary,ec);g_split_file_status="LSS export failed.";return;}
-            g_split_file_status="Exported "+destination.filename().string()+" in practice_splits.";
-        }catch(...){g_split_file_status="Could not export LSS.";}
+            // Same STA worker pattern as Import: no dialog or disk writes
+            // on the game's render thread, and an immutable plan snapshot.
+            g_split_export_future=std::async(std::launch::async,[owner,plan=view.plan]{
+                const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+                if(FAILED(init))return std::string("Could not initialise the split exporter.");
+                struct com_scope{~com_scope(){::CoUninitialize();}} scope;
+                try{
+                    const std::wstring proposed=plan.map=="L_Game02"?L"Chained Together - Original.lss":
+                        plan.map=="L_ReturnToHell_P"?L"Chained Together - The Corporate Ladder.lss":
+                        std::filesystem::path(plan.map+".lss").wstring();
+                    std::vector<wchar_t> filename(32768,L'\0');std::copy(proposed.begin(),proposed.end(),filename.begin());
+                    OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=::IsWindow(owner)?owner:nullptr;
+                    dialog.lpstrFilter=L"LiveSplit splits (*.lss)\0*.lss\0\0";
+                    dialog.lpstrFile=filename.data();dialog.nMaxFile=static_cast<DWORD>(filename.size());
+                    dialog.lpstrTitle=L"Save LiveSplit splits as";dialog.lpstrDefExt=L"lss";
+                    dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_OVERWRITEPROMPT|OFN_NOREADONLYRETURN|OFN_DONTADDTORECENT;
+                    if(!::GetSaveFileNameW(&dialog))return ::CommDlgExtendedError()!=0?
+                        std::string("Could not open the Save As dialog."):std::string("Export cancelled. Current plan unchanged.");
+                    const std::filesystem::path destination(filename.data());
+                    const bool existing=::GetFileAttributesW(destination.c_str())!=INVALID_FILE_ATTRIBUTES;
+                    if(!wouff::export_split_lss_atomic(destination,plan,existing))
+                        return std::string("Could not save the selected .lss file. Current plan unchanged.");
+                    const auto path=destination.u8string();
+                    return std::string("Exported to ")+std::string(reinterpret_cast<const char*>(path.data()),path.size());
+                }catch(...){return std::string("LiveSplit export failed. Current plan unchanged.");}
+            });
+            g_split_file_status="Choose a destination in the Windows Save As dialog...";
+        }catch(...){g_split_file_status="Could not start the split exporter.";}
     }
     static bool split_running(wouff::split_state state){
         return state==wouff::split_state::armed||state==wouff::split_state::running;
@@ -4465,7 +4487,7 @@ static void snapshot_body()
             g_split_file_status+=" Source path could not be saved to the named profile.";
     }
     static void start_split_import(HWND owner,wouff::split_source source,bool automatic,bool from_lobby=false){
-        if(split_import_busy()||!wouff::valid_split_map(source.map))return;
+        if(split_import_busy()||split_export_busy()||!wouff::valid_split_map(source.map))return;
         const auto view=g_practice_timer.view();const auto generation=g_split_source_generation;
         try{
             const auto saved_path=automatic?split_directory()/(source.map+".txt"):std::filesystem::path{};
@@ -4555,7 +4577,7 @@ static void snapshot_body()
                 }
             }catch(...){g_split_file_status="Split import failed; draft unchanged.";}
         }
-        if(!split_import_busy()&&g_split_source_pending){
+        if(!split_import_busy()&&!split_export_busy()&&g_split_source_pending){
             g_split_source_pending=false;start_split_import(nullptr,g_split_source,true);
         }
     }
@@ -4694,7 +4716,8 @@ static void snapshot_body()
 
         ImGui::SeparatorText("Split plan");
         const bool active=split_running(view.state)||running||(snapshot.split_native_running&&!snapshot.split_eligible);
-        const bool import_busy=split_import_busy();
+        const bool import_busy=split_import_busy(),export_busy=split_export_busy();
+        const bool file_busy=import_busy||export_busy;
         const bool map_detected=snapshot.split_native_running&&snapshot.split_eligible&&wouff::valid_split_map(snapshot.split_map);
         static std::string lobby_map="L_Game02";
         static bool initial_map=true;
@@ -4706,7 +4729,7 @@ static void snapshot_body()
             return "Current map";
         };
         std::string map=map_detected?std::string(snapshot.split_map):lobby_map;
-        if(active||import_busy||map_detected)ImGui::BeginDisabled();
+        if(active||file_busy||map_detected)ImGui::BeginDisabled();
         ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x,370.f));
         if(ImGui::BeginCombo("Map",friendly(map))){
             for(const auto* option:{"L_Game02","L_ReturnToHell_P"}){
@@ -4715,9 +4738,9 @@ static void snapshot_body()
             }
             ImGui::EndCombo();
         }
-        if(active||import_busy||map_detected)ImGui::EndDisabled();
+        if(active||file_busy||map_detected)ImGui::EndDisabled();
         ImGui::TextDisabled("%s",map_detected?"Map follows the current game.":"Choose a map before starting a game. Each map has its own draft.");
-        if(!active&&!import_busy){
+        if(!active&&!file_busy){
             if(view.plan.map!=map)g_practice_timer.select_map(map,split_map_fallback(map),false,view.revision);
             apply_prepared_split_plan(map);view=g_practice_timer.view();
         }
@@ -4738,7 +4761,7 @@ static void snapshot_body()
 
         // Common file operations are always visible, independent of HUD
         // settings or whether the player has entered a map.
-        const bool locked=active||import_busy||!plan_matches;
+        const bool locked=active||file_busy||!plan_matches;
         if(locked)ImGui::BeginDisabled();
         static bool use_legacy=true;
         static std::string import_confirm_map;static bool import_confirm_live=false;
@@ -4764,7 +4787,27 @@ static void snapshot_body()
         }
         if(!has_plan)ImGui::BeginDisabled();
         if(ImGui::Button("Save plan"))save_split_plan(g_practice_timer.view());
-        ImGui::SameLine();if(ImGui::Button("Export LiveSplit (.lss)"))export_split_lss(g_practice_timer.view());
+        ImGui::SameLine();if(ImGui::Button("Export LiveSplit (.lss)"))export_split_lss(owner,g_practice_timer.view());
+        if(!has_plan)ImGui::EndDisabled();
+        static std::string clear_history_map;static uint64_t clear_history_revision=0;
+        if(!has_plan)ImGui::BeginDisabled();
+        ImGui::SameLine();
+        if(ImGui::Button("Clear timing history")){
+            clear_history_map=view.plan.map;clear_history_revision=view.revision;ImGui::OpenPopup("Clear timing history?");
+        }
+        if(ImGui::BeginPopupModal("Clear timing history?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Clear attempts, personal best and best segment times for this map? Split names and triggers stay intact. The previous saved plan is backed up; linked LiveSplit files are not changed.");
+            if(ImGui::Button("Clear times")){
+                if(!locked&&clear_history_map==map&&g_practice_timer.clear_timing_history(clear_history_revision,clear_history_map)){
+                    auto reset=g_practice_timer.view();
+                    if(reset.plan.map==clear_history_map&&save_split_plan(reset))
+                        g_split_file_status="Timing history cleared. Split route retained; previous saved plan backed up.";
+                    else g_split_file_status="Timing history cleared in memory. Could not save; use Save plan.";
+                }else g_split_file_status="Map, timer or draft changed; history reset cancelled.";
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+        }
         if(!has_plan)ImGui::EndDisabled();
         if(map=="L_Game02"){
             ImGui::Checkbox("Match known splits to automatic gates",&use_legacy);
@@ -4772,13 +4815,14 @@ static void snapshot_body()
         }
         if(locked)ImGui::EndDisabled();
         if(import_busy)ImGui::TextDisabled("Split import in progress — the game remains responsive.");
+        if(export_busy)ImGui::TextDisabled("Split export in progress — choose a location in Save As.");
         if(!g_split_source.path.empty()){
             ImGui::TextDisabled("Linked LiveSplit source (%s)",friendly(g_split_source.map));
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",g_split_source.path.c_str());
             ImGui::SameLine();
-            if(active||import_busy)ImGui::BeginDisabled();
+            if(active||file_busy)ImGui::BeginDisabled();
             if(ImGui::Button("Forget source path")){g_split_file_status="Split source link cleared; current draft unchanged.";remember_split_source({});}
-            if(active||import_busy)ImGui::EndDisabled();
+            if(active||file_busy)ImGui::EndDisabled();
         }
         if(!g_split_file_status.empty())ImGui::TextWrapped("%s",g_split_file_status.c_str());
 
@@ -5175,7 +5219,7 @@ static void snapshot_body()
             normalize_timer_modifier_keys();hotkey::save_hotkeys();
             m_table.insert_or_assign("timer_hotkeys_paged_v2",true);save_pref();g_timer_keys_migration_pending=false;
         }
-        ensure_mod_profiles_loaded();flush_hud_layout();poll_ghost_export();process_split_autosave();poll_split_import(s_snap_valid?&s_snap:nullptr);
+        ensure_mod_profiles_loaded();flush_hud_layout();poll_ghost_export();process_split_autosave();poll_split_export();poll_split_import(s_snap_valid?&s_snap:nullptr);
         if(g_mod_profile_applied=="Default"&&(
             m_table["wouff_splits_path"].value_or(std::string{})!=g_split_source.path||
             m_table["wouff_splits_map"].value_or(std::string{"L_Game02"})!=g_split_source.map||

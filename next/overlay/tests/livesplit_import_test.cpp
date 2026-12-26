@@ -5,6 +5,7 @@
 // Reproduce the overlay PCH's missing COM interface macro.
 #undef interface
 #include "features/livesplit_import.hpp"
+#include "features/split_export_windows.hpp"
 #ifdef interface
 #error XmlLite wrapper failed to restore the prior macro state
 #endif
@@ -19,6 +20,7 @@
 #include <cassert>
 #include <sstream>
 #include <iostream>
+#include <fstream>
 using namespace wouff;
 int main(){
  OPENFILENAMEW compile_dialog{};compile_dialog.lStructSize=sizeof(compile_dialog);assert(compile_dialog.lStructSize>0);
@@ -37,5 +39,18 @@ int main(){
  split_plan match{"L_Game02",{{"The Car Race (313m)",split_gate::manual,{0,0,0},500,3000,3000},{"Car race experiment",split_gate::manual,{0,0,0},500,4000,1000}},1};
  assert(attach_classic_reference_gates(match)==1&&match.segments[0].gate==split_gate::sphere&&match.segments[0].pb_ms==3000&&match.segments[1].gate==split_gate::manual);
  match.map="OtherMap";assert(attach_classic_reference_gates(match)==0);
+ // Exercise the exact atomic writer called by the asynchronous Save As worker.
+ const auto dir=std::filesystem::temp_directory_path()/(L"WouffSplitExportTest_"+std::to_wstring(::GetCurrentProcessId())+L"_"+std::to_wstring(::GetTickCount64()));
+ assert(std::filesystem::create_directory(dir));
+ const auto destination=dir/L"Custom Splits.lss";
+ assert(export_split_lss_atomic(destination,p,false));
+ auto load=[&]{std::ifstream in(destination,std::ios::binary);return std::string(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>{});};
+ const auto first=load();assert(first==s.str()&&import_lss(first,"L_Game02"));
+ p.attempts=19;assert(!export_split_lss_atomic(destination,p,false));assert(load()==first);
+ assert(export_split_lss_atomic(destination,p,true));const auto updated=import_lss(load(),"L_Game02");assert(updated&&updated->attempts==19);
+ assert(!export_split_lss_atomic(dir/L"Wrong.txt",p,false));assert(!std::filesystem::exists(dir/L"Wrong.txt"));
+ assert(!export_split_lss_atomic({},p,false));
+ assert(std::distance(std::filesystem::directory_iterator(dir),std::filesystem::directory_iterator{})==1);
+ std::filesystem::remove(destination);std::filesystem::remove(dir);
  std::cout<<"LIVESPLIT_IMPORT_XMLLITE_OK\n";
 }

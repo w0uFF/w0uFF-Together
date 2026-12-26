@@ -86,6 +86,30 @@ int main(){
      first.observe(ctx,31000,false,true);auto new_first=live_split_comparison(first.view(),1000,false);
      assert(new_first.first_pb&&new_first.personal_best&&!new_first.delta_ms);
     }
+    {practice_timer history;
+     split_plan old{"L_Game02",{{"First",split_gate::manual,{},500,1000,900},{"Final",split_gate::manual,{},500,2000,800}},23};
+     assert(history.replace_plan(old));const auto before=history.view();
+     assert(!history.clear_timing_history(before.revision+1,before.plan.map));
+     assert(!history.clear_timing_history(before.revision,"L_ReturnToHell_P"));
+     assert(history.select_map("L_ReturnToHell_P",split_plan{"L_ReturnToHell_P",{{"Other",split_gate::manual,{},500,5000,4500}},3}));
+     assert(history.select_map("L_Game02"));split_context ctx{1,1,0,0,"L_Game02",true,{0,0,0}};
+     history.observe(ctx,1000,false,true);assert(!history.clear_timing_history(history.view().revision,"L_Game02"));
+     history.observe(ctx,1500,false,true);history.reset();
+     assert(history.clear_timing_history(history.view().revision,"L_Game02"));const auto reset=history.view();
+     assert(reset.plan.attempts==0&&reset.plan.local_comparisons_only&&reset.plan.segments.size()==2);
+     assert(reset.plan.segments[0].name=="First"&&reset.plan.segments[0].gate==split_gate::manual&&reset.plan.segments[0].pb_ms==-1&&reset.plan.segments[0].best_ms==-1);
+     assert(history.take_timing_updates().empty());
+     std::stringstream file;assert(write_split_plan(file,reset.plan));assert(file.str().starts_with("WOUFF_SPLIT_PLAN_V2"));
+     auto read=read_split_plan(file);assert(read&&read->local_comparisons_only);
+     auto incoming=old;assert(merge_linked_split_comparisons(incoming,*read));
+     assert(incoming.local_comparisons_only&&incoming.attempts==0&&incoming.segments[0].pb_ms==-1);
+     assert(history.select_map("L_ReturnToHell_P"));assert(history.view().plan.attempts==3);
+     assert(history.select_map("L_Game02"));history.observe(ctx,2000,false,true);history.observe(ctx,2600,false,true);
+     assert(history.view().plan.attempts==1&&history.view().plan.segments[0].best_ms==600);
+     incoming=old;assert(merge_linked_split_comparisons(incoming,history.view().plan));
+     assert(incoming.attempts==1&&incoming.segments[0].best_ms==600&&incoming.segments[1].pb_ms==-1);
+     std::stringstream v1;assert(write_split_plan(v1,old));assert(v1.str().starts_with("WOUFF_SPLIT_PLAN_V1"));auto v1r=read_split_plan(v1);assert(v1r&&!v1r->local_comparisons_only);
+    }
     wouff::basic_timer_view timer{wouff::basic_timer_phase::running,1000,true,1,-1};
     assert(wouff::basic_timer_display(timer,10000,10040).elapsed_ms==1040);
     auto delayed=wouff::basic_timer_display(timer,10000,11000);assert(delayed.stale&&delayed.elapsed_ms==1000);

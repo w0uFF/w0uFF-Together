@@ -25,7 +25,10 @@ struct practice_segment {
     double radius=500.;
     int64_t pb_ms=-1,best_ms=-1;
 };
-struct split_plan {std::string map;std::vector<practice_segment> segments;unsigned attempts=0;};
+struct split_plan {
+    std::string map;std::vector<practice_segment> segments;unsigned attempts=0;
+    bool local_comparisons_only=false; // explicit reset: never resurrect linked source times
+};
 struct split_context {
     int world=-1,pawn=-1,mode=-1,observed_igt_s=-1;
     std::string map;
@@ -87,10 +90,15 @@ inline bool merge_linked_split_comparisons(split_plan& imported,const split_plan
     for(size_t i=0;i<local.segments.size();++i){
         auto& dst=imported.segments[i];const auto& src=local.segments[i];
         dst.gate=src.gate;dst.target=src.target;dst.radius=src.radius;
-        if(local_pb)dst.pb_ms=src.pb_ms;
-        if(src.best_ms>=0&&(dst.best_ms<0||src.best_ms<dst.best_ms))dst.best_ms=src.best_ms;
+        if(local.local_comparisons_only){
+            dst.pb_ms=src.pb_ms;dst.best_ms=src.best_ms;
+        }else{
+            if(local_pb)dst.pb_ms=src.pb_ms;
+            if(src.best_ms>=0&&(dst.best_ms<0||src.best_ms<dst.best_ms))dst.best_ms=src.best_ms;
+        }
     }
-    imported.attempts=std::max(imported.attempts,local.attempts);return true;
+    imported.local_comparisons_only=local.local_comparisons_only;
+    imported.attempts=local.local_comparisons_only?local.attempts:std::max(imported.attempts,local.attempts);return true;
 }
 // A lobby import has an explicit target, so no native pawn is required.
 // If a game starts during that picker, discard the stale result rather than
@@ -143,15 +151,21 @@ inline bool split_read_line(std::istream& in,std::string& line,size_t max){
 inline bool write_split_plan(std::ostream& out,const split_plan& plan){
     if(!valid_split_plan(plan))return false;
     out.imbue(std::locale::classic());
-    out<<"WOUFF_SPLIT_PLAN_V1\n"<<plan.map<<' '<<plan.attempts<<' '<<plan.segments.size()<<'\n'<<std::setprecision(17);
+    out<<(plan.local_comparisons_only?"WOUFF_SPLIT_PLAN_V2\n":"WOUFF_SPLIT_PLAN_V1\n")<<plan.map<<' '<<plan.attempts<<' '<<plan.segments.size();
+    if(plan.local_comparisons_only)out<<" 1";
+    out<<'\n'<<std::setprecision(17);
     for(const auto& s:plan.segments)out<<std::quoted(s.name)<<' '<<int(s.gate)<<' '<<s.target.x<<' '<<s.target.y<<' '<<s.target.z<<' '<<s.radius<<' '<<s.pb_ms<<' '<<s.best_ms<<'\n';
     return out.good();
 }
 inline std::optional<split_plan> read_split_plan(std::istream& in){
     split_plan p;std::string line,extra;size_t count=0;
-    if(!split_read_line(in,line,32)||line!="WOUFF_SPLIT_PLAN_V1"||!split_read_line(in,line,200))return {};
+    if(!split_read_line(in,line,32)||(line!="WOUFF_SPLIT_PLAN_V1"&&line!="WOUFF_SPLIT_PLAN_V2"))return {};
+    const bool v2=line=="WOUFF_SPLIT_PLAN_V2";
+    if(!split_read_line(in,line,200))return {};
     std::istringstream meta(line);meta.imbue(std::locale::classic());
-    if(!(meta>>p.map>>p.attempts>>count)||meta>>extra||!valid_split_map(p.map)||count==0||count>split_max_segments)return {};
+    if(!(meta>>p.map>>p.attempts>>count)||!valid_split_map(p.map)||count==0||count>split_max_segments)return {};
+    if(v2){int local=0;if(!(meta>>local)||local!=1)return {};p.local_comparisons_only=true;}
+    if(meta>>extra)return {};
     for(size_t i=0;i<count;++i){
         if(!split_read_line(in,line,512))return {};
         std::istringstream row(line);row.imbue(std::locale::classic());practice_segment s;int kind=0;
@@ -375,6 +389,15 @@ public:
         if((direction<0&&index==0)||(direction>0&&index+1>=plan_.segments.size()))return false;
         const auto next=static_cast<size_t>(static_cast<std::ptrdiff_t>(index)+direction);
         std::swap(plan_.segments[index],plan_.segments[next]);clear_comparisons();state_=split_state::idle;clear_attempt();return true;
+    }
+    bool clear_timing_history(uint64_t expected_revision,std::string_view expected_map){
+        std::lock_guard lock(mutex_);
+        if(active()||revision_!=expected_revision||plan_.map!=expected_map||!valid_split_plan(plan_))return false;
+        clear_comparisons();plan_.local_comparisons_only=true;state_=split_state::idle;clear_attempt();
+        pending_timing_.erase(std::remove_if(pending_timing_.begin(),pending_timing_.end(),
+            [&](const auto& pending){return pending.plan.map==plan_.map;}),pending_timing_.end());
+        if(latest_completed_&&latest_completed_->map==plan_.map)latest_completed_.reset();
+        return true;
     }
     bool clear_plan(){std::lock_guard lock(mutex_);if(active())return false;plan_.segments.clear();plan_.attempts=0;state_=split_state::idle;clear_attempt();++revision_;return true;}
     bool arm(const split_context& ctx){
