@@ -56,3 +56,6 @@ DEV-36-77	27499314	a868b91b73c4b23ea0859a32fe406c2132a8f3f237b1b29dbbc32025b5290
 # WOUFF_PUBLIC_VERSION	DEV-36-78	0.9.1-beta.20
 # WOUFF_UPDATE_SUMMARY	DEV-36-78	The Corporate Ladder: 11 automatic checkpoint splits and experimental Finish. | Import Corporate Ladder .lss with map-specific auto-matching.
 DEV-36-78	27499314	f2e0316a021b711c0a616a04937a9be3bdcbdec8bc3e272e8ae9a77216868cf5	5e9a5eb3e39ad9af6fe5088c45cfe5129470132604cd3257c7050fbe7e26e04a	2862788
+# WOUFF_PUBLIC_VERSION	DEV-36-79	0.9.2-beta.1
+# WOUFF_UPDATE_SUMMARY	DEV-36-79	Speedrun HUD: remove misleading RTA-vs-IGT delta; PB comparison only. | Fit longer split names and clarify Save local plan.
+DEV-36-79	27499314	69e766a5a964c3c5697be098da829d5f2ccbd44b1dd6bc6362fa6f25001f9eae	1efbd9e727ff125b95c52c3fef7ad9cdeb9e7dddedacbf32cc98687f815a954b	2863010

@@ -2,6 +2,12 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.2-beta.1 — Speedrun HUD clarity
+
+- Start the 0.9.2 Speedrun Studio cycle. The native IGT line shows only observed seconds; the HUD's delta refers exclusively to PB comparisons once a comparison exists.
+- Stable map-specific HUD width improves long split names. Save local plan distinguishes the internal plan from exported .lss files.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52005027835) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52005036173) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52005042151) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52005047791) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-79). HUD appearance requires in-game verification.
+
 ## 0.9.1-beta.20 — The Corporate Ladder autosplits
 
 - Native independent reference derived from the supplied December 17, 2026 checkpoint data: 11 horizontal/height rules with bypass support and experimental Finish from verified SDK GameState flags (no external ASL execution or fixed memory pointers).
