@@ -115,21 +115,22 @@ int main(){
      discord_run_tracker tracker;
      discord_run_sample run;run.world=1;run.mode=0;run.players=2;run.map="L_ReturnToHell_P";run.live=true;
      run.seconds=12;run.unix_seconds=1000;run.height=910.0;
-     auto a=tracker.observe(run);assert(a.details=="The Corporate Ladder | Normal | Duo"&&a.state=="910 m | Run peak: 910 m"&&a.start==988&&a.end==0);
+     auto a=tracker.observe(run);assert(a.details=="The Corporate Ladder | Normal | Duo"&&a.state=="910 m | Run peak: 910 m | Time: 00:12"&&a.start==988&&a.end==0);
      run.height=842;run.seconds=13;run.unix_seconds=1001;
-     a=tracker.observe(run);assert(a.state=="842 m | Run peak: 910 m"&&a.start==988);
-     run.flying=true;run.height=1000;a=tracker.observe(run);assert(a.details.starts_with("[FLYING]")&&a.state=="1000 m | Run peak: 1000 m");
+     a=tracker.observe(run);assert(a.state=="842 m | Run peak: 910 m | Time: 00:13"&&a.start==988);
+     run.flying=true;run.height=1000;a=tracker.observe(run);assert(a.details.starts_with("[FLYING]")&&a.state=="1000 m | Run peak: 1000 m | Time: 00:13");
      run.flying=false;run.height=900;a=tracker.observe(run);assert(!a.details.starts_with("[FLYING]")&&a.details.starts_with("[Training]"));
      run.resetting=true;run.live=false;a=tracker.observe(run);assert(a.state=="Resetting run"&&a.start==0);
-     run.resetting=false;run.live=true;run.height=2;run.seconds=0;run.unix_seconds=1100;a=tracker.observe(run);assert(a.details=="The Corporate Ladder | Normal | Duo"&&a.state=="2 m | Run peak: 2 m"&&a.start==1100);
+     run.resetting=false;run.live=true;run.height=2;run.seconds=0;run.unix_seconds=1100;a=tracker.observe(run);assert(a.details=="The Corporate Ladder | Normal | Duo"&&a.state=="2 m | Run peak: 2 m | Time: 00:00"&&a.start==1100);
      run.world=2;run.mode=5;run.players=6;run.map="L_Game02";run.seconds=900;run.unix_seconds=1200;run.height=40;
      a=tracker.observe(run);assert(a.details=="Original map | Race | 6 players"&&a.end==2100&&a.start==0);
-     run.seconds=899;run.unix_seconds=1201;run.height=10;a=tracker.observe(run);assert(a.end==2100&&a.state=="10 m | Run peak: 40 m");
-     run.height.reset();a=tracker.observe(run);assert(a.state=="Height unavailable");
+     run.seconds=899;run.unix_seconds=1201;run.height=10;a=tracker.observe(run);assert(a.end==2100&&a.state=="10 m | Run peak: 40 m | Time left: 14:59");
+     run.height.reset();a=tracker.observe(run);assert(a.state=="Height unavailable | Time left: 14:59");
      run.finished=true;run.live=false;a=tracker.observe(run);assert(a.state=="Run finished"&&a.end==0);
      assert(discord_group_name(0,1)=="Solo"&&discord_group_name(1,3)=="Trio"&&discord_group_name(2,4)=="Squad");
      assert(discord_group_name(5,1)=="1 player"&&discord_group_name(5,4)=="4 players"&&discord_group_name(0,-1).empty());
      assert(discord_mode_name(1)=="Beginner"&&discord_mode_name(2)=="Lava");
+     assert(discord_clock_text(3723,false)=="Time: 1:02:03"&&discord_clock_text(0,true)=="Time left: 00:00"&&discord_clock_text(-1,false).empty());
      a=tracker.observe({});assert(a.details=="Main menu"&&a.start==0&&a.end==0);
     }
     {practice_timer timer;auto original=classic_reference_plan(),corporate=corporate_reference_plan();

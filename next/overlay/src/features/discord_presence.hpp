@@ -43,6 +43,15 @@ inline std::string discord_group_name(int mode,int players){
     }
     return std::to_string(players)+(players==1?" player":" players");
 }
+// Discord clients may omit the separate timestamp on compact activity cards.
+inline std::string discord_clock_text(int seconds,bool race){
+    if(seconds<0||seconds>86400)return {};
+    auto two=[](int n){return (n<10?std::string("0"):std::string{})+std::to_string(n);};
+    const int hours=seconds/3600;
+    std::string value=hours?std::to_string(hours)+":"+two((seconds/60)%60):two(seconds/60);
+    value+=":"+two(seconds%60);
+    return std::string(race?"Time left: ":"Time: ")+value;
+}
 class discord_run_tracker {
     int world_=-1,mode_=-1,previous_seconds_=-1;
     std::string map_;
@@ -89,6 +98,8 @@ public:
         if(x.height&&std::isfinite(*x.height)&&std::abs(*x.height)<=1000000.&&have_peak_){
             a.state=std::to_string(std::llround(*x.height))+" m | Run peak: "+std::to_string(std::llround(peak_))+" m";
         }else a.state="Height unavailable";
+        const auto clock=discord_clock_text(x.seconds,race);
+        if(!clock.empty())a.state+=" | "+clock;
         if(race)a.end=timestamp_;else a.start=timestamp_;
         return a;
     }
