@@ -87,8 +87,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-72";
-    static constexpr char wouff_display_build[]="0.9.1-beta.14";
+    static constexpr char wouff_build_id[]="DEV-36-73";
+    static constexpr char wouff_display_build[]="0.9.1-beta.15";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -4775,14 +4775,13 @@ static void snapshot_body()
         poll_profile_restart();
 		if (!g_lua_manager)
 		{
+            native_full_reset::draw_loading_status();
 			return;
 		}
 
 		g_lua_manager->process_file_watcher_queue();
 
 		push_theme_colors();
-        native_full_reset::draw_loading_status();
-
 		g_lua_manager->always_draw_independent_gui();
 
 		if (!m_onboarded->ref<bool>())
@@ -5823,6 +5822,8 @@ static void snapshot_body()
             }
         }
 
+        // Draw after all normal HUDs so the loading panel cannot be obscured.
+        native_full_reset::draw_loading_status();
 		pop_theme_colors();
 	}
 

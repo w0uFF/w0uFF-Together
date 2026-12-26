@@ -20,6 +20,8 @@
 #include <cstring>
 #include <string>
 #include <algorithm>
+#include <cmath>
+#include <cfloat>
 namespace big::native_full_reset {
 using namespace SDK;
 using wouff::full_reset_behavior;
@@ -200,7 +202,10 @@ static UUserWidget* find_native_widget(UClass* cls,AGS_Game_C* game,APlayerContr
     return nullptr;
 }
 static UW_Lobby_C* native_lobby(AGS_Game_C* game,APlayerController* pc){
-    return static_cast<UW_Lobby_C*>(find_native_widget(UW_Lobby_C::StaticClass(),game,pc,job.lobby_index,job.lobby_scan_wait));
+    auto* lobby=static_cast<UW_Lobby_C*>(find_native_widget(UW_Lobby_C::StaticClass(),game,pc,job.lobby_index,job.lobby_scan_wait));
+    // A widget can be attached before it becomes visible. Keep our loading
+    // indicator until the native character selection is actually revealed.
+    return lobby&&lobby->IsVisible()&&lobby->GetRenderOpacity()>0.01f?lobby:nullptr;
 }
 static void set_wait_stage(int stage){
     const int prior=g_wait_stage.exchange(stage);
@@ -360,11 +365,28 @@ void draw_settings(){
 }
 void draw_loading_status(){
     const int phase=g_phase.load();if(!phase)return;
-    const char* text=phase==1?"Reloading map...":"Returning to the lobby...";
-    const auto display=ImGui::GetIO().DisplaySize;auto* d=ImGui::GetForegroundDrawList();
-    const auto size=ImGui::CalcTextSize(text);const float margin=14.f;
-    const ImVec2 min{(display.x-size.x)*.5f-margin,display.y*.82f},max{(display.x+size.x)*.5f+margin,display.y*.82f+size.y+margin*2.f};
-    d->AddRectFilled(min,max,IM_COL32(13,15,22,225),8.f);
-    d->AddText(ImVec2(min.x+margin,min.y+margin),IM_COL32(232,232,245,255),text);
+    const char* detail=phase==1?"Reloading map...":"Returning to the lobby...";
+    const auto display=ImGui::GetIO().DisplaySize;
+    if(display.x<=0.f||display.y<=0.f)return;
+    auto* draw=ImGui::GetForegroundDrawList();
+    const char* title="Loading...";
+    auto* font=ImGui::GetFont();
+    const float base=ImGui::GetFontSize(),heading=base*1.35f;
+    const auto title_size=font->CalcTextSizeA(heading,FLT_MAX,0.f,title);
+    const auto detail_size=ImGui::CalcTextSize(detail);
+    const float width=std::max(220.f,std::max(title_size.x,detail_size.x)+48.f),height=heading+base+52.f;
+    const ImVec2 min{(display.x-width)*.5f,(display.y-height)*.5f},max{min.x+width,min.y+height};
+    draw->AddRectFilled(min,max,IM_COL32(13,15,22,248),10.f);
+    draw->AddRect(min,max,IM_COL32(118,151,204,205),10.f);
+    draw->AddText(font,heading,{(display.x-title_size.x)*.5f,min.y+14.f},IM_COL32(248,249,255,255),title);
+    draw->AddText({(display.x-detail_size.x)*.5f,min.y+heading+19.f},IM_COL32(192,205,225,255),detail);
+    // An indeterminate animated indicator, driven by the DX render clock,
+    // remains live even when Unreal's game thread is busy loading assets.
+    const float track_left=min.x+20.f,track_right=max.x-20.f,track_y=max.y-16.f;
+    draw->AddRectFilled({track_left,track_y},{track_right,track_y+4.f},IM_COL32(42,52,72,255),2.f);
+    const float segment=(track_right-track_left)*.27f;
+    const float t=static_cast<float>(std::fmod(ImGui::GetTime(),1.4)/1.4);
+    const float x=track_left+(track_right-track_left-segment)*(0.5f-0.5f*std::cos(t*6.2831853f));
+    draw->AddRectFilled({x,track_y},{x+segment,track_y+4.f},IM_COL32(133,180,255,255),2.f);
 }
 }
