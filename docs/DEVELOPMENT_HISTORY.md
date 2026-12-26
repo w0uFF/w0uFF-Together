@@ -2,6 +2,14 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.2-beta.7 — Combined Discord and Local Co-op update
+
+- Always use the original game Reset Game handler in local split-screen/co-op, before any full-reload changes.
+- Preserve the existing Full Reset preference and behavior in solo, online co-op, and Race.
+- Show the native run clock in Discord activity, with time remaining in Race; use Hell To Heaven and The Corporate Ladder for map names.
+- Public channel promotion: beta.6 was an internal candidate only; this release combines both fixes.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52014885306) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52014885010) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52014885076) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52014885233) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-85). Real game/Discord verification remains required.
+
 ## 0.9.2-beta.5 — Discord startup settings
 
 - Remove the non-clickable first-launch Discord popup altogether. Rich Presence starts enabled by default; existing explicit Off settings are preserved.
