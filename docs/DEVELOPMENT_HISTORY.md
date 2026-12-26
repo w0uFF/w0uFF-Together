@@ -2,6 +2,12 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.19 — LiveSplit export and timing history
+
+- Asynchronous native Save As chooses a local .lss filename and location; atomic writer refuses invalid destinations and unauthorized replacement. The game render thread never waits for the file picker.
+- Clear timing history preserves the selected map's route and gates, clears attempt count/PB/best segments, backs up the old plan and retains the reset across linked source reloads. Other maps and original linked files remain unchanged.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52000388739) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52000395163) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52000406057) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52000411672) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-77). Native Save As interaction requires in-game verification.
+
 ## 0.9.1-beta.18 — Speedrun controls and lobby split management
 
 - Advanced Speedrun menu now prioritizes native-synchronized timer controls, map selection, file management and the comparison table. Technical route editing, hotkeys and HUD placement are separate collapsible sections.

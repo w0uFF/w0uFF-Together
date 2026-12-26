@@ -50,3 +50,6 @@ DEV-36-75	27499314	846302b1325bd27d9bcbd95cd3512f057985f0790a01c238cb182a1b067bd
 # WOUFF_PUBLIC_VERSION	DEV-36-76	0.9.1-beta.18
 # WOUFF_UPDATE_SUMMARY	DEV-36-76	Redesigned Speedrun menu: Start, Split, Stop, Reset. | Manage map-specific splits before entering gameplay. | Live PB delta, target countdown, gold splits and new PB feedback.
 DEV-36-76	27499314	bb05564d3af279f5a7df0063e59120ce3586a3013703eed15422d2dabf507f3d	79534b5c2341c1672cd30fe17536f9c8e30d4f3ddcdc0736d972d3ded23bf1a0	2853166
+# WOUFF_PUBLIC_VERSION	DEV-36-77	0.9.1-beta.19
+# WOUFF_UPDATE_SUMMARY	DEV-36-77	LiveSplit Export: choose filename and folder using asynchronous Save As. | Clear timing history per map without deleting split routes or triggers.
+DEV-36-77	27499314	a868b91b73c4b23ea0859a32fe406c2132a8f3f237b1b29dbbc32025b5290d9c	edab664516e7535667e65958cbc7445a3702afc6be9dc983e80860925558105b	2856916
