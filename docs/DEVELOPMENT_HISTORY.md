@@ -2,6 +2,16 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.2-beta.10 — Combined Dev launcher, ghost sliders and Lava Retry
+
+- Add opt-in Dev/Public launcher channels, Public by default, with persisted selection and no automatic downgrade.
+- In Lava mode, only the verified native Retry button uses the same full reload as Reset Game. Back to menu, Local Co-op and disabled Full Reset retain vanilla behavior.
+- Coalesce changes to the ghost playback cap; archive validation runs once after editing rather than every slider frame. The old automatic cap is removed; one simultaneous limit applies to both selection modes.
+- Audited all existing slider call sites: HUD layout uses debounce/deactivation, retention saves on release, split radius uses a local draft, Race/Fly use atomic settings, and debug sliders use local geometry. Only the two ghost-cap sliders performed repeated archive restaging.
+- Rename the import matching checkbox to Enable AutoSplit while keeping an explicit import-time tooltip.
+- Public is unchanged until explicit owner approval of this exact build.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52018580809) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52018580085) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52018581017) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52018580260) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-88). Real game/Discord verification remains required.
+
 ## 0.9.2-beta.7 — Combined Discord and Local Co-op update
 
 - Always use the original game Reset Game handler in local split-screen/co-op, before any full-reload changes.
