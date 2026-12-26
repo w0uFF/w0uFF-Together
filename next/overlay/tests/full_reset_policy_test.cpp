@@ -15,4 +15,8 @@ int main(){
     now[0]={100,3};assert(!match_full_reset_players(old,2,now,2,match));
     old[0]={0,0};now[0]={0,0};assert(match_full_reset_players(old,1,now,1,match));
     now[0]={0,-1};assert(!match_full_reset_players(old,1,now,1,match));
+    old[0]={0,10,true};now[0]={0,11,true};assert(match_full_reset_players(old,1,now,1,match));
+    old[0]={100,10,true};now[0]={200,11,true};assert(!match_full_reset_players(old,1,now,1,match));
+    old[0]={100,10,true};now[0]={0,11,true};assert(match_full_reset_players(old,1,now,1,match));
+    old[0]={0,10,false};now[0]={0,11,true};assert(!match_full_reset_players(old,1,now,1,match));
 }

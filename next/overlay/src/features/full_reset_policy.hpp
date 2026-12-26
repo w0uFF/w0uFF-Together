@@ -8,7 +8,7 @@ enum class full_reset_behavior : int { native=0, restart=1, character_selection=
 inline constexpr std::size_t full_reset_max_players=16;
 inline bool valid_full_reset_behavior(int n) noexcept{return n>=0&&n<=2;}
 inline bool full_reset_supported_map(std::string_view map) noexcept{return map=="L_Game02"||map=="L_ReturnToHell_P";}
-struct full_reset_player_key {std::uint64_t steam=0;int player_id=-1;};
+struct full_reset_player_key {std::uint64_t steam=0;int player_id=-1;bool local_host=false;};
 using full_reset_player_keys=std::array<full_reset_player_key,full_reset_max_players>;
 using full_reset_matches=std::array<int,full_reset_max_players>;
 // First prefer unique stable Steam identity. Local split-screen may share a
@@ -25,6 +25,19 @@ inline bool match_full_reset_players(const full_reset_player_keys& old_keys,std:
             for(std::size_t j=0;j<new_count;++j)if(new_keys[j].steam==old.steam){++steam_matches;index=static_cast<int>(j);}
         }
         if(!(old.steam&&steam_matches==1&&old_steam_matches==1)){
+            // Only the authoritative local controller has a stable role across
+            // an offline/seamless reload even when the transient PlayerId changes.
+            // Never match a different valid Steam account by that role.
+            if(old.local_host){
+                index=-1;int hosts=0;
+                for(std::size_t j=0;j<new_count;++j){
+                    const auto k=new_keys[j];
+                    if(k.local_host&&(!old.steam||!k.steam||old.steam==k.steam)){index=static_cast<int>(j);++hosts;}
+                }
+                if(hosts==1&&!used[static_cast<std::size_t>(index)]){
+                    used[static_cast<std::size_t>(index)]=true;result[i]=index;continue;
+                }
+            }
             if(old.player_id<0)return false;index=-1;int matches=0;
             for(std::size_t j=0;j<new_count;++j){
                 const auto k=new_keys[j];
