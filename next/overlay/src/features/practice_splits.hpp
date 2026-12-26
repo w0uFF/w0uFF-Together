@@ -253,6 +253,15 @@ inline split_row_comparison completed_split_comparison(const split_view& v,size_
     if(result.best_segment)result.tone=split_pace_tone::gold;
     return result;
 }
+// Stable width based on the longest split in the selected route. Reserve
+// the timer and delta columns before handing remaining pixels to the name.
+struct split_hud_columns {float width=336.f,name_end=156.f,time_end=249.f,delta_end=324.f;};
+inline split_hud_columns make_split_hud_columns(float longest_name,float available_width){
+    const float max_width=std::clamp(available_width-40.f,336.f,460.f);
+    const float name=std::clamp(longest_name+8.f,144.f,max_width-192.f);
+    const float width=name+192.f;
+    return {width,12.f+name,105.f+name,width-12.f};
+}
 struct split_live_comparison{
     std::optional<int64_t> delta_ms;      // last confirmed or live cumulative difference
     std::optional<int64_t> target_gap_ms; // clock minus next PB target, not spatial progress

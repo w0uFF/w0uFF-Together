@@ -135,6 +135,11 @@ int main(){
      auto incoming=route,manual=route;for(auto& x:manual.segments)x.gate=split_gate::manual;
      assert(merge_linked_split_comparisons(incoming,manual));assert(incoming.segments[0].gate==split_gate::corporate_checkpoint);
     }
+    {const auto short_columns=make_split_hud_columns(100,2560);assert(short_columns.width==336&&short_columns.name_end==156);
+     const auto long_columns=make_split_hud_columns(230,2560);assert(long_columns.width>336&&long_columns.name_end-12>=230);
+     assert(long_columns.time_end-long_columns.name_end==93&&long_columns.delta_end-long_columns.time_end>=70);
+     const auto narrow=make_split_hud_columns(300,390);assert(narrow.width<=350&&narrow.name_end<narrow.time_end&&narrow.time_end<narrow.delta_end);
+    }
     wouff::basic_timer_view timer{wouff::basic_timer_phase::running,1000,true,1,-1};
     assert(wouff::basic_timer_display(timer,10000,10040).elapsed_ms==1040);
     auto delayed=wouff::basic_timer_display(timer,10000,11000);assert(delayed.stale&&delayed.elapsed_ms==1000);

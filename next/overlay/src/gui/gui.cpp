@@ -88,8 +88,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-78";
-    static constexpr char wouff_display_build[]="0.9.1-beta.20";
+    static constexpr char wouff_build_id[]="DEV-36-79";
+    static constexpr char wouff_display_build[]="0.9.2-beta.1";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -4397,7 +4397,7 @@ static void snapshot_body()
         for(auto& update:g_practice_timer.take_timing_updates()){
             if(!g_split_auto_save)continue;
             wouff::split_view exact;exact.plan=std::move(update.plan);exact.revision=update.revision;
-            if(!save_split_plan(exact,true))g_split_file_status+=" Auto-save failed; use Save plan to retry.";
+            if(!save_split_plan(exact,true))g_split_file_status+=" Auto-save failed; use Save local plan to retry.";
         }
     }
     static bool load_split_plan(std::string map){
@@ -4579,8 +4579,8 @@ static void snapshot_body()
                                 const auto imported=g_practice_timer.view();
                                 if(imported.plan.map==r.source.map&&save_split_plan(imported,true))
                                     g_split_file_status=imported_status+" Saved this map's plan.";
-                                else g_split_file_status=imported_status+" Could not auto-save the plan; use Save plan.";
-                            }else g_split_file_status+=" Save plan to keep this draft.";
+                                else g_split_file_status=imported_status+" Could not auto-save the plan; use Save local plan.";
+                            }else g_split_file_status+=" Save local plan to keep this draft.";
                             if(wouff::valid_split_source(r.source))remember_split_source(r.source);
                         }
                     }
@@ -4796,7 +4796,7 @@ static void snapshot_body()
             ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
         }
         if(!has_plan)ImGui::BeginDisabled();
-        if(ImGui::Button("Save plan"))save_split_plan(g_practice_timer.view());
+        if(ImGui::Button("Save local plan"))save_split_plan(g_practice_timer.view());
         ImGui::SameLine();if(ImGui::Button("Export LiveSplit (.lss)"))export_split_lss(owner,g_practice_timer.view());
         if(!has_plan)ImGui::EndDisabled();
         static std::string clear_history_map;static uint64_t clear_history_revision=0;
@@ -4812,7 +4812,7 @@ static void snapshot_body()
                     auto reset=g_practice_timer.view();
                     if(reset.plan.map==clear_history_map&&save_split_plan(reset))
                         g_split_file_status="Timing history cleared. Split route retained; previous saved plan backed up.";
-                    else g_split_file_status="Timing history cleared in memory. Could not save; use Save plan.";
+                    else g_split_file_status="Timing history cleared in memory. Could not save; use Save local plan.";
                 }else g_split_file_status="Map, timer or draft changed; history reset cancelled.";
                 ImGui::CloseCurrentPopup();
             }
@@ -4931,7 +4931,15 @@ static void snapshot_body()
             ((snapshot.split_eligible&&view.plan.map==snapshot.split_map)||(!snapshot.split_map[0]&&snapshot.basic_timer.phase==wouff::basic_timer_phase::stopped&&!view.current.empty()));
         const size_t first=show_splits&&view.current.size()>2?view.current.size()-2:0;
         const size_t last=show_splits?std::min(first+5,view.plan.segments.size()):0;
-        const float width=show_splits?336.f:310.f;
+        static uint64_t measured_revision=~uint64_t{0};
+        static float measured_font=0.f,longest_name=0.f;
+        if(show_splits&&(measured_revision!=view.revision||measured_font!=ImGui::GetFontSize())){
+            longest_name=0.f;
+            for(const auto& segment:view.plan.segments)longest_name=std::max(longest_name,ImGui::CalcTextSize(segment.name.c_str()).x);
+            measured_revision=view.revision;measured_font=ImGui::GetFontSize();
+        }
+        const auto columns=wouff::make_split_hud_columns(longest_name,display.x);
+        const float width=show_splits?columns.width:310.f;
         const float rows_y=show_splits?102.f:80.f;
         const float h=rows_y+2.f+23.f*static_cast<float>(last-first);
         ImDrawList* draw=nullptr;
@@ -4967,9 +4975,9 @@ static void snapshot_body()
         else if(snapshot.basic_timer.observed_countdown_s>=0&&snapshot.basic_timer.phase!=wouff::basic_timer_phase::waiting)
             std::snprintf(igt,sizeof(igt),"Race remaining %d:%02d",snapshot.basic_timer.observed_countdown_s/60,snapshot.basic_timer.observed_countdown_s%60);
         else if(snapshot.basic_timer.observed_igt_s>=0&&snapshot.basic_timer.matched_native_start)
-            std::snprintf(igt,sizeof(igt),"IGT %d s  |  Delta approx %+.2f s",snapshot.basic_timer.observed_igt_s,display_clock.elapsed_ms/1000.-snapshot.basic_timer.observed_igt_s);
+            std::snprintf(igt,sizeof(igt),"Native IGT: %d s",snapshot.basic_timer.observed_igt_s);
         else if(snapshot.basic_timer.phase==wouff::basic_timer_phase::waiting)std::snprintf(igt,sizeof(igt),"Ready - auto start with game");
-        else if(snapshot.basic_timer.observed_igt_s>=0)std::snprintf(igt,sizeof(igt),"IGT %d s  |  manual start",snapshot.basic_timer.observed_igt_s);
+        else if(snapshot.basic_timer.observed_igt_s>=0)std::snprintf(igt,sizeof(igt),"Native IGT: %d s  |  manual start",snapshot.basic_timer.observed_igt_s);
         else std::snprintf(igt,sizeof(igt),"RTA clock - IGT unavailable");
         draw->AddText(ImVec2{origin.x+12,origin.y+58},IM_COL32(157,175,196,255),igt);
         for(size_t i=first;i<last;++i){
@@ -4978,13 +4986,13 @@ static void snapshot_body()
             const auto row=wouff::completed_split_comparison(view,i);
             const ImU32 colour=next?IM_COL32(255,215,136,255):row.best_segment?split_pace_color(row.tone):IM_COL32(205,219,235,255);
             if(next)draw->AddRectFilled({origin.x+5,y-2},{bottom.x-5,y+20},IM_COL32(44,55,72,180),3.f);
-            draw->PushClipRect(ImVec2{origin.x+12,y},ImVec2{origin.x+156,y+22},true);
+            draw->PushClipRect(ImVec2{origin.x+12,y},ImVec2{origin.x+columns.name_end,y+22},true);
             draw->AddText(ImVec2{origin.x+12,y},colour,segment.name.c_str());draw->PopClipRect();
             const auto time=wouff::split_time_text(done?view.current[i]:wouff::split_reference_pb(view,i));
-            right_text(249.f,y,colour,time,156.f);
-            if(done&&row.delta_ms)right_text(width-12,y,split_pace_color(row.tone),wouff::split_delta_text(*row.delta_ms),252.f);
-            else if(done&&row.best_segment)right_text(width-12,y,split_pace_color(row.tone),"GOLD",252.f);
-            else if(next&&pace.live&&pace.delta_ms)right_text(width-12,y,split_pace_color(pace.tone),wouff::split_delta_text(*pace.delta_ms),252.f);
+            right_text(columns.time_end,y,colour,time,columns.name_end);
+            if(done&&row.delta_ms)right_text(columns.delta_end,y,split_pace_color(row.tone),wouff::split_delta_text(*row.delta_ms),columns.time_end+3.f);
+            else if(done&&row.best_segment)right_text(columns.delta_end,y,split_pace_color(row.tone),"GOLD",columns.time_end+3.f);
+            else if(next&&pace.live&&pace.delta_ms)right_text(columns.delta_end,y,split_pace_color(pace.tone),wouff::split_delta_text(*pace.delta_ms),columns.time_end+3.f);
         }
         draw->PopClipRect();
     }
