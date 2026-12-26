@@ -532,9 +532,9 @@ public:
     void reset(){std::lock_guard lock(mutex_);state_=split_state::idle;clear_attempt();}
     // A native finish edge may coincide with the game stopping its clock.
     // Accept only the explicit final native gate in the same live identity.
-    bool observe_native_finish(const split_context& ctx,uint64_t now,bool discontinuity=false){
+    bool observe_native_finish(const split_context& ctx,uint64_t now,bool discontinuity=false,bool autosplit=true){
         std::lock_guard lock(mutex_);
-        if(discontinuity||!same(ctx)||state_!=split_state::running||current_.size()>=plan_.segments.size()||
+        if(!autosplit||discontinuity||!same(ctx)||state_!=split_state::running||current_.size()>=plan_.segments.size()||
            current_.size()+1!=plan_.segments.size()||plan_.segments[current_.size()].gate!=split_gate::native_finish||ctx.map!="L_ReturnToHell_P"||
            now<last_||now-start_>static_cast<uint64_t>(split_max_ms)||now-last_>1000)return false;
         const bool edge=(ctx.end_passed&&!previous_end_passed_)||(ctx.end_launched&&!previous_end_launched_);
@@ -545,7 +545,7 @@ public:
     void cancel(){std::lock_guard lock(mutex_);if(active())state_=split_state::cancelled;observed_igt_=-1;}
     // manual_action begins an armed/idle practice attempt or marks the next split.
     // Movement arms the timer without requiring the menu to be clicked mid-run.
-    void observe(const split_context& ctx,uint64_t now,bool movement,bool manual_action,bool discontinuity=false){
+    void observe(const split_context& ctx,uint64_t now,bool movement,bool manual_action,bool discontinuity=false,bool autosplit=true){
         std::lock_guard lock(mutex_);
         observed_igt_=ctx.allowed&&ctx.mode>=0&&ctx.mode<5&&ctx.observed_igt_s>=0?ctx.observed_igt_s:-1;
         if(discontinuity||!valid(ctx)|| (active()&&!same(ctx))){
@@ -565,7 +565,7 @@ public:
         if(current_.size()<plan_.segments.size()){
             const auto& segment=plan_.segments[current_.size()];
             const bool native_finish=segment.gate==split_gate::native_finish&&ctx.map=="L_ReturnToHell_P"&&finish_edge;
-            if(manual_action||native_finish||entering_split_gate(segment,previous_,ctx.position))split_now();
+            if(manual_action||(autosplit&&(native_finish||entering_split_gate(segment,previous_,ctx.position))))split_now();
         }
         previous_=ctx.position;previous_end_passed_=ctx.end_passed;previous_end_launched_=ctx.end_launched;
     }

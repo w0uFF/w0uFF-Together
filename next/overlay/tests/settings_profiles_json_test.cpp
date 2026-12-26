@@ -26,6 +26,12 @@ int main(){
     settings_profile entry{"MyCfg1",s};
     auto j=serialize_profile_json(entry);assert(j["[FLY]"]["fly_enabled"].is_boolean()&&j["[FLY]"]["fly_enabled"]==true);
     auto roundtrip=deserialize_profile_json(profile_json::parse(j.dump(2)));assert(roundtrip&&*roundtrip==entry);
+    auto old_autosplit=j;old_autosplit.erase("splits_auto");assert(deserialize_profile_json(old_autosplit)==entry);
+    auto manual=entry;manual.settings.splits_auto=false;
+    auto manual_json=serialize_profile_json(manual);assert(manual_json["splits_auto"]==false&&deserialize_profile_json(manual_json)==manual);
+    auto malformed=manual_json;malformed["splits_auto"]="false";assert(!deserialize_profile_json(malformed));
+    settings_profiles manual_profiles;assert(manual_profiles.upsert(manual.name,manual.settings,false));
+    std::stringstream manual_text;assert(write_settings_profiles(manual_text,manual_profiles)&&manual_text.str().starts_with("WOUFF_SETTINGS_V11")&&read_settings_profiles(manual_text)==manual_profiles);
     auto old_reset=j;old_reset.erase("[RESET]");assert(deserialize_profile_json(old_reset)==entry);
     auto old_split_source=j;old_split_source.erase("splits_path");old_split_source.erase("splits_map");old_split_source.erase("splits_match_legacy");old_split_source.erase("splits_match_corporate");old_split_source.erase("splits_auto_save");
     assert(deserialize_profile_json(old_split_source)==entry);

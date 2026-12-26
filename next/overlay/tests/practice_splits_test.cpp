@@ -15,6 +15,21 @@ int main(){
      assert(imported.view().plan.segments[0].name=="Imported");
      assert(!imported.replace_plan_if_unchanged(first,prior.revision,prior.completion_revision));}
 
+    {practice_timer t;split_context ctx{1,1,0,0,"Map",true,{0,0,0}};
+     assert(t.add_segment("Map",{"Rise",split_gate::altitude,{0,0,100},500}));
+     assert(t.add_segment("Map",{"Finish",split_gate::altitude,{0,0,200},500}));
+     assert(t.start_from_native(ctx,1000,0));ctx.position.z=110;t.observe(ctx,1100,false,false,false,false);
+     assert(t.view().current.empty()&&t.view().state==split_state::running);
+     t.observe(ctx,1200,false,true,false,false);assert(t.view().current==std::vector<int64_t>{200});
+     ctx.position.z=210;t.observe(ctx,1300,false,false,false,true);assert(t.view().state==split_state::complete);
+    }
+    {practice_timer t;split_context ctx{1,1,0,0,"L_ReturnToHell_P",true,{0,0,0}};
+     assert(t.add_segment(ctx.map,{"Finish",split_gate::native_finish,{},500}));
+     assert(t.start_from_native(ctx,1000,0));ctx.end_launched=true;
+     assert(!t.observe_native_finish(ctx,1100,false,false));t.observe(ctx,1100,false,false,false,false);
+     assert(t.view().current.empty());t.observe(ctx,1200,false,false,false,true);assert(t.view().current.empty());
+     t.observe(ctx,1300,false,true,false,false);assert(t.view().state==split_state::complete);
+    }
     {practice_timer partial;split_context ctx{1,1,0,0,"Map",true,{0,0,0}};
      const split_plan plan{"Map",{{"A",split_gate::manual},{"B",split_gate::manual}},0};
      assert(partial.replace_plan(plan));assert(partial.take_timing_updates().empty());

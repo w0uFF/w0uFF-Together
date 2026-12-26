@@ -90,8 +90,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-88";
-    static constexpr char wouff_display_build[]="0.9.2-beta.10";
+    static constexpr char wouff_build_id[]="DEV-36-89";
+    static constexpr char wouff_display_build[]="0.9.2-beta.11";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -285,6 +285,7 @@ namespace big
     static wouff::practice_timer g_practice_timer;
     static wouff::basic_practice_timer g_basic_timer;
     static std::atomic_bool g_speedrun_splits_enabled{false};
+    static std::atomic_bool g_speedrun_autosplit_enabled{true};
     static bool g_split_auto_save=true; // render-owned preference
     static std::atomic_bool g_speedrun_enabled{false};
     static std::atomic_int g_speedrun_action{0};
@@ -552,7 +553,7 @@ namespace big
         for(const auto& f:wouff::features)if(wouff::feature_registry::enabled(f.id))
             s.feature_mask|=1u<<static_cast<unsigned>(f.id);
         s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
-        s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();s.splits_source=g_split_source;s.splits_auto_save=g_split_auto_save;
+        s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();s.splits_auto=g_speedrun_autosplit_enabled.load();s.splits_source=g_split_source;s.splits_auto_save=g_split_auto_save;
         s.fly_speed=g_fly_speed.load();s.fly_scroll=g_fly_scroll_adjust.load();s.fly_pitch=g_fly_camera_pitch.load();s.fly_hold=g_fly_hold_mode.load();
         s.race_seconds=g_requested_race_seconds.load();s.ghost_playback_limit=g_ghost_playback_limit.load();s.ghost_limit=s.ghost_playback_limit;s.reset_behavior=native_full_reset::behavior();
         s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();s.ghost_cancel_on_assist=g_ghost_cancel_on_assist.load();
@@ -579,7 +580,7 @@ namespace big
         g_wouff_fly_mode_state.store(false);
         for(const auto& f:wouff::features)wouff::feature_registry::set(f.id,(s.feature_mask&(1u<<static_cast<unsigned>(f.id)))!=0);
         g_input_overlay_requested.store(s.input);g_race_height_enabled.store(s.minimap);
-        g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);set_split_profile_source(s.splits_source);g_split_auto_save=s.splits_auto_save;g_practice_timer.set_auto_save(g_split_auto_save);
+        g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);g_speedrun_autosplit_enabled.store(s.splits_auto);set_split_profile_source(s.splits_source);g_split_auto_save=s.splits_auto_save;g_practice_timer.set_auto_save(g_split_auto_save);
         g_fly_speed.store(s.fly_speed);g_fly_scroll_adjust.store(s.fly_scroll);g_fly_camera_pitch.store(s.fly_pitch);g_fly_hold_mode.store(s.fly_hold);
         g_requested_race_seconds.store(s.race_seconds);g_ghost_limit_restage.clear();g_ghost_playback_limit.store(s.ghost_playback_limit);native_full_reset::set_behavior(s.reset_behavior);
         g_ghost_native_mesh.store(s.ghost_model);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);g_ghost_mesh_opacity.store(s.ghost_opacity);g_ghost_cancel_on_assist.store(s.ghost_cancel_on_assist);
@@ -2743,6 +2744,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;
             const bool enabled=g_speedrun_enabled.load();
             const bool splits=g_speedrun_splits_enabled.load();
+            const bool autosplit=g_speedrun_autosplit_enabled.load();
             const bool menu_open=g_gui&&g_gui->is_open();
             // GameState exists before a pawn is possessed; observe the waiting
             // phase there so a fast local race start cannot be missed.
@@ -2789,7 +2791,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 if(g_practice_timer.start_from_native(ctx,now,g_snap.basic_timer.elapsed_ms))pending_start=false;
             }
             if(!native_running||finished){
-                if(ctx.allowed&&game&&!game->IsResetting&&g_practice_timer.observe_native_finish(ctx,now,discontinuity)){
+                if(ctx.allowed&&game&&!game->IsResetting&&g_practice_timer.observe_native_finish(ctx,now,discontinuity,autosplit)){
                     if(const auto elapsed=g_practice_timer.completed_elapsed()){
                         g_basic_timer.finish_at(*elapsed);g_snap.basic_timer=g_basic_timer.view();
                     }
@@ -2798,7 +2800,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             if(split_action&&!started)pending_start=false;
             if(g_basic_timer.view().phase!=wouff::basic_timer_phase::running){g_practice_timer.cancel();return;}
-            g_practice_timer.observe(ctx,now,false,split_action&&!started,discontinuity);
+            g_practice_timer.observe(ctx,now,false,split_action&&!started,discontinuity,autosplit);
             if(const auto elapsed=g_practice_timer.completed_elapsed()){
                 g_basic_timer.finish_at(*elapsed);g_snap.basic_timer=g_basic_timer.view();
             }
@@ -4751,6 +4753,18 @@ static void snapshot_body()
         ImGui::SameLine();
         bool advanced=g_speedrun_splits_enabled.load();
         if(ImGui::Checkbox("Enable splits",&advanced))g_speedrun_splits_enabled.store(advanced);
+        ImGui::SameLine();
+        bool autosplit=g_speedrun_autosplit_enabled.load();
+        if(ImGui::Checkbox("Enable AutoSplit",&autosplit)){
+            g_speedrun_autosplit_enabled.store(autosplit);
+            if(!g_mod_profiles.builtin(g_mod_profile_applied)){
+                if(const auto* previous=g_mod_profiles.find(g_mod_profile_applied)){
+                    auto settings=*previous;settings.splits_auto=autosplit;auto next=g_mod_profiles;
+                    if(next.upsert(g_mod_profile_applied,settings,true))persist_mod_profiles(next);
+                }
+            }
+        }
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Automatically advance splits at configured gates. Manual splitting still works when disabled.");
         auto view=g_practice_timer.view();
         const auto basic=snapshot.basic_timer;
         const bool running=basic.phase==wouff::basic_timer_phase::running;
@@ -4910,7 +4924,7 @@ static void snapshot_body()
         }
         if(!has_plan)ImGui::EndDisabled();
         if(wouff::valid_split_source_map(map)){
-            ImGui::Checkbox("Enable AutoSplit",map=="L_Game02"?&use_legacy:&use_corporate);
+            ImGui::Checkbox("Match automatic gates on import",map=="L_Game02"?&use_legacy:&use_corporate);
             if(ImGui::IsItemHovered())ImGui::SetTooltip(map=="L_Game02"?
                 "When importing, match recognizable Hell To Heaven split names to automatic gates. Unmatched splits stay manual.":
                 "When importing, match Corporate Ladder checkpoint names to automatic gates, including the experimental native Finish. Unmatched splits stay manual.");
@@ -5353,6 +5367,9 @@ static void snapshot_body()
             m_table.insert_or_assign("wouff_splits_map",g_split_source.map);
             m_table.insert_or_assign("wouff_splits_match_legacy",g_split_source.match_legacy);
             m_table.insert_or_assign("wouff_splits_match_corporate",g_split_source.match_corporate);save_pref();
+        }
+        if(g_mod_profile_applied=="Default"&&m_table["wouff_autosplit_enabled"].value_or(true)!=g_speedrun_autosplit_enabled.load()){
+            m_table.insert_or_assign("wouff_autosplit_enabled",g_speedrun_autosplit_enabled.load());save_pref();
         }
         if(m_table["wouff_splits_auto_save"].value_or(true)!=g_split_auto_save){
             m_table.insert_or_assign("wouff_splits_auto_save",g_split_auto_save);save_pref();
@@ -6639,6 +6656,7 @@ static void snapshot_body()
 
             {const int choice=m_table["discord_presence_choice"].value_or(-1);g_discord_choice.store(wouff::discord_choice_default(choice));}
             g_timer_keys_migration_pending=!m_table["timer_hotkeys_paged_v2"].value_or(false);
+            g_speedrun_autosplit_enabled.store(m_table["wouff_autosplit_enabled"].value_or(true));
             g_split_auto_save=m_table["wouff_splits_auto_save"].value_or(true);g_practice_timer.set_auto_save(g_split_auto_save);
             const wouff::split_source default_source{m_table["wouff_splits_path"].value_or(std::string{}),
                 m_table["wouff_splits_map"].value_or(std::string{"L_Game02"}),m_table["wouff_splits_match_legacy"].value_or(false),m_table["wouff_splits_match_corporate"].value_or(true)};
