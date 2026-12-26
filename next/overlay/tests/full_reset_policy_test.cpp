@@ -1,0 +1,18 @@
+#include "features/full_reset_policy.hpp"
+#include <cassert>
+using namespace wouff;
+int main(){
+    assert(full_reset_supported_map("L_Game02")&&full_reset_supported_map("L_ReturnToHell_P"));
+    assert(!full_reset_supported_map("L_MainMenu")&&!full_reset_supported_map("Workshop"));
+    assert(valid_full_reset_behavior(0)&&valid_full_reset_behavior(1)&&valid_full_reset_behavior(2)&&!valid_full_reset_behavior(3));
+    full_reset_player_keys old{},now{};full_reset_matches match{};
+    old[0]={100,1};old[1]={200,2};now[0]={200,12};now[1]={100,11};
+    assert(match_full_reset_players(old,2,now,2,match)&&match[0]==1&&match[1]==0);
+    now[0]={300,2};assert(!match_full_reset_players(old,2,now,2,match));
+    assert(!match_full_reset_players(old,2,now,1,match));
+    old[0]={100,1};old[1]={100,2};now[0]={100,2};now[1]={100,1};
+    assert(match_full_reset_players(old,2,now,2,match)&&match[0]==1&&match[1]==0);
+    now[0]={100,3};assert(!match_full_reset_players(old,2,now,2,match));
+    old[0]={0,0};now[0]={0,0};assert(match_full_reset_players(old,1,now,1,match));
+    now[0]={0,-1};assert(!match_full_reset_players(old,1,now,1,match));
+}

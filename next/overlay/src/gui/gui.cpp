@@ -1,4 +1,5 @@
 #include "gui.hpp"
+#include "gui/native_full_reset.hpp"
 #include "features/feature_registry.hpp"
 #include "features/chain_probe.hpp"
 #include "features/practice_checkpoints.hpp"
@@ -525,7 +526,7 @@ namespace big
         s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
         s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();
         s.fly_speed=g_fly_speed.load();s.fly_scroll=g_fly_scroll_adjust.load();s.fly_pitch=g_fly_camera_pitch.load();s.fly_hold=g_fly_hold_mode.load();
-        s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();
+        s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();s.reset_behavior=native_full_reset::behavior();
         s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();s.ghost_cancel_on_assist=g_ghost_cancel_on_assist.load();
         s.ghost_save_minimum=wouff::unpack_ghost_save_filter(g_ghost_save_minimum.load());
         s.ghost_auto_record=g_ghost_auto_record_enabled.load();s.ghost_auto_play=g_ghost_auto_play_enabled.load();
@@ -552,7 +553,7 @@ namespace big
         g_input_overlay_requested.store(s.input);g_race_height_enabled.store(s.minimap);
         g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);
         g_fly_speed.store(s.fly_speed);g_fly_scroll_adjust.store(s.fly_scroll);g_fly_camera_pitch.store(s.fly_pitch);g_fly_hold_mode.store(s.fly_hold);
-        g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);
+        g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);native_full_reset::set_behavior(s.reset_behavior);
         g_ghost_native_mesh.store(s.ghost_model);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);g_ghost_mesh_opacity.store(s.ghost_opacity);g_ghost_cancel_on_assist.store(s.ghost_cancel_on_assist);
         g_ghost_profile_restage.store(true);
         g_ghost_profile_choices=s.ghost_selection;g_character_detailed_capture=s.telemetry_detailed;
@@ -2744,6 +2745,7 @@ static void snapshot_body()
             const int attempt_identity=g_native_attempt_identity.observe(
                 reinterpret_cast<std::uintptr_t>(World),World->Index,
                 reinterpret_cast<std::uintptr_t>(active_game),active_game?active_game->Index:-1);
+            native_full_reset::tick(World,active_game,playerController,attempt_identity);
             if(g_character_telemetry.running()&&g_character_capture_state.load()!=0&&active_game){
                 capture_world=attempt_identity;
                 capture_native_live=wouff::practice_native_running(active_mode,active_game->GameBegun,
@@ -2964,6 +2966,7 @@ static void snapshot_body()
 		{
 			// 主菜单/换关卡：清空快照有效位
             g_native_attempt_identity.observe(0,-1,0,-1);
+            native_full_reset::tick(nullptr,nullptr,nullptr,-1);
             snapshot_practice_ghosts(nullptr,nullptr,nullptr,nullptr,false,-1);
             guarded_native_ghost_visuals(nullptr,nullptr);
             snapshot_practice_timer(nullptr,nullptr,nullptr,nullptr,false,-1);
@@ -4778,6 +4781,7 @@ static void snapshot_body()
 		g_lua_manager->process_file_watcher_queue();
 
 		push_theme_colors();
+        native_full_reset::draw_loading_status();
 
 		g_lua_manager->always_draw_independent_gui();
 
@@ -5150,6 +5154,7 @@ static void snapshot_body()
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "MODULE SETTINGS");
                         draw_mod_profiles();
+                        native_full_reset::draw_settings();
                         ImGui::SeparatorText("Startup launcher");
                         draw_show_launcher_setting();
                         ImGui::SeparatorText("Modules");

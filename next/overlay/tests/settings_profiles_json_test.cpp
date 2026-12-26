@@ -16,6 +16,10 @@ int main(){
     settings_profile entry{"MyCfg1",s};
     auto j=serialize_profile_json(entry);assert(j["[FLY]"]["fly_enabled"].is_boolean()&&j["[FLY]"]["fly_enabled"]==true);
     auto roundtrip=deserialize_profile_json(profile_json::parse(j.dump(2)));assert(roundtrip&&*roundtrip==entry);
+    auto old_reset=j;old_reset.erase("[RESET]");assert(deserialize_profile_json(old_reset)==entry);
+    auto reset_selection=entry;reset_selection.settings.reset_behavior=2;
+    assert(deserialize_profile_json(serialize_profile_json(reset_selection))==reset_selection);
+    auto invalid_reset=j;invalid_reset["[RESET]"]["behavior"]=3;assert(!deserialize_profile_json(invalid_reset));
     auto broken=j;broken["[FLY]"]["fly_enabled"]="true";assert(!deserialize_profile_json(broken));
     broken=j;broken["[RACE]"]["duration_seconds"]=std::uint64_t(1)<<40;assert(!deserialize_profile_json(broken));
     broken=j;broken["[HUD]"]["layout"]["race_cards"]["horizontal"]=101;assert(!deserialize_profile_json(broken));

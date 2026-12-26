@@ -50,6 +50,7 @@ inline profile_json serialize_profile_json(const settings_profile& p){
                     {"ghost_height",profile_placement_json(s.hud.ghost)},{"timer",profile_placement_json(s.hud.timer)},
                     {"coordinates",profile_placement_json(s.hud.coordinates)},{"race_cards",profile_placement_json(s.hud.race_cards)}}}}},
         {"[RACE]",{{"native_race_unlock",bit(5)},{"duration_seconds",s.race_seconds}}},
+        {"[RESET]",{{"behavior",s.reset_behavior}}},
         {"[GHOSTS]",{{"limit",s.ghost_limit},{"native_model",s.ghost_model},{"height_hud",s.ghost_height},{"race_cards",s.ghost_cards},
                    {"opacity",s.ghost_opacity},{"cancel_on_assist",s.ghost_cancel_on_assist},{"auto_record",s.ghost_auto_record},
                    {"auto_play",s.ghost_auto_play},{"auto_best",s.ghost_auto_best},{"compatible_only",s.ghost_compatible_only},{"selected",ghosts},{"minimum_run_to_save",{{"mode",ghost_save_mode_name(s.ghost_save_minimum.mode)},
@@ -102,6 +103,9 @@ inline std::optional<settings_profile> deserialize_profile_json(const profile_js
            !profile_read_value(b,"draw_hitbox",s.hitbox)||!profile_read_value(b,"proximity_based",s.nearby)||
            !profile_read_value(b,"radius",s.radius)||!profile_read_value(b,"segments",s.segments)||
            !profile_read_value(te,"detailed_capture",s.telemetry_detailed))return {};
+        if(const auto reset=j.find("[RESET]");reset!=j.end()){
+            if(!reset->is_object()||!profile_read_value(*reset,"behavior",s.reset_behavior)||!valid_full_reset_behavior(s.reset_behavior))return {};
+        }
         // Earlier JSON files and legacy text profiles default to saving every run.
         if(const auto filter=g.find("minimum_run_to_save");filter!=g.end()){
             std::string mode;

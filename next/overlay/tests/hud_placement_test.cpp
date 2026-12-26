@@ -82,14 +82,16 @@ int main(){
     std::stringstream profile_bytes;assert(wouff::write_settings_profiles(profile_bytes,profiles));
     auto parsed=wouff::read_settings_profiles(profile_bytes);assert(parsed&&*parsed==profiles);
     // A former V5 physical-pose opt-in is accepted but not retained or enabled.
-    auto retired=profile_bytes.str();
+    auto v6_bytes=profile_bytes.str();assert(v6_bytes.ends_with(" 1\n"));v6_bytes.erase(v6_bytes.size()-3);v6_bytes+="\n";v6_bytes.replace(0,17,"WOUFF_SETTINGS_V6");
+    std::stringstream previous_v6(v6_bytes);assert(wouff::read_settings_profiles(previous_v6)==profiles);
+    auto retired=v6_bytes;
     assert(retired.ends_with(" 0\n"));retired.erase(retired.size()-3);retired+="\n";retired.replace(0,17,"WOUFF_SETTINGS_V5");
     const auto flag=retired.rfind(" 1 1 1 0 0 2 ");
     assert(flag!=std::string::npos);retired.replace(flag,13," 1 1 1 1 0 2 ");
     std::stringstream previous_v5(retired);auto migrated_v5=wouff::read_settings_profiles(previous_v5);
     auto legacy_expected=profiles;legacy_expected.entries[0].settings.telemetry_detailed=true;assert(migrated_v5&&*migrated_v5==legacy_expected);
     // V4 migration retains data and uses the new Record-on / Play-off default.
-    auto v4_bytes=profile_bytes.str();v4_bytes.erase(v4_bytes.size()-3);v4_bytes+="\n";
+    auto v4_bytes=v6_bytes;v4_bytes.erase(v4_bytes.size()-3);v4_bytes+="\n";
     const std::string extension=" 1 1 1 0 0 2 L_Game02 SDK_27499314 Run_1 Workshop_123 SDK_27499314 Run_2\n";
     assert(v4_bytes.ends_with(extension));v4_bytes.erase(v4_bytes.size()-extension.size());
     v4_bytes+="\n";v4_bytes.replace(0,17,"WOUFF_SETTINGS_V4");

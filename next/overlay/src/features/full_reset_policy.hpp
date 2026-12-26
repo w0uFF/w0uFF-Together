@@ -1,0 +1,40 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+namespace wouff {
+enum class full_reset_behavior : int { native=0, restart=1, character_selection=2 };
+inline constexpr std::size_t full_reset_max_players=16;
+inline bool valid_full_reset_behavior(int n) noexcept{return n>=0&&n<=2;}
+inline bool full_reset_supported_map(std::string_view map) noexcept{return map=="L_Game02"||map=="L_ReturnToHell_P";}
+struct full_reset_player_key {std::uint64_t steam=0;int player_id=-1;};
+using full_reset_player_keys=std::array<full_reset_player_key,full_reset_max_players>;
+using full_reset_matches=std::array<int,full_reset_max_players>;
+// First prefer unique stable Steam identity. Local split-screen may share a
+// Steam ID; use the engine's PlayerId for such players, never list position.
+// Do not guess if anyone left, joined, or cannot be matched uniquely.
+inline bool match_full_reset_players(const full_reset_player_keys& old_keys,std::size_t old_count,
+    const full_reset_player_keys& new_keys,std::size_t new_count,full_reset_matches& result)noexcept{
+    if(!old_count||old_count!=new_count||old_count>result.size())return false;
+    result.fill(-1);std::array<bool,full_reset_max_players> used{};
+    for(std::size_t i=0;i<old_count;++i){
+        const auto old=old_keys[i];int index=-1,steam_matches=0,old_steam_matches=0;
+        if(old.steam){
+            for(std::size_t j=0;j<old_count;++j)if(old_keys[j].steam==old.steam)++old_steam_matches;
+            for(std::size_t j=0;j<new_count;++j)if(new_keys[j].steam==old.steam){++steam_matches;index=static_cast<int>(j);}
+        }
+        if(!(old.steam&&steam_matches==1&&old_steam_matches==1)){
+            if(old.player_id<0)return false;index=-1;int matches=0;
+            for(std::size_t j=0;j<new_count;++j){
+                const auto k=new_keys[j];
+                if(k.player_id==old.player_id&&(!old.steam||old.steam==k.steam)){index=static_cast<int>(j);++matches;}
+            }
+            if(matches!=1)return false;
+        }
+        if(index<0||used[static_cast<std::size_t>(index)])return false;
+        used[static_cast<std::size_t>(index)]=true;result[i]=index;
+    }
+    return true;
+}
+}
