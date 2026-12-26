@@ -9,12 +9,10 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/SteamCorePro_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_SettingsMain_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_ConfirmQuit_classes.hpp"
-#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Button_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Lobby_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BFL_CustomFunctions_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_LobbyCharacter_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_LoadingScreen_classes.hpp"
-#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_LoadingWorld_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/AsyncLoadingScreen_classes.hpp"
 #include "hooks/hooking.hpp"
 #include <imgui.h>
@@ -26,21 +24,17 @@
 namespace big::native_full_reset {
 using namespace SDK;
 using wouff::full_reset_behavior;
-static std::atomic_int g_behavior{static_cast<int>(full_reset_behavior::restart)};
+static std::atomic_int g_behavior{static_cast<int>(full_reset_behavior::character_selection)};
 static std::atomic_int g_wait_stage{0};
-static std::atomic_int g_phase{0}; // 0 idle, 1 travelling, 2 restoring, 3 starting
-static std::atomic_int g_status{0}; // 0 idle, 1 ready, 2 unsupported hook, 3 unsupported button layout, 4 completed, 5 failed, 6 mismatch
+static std::atomic_int g_phase{0}; // 0 idle, 1 travelling, 2 awaiting lobby
+static std::atomic_int g_status{0}; // 0 idle, 1 ready, 2 unsupported hook, 4 completed, 5 failed, 6 mismatch
 static std::atomic<DWORD> g_game_thread{0};
 static std::atomic_bool g_hook_ready{false};
-static std::atomic<UFunction*> g_confirm{nullptr},g_cancel{nullptr},g_relaunch{nullptr},g_button_click{nullptr};
+static std::atomic<UFunction*> g_confirm{nullptr},g_construct{nullptr};
 static UWorld* current_world=nullptr;
 static AGS_Game_C* current_game=nullptr;
 static APlayerController* current_pc=nullptr;
 static int current_epoch=-1;
-static UW_SettingsMain_C* settings_menu=nullptr;
-static UW_Button_C* extra_button=nullptr;
-static int settings_index=-1,extra_index=-1,pending_mode=-1;
-static bool opening_custom=false;
 struct player_choice {
     wouff::full_reset_player_key key{};
     E_ChoosenChar character{};E_TeamCodes team{};
@@ -51,27 +45,22 @@ struct reset_job {
     std::array<player_choice,wouff::full_reset_max_players> choices{};
     std::size_t count=0;
     int old_epoch=-1,mode=0,race_seconds=0;
-    full_reset_behavior action=full_reset_behavior::restart;
+    full_reset_behavior action=full_reset_behavior::character_selection;
     std::string map;
-    ULONGLONG start=0,ready_since=0;
+    ULONGLONG start=0;
     int lobby_scan_wait=0,lobby_index=-1;
-    bool local_mode=false,restored=false,async_changed=false;
-    int loading_index=-1,loading_scan_wait=0,preload_index=-1;
+    bool local_mode=false,restored=false,async_changed=false,choices_valid=true;
+    int loading_index=-1;
     UWorld* loading_world=nullptr;
     UUserWidget* loading_widget=nullptr;
-    bool native_preload_seen=false;
 };
 static reset_job job;
 int behavior() noexcept{return g_behavior.load(std::memory_order_relaxed);}
-void set_behavior(int n) noexcept{if(wouff::valid_full_reset_behavior(n))g_behavior.store(n);}
+void set_behavior(int n) noexcept{if(wouff::valid_full_reset_behavior(n))g_behavior.store(static_cast<int>(wouff::normalize_full_reset_behavior(n)));}
 static bool is_host(UWorld* world,AGS_Game_C* game,APlayerController* pc){
     return world&&game&&pc&&world->GameState==game&&world->AuthorityGameMode&&
         game->HasAuthority()&&pc->HasAuthority()&&pc->IsLocalPlayerController()&&
         world->OwningGameInstance&&world->OwningGameInstance->IsA(UCustomGI_C::StaticClass());
-}
-static bool visible_widget(UWidget* widget){
-    if(!widget)return false;const auto v=widget->GetVisibility();
-    return v!=ESlateVisibility::Collapsed&&v!=ESlateVisibility::Hidden;
 }
 static bool still_object(UObject* obj,int index){
     if(!obj||index<0)return false;auto& objs=*UObject::GObjects;
@@ -114,7 +103,7 @@ static bool start_reset(UW_ConfirmQuit_C* widget,full_reset_behavior action){
         auto& c=next.choices[static_cast<std::size_t>(i)];
         if(local){
             auto* raw_pc=UGameplayStatics::GetPlayerController(world,i);
-            if(!raw_pc||!raw_pc->IsA(APC_Game_C::StaticClass())||!raw_pc->IsLocalPlayerController())return false;
+            if(!raw_pc||!raw_pc->IsA(APC_Game_C::StaticClass())||!raw_pc->IsLocalPlayerController()){next.choices_valid=false;break;}
             auto* local_pc=static_cast<APC_Game_C*>(raw_pc);
             c.character=local_pc->LocalMpChosenChar;c.gender=local_pc->LocalMpChosenGender;c.head=local_pc->LocalMpChosenHead;
             c.body=local_pc->LocalMpChosenBody;c.hair=local_pc->LocalMpChosenHair;c.chain=local_pc->LocalMpChosenChain;
@@ -124,18 +113,18 @@ static bool start_reset(UW_ConfirmQuit_C* widget,full_reset_behavior action){
                 c.body=game->SumoCharacterBodyArray[i];c.hair=game->SumoCharacterHairArray[i];c.chain=game->SumoCharacterChain;
             }
         }else{
-            auto* raw=game->PlayerArray[i];if(!raw||!raw->IsA(APS_Game_C::StaticClass())||!raw->HasAuthority())return false;
+            auto* raw=game->PlayerArray[i];if(!raw||!raw->IsA(APS_Game_C::StaticClass())||!raw->HasAuthority()){next.choices_valid=false;break;}
             auto* ps=static_cast<APS_Game_C*>(raw);
             c.key=player_key(raw,pc);keys[static_cast<std::size_t>(i)]=c.key;
             c.character=ps->ChosenChar;c.team=ps->ChosenTeamID;c.gender=ps->Chosen_Gender;c.head=ps->Chosen_Head;
             c.body=ps->Chosen_Body;c.hair=ps->Chosen_Hair;c.chain=ps->ChosenChain;
-            if(ps->ChosenCharacterName.Num()>128||ps->ChosenCharacterName.Num()<0)return false;
+            if(ps->ChosenCharacterName.Num()>128||ps->ChosenCharacterName.Num()<0){next.choices_valid=false;break;}
             c.name=ps->ChosenCharacterName.ToWString();
         }
-        if(static_cast<int>(c.character)<=0||c.character==E_ChoosenChar::E_MAX)return false;
+        if(static_cast<int>(c.character)<=0||c.character==E_ChoosenChar::E_MAX){next.choices_valid=false;break;}
     }
     wouff::full_reset_matches matched{};
-    if(!local&&!wouff::match_full_reset_players(keys,next.count,keys,next.count,matched))return false;
+    if(!local&&next.choices_valid&&!wouff::match_full_reset_players(keys,next.count,keys,next.count,matched))next.choices_valid=false;
     job=std::move(next);g_phase.store(1);g_wait_stage.store(1);g_status.store(1);widget->CanCancel=false;
     LOG(INFO)<<"Wouff Full Reset: action="<<static_cast<int>(action)<<" players="<<count<<" local="<<local<<" map="<<map<<" mode="<<mode;
     // Use the game's existing asynchronous loading screen where available,
@@ -148,8 +137,8 @@ static bool start_reset(UW_ConfirmQuit_C* widget,full_reset_behavior action){
     // choice. Preserve the existing network session and local player count.
     gi->SelectedGameMode=game->Selected_Game_Mode;
     gi->SetPlayersInSession(count);clear_pending_save(gi);
-    // Let the new native lobby initialize its player state. The DLL presses
-    // Play using the original GameBegun path only once all choices are restored.
+    // The native lobby is the intended destination. Only the human
+    // pressing its real Play button starts the next attempt.
     gi->SpawnWithoutLobby=false;
     game->IsResetting=true;
     UGameplayStatics::SetGamePaused(world,false);
@@ -164,39 +153,37 @@ static bool guarded_start(UW_ConfirmQuit_C* w,full_reset_behavior action) noexce
     __try{return safe_start(w,action);}
     __except(EXCEPTION_EXECUTE_HANDLER){g_status.store(5);return g_phase.load()!=0;}
 }
-static bool safe_open_custom(UObject* button) noexcept{
+static void customize_confirmation(UObject* object) noexcept{
     try{
-        if(button!=extra_button||!still_object(extra_button,extra_index)||!still_object(settings_menu,settings_index)||
-            !settings_menu->IsInViewport()||!extra_button->GetIsEnabled()||!is_host(current_world,current_game,current_pc))return false;
-        pending_mode=static_cast<int>(full_reset_behavior::character_selection);opening_custom=true;
-        settings_menu->BndEvt__W_SettingsMain_RelaunchButton_1_K2Node_ComponentBoundEvent_17_OnClicked__DelegateSignature();
-        opening_custom=false;return true;
-    } catch(...){opening_custom=false;pending_mode=-1;return false;}
+        if(behavior()==static_cast<int>(full_reset_behavior::native)||!object||
+           !object->IsA(UW_ConfirmQuit_C::StaticClass())||!is_host(current_world,current_game,current_pc))return;
+        auto* w=static_cast<UW_ConfirmQuit_C*>(object);
+        if(w->Quit||UGameplayStatics::GetGameState(w)!=current_game||!wouff::full_reset_supported_map(current_world->GetName()))return;
+        if(w->TextBlock_52&&w->TextBlock){
+            auto font=w->TextBlock_52->Font;
+            if(font.Size>28.f)font.Size=28.f;
+            w->TextBlock_52->SetFont(font);
+            w->TextBlock_52->SetAutoWrapText(true);
+            w->TextBlock_52->SetText(UKismetTextLibrary::Conv_StringToText(FString(L"Reset the full map and end this run?\nEveryone returns to the lobby. Press Play to start again.")));
+            w->TextBlock->SetText(UKismetTextLibrary::Conv_StringToText(FString(L"Reset Game")));
+        }
+    }catch(...){g_status.store(5);}
 }
-static bool guarded_open_custom(UObject* button) noexcept{
-    __try{return safe_open_custom(button);}
-    __except(EXCEPTION_EXECUTE_HANDLER){opening_custom=false;pending_mode=-1;return false;}
+static void guarded_customize_confirmation(UObject* object) noexcept{
+    __try{customize_confirmation(object);}
+    __except(EXCEPTION_EXECUTE_HANDLER){g_status.store(5);}
 }
 static void hook_process_event(const UObject* self,UFunction* function,void* params){
     static auto original=big::g_hooking->get_original<hook_process_event>();
-    // Hot path: no string scanning, allocations, or Unreal reads for ordinary
-    // ProcessEvent traffic. Only exact cached UFunction pointers on game thread.
     if(g_hook_ready.load(std::memory_order_relaxed)&&self&&function&&
-       (function==g_relaunch.load(std::memory_order_relaxed)||function==g_cancel.load(std::memory_order_relaxed)||
-        function==g_confirm.load(std::memory_order_relaxed)||function==g_button_click.load(std::memory_order_relaxed))&&
+       (function==g_confirm.load(std::memory_order_relaxed)||function==g_construct.load(std::memory_order_relaxed))&&
         ::GetCurrentThreadId()==g_game_thread.load(std::memory_order_relaxed)){
         auto* object=const_cast<UObject*>(self);
-        if(function==g_relaunch.load(std::memory_order_relaxed)&&!opening_custom)pending_mode=behavior();
-        if(function==g_cancel.load(std::memory_order_relaxed))pending_mode=-1;
-        if(function==g_confirm.load(std::memory_order_relaxed)){
-            const auto mode=static_cast<full_reset_behavior>(pending_mode<0?behavior():pending_mode);pending_mode=-1;
-            if(guarded_start(static_cast<UW_ConfirmQuit_C*>(object),mode))return;
+        if(function==g_construct.load(std::memory_order_relaxed)){
+            original(self,function,params);guarded_customize_confirmation(object);return;
         }
-        if(function==g_button_click.load(std::memory_order_relaxed)&&settings_menu&&still_object(settings_menu,settings_index)&&
-            object==settings_menu->RelaunchButton_1&&!opening_custom)pending_mode=behavior();
-        if(function==g_button_click.load(std::memory_order_relaxed)&&object==extra_button){
-            original(self,function,params);guarded_open_custom(object);return;
-        }
+        if(function==g_confirm.load(std::memory_order_relaxed)&&
+           guarded_start(static_cast<UW_ConfirmQuit_C*>(object),wouff::normalize_full_reset_behavior(behavior())))return;
     }
     original(self,function,params);
 }
@@ -214,62 +201,12 @@ static void install_hook(UWorld* world){
     g_hook_ready.store(true);g_status.store(1);
 }
 static void resolve_functions(){
-    if(!g_confirm.load()||!g_cancel.load()){
+    if(!g_confirm.load()||!g_construct.load()){
         if(auto* cls=UW_ConfirmQuit_C::StaticClass()){
             g_confirm.store(cls->GetFunction("W_ConfirmQuit_C","BndEvt__W_ConfirmQuit_Button_K2Node_ComponentBoundEvent_1_OnButtonClickedEvent__DelegateSignature"));
-            g_cancel.store(cls->GetFunction("W_ConfirmQuit_C","BndEvt__W_ConfirmQuit_Button_103_K2Node_ComponentBoundEvent_0_OnButtonClickedEvent__DelegateSignature"));
+            g_construct.store(cls->GetFunction("W_ConfirmQuit_C","Construct"));
         }
     }
-    if(!g_relaunch.load())if(auto* cls=UW_SettingsMain_C::StaticClass())
-        g_relaunch.store(cls->GetFunction("W_SettingsMain_C","BndEvt__W_SettingsMain_RelaunchButton_1_K2Node_ComponentBoundEvent_17_OnClicked__DelegateSignature"));
-    if(!g_button_click.load())if(auto* cls=UW_Button_C::StaticClass())
-        g_button_click.store(cls->GetFunction("W_Button_C","BndEvt__W_Buttons_Button_0_K2Node_ComponentBoundEvent_2_OnButtonClickedEvent__DelegateSignature"));
-}
-struct slot_layout {UWidget* child=nullptr;FSlateChildSize size{};FMargin padding{};EHorizontalAlignment horizontal{};EVerticalAlignment vertical{};};
-static slot_layout read_layout(UWidget* w){
-    auto* s=static_cast<UVerticalBoxSlot*>(w->Slot);return {w,s->Size,s->Padding,s->HorizontalAlignment,s->VerticalAlignment};
-}
-static bool add_layout(UVerticalBox* box,const slot_layout& layout){
-    auto* slot=box->AddChildToVerticalBox(layout.child);if(!slot)return false;
-    slot->SetSize(layout.size);slot->SetPadding(layout.padding);slot->SetHorizontalAlignment(layout.horizontal);slot->SetVerticalAlignment(layout.vertical);return true;
-}
-static void update_native_button(UWorld* world,AGS_Game_C* game,APlayerController* pc){
-    if(!is_host(world,game,pc)||!pc->IsA(APC_Game_C::StaticClass())||!g_confirm.load()||!g_button_click.load()||!g_relaunch.load())return;
-    auto* raw=static_cast<APC_Game_C*>(pc)->ActiveSettingsMenu;
-    auto* menu=raw&&raw->IsA(UW_SettingsMain_C::StaticClass())?static_cast<UW_SettingsMain_C*>(raw):nullptr;
-    if(!menu||menu->IsInMainMenu||!menu->IsInViewport()||menu->GetOwningPlayer()!=pc||!visible_widget(menu->RelaunchButton_1)){
-        if(menu!=settings_menu){settings_menu=nullptr;extra_button=nullptr;settings_index=extra_index=-1;}
-        return;
-    }
-    if(!wouff::full_reset_supported_map(world->GetName()))return;
-    if(menu==settings_menu&&still_object(extra_button,extra_index)){
-        extra_button->SetIsEnabled(menu->RelaunchButton_1->GetIsEnabled()&&g_phase.load()==0);return;
-    }
-    auto* reset=menu->RelaunchButton_1;
-    auto* parent=reset->GetParent();
-    // Never guess or restructure an unfamiliar layout. Native Reset remains
-    // available via the optional setting if this SDK's parent is not vertical.
-    if(!parent||!parent->IsA(UVerticalBox::StaticClass())||!reset->Slot||!reset->Slot->IsA(UVerticalBoxSlot::StaticClass())){
-        g_status.store(3);return;
-    }
-    auto* box=static_cast<UVerticalBox*>(parent);const int n=box->GetChildrenCount(),at=box->GetChildIndex(reset);
-    if(n<1||n>16||at<0||at>=n){g_status.store(3);return;}
-    std::array<slot_layout,16> tail{};int length=0;
-    for(int j=at+1;j<n;++j){auto* child=box->GetChildAt(j);if(!child||!child->Slot||!child->Slot->IsA(UVerticalBoxSlot::StaticClass())){g_status.store(3);return;}tail[length++]=read_layout(child);}
-    auto* raw_button=UWidgetBlueprintLibrary::Create(world,TSubclassOf<UUserWidget>(reset->Class),pc);
-    if(!raw_button||!raw_button->IsA(UW_Button_C::StaticClass())){g_status.store(3);return;}
-    auto* button=static_cast<UW_Button_C*>(raw_button);
-    button->UnhoveredBorderColor=reset->UnhoveredBorderColor;button->UnhoveredTextColor=reset->UnhoveredTextColor;
-    button->HoveredBorderColor=reset->HoveredBorderColor;button->HoveredTextColor=reset->HoveredTextColor;
-    button->RoundBorders=reset->RoundBorders;button->FontSize=reset->FontSize;
-    // Preserve the existing siblings' exact native padding/alignment/order.
-    for(int j=0;j<length;++j)box->RemoveChildAt(at+1);
-    auto layout=read_layout(reset);layout.child=button;
-    const bool added=add_layout(box,layout);
-    for(int j=0;j<length;++j)add_layout(box,tail[j]);
-    if(!added){g_status.store(3);return;}
-    button->SetText(UKismetTextLibrary::Conv_StringToText(FString(L"Return to character selection")));
-    settings_menu=menu;settings_index=menu->Index;extra_button=button;extra_index=button->Index;g_status.store(1);
 }
 static bool widget_in_world(UUserWidget* w,AGS_Game_C* game,APlayerController* pc){
     if(!w||!game||!pc||!w->IsInViewport()||UGameplayStatics::GetGameState(w)!=game)return false;
@@ -295,6 +232,17 @@ static UUserWidget* find_native_widget(UClass* cls,AGS_Game_C* game,APlayerContr
 static UW_Lobby_C* native_lobby(AGS_Game_C* game,APlayerController* pc){
     return static_cast<UW_Lobby_C*>(find_native_widget(UW_Lobby_C::StaticClass(),game,pc,job.lobby_index,job.lobby_scan_wait));
 }
+static void update_confirmation_caption(UWorld* world,AGS_Game_C* game,APlayerController* pc){
+    static int index=-1,scan_wait=0;
+    static UUserWidget* applied=nullptr;
+    static int applied_index=-1;
+    if(behavior()==static_cast<int>(full_reset_behavior::native)||!is_host(world,game,pc)||!pc->IsA(APC_Game_C::StaticClass()))return;
+    auto* menu=static_cast<APC_Game_C*>(pc)->ActiveSettingsMenu;
+    if(!menu||!menu->IsInViewport()){applied=nullptr;index=applied_index=-1;scan_wait=0;return;}
+    auto* w=find_native_widget(UW_ConfirmQuit_C::StaticClass(),game,pc,index,scan_wait);
+    if(!w){applied=nullptr;applied_index=-1;return;}
+    if(w!=applied||index!=applied_index){guarded_customize_confirmation(w);applied=w;applied_index=index;}
+}
 static void set_wait_stage(int stage){
     const int prior=g_wait_stage.exchange(stage);
     if(prior!=stage)LOG(INFO)<<"Wouff Full Reset: stage "<<stage;
@@ -312,15 +260,9 @@ static void finish_job(int status){
 static void bridge_loading_screen(UWorld* world,AGS_Game_C* game,APlayerController* pc,int epoch){
     if(!is_host(world,game,pc)||epoch<0||epoch==job.old_epoch)return;
     if(job.loading_world&&job.loading_world!=world)remove_loading_cover();
-    if(job.action==full_reset_behavior::restart){
-        if(find_native_widget(UW_LoadingWorld_C::StaticClass(),game,pc,job.preload_index,job.loading_scan_wait)){
-            job.native_preload_seen=true;remove_loading_cover();return;
-        }
-        if(job.native_preload_seen||game->CharactersAreAttached){remove_loading_cover();return;}
-    }
     // A native W_LoadingScreen recreated in the fresh world bridges the gap
     // after the old world's viewport is destroyed until the native
-    // W_LoadingWorld or the restored character lobby takes over.
+    // character lobby takes over.
     if(!still_object(job.loading_widget,job.loading_index)){
         if(auto* cls=UW_LoadingScreen_C::StaticClass()){
             auto* w=UWidgetBlueprintLibrary::Create(world,TSubclassOf<UUserWidget>(cls),pc);
@@ -401,34 +343,30 @@ static void progress_job(UWorld* world,AGS_Game_C* game,APlayerController* pc,in
     }
     if(!is_host(world,game,pc)||epoch<0||epoch==job.old_epoch)return;
     if(world->GetName()!=job.map){finish_job(6);return;}
-    bridge_loading_screen(world,game,pc,epoch);
-    if(phase==3){
-        if(game->CharactersAreAttached&&game->Timer>0)finish_job(4);
-        return;
-    }
-    if(game->GameBegun){finish_job(6);return;}
+    if(game->GameBegun){finish_job(4);return;}
     g_phase.store(2);
-    auto* lobby=native_lobby(game,pc);if(!lobby){set_wait_stage(2);return;}
-    // Native AllInitialised requires four lobby actors, not the actual
-    // participant count. It must not gate a solo/1v1 restart.
-    if(!job.ready_since){job.ready_since=now;return;}
-    if(now-job.ready_since<650)return;
+    auto* lobby=native_lobby(game,pc);
+    if(!lobby){set_wait_stage(2);bridge_loading_screen(world,game,pc,epoch);return;}
+    // The discovered native character lobby is the endpoint. Do not mask
+    // it while waiting for cosmetics, and never press Play on the host's behalf.
+    remove_loading_cover();
+    if(job.async_changed&&UAsyncLoadingScreenLibrary::StaticClass()){
+        UAsyncLoadingScreenLibrary::SetEnableLoadingScreen(false);job.async_changed=false;
+    }
     auto* gi=static_cast<UCustomGI_C*>(world->OwningGameInstance);
     if(gi->LocalMultiplayerMode!=job.local_mode){finish_job(6);return;}
     gi->SelectedGameMode=static_cast<E_Gamemodes>(job.mode);gi->SetPlayersInSession(static_cast<int>(job.count));
     if(static_cast<int>(game->Selected_Game_Mode)!=job.mode)game->Update_Game_Mode();
-    if(static_cast<int>(game->Selected_Game_Mode)!=job.mode){set_wait_stage(5);return;}
-    if(job.local_mode){if(!restore_local_choices(game)){set_wait_stage(5);return;}}
-    else if(!restore_online_choices(game,pc))return;
-    int selected=0;lobby->CountSelectedChars(&selected);
-    if(selected<static_cast<int>(job.count)){set_wait_stage(5);return;}
-    job.restored=true;
-    if(job.action==full_reset_behavior::character_selection){finish_job(4);return;}
     if(job.mode==5&&job.race_seconds>0)game->InitialCountdown=job.race_seconds;
-    // Exact W_Lobby Play sequence: game state flag, replicated property, OnRep.
-    set_wait_stage(6);g_phase.store(3);game->FlushNetDormancy();game->GameBegun=true;
-    UNetPushModelHelpers::MarkPropertyDirtyFromRepIndex(game,16,UKismetStringLibrary::Conv_StringToName(FString(L"GameBegun")));
-    game->OnRep_GameBegun();
+    if(!job.choices_valid){set_wait_stage(5);finish_job(4);return;}
+    // One bounded attempt as the native lobby appears. If it is not ready,
+    // the native character-selection screen remains usable. No late overwrite
+    // of the human's new character selection and no automatic start.
+    const bool restored=job.local_mode?restore_local_choices(game):restore_online_choices(game,pc);
+    if(restored)job.restored=true;
+    else set_wait_stage(5);
+    finish_job(4);
+
 }
 static void safe_tick(UWorld* world,AGS_Game_C* game,APlayerController* pc,int epoch) noexcept{
     try{
@@ -438,7 +376,7 @@ static void safe_tick(UWorld* world,AGS_Game_C* game,APlayerController* pc,int e
         if(g_hook_ready.load()){
             static int resolve_wait=0;
             if(--resolve_wait<=0){resolve_wait=30;resolve_functions();}
-            if(!g_phase.load())update_native_button(world,game,pc);
+            if(!g_phase.load())update_confirmation_caption(world,game,pc);
             progress_job(world,game,pc,epoch);
         }
     }catch(...){g_status.store(5);}
@@ -449,23 +387,22 @@ void tick(UWorld* world,AGS_Game_C* game,APlayerController* controller,int epoch
 }
 void draw_settings(){
     ImGui::SeparatorText("Full reset");
-    int mode=behavior();
-    const char* modes[]={"Original game reset","Restart run (keep character selection)","Return to character selection"};
-    if(ImGui::Combo("Reset Game behavior",&mode,modes,3))set_behavior(mode);
-    ImGui::TextWrapped("The host can restart the whole map without leaving the session. A second native menu button returns to character selection.");
+    int mode=behavior()==static_cast<int>(full_reset_behavior::native)?0:1;
+    const char* modes[]={"Original game reset","Reload full map and return to lobby"};
+    if(ImGui::Combo("Reset Game behavior",&mode,modes,2))set_behavior(mode?2:0);
+    ImGui::TextWrapped("Reset Game reloads the full map and returns everyone to character selection. Press Play to begin a new run.");
     const auto status=g_status.load();
     if(status==2)ImGui::TextDisabled("Native reset hook unavailable on this game build; original reset retained.");
-    else if(status==3)ImGui::TextDisabled("Native menu layout not yet supported; use Reset Game behavior to select the action.");
     else if(status==5||status==6){
         ImGui::TextDisabled("Full reset could not restore the expected session; native lobby remains available.");
-        const char* stages[]={"Idle","Map travel","Finding character lobby","Waiting for player states","Matching players","Restoring selections","Starting run"};
+        const char* stages[]={"Idle","Map travel","Finding character lobby","Waiting for player states","Matching players","Restoring selections"};
         const auto stage=g_wait_stage.load();
-        if(stage>=0&&stage<7)ImGui::TextDisabled("Last reset stage: %s",stages[stage]);
+        if(stage>=0&&stage<6)ImGui::TextDisabled("Last reset stage: %s",stages[stage]);
     }
 }
 void draw_loading_status(){
     const int phase=g_phase.load();if(!phase)return;
-    const char* text=phase==1?"Reloading map...":phase==2?"Restoring players and character selections...":"Starting your new run...";
+    const char* text=phase==1?"Reloading map...":"Returning to the lobby...";
     const auto display=ImGui::GetIO().DisplaySize;auto* d=ImGui::GetForegroundDrawList();
     const auto size=ImGui::CalcTextSize(text);const float margin=14.f;
     const ImVec2 min{(display.x-size.x)*.5f-margin,display.y*.82f},max{(display.x+size.x)*.5f+margin,display.y*.82f+size.y+margin*2.f};

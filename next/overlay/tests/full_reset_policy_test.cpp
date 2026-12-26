@@ -5,6 +5,9 @@ int main(){
     assert(full_reset_supported_map("L_Game02")&&full_reset_supported_map("L_ReturnToHell_P"));
     assert(!full_reset_supported_map("L_MainMenu")&&!full_reset_supported_map("Workshop"));
     assert(valid_full_reset_behavior(0)&&valid_full_reset_behavior(1)&&valid_full_reset_behavior(2)&&!valid_full_reset_behavior(3));
+    assert(normalize_full_reset_behavior(0)==full_reset_behavior::native);
+    assert(normalize_full_reset_behavior(1)==full_reset_behavior::character_selection);
+    assert(normalize_full_reset_behavior(2)==full_reset_behavior::character_selection);
     full_reset_player_keys old{},now{};full_reset_matches match{};
     old[0]={100,1};old[1]={200,2};now[0]={200,12};now[1]={100,11};
     assert(match_full_reset_players(old,2,now,2,match)&&match[0]==1&&match[1]==0);

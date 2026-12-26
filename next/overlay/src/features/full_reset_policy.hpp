@@ -7,6 +7,11 @@ namespace wouff {
 enum class full_reset_behavior : int { native=0, restart=1, character_selection=2 };
 inline constexpr std::size_t full_reset_max_players=16;
 inline bool valid_full_reset_behavior(int n) noexcept{return n>=0&&n<=2;}
+// V7 and earlier beta profiles stored restart=1. It now maps to the
+// single full reload action; preserve the original game reset opt-out.
+inline full_reset_behavior normalize_full_reset_behavior(int n) noexcept{
+    return n==static_cast<int>(full_reset_behavior::native)?full_reset_behavior::native:full_reset_behavior::character_selection;
+}
 inline bool full_reset_supported_map(std::string_view map) noexcept{return map=="L_Game02"||map=="L_ReturnToHell_P";}
 struct full_reset_player_key {std::uint64_t steam=0;int player_id=-1;bool local_host=false;};
 using full_reset_player_keys=std::array<full_reset_player_key,full_reset_max_players>;
