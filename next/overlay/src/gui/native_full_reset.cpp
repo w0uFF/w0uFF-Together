@@ -7,7 +7,6 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PS_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/SteamCorePro_classes.hpp"
-#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_SettingsMain_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_ConfirmQuit_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Lobby_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BFL_CustomFunctions_classes.hpp"
@@ -30,7 +29,7 @@ static std::atomic_int g_phase{0}; // 0 idle, 1 travelling, 2 awaiting lobby
 static std::atomic_int g_status{0}; // 0 idle, 1 ready, 2 unsupported hook, 4 completed, 5 failed, 6 mismatch
 static std::atomic<DWORD> g_game_thread{0};
 static std::atomic_bool g_hook_ready{false};
-static std::atomic<UFunction*> g_confirm{nullptr},g_construct{nullptr};
+static std::atomic<UFunction*> g_confirm{nullptr};
 static UWorld* current_world=nullptr;
 static AGS_Game_C* current_game=nullptr;
 static APlayerController* current_pc=nullptr;
@@ -153,38 +152,13 @@ static bool guarded_start(UW_ConfirmQuit_C* w,full_reset_behavior action) noexce
     __try{return safe_start(w,action);}
     __except(EXCEPTION_EXECUTE_HANDLER){g_status.store(5);return g_phase.load()!=0;}
 }
-static void customize_confirmation(UObject* object) noexcept{
-    try{
-        if(behavior()==static_cast<int>(full_reset_behavior::native)||!object||
-           !object->IsA(UW_ConfirmQuit_C::StaticClass())||!is_host(current_world,current_game,current_pc))return;
-        auto* w=static_cast<UW_ConfirmQuit_C*>(object);
-        if(w->Quit||UGameplayStatics::GetGameState(w)!=current_game||!wouff::full_reset_supported_map(current_world->GetName()))return;
-        if(w->TextBlock_52&&w->TextBlock){
-            auto font=w->TextBlock_52->Font;
-            if(font.Size>28.f)font.Size=28.f;
-            w->TextBlock_52->SetFont(font);
-            w->TextBlock_52->SetAutoWrapText(true);
-            w->TextBlock_52->SetText(UKismetTextLibrary::Conv_StringToText(FString(L"Reset the full map and end this run?\nEveryone returns to the lobby. Press Play to start again.")));
-            w->TextBlock->SetText(UKismetTextLibrary::Conv_StringToText(FString(L"Reset Game")));
-        }
-    }catch(...){g_status.store(5);}
-}
-static void guarded_customize_confirmation(UObject* object) noexcept{
-    __try{customize_confirmation(object);}
-    __except(EXCEPTION_EXECUTE_HANDLER){g_status.store(5);}
-}
 static void hook_process_event(const UObject* self,UFunction* function,void* params){
     static auto original=big::g_hooking->get_original<hook_process_event>();
     if(g_hook_ready.load(std::memory_order_relaxed)&&self&&function&&
-       (function==g_confirm.load(std::memory_order_relaxed)||function==g_construct.load(std::memory_order_relaxed))&&
-        ::GetCurrentThreadId()==g_game_thread.load(std::memory_order_relaxed)){
-        auto* object=const_cast<UObject*>(self);
-        if(function==g_construct.load(std::memory_order_relaxed)){
-            original(self,function,params);guarded_customize_confirmation(object);return;
-        }
-        if(function==g_confirm.load(std::memory_order_relaxed)&&
-           guarded_start(static_cast<UW_ConfirmQuit_C*>(object),wouff::normalize_full_reset_behavior(behavior())))return;
-    }
+       function==g_confirm.load(std::memory_order_relaxed)&&
+       ::GetCurrentThreadId()==g_game_thread.load(std::memory_order_relaxed)&&
+       guarded_start(const_cast<UW_ConfirmQuit_C*>(static_cast<const UW_ConfirmQuit_C*>(self)),wouff::normalize_full_reset_behavior(behavior())))return;
+
     original(self,function,params);
 }
 static void install_hook(UWorld* world){
@@ -201,12 +175,8 @@ static void install_hook(UWorld* world){
     g_hook_ready.store(true);g_status.store(1);
 }
 static void resolve_functions(){
-    if(!g_confirm.load()||!g_construct.load()){
-        if(auto* cls=UW_ConfirmQuit_C::StaticClass()){
-            g_confirm.store(cls->GetFunction("W_ConfirmQuit_C","BndEvt__W_ConfirmQuit_Button_K2Node_ComponentBoundEvent_1_OnButtonClickedEvent__DelegateSignature"));
-            g_construct.store(cls->GetFunction("W_ConfirmQuit_C","Construct"));
-        }
-    }
+    if(!g_confirm.load())if(auto* cls=UW_ConfirmQuit_C::StaticClass())
+        g_confirm.store(cls->GetFunction("W_ConfirmQuit_C","BndEvt__W_ConfirmQuit_Button_K2Node_ComponentBoundEvent_1_OnButtonClickedEvent__DelegateSignature"));
 }
 static bool widget_in_world(UUserWidget* w,AGS_Game_C* game,APlayerController* pc){
     if(!w||!game||!pc||!w->IsInViewport()||UGameplayStatics::GetGameState(w)!=game)return false;
@@ -231,17 +201,6 @@ static UUserWidget* find_native_widget(UClass* cls,AGS_Game_C* game,APlayerContr
 }
 static UW_Lobby_C* native_lobby(AGS_Game_C* game,APlayerController* pc){
     return static_cast<UW_Lobby_C*>(find_native_widget(UW_Lobby_C::StaticClass(),game,pc,job.lobby_index,job.lobby_scan_wait));
-}
-static void update_confirmation_caption(UWorld* world,AGS_Game_C* game,APlayerController* pc){
-    static int index=-1,scan_wait=0;
-    static UUserWidget* applied=nullptr;
-    static int applied_index=-1;
-    if(behavior()==static_cast<int>(full_reset_behavior::native)||!is_host(world,game,pc)||!pc->IsA(APC_Game_C::StaticClass()))return;
-    auto* menu=static_cast<APC_Game_C*>(pc)->ActiveSettingsMenu;
-    if(!menu||!menu->IsInViewport()){applied=nullptr;index=applied_index=-1;scan_wait=0;return;}
-    auto* w=find_native_widget(UW_ConfirmQuit_C::StaticClass(),game,pc,index,scan_wait);
-    if(!w){applied=nullptr;applied_index=-1;return;}
-    if(w!=applied||index!=applied_index){guarded_customize_confirmation(w);applied=w;applied_index=index;}
 }
 static void set_wait_stage(int stage){
     const int prior=g_wait_stage.exchange(stage);
@@ -376,7 +335,6 @@ static void safe_tick(UWorld* world,AGS_Game_C* game,APlayerController* pc,int e
         if(g_hook_ready.load()){
             static int resolve_wait=0;
             if(--resolve_wait<=0){resolve_wait=30;resolve_functions();}
-            if(!g_phase.load())update_confirmation_caption(world,game,pc);
             progress_job(world,game,pc,epoch);
         }
     }catch(...){g_status.store(5);}
