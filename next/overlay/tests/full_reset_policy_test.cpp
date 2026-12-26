@@ -17,6 +17,13 @@ int main(){
     assert(normalize_full_reset_behavior(0)==full_reset_behavior::native);
     assert(normalize_full_reset_behavior(1)==full_reset_behavior::character_selection);
     assert(normalize_full_reset_behavior(2)==full_reset_behavior::character_selection);
+    for(int pref=0;pref<=2;++pref){
+        assert(effective_full_reset_behavior(pref,true)==full_reset_behavior::native);
+        assert(effective_full_reset_behavior(pref,false)==normalize_full_reset_behavior(pref));
+        assert(!full_reset_race_button_allowed(5,true,true,false,
+            effective_full_reset_behavior(pref,true)!=full_reset_behavior::native,true,"L_Game02"));
+    }
+    assert(effective_full_reset_behavior(2,false)==full_reset_behavior::character_selection);
     full_reset_player_keys old{},now{};full_reset_matches match{};
     old[0]={100,1};old[1]={200,2};now[0]={200,12};now[1]={100,11};
     assert(match_full_reset_players(old,2,now,2,match)&&match[0]==1&&match[1]==0);

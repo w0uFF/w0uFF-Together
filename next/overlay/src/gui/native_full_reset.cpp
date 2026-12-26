@@ -88,8 +88,13 @@ static void clear_pending_save(UCustomGI_C* gi){
 }
 static bool start_reset(UW_ConfirmQuit_C* widget,full_reset_behavior action){
     if(action==full_reset_behavior::native||!widget||!widget->IsA(UW_ConfirmQuit_C::StaticClass())||widget->Quit||!widget->CanCancel)return false;
-    if(g_phase.load()!=0)return true;
     auto* world=current_world;auto* game=current_game;auto* pc=current_pc;
+    // Before changing CanCancel, loading screens, save requests, mode, or
+    // issuing ServerTravel, pass every local-coop click to native ProcessEvent.
+    if(world&&world->OwningGameInstance&&world->OwningGameInstance->IsA(UCustomGI_C::StaticClass())&&
+        wouff::effective_full_reset_behavior(static_cast<int>(action),
+            static_cast<UCustomGI_C*>(world->OwningGameInstance)->LocalMultiplayerMode)==full_reset_behavior::native)return false;
+    if(g_phase.load()!=0)return true;
     if(!is_host(world,game,pc)||widget->GetOwningPlayer()!=pc||!widget->IsInViewport()||
         UGameplayStatics::GetGameState(widget)!=game||current_epoch<0)return false;
     const auto map=world->GetName();
@@ -97,6 +102,7 @@ static bool start_reset(UW_ConfirmQuit_C* widget,full_reset_behavior action){
     const int mode=static_cast<int>(game->Selected_Game_Mode);
     auto* gi=static_cast<UCustomGI_C*>(world->OwningGameInstance);
     const bool local=gi->LocalMultiplayerMode;
+    if(local)return false; // fail closed if native session changed during validation
     const int count=local?UBFL_CustomFunctions_C::GetNumPlayers(world):game->PlayerArray.Num();
     if(mode<0||mode>5||count<1||count>static_cast<int>(wouff::full_reset_max_players)||(local&&count>4))return false;
     reset_job next;next.action=action;next.old_epoch=current_epoch;next.map=map;next.mode=mode;next.count=static_cast<std::size_t>(count);
@@ -347,11 +353,12 @@ static void update_race_reset_button(UWorld* world,AGS_Game_C* game,APlayerContr
     auto* button=menu->RelaunchButton_1;
     if(!button||!button->IsA(UW_Button_C::StaticClass())||!button->GetParent())return;
     const bool host=is_host(world,game,pc);
+    const bool local=host&&static_cast<UCustomGI_C*>(world->OwningGameInstance)->LocalMultiplayerMode;
     const int mode=static_cast<int>(game->Selected_Game_Mode);
     const bool ours=button==race_reset_button&&still_object(race_reset_button,race_reset_button_index);
     const bool allowed=mode==5&&host&&wouff::full_reset_race_button_allowed(mode,host,
         game->GameBegun&&!game->EndCinematicPassed(),game->IsResetting||g_phase.load()!=0,
-        behavior()!=static_cast<int>(full_reset_behavior::native),g_confirm.load()!=nullptr,world->GetName());
+        wouff::effective_full_reset_behavior(behavior(),local)!=full_reset_behavior::native,g_confirm.load()!=nullptr,world->GetName());
     if(allowed){
         if(!ours||button->GetVisibility()!=ESlateVisibility::Visible){
             // W_Button::SetText updates the child widget only. Its original
@@ -390,7 +397,7 @@ void draw_settings(){
     int mode=behavior()==static_cast<int>(full_reset_behavior::native)?0:1;
     const char* modes[]={"Original game reset","Reload full map and return to lobby"};
     if(ImGui::Combo("Reset Game behavior",&mode,modes,2))set_behavior(mode?2:0);
-    ImGui::TextWrapped("Reset Game reloads the full map and returns everyone to character selection. Press Play to begin a new run.");
+    ImGui::TextWrapped("Reset Game reloads the full map and returns everyone to character selection. Press Play to begin a new run. Local Co-op always uses the original game reset.");
     const auto status=g_status.load();
     if(status==2)ImGui::TextDisabled("Native reset hook unavailable on this game build; original reset retained.");
     else if(status==5||status==6){

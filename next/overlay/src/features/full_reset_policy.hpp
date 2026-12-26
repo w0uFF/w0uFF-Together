@@ -12,6 +12,11 @@ inline bool valid_full_reset_behavior(int n) noexcept{return n>=0&&n<=2;}
 inline full_reset_behavior normalize_full_reset_behavior(int n) noexcept{
     return n==static_cast<int>(full_reset_behavior::native)?full_reset_behavior::native:full_reset_behavior::character_selection;
 }
+// Local split-screen must always follow the original game confirmation
+// handler, independently of the global Full Reset preference.
+inline full_reset_behavior effective_full_reset_behavior(int preference,bool local_multiplayer) noexcept{
+    return local_multiplayer?full_reset_behavior::native:normalize_full_reset_behavior(preference);
+}
 inline bool full_reset_supported_map(std::string_view map) noexcept{return map=="L_Game02"||map=="L_ReturnToHell_P";}
 // The native Race menu hides Reset Game. Only the authoritative host may
 // reveal it when the same full-reset handler can actually perform the action.
