@@ -3897,8 +3897,7 @@ static void snapshot_body()
             ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
-        ImGui::Checkbox("Favorites only",&g_ghost_favorites_only);
-        ImGui::TextDisabled("Favorites are global across profiles. Automatic cleanup only runs outside a game.");
+        ImGui::TextWrapped("Favorites and saved selections are always protected. Cleanup only runs outside a game.");
         if(!g_ghost_cleanup_status.empty())ImGui::TextWrapped("%s",g_ghost_cleanup_status.c_str());
     }
     static std::unordered_map<std::string,double> g_ghost_floor_cache;
@@ -4021,8 +4020,12 @@ static void snapshot_body()
             if(ImGui::SliderInt("Max automatic ghosts",&limit,1,static_cast<int>(wouff::ghost_max_active))){g_ghost_limit.store(limit);selection_changed=true;}
         }
         ImGui::TextWrapped("Checked ghosts always take priority. No unchecked ghost will be added to an explicit selection.");
-        ImGui::SeparatorText("Ghost library");
+        ImGui::SeparatorText("Ghost library cleanup");
         draw_ghost_library_policy();
+        ImGui::SeparatorText("Ghost list filters");
+        ImGui::Checkbox("Show favorites only",&g_ghost_favorites_only);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Only filter the displayed list; favorites are always protected from cleanup.");
+        ImGui::SameLine();
         ImGui::Checkbox("Current SDK only",&g_ghost_compatible_only);
         ImGui::SameLine();const bool folder_busy=ghost_export_busy();
         if(folder_busy)ImGui::BeginDisabled();
