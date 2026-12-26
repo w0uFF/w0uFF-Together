@@ -24,6 +24,16 @@ int main(){
             effective_full_reset_behavior(pref,true)!=full_reset_behavior::native,true,"L_Game02"));
     }
     assert(effective_full_reset_behavior(2,false)==full_reset_behavior::character_selection);
+    assert(full_reset_lava_retry_allowed(2,true,true,false,2,true,"L_Game02"));
+    assert(full_reset_lava_retry_allowed(2,true,true,false,1,true,"L_ReturnToHell_P"));
+    assert(!full_reset_lava_retry_allowed(2,true,true,true,2,true,"L_Game02"));
+    assert(!full_reset_lava_retry_allowed(2,true,true,false,0,true,"L_Game02"));
+    assert(!full_reset_lava_retry_allowed(2,true,true,false,2,false,"L_Game02")); // Back to menu / unverified
+    assert(!full_reset_lava_retry_allowed(2,false,true,false,2,true,"L_Game02"));
+    assert(!full_reset_lava_retry_allowed(2,true,false,false,2,true,"L_Game02"));
+    assert(!full_reset_lava_retry_allowed(0,true,true,false,2,true,"L_Game02"));
+    assert(!full_reset_lava_retry_allowed(5,true,true,false,2,true,"L_Game02"));
+    assert(!full_reset_lava_retry_allowed(2,true,true,false,2,true,"Workshop"));
     full_reset_player_keys old{},now{};full_reset_matches match{};
     old[0]={100,1};old[1]={200,2};now[0]={200,12};now[1]={100,11};
     assert(match_full_reset_players(old,2,now,2,match)&&match[0]==1&&match[1]==0);

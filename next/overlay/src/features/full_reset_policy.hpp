@@ -24,6 +24,13 @@ inline bool full_reset_race_button_allowed(int mode,bool host,bool active,bool r
     bool reset_enabled,bool confirmed_hook,std::string_view map) noexcept {
     return mode==5&&host&&active&&!resetting&&reset_enabled&&confirmed_hook&&full_reset_supported_map(map);
 }
+// Only a verified binding on the actual Retry button may start full
+// travel; the adjacent Back to menu button and local co-op remain vanilla.
+inline bool full_reset_lava_retry_allowed(int mode,bool lava_dead,bool host,bool local_multiplayer,
+    int preference,bool verified_retry_binding,std::string_view map) noexcept{
+    return mode==2&&lava_dead&&host&&verified_retry_binding&&full_reset_supported_map(map)&&
+        effective_full_reset_behavior(preference,local_multiplayer)!=full_reset_behavior::native;
+}
 struct full_reset_player_key {std::uint64_t steam=0;int player_id=-1;bool local_host=false;};
 using full_reset_player_keys=std::array<full_reset_player_key,full_reset_max_players>;
 using full_reset_matches=std::array<int,full_reset_max_players>;

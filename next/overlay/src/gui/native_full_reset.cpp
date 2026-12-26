@@ -8,6 +8,7 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PS_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/SteamCorePro_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_ConfirmQuit_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/LavaEnd_W_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_SettingsMain_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Button_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Lobby_classes.hpp"
@@ -32,6 +33,7 @@ static std::atomic_int g_status{0}; // 0 idle, 1 ready, 2 unsupported hook, 4 co
 static std::atomic<DWORD> g_game_thread{0};
 static std::atomic_bool g_hook_ready{false};
 static std::atomic<UFunction*> g_confirm{nullptr};
+static std::atomic<UFunction*> g_lava_click0{nullptr},g_lava_click1{nullptr};
 static UWorld* current_world=nullptr;
 static AGS_Game_C* current_game=nullptr;
 static APlayerController* current_pc=nullptr;
@@ -86,8 +88,34 @@ static void clear_pending_save(UCustomGI_C* gi){
     save.Height_13_1679867A40028181BC84B2910CE0AC14=0;
     save.PlayerLocation_16_FF411C5F4C46B7A3731AD9864C6888C3={0.,0.,0.};
 }
-static bool start_reset(UW_ConfirmQuit_C* widget,full_reset_behavior action){
-    if(action==full_reset_behavior::native||!widget||!widget->IsA(UW_ConfirmQuit_C::StaticClass())||widget->Quit||!widget->CanCancel)return false;
+static bool button_has_callback(UButton* button,UObject* owner,const UFunction* function){
+    if(!button||!button->IsA(UButton::StaticClass())||!owner||!function)return false;
+    const auto& bindings=button->OnClicked.InvocationList;
+    if(bindings.Num()<1||bindings.Num()>8)return false;
+    for(int i=0;i<bindings.Num();++i){
+        const auto& binding=bindings[i];
+        if(binding.Object.Get()==owner&&binding.FunctionName==function->Name)return true;
+    }
+    return false;
+}
+static bool start_reset(UObject* self,UFunction* function,full_reset_behavior action,bool lava_retry){
+    if(action==full_reset_behavior::native||!self)return false;
+    UW_ConfirmQuit_C* confirm=nullptr;ULavaEnd_W_C* lava=nullptr;
+    UUserWidget* widget=nullptr;
+    if(lava_retry){
+        if(!self->IsA(ULavaEnd_W_C::StaticClass()))return false;
+        lava=static_cast<ULavaEnd_W_C*>(self);widget=lava;
+        // The generated event names predate the RetryButton rename. Verify
+        // the live delegate on the real button, rather than guessing by name.
+        if(!button_has_callback(lava->RetryButton,lava,function)||
+            !lava->Button_169||!lava->Button_169->IsA(UButton::StaticClass())||lava->RetryButton==lava->Button_169||
+            button_has_callback(lava->Button_169,lava,function))return false;
+        if(!lava->RetryButton->GetIsEnabled()||!lava->RetryButton->IsVisible())return false;
+    }else{
+        if(!self->IsA(UW_ConfirmQuit_C::StaticClass()))return false;
+        confirm=static_cast<UW_ConfirmQuit_C*>(self);widget=confirm;
+        if(confirm->Quit||!confirm->CanCancel)return false;
+    }
     auto* world=current_world;auto* game=current_game;auto* pc=current_pc;
     // Before changing CanCancel, loading screens, save requests, mode, or
     // issuing ServerTravel, pass every local-coop click to native ProcessEvent.
@@ -95,14 +123,18 @@ static bool start_reset(UW_ConfirmQuit_C* widget,full_reset_behavior action){
         wouff::effective_full_reset_behavior(static_cast<int>(action),
             static_cast<UCustomGI_C*>(world->OwningGameInstance)->LocalMultiplayerMode)==full_reset_behavior::native)return false;
     if(g_phase.load()!=0)return true;
-    if(!is_host(world,game,pc)||widget->GetOwningPlayer()!=pc||!widget->IsInViewport()||
+    if(!is_host(world,game,pc)||!widget->IsInViewport()||
         UGameplayStatics::GetGameState(widget)!=game||current_epoch<0)return false;
+    const auto* owner=widget->GetOwningPlayer();
+    if(owner!=pc&&(!lava_retry||owner||UGameplayStatics::GetPlayerController(widget,0)!=pc))return false;
     const auto map=world->GetName();
     if(!wouff::full_reset_supported_map(map))return false;
     const int mode=static_cast<int>(game->Selected_Game_Mode);
     auto* gi=static_cast<UCustomGI_C*>(world->OwningGameInstance);
     const bool local=gi->LocalMultiplayerMode;
     if(local)return false; // fail closed if native session changed during validation
+    if(lava_retry&&!wouff::full_reset_lava_retry_allowed(mode,game->LavaDead,true,local,
+            static_cast<int>(action),true,map))return false;
     const int count=local?UBFL_CustomFunctions_C::GetNumPlayers(world):game->PlayerArray.Num();
     if(mode<0||mode>5||count<1||count>static_cast<int>(wouff::full_reset_max_players)||(local&&count>4))return false;
     reset_job next;next.action=action;next.old_epoch=current_epoch;next.map=map;next.mode=mode;next.count=static_cast<std::size_t>(count);
@@ -134,8 +166,9 @@ static bool start_reset(UW_ConfirmQuit_C* widget,full_reset_behavior action){
     }
     wouff::full_reset_matches matched{};
     if(!local&&next.choices_valid&&!wouff::match_full_reset_players(keys,next.count,keys,next.count,matched))next.choices_valid=false;
-    job=std::move(next);g_phase.store(1);g_wait_stage.store(1);g_status.store(1);widget->CanCancel=false;
-    LOG(INFO)<<"Wouff Full Reset: action="<<static_cast<int>(action)<<" players="<<count<<" local="<<local<<" map="<<map<<" mode="<<mode;
+    job=std::move(next);g_phase.store(1);g_wait_stage.store(1);g_status.store(1);
+    if(confirm)confirm->CanCancel=false;
+    LOG(INFO)<<"Wouff Full Reset: trigger="<<(lava_retry?"Lava Retry":"Reset Game")<<" action="<<static_cast<int>(action)<<" players="<<count<<" local="<<local<<" map="<<map<<" mode="<<mode;
     // Use the game's existing asynchronous loading screen where available,
     // with its native auto-complete behavior. Never block the engine waiting
     // for a manual stop (which could deadlock the very lobby we await).
@@ -155,20 +188,22 @@ static bool start_reset(UW_ConfirmQuit_C* widget,full_reset_behavior action){
     game->ServerTravel(FString(command.c_str()));
     return true;
 }
-static bool safe_start(UW_ConfirmQuit_C* w,full_reset_behavior action) noexcept{
-    try{return start_reset(w,action);}catch(...){g_status.store(5);return g_phase.load()!=0;}
+static bool safe_start(UObject* self,UFunction* function,full_reset_behavior action,bool lava_retry) noexcept{
+    try{return start_reset(self,function,action,lava_retry);}catch(...){g_status.store(5);return g_phase.load()!=0;}
 }
-static bool guarded_start(UW_ConfirmQuit_C* w,full_reset_behavior action) noexcept{
-    __try{return safe_start(w,action);}
+static bool guarded_start(UObject* self,UFunction* function,full_reset_behavior action,bool lava_retry) noexcept{
+    __try{return safe_start(self,function,action,lava_retry);}
     __except(EXCEPTION_EXECUTE_HANDLER){g_status.store(5);return g_phase.load()!=0;}
 }
 static void hook_process_event(const UObject* self,UFunction* function,void* params){
     static auto original=big::g_hooking->get_original<hook_process_event>();
     if(g_hook_ready.load(std::memory_order_relaxed)&&self&&function&&
-       function==g_confirm.load(std::memory_order_relaxed)&&
-       ::GetCurrentThreadId()==g_game_thread.load(std::memory_order_relaxed)&&
-       guarded_start(const_cast<UW_ConfirmQuit_C*>(static_cast<const UW_ConfirmQuit_C*>(self)),wouff::normalize_full_reset_behavior(behavior())))return;
-
+       ::GetCurrentThreadId()==g_game_thread.load(std::memory_order_relaxed)){
+        const bool confirm=function==g_confirm.load(std::memory_order_relaxed);
+        const bool lava_retry=function==g_lava_click0.load(std::memory_order_relaxed)||function==g_lava_click1.load(std::memory_order_relaxed);
+        if((confirm||lava_retry)&&guarded_start(const_cast<UObject*>(self),function,
+                wouff::normalize_full_reset_behavior(behavior()),lava_retry))return;
+    }
     original(self,function,params);
 }
 static void install_hook(UWorld* world){
@@ -187,6 +222,10 @@ static void install_hook(UWorld* world){
 static void resolve_functions(){
     if(!g_confirm.load())if(auto* cls=UW_ConfirmQuit_C::StaticClass())
         g_confirm.store(cls->GetFunction("W_ConfirmQuit_C","BndEvt__W_ConfirmQuit_Button_K2Node_ComponentBoundEvent_1_OnButtonClickedEvent__DelegateSignature"));
+    if(!g_lava_click0.load()||!g_lava_click1.load())if(auto* cls=ULavaEnd_W_C::StaticClass()){
+        g_lava_click0.store(cls->GetFunction("LavaEnd_W_C","BndEvt__LavaEnd_W_Button_K2Node_ComponentBoundEvent_0_OnButtonClickedEvent__DelegateSignature"));
+        g_lava_click1.store(cls->GetFunction("LavaEnd_W_C","BndEvt__LavaEnd_W_Button_169_K2Node_ComponentBoundEvent_1_OnButtonClickedEvent__DelegateSignature"));
+    }
 }
 static bool widget_in_world(UUserWidget* w,AGS_Game_C* game,APlayerController* pc){
     if(!w||!game||!pc||!w->IsInViewport()||UGameplayStatics::GetGameState(w)!=game)return false;
@@ -397,7 +436,7 @@ void draw_settings(){
     int mode=behavior()==static_cast<int>(full_reset_behavior::native)?0:1;
     const char* modes[]={"Original game reset","Reload full map and return to lobby"};
     if(ImGui::Combo("Reset Game behavior",&mode,modes,2))set_behavior(mode?2:0);
-    ImGui::TextWrapped("Reset Game reloads the full map and returns everyone to character selection. Press Play to begin a new run. Local Co-op always uses the original game reset.");
+    ImGui::TextWrapped("Reset Game reloads the full map and returns everyone to character selection. Press Play to begin a new run. Lava Retry uses the same full reset. Local Co-op always uses the original game reset.");
     const auto status=g_status.load();
     if(status==2)ImGui::TextDisabled("Native reset hook unavailable on this game build; original reset retained.");
     else if(status==5||status==6){
