@@ -3900,6 +3900,31 @@ static void snapshot_body()
         ImGui::TextWrapped("Favorites and saved selections are always protected. Cleanup only runs outside a game.");
         if(!g_ghost_cleanup_status.empty())ImGui::TextWrapped("%s",g_ghost_cleanup_status.c_str());
     }
+    // Draw the icon rather than relying on a star glyph in the custom UI font.
+    // The button keeps the same keyboard/navigation and per-row ImGui ID.
+    static bool draw_ghost_favorite_star(bool favorite){
+        const float side=ImGui::GetFrameHeight();
+        ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0.f,0.f,0.f,0.f));
+        const bool pressed=ImGui::Button("##favorite",ImVec2(side,side));
+        ImGui::PopStyleColor();
+        const auto a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
+        const ImVec2 center{(a.x+b.x)*.5f,(a.y+b.y)*.5f};
+        const float radius=side*.34f;
+        constexpr float pi=3.14159265358979323846f;
+        ImVec2 points[10];
+        for(int i=0;i<10;++i){
+            const float theta=-pi*.5f+float(i)*pi*.2f;
+            const float r=(i%2)?radius*.46f:radius;
+            points[i]={center.x+std::cos(theta)*r,center.y+std::sin(theta)*r};
+        }
+        const auto color=favorite?ImGui::GetColorU32(ImVec4(.99f,.76f,.27f,1.f)):
+            ImGui::GetColorU32(ImGui::IsItemHovered()?ImGuiCol_Text:ImGuiCol_TextDisabled);
+        auto* draw=ImGui::GetWindowDrawList();
+        if(favorite)for(int i=0;i<10;++i)draw->AddTriangleFilled(center,points[i],points[(i+1)%10],color);
+        for(int i=0;i<10;++i)draw->AddLine(points[i],points[(i+1)%10],color,1.3f);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",favorite?"Remove from favorites":"Add to favorites (protected from automatic cleanup)");
+        return pressed;
+    }
     static std::unordered_map<std::string,double> g_ghost_floor_cache;
     static std::string ghost_display_label(const ghost_candidate_t& c,const game_snapshot_t& snapshot){
         std::string name=c.preview.summary&&!c.preview.summary->player.empty()?c.preview.summary->player:
@@ -4061,7 +4086,7 @@ static void snapshot_body()
                 ImGui::SameLine();
                 const bool favorite_disabled=!g_ghost_policy_valid;
                 if(favorite_disabled)ImGui::BeginDisabled();
-                if(ImGui::SmallButton(favorite?"Unfavorite":"Favorite")){
+                if(draw_ghost_favorite_star(favorite)){
                     auto next=g_ghost_library_policy;
                     if(favorite)next.favorites.erase(std::remove(next.favorites.begin(),next.favorites.end(),id),next.favorites.end());
                     else next.favorites.push_back(id);
