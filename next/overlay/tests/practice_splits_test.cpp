@@ -111,7 +111,17 @@ int main(){
      std::stringstream v1;assert(write_split_plan(v1,old));assert(v1.str().starts_with("WOUFF_SPLIT_PLAN_V1"));auto v1r=read_split_plan(v1);assert(v1r&&!v1r->local_comparisons_only);
     }
     {const auto route=corporate_reference_plan();assert(valid_split_plan(route)&&route.segments.size()==12);
-     const auto first=route.segments[0];assert(first.name=="The Career Path (143m)"&&first.target.x==20708.4&&first.target.z==11949.9);
+     const std::vector<std::string> expected={"Career path","Dumping grounds","Rush hour","Chains of torment","Career steps","Lower city","Concrete jungle","World summit","One with nature","Container yard","Retirement path","Lightbringer"};
+     for(size_t i=0;i<expected.size();++i)assert(route.segments[i].name==expected[i]);
+     auto legacy=route;legacy.segments[0].name="The Career Path (143m)";legacy.segments[7].name="On Top of the World (1908m)";legacy.segments.back().name="Finish";
+     legacy.attempts=19;legacy.local_comparisons_only=true;
+     for(size_t i=0;i<legacy.segments.size();++i){legacy.segments[i].pb_ms=1000*(i+1);legacy.segments[i].best_ms=1000;}
+     std::stringstream previous;assert(write_split_plan(previous,legacy));auto migrated=read_split_plan(previous);assert(migrated&&migrated->attempts==19&&migrated->local_comparisons_only);
+     for(size_t i=0;i<expected.size();++i){const auto& x=migrated->segments[i];const auto& y=legacy.segments[i];assert(x.name==expected[i]&&x.gate==y.gate&&x.target.x==y.target.x&&x.target.y==y.target.y&&x.target.z==y.target.z&&x.radius==y.radius&&x.pb_ms==y.pb_ms&&x.best_ms==y.best_ms);}
+     auto fresh=route;assert(merge_linked_split_comparisons(fresh,legacy)&&fresh.attempts==19&&fresh.segments.back().pb_ms==12000);
+     auto custom=route;custom.segments[0].name="My Career path variant";normalize_corporate_split_names(custom);assert(custom.segments[0].name=="My Career path variant");
+     auto first_map=classic_reference_plan();first_map.segments[0].name="Finish";normalize_corporate_split_names(first_map);assert(first_map.segments[0].name=="Finish");
+     const auto first=route.segments[0];assert(first.name=="Career path"&&first.target.x==20708.4&&first.target.z==11949.9);
      const auto& p=first.target;
      assert(within_split_gate(first,{p.x+2499,p.y,p.z-150}));
      assert(!within_split_gate(first,{p.x+2501,p.y,p.z-150}));

@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <utility>
 namespace wouff {
 inline constexpr std::size_t split_max_segments=64;
 inline constexpr int64_t split_max_ms=24ll*60*60*1000;
@@ -82,11 +83,52 @@ inline bool valid_split_plan(const split_plan& p){
     }
     return true;
 }
+inline std::string classic_split_key(std::string text){
+    for(char& c:text)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+    if(text.starts_with("the "))text.erase(0,4);
+    // Allow only the conventional parenthesized numeric metres suffix.
+    const auto suffix=text.rfind(" (");
+    if(suffix!=std::string::npos&&text.ends_with("m)")){
+        const auto numeric=std::string_view(text).substr(suffix+2,text.size()-suffix-4);
+        if(!numeric.empty()&&std::all_of(numeric.begin(),numeric.end(),[](char c){return c>='0'&&c<='9';}))
+            text.resize(suffix);
+    }
+    return text;
+}
+// Only recognized Corporate route labels are shortened; custom routes stay intact.
+inline std::string corporate_split_name(std::string_view name){
+    static constexpr std::pair<std::string_view,std::string_view> aliases[]={
+        {"The Career Path (143m)","Career path"},
+        {"Dumping Grounds (579m)","Dumping grounds"},
+        {"Rush Hour (756m)","Rush hour"},
+        {"Chains of Torment (945m)","Chains of torment"},
+        {"Career Steps (1213m)","Career steps"},
+        {"The Lower City (1448m)","Lower city"},
+        {"The Concrete Jungle (1710m)","Concrete jungle"},
+        {"On Top of the World (1908m)","World summit"},
+        {"One with Nature (2034m)","One with nature"},
+        {"The Container Yard (2321m)","Container yard"},
+        {"The Path to Retirement (2550m)","Retirement path"},
+        {"Finish","Lightbringer"},
+    };
+    const auto key=classic_split_key(std::string(name));
+    for(const auto& [old_name,short_name]:aliases)
+        if(key==classic_split_key(std::string(old_name))||key==classic_split_key(std::string(short_name)))return std::string(short_name);
+    return std::string(name);
+}
+inline void normalize_corporate_split_names(split_plan& plan){
+    if(plan.map!="L_ReturnToHell_P")return;
+    for(auto& segment:plan.segments)segment.name=corporate_split_name(segment.name);
+}
 // A linked LiveSplit source is read-only. Reconcile only the very same
 // ordered route; keep local gates and one coherent cumulative PB run.
 inline bool merge_linked_split_comparisons(split_plan& imported,const split_plan& local){
     if(!valid_split_plan(imported)||!valid_split_plan(local)||imported.map!=local.map||imported.segments.size()!=local.segments.size())return false;
-    for(size_t i=0;i<local.segments.size();++i)if(imported.segments[i].name!=local.segments[i].name)return false;
+    for(size_t i=0;i<local.segments.size();++i){
+        const auto& a=imported.segments[i].name;const auto& b=local.segments[i].name;
+        if(a!=b&&(imported.map!="L_ReturnToHell_P"||corporate_split_name(a)!=corporate_split_name(b)))return false;
+    }
+    normalize_corporate_split_names(imported);
     const bool local_pb=local.segments.back().pb_ms>=0&&(imported.segments.back().pb_ms<0||local.segments.back().pb_ms<=imported.segments.back().pb_ms);
     for(size_t i=0;i<local.segments.size();++i){
         auto& dst=imported.segments[i];const auto& src=local.segments[i];
@@ -162,18 +204,18 @@ inline split_plan classic_reference_plan(){
 inline split_plan corporate_reference_plan(){
     using G=split_gate;
     return {"L_ReturnToHell_P",{
-        {"The Career Path (143m)",G::corporate_checkpoint,{20708.4,1565.6,11949.9},2500},
-        {"Dumping Grounds (579m)",G::corporate_checkpoint,{27422.2,5982.7,55535.0},2500},
-        {"Rush Hour (756m)",G::corporate_checkpoint,{27672.2,9682.7,73235.0},2500},
-        {"Chains of Torment (945m)",G::corporate_checkpoint,{28767.7,5280.4,92146.2},2500},
-        {"Career Steps (1213m)",G::corporate_checkpoint,{18622.2,1732.7,118985.0},2500},
-        {"The Lower City (1448m)",G::corporate_checkpoint,{27672.2,4982.7,142485.0},2500},
-        {"The Concrete Jungle (1710m)",G::corporate_checkpoint,{24511.4,-85.0,168682.4},2500},
-        {"On Top of the World (1908m)",G::corporate_checkpoint,{10847.2,-4186.3,188450.4},2500},
-        {"One with Nature (2034m)",G::corporate_checkpoint,{29528.5,-2953.8,201062.1},2500},
-        {"The Container Yard (2321m)",G::corporate_checkpoint,{34044.8,-1224.7,229762.1},2500},
-        {"The Path to Retirement (2550m)",G::corporate_checkpoint,{18312.6,8707.7,252612.4},2500},
-        {"Finish",G::native_finish,{},500}
+        {"Career path",G::corporate_checkpoint,{20708.4,1565.6,11949.9},2500},
+        {"Dumping grounds",G::corporate_checkpoint,{27422.2,5982.7,55535.0},2500},
+        {"Rush hour",G::corporate_checkpoint,{27672.2,9682.7,73235.0},2500},
+        {"Chains of torment",G::corporate_checkpoint,{28767.7,5280.4,92146.2},2500},
+        {"Career steps",G::corporate_checkpoint,{18622.2,1732.7,118985.0},2500},
+        {"Lower city",G::corporate_checkpoint,{27672.2,4982.7,142485.0},2500},
+        {"Concrete jungle",G::corporate_checkpoint,{24511.4,-85.0,168682.4},2500},
+        {"World summit",G::corporate_checkpoint,{10847.2,-4186.3,188450.4},2500},
+        {"One with nature",G::corporate_checkpoint,{29528.5,-2953.8,201062.1},2500},
+        {"Container yard",G::corporate_checkpoint,{34044.8,-1224.7,229762.1},2500},
+        {"Retirement path",G::corporate_checkpoint,{18312.6,8707.7,252612.4},2500},
+        {"Lightbringer",G::native_finish,{},500}
     },0};
 }
 inline bool split_read_line(std::istream& in,std::string& line,size_t max){
@@ -206,6 +248,7 @@ inline std::optional<split_plan> read_split_plan(std::istream& in){
         s.gate=static_cast<split_gate>(kind);if(!valid_segment(s))return {};p.segments.push_back(std::move(s));
     }
     if(in.peek()!=std::char_traits<char>::eof()||!valid_split_plan(p))return {};
+    normalize_corporate_split_names(p);
     return p;
 }
 inline std::string split_time_text(int64_t ms,bool xml=false){

@@ -44,6 +44,9 @@ int main(){
  auto corp=import_lss(corporate_xml.str(),"L_ReturnToHell_P");assert(corp&&corp->segments.size()==12);
  assert(!import_lss(corporate_xml.str(),"L_Game02"));assert(attach_classic_reference_gates(*corp)==0);
  assert(attach_corporate_reference_gates(*corp)==12&&corp->segments[0].gate==split_gate::corporate_checkpoint&&corp->segments.back().gate==split_gate::native_finish);
+ auto legacy_corporate=corporate;legacy_corporate.segments[0].name="The Career Path (143m)";legacy_corporate.segments[7].name="On Top of the World (1908m)";legacy_corporate.segments[11].name="Finish";
+ std::stringstream legacy_xml;assert(export_practice_lss(legacy_xml,legacy_corporate));auto legacy_import=import_lss(legacy_xml.str(),"L_ReturnToHell_P");assert(legacy_import&&attach_corporate_reference_gates(*legacy_import)==12);
+ assert(legacy_import->segments[0].name=="Career path"&&legacy_import->segments[7].name=="World summit"&&legacy_import->segments[11].name=="Lightbringer");
  auto unknown=*corp;unknown.segments[0].name="Not the Career Path";unknown.segments[0].gate=split_gate::manual;
  assert(attach_corporate_reference_gates(unknown)==11&&unknown.segments[0].gate==split_gate::manual);
  // Exercise the exact atomic writer called by the asynchronous Save As worker.
