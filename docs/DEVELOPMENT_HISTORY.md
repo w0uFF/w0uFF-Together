@@ -2,6 +2,12 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.17 — Configurable ghosts and LiveSplit persistence
+
+- Configurable playback capacity from 1 to 100 (16 default), independent of bulk management, with a staged memory budget and gradual 3D spawning.
+- LiveSplit file picker and parsing moved off the render thread; profile-linked local .lss source, map identity, read-only source, migration of old profiles, and automatic saving of attempts, best segments and completed PBs by default. Linked matching routes preserve saved comparison timings.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51993527666) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51993537175) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51993547825) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51993555518) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-75). In-game validation remains required.
+
 ## 0.9.1-beta.16 — Race Reset and Launcher Improvements
 
 - Host-only Restart Race reveals the existing native reload button; full map reload, original confirmation, manual Play and countdown/ghost boundaries remain the same. The launcher displays optional plain-text update summaries. Bulk archive selection and export are no longer tied to the 16-ghost playback limit. Removes the custom Loading overlay at the owner’s request.

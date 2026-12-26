@@ -44,3 +44,6 @@ DEV-36-73	27499314	7d098fc627a7886c54b63267f585d6db123442ffc8244acf1225c1ff2f447
 # WOUFF_PUBLIC_VERSION	DEV-36-74	0.9.1-beta.16
 # WOUFF_UPDATE_SUMMARY	DEV-36-74	Restart Race: full map reload and return to character selection. | Select all ghosts for export and reversible deletion; 16 playback slots. | Launcher: brief update summaries with Update and Later. | Removed the experimental custom loading overlay.
 DEV-36-74	27499314	bdd1343d4993424270b378f5ef72539357b44cce0986bab136c7a3f495e276fb	0696f6bfdb1fc481e142b5b219b258397cb2df214d1e0d864ef519eb76164ccb	2826428
+# WOUFF_PUBLIC_VERSION	DEV-36-75	0.9.1-beta.17
+# WOUFF_UPDATE_SUMMARY	DEV-36-75	Max simultaneous ghosts: 1–100 (default 16). | LiveSplit import moved off the game render thread. | Linked .lss source paths and automatic saving of split times.
+DEV-36-75	27499314	846302b1325bd27d9bcbd95cd3512f057985f0790a01c238cb182a1b067bd28e	842b801fb1274b4b055a4a09a87fd8aedcf39144e9ba9d7fcea072e7304c6c6d	2844750
