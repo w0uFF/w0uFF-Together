@@ -111,7 +111,8 @@ int main(){
      assert(incoming.attempts==1&&incoming.segments[0].best_ms==600&&incoming.segments[1].pb_ms==-1);
      std::stringstream v1;assert(write_split_plan(v1,old));assert(v1.str().starts_with("WOUFF_SPLIT_PLAN_V1"));auto v1r=read_split_plan(v1);assert(v1r&&!v1r->local_comparisons_only);
     }
-    {discord_run_tracker tracker;
+    {assert(discord_choice_default(-1)==1&&discord_choice_default(1)==1&&discord_choice_default(0)==0&&discord_choice_default(99)==0);
+     discord_run_tracker tracker;
      discord_run_sample run;run.world=1;run.mode=0;run.players=2;run.map="L_ReturnToHell_P";run.live=true;
      run.seconds=12;run.unix_seconds=1000;run.height=910.0;
      auto a=tracker.observe(run);assert(a.details=="The Corporate Ladder | Normal | Duo"&&a.state=="910 m | Run peak: 910 m"&&a.start==988&&a.end==0);

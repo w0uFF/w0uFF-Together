@@ -7,6 +7,10 @@
 #include <string_view>
 
 namespace wouff {
+// Legacy -1 was an unanswered first-launch prompt. Explicit Off (0)
+// remains disabled; missing/unanswered settings adopt the new default.
+inline constexpr int discord_choice_default(int saved) noexcept{return saved==-1||saved==1?1:0;}
+
 // Only game state is exported. Do not include names, account IDs, lobby
 // secrets, paths, player positions or other users' individual telemetry.
 struct discord_run_sample {

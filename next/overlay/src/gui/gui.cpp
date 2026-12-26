@@ -90,8 +90,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-82";
-    static constexpr char wouff_display_build[]="0.9.2-beta.4";
+    static constexpr char wouff_build_id[]="DEV-36-83";
+    static constexpr char wouff_display_build[]="0.9.2-beta.5";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -318,7 +318,7 @@ namespace big
         bool main_menu=false;
     };
     static wouff::discord_presence_client g_discord_presence;
-    static std::atomic_int g_discord_choice{-1}; // -1 not chosen, 0 off, 1 on; local consent
+    static std::atomic_int g_discord_choice{1}; // enabled by default; explicit Off is retained
 	struct game_snapshot_t
 	{
 		bool pawn_valid              = false;
@@ -5327,21 +5327,6 @@ static void snapshot_body()
 			s_snap_valid = true;
 		}
 
-        // A one-time choice in the main menu, never while a run is active.
-        static bool discord_prompt_seen=false;
-        if(g_discord_choice.load()==-1&&!discord_prompt_seen&&s_snap_valid&&s_snap.discord.main_menu&&m_onboarded->ref<bool>()){
-            discord_prompt_seen=true;ImGui::OpenPopup("Discord Rich Presence");
-        }
-        if(ImGui::BeginPopupModal("Discord Rich Presence",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-            if(!s_snap_valid||!s_snap.discord.main_menu){discord_prompt_seen=false;ImGui::CloseCurrentPopup();ImGui::EndPopup();}
-            else{
-            ImGui::TextWrapped("Share Chained Together Speedrun activity on Discord? Map, mode, player count, current height, run peak, timer and training status are sent to the local Discord client. No account login is needed.");
-            ImGui::TextWrapped("This is a separate activity from the detected game. Choose No thanks if you have hidden Chained Together in Discord. You can change this anytime in Settings/Config.");
-            if(ImGui::Button("Enable Rich Presence")){g_discord_choice.store(1);m_table.insert_or_assign("discord_presence_choice",1);save_pref();ImGui::CloseCurrentPopup();}
-            ImGui::SameLine();if(ImGui::Button("No thanks")){g_discord_choice.store(0);m_table.insert_or_assign("discord_presence_choice",0);save_pref();ImGui::CloseCurrentPopup();}
-            ImGui::EndPopup();
-            }
-        }
         static uint64_t discord_last_poll=0;
         static int discord_last_choice=-2;
         const auto discord_now=::GetTickCount64();
@@ -5691,7 +5676,7 @@ static void snapshot_body()
                             if(!share_discord)g_discord_presence.publish(false,{});
                         }
                         ImGui::TextDisabled("%s",!share_discord?"Off":g_discord_presence.status()==2?"Activity acknowledged by Discord":g_discord_presence.status()==3?"Discord rejected/unavailable; retrying":"Waiting for Discord");
-                        ImGui::TextWrapped("Shares map, mode, player count, height, run peak, time and active training status. No names, account IDs or lobby details.");
+                        ImGui::TextWrapped("Enabled by default. Shares map, mode, player count, height, run peak, time and training status through the local Discord client. Turn off here if you hide the game in Discord. No names, account IDs or lobby details.");
                         ImGui::SeparatorText("Startup launcher");
                         draw_show_launcher_setting();
                         ImGui::SeparatorText("Modules");
@@ -6646,7 +6631,7 @@ static void snapshot_body()
 				}
 			};
 
-            {const int choice=m_table["discord_presence_choice"].value_or(-1);g_discord_choice.store(choice==1?1:choice==0?0:-1);}
+            {const int choice=m_table["discord_presence_choice"].value_or(-1);g_discord_choice.store(wouff::discord_choice_default(choice));}
             g_timer_keys_migration_pending=!m_table["timer_hotkeys_paged_v2"].value_or(false);
             g_split_auto_save=m_table["wouff_splits_auto_save"].value_or(true);g_practice_timer.set_auto_save(g_split_auto_save);
             const wouff::split_source default_source{m_table["wouff_splits_path"].value_or(std::string{}),
