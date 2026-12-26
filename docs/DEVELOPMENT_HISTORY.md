@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.13 — Full Reset follow-up
+
+- Native lobby discovery accepts the stock no-owner creation path. Local choices use verified local controllers, native lobby actors and GameState arrays; online restoration uses player identities. Removed four-character initialization gate for auto restart. Native asynchronous and fresh-world loading screens bridge the transition without indefinite manual waiting. Last reset-stage diagnostic added.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51978919466) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51978924857) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51978931754) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-71). Windows build, portable fixtures and release packaging verified; in-game autoplay, skin preservation and loading screen still require verification.
+
 ## 0.9.1-beta.12 — Full Reset and Ghost Library UX
 
 - Experimental native full-map reset through the DLL, with mode/player choice restoration, an optional native return-to-character-selection button, actual loading phase status, and original reset fallback. Full map reload boundaries synchronize practice timer and automatic ghost recording. Favorites now use a star and the list filter is separate from auto-clean.
