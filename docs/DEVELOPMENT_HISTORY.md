@@ -2,6 +2,12 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.2-beta.5 — Discord startup settings
+
+- Remove the non-clickable first-launch Discord popup altogether. Rich Presence starts enabled by default; existing explicit Off settings are preserved.
+- Settings/Config retains the switch and explains what is shared. Discord controls global activity visibility; individual game visibility is separate.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52013583490) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52013587928) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52013596212) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52013601381) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-83). Real game/Discord verification remains required.
+
 ## 0.9.2-beta.4 — Discord Rich Presence
 
 - Chained Together Speedrun Rich Presence: map, game mode, group, current height, run peak, native run elapsed or Race countdown, active FLYING flag and assisted training status.

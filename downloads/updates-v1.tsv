@@ -68,3 +68,6 @@ DEV-36-81	27499314	1ef768ba737002f93a433c0140439b8972c95cb31fee4a03a67777171ae4a
 # WOUFF_PUBLIC_VERSION	DEV-36-82	0.9.2-beta.4
 # WOUFF_UPDATE_SUMMARY	DEV-36-82	Discord Rich Presence: opt-in live map, mode, party, height, run peak, timer and FLYING flag. | No extra login; turn it off anytime in Settings/Config.
 DEV-36-82	27499314	219dfd6f66009791222cf711a652d8b443a013749bc7b5a0ebd10c3fa4166871	7dbbd86a7e9f87a148558408970390c77adf0451dc8d93a51b4aba0d708a791f	2884084
+# WOUFF_PUBLIC_VERSION	DEV-36-83	0.9.2-beta.5
+# WOUFF_UPDATE_SUMMARY	DEV-36-83	Discord Rich Presence: remove startup popup; enabled by default. | Explicit Off stays off; toggle anytime in Settings/Config.
+DEV-36-83	27499314	6b6d3d86e29c5e91ed241eaf64dd0286aaf32fe4f13bd1d9977d3319e7895b6e	b14e8434b5f43e212d7e3e90b561b0778e9fcf99b33f993216b3f2f244f57e4d	2883402
