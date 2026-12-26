@@ -47,3 +47,6 @@ DEV-36-74	27499314	bdd1343d4993424270b378f5ef72539357b44cce0986bab136c7a3f495e27
 # WOUFF_PUBLIC_VERSION	DEV-36-75	0.9.1-beta.17
 # WOUFF_UPDATE_SUMMARY	DEV-36-75	Max simultaneous ghosts: 1–100 (default 16). | LiveSplit import moved off the game render thread. | Linked .lss source paths and automatic saving of split times.
 DEV-36-75	27499314	846302b1325bd27d9bcbd95cd3512f057985f0790a01c238cb182a1b067bd28e	842b801fb1274b4b055a4a09a87fd8aedcf39144e9ba9d7fcea072e7304c6c6d	2844750
+# WOUFF_PUBLIC_VERSION	DEV-36-76	0.9.1-beta.18
+# WOUFF_UPDATE_SUMMARY	DEV-36-76	Redesigned Speedrun menu: Start, Split, Stop, Reset. | Manage map-specific splits before entering gameplay. | Live PB delta, target countdown, gold splits and new PB feedback.
+DEV-36-76	27499314	bb05564d3af279f5a7df0063e59120ce3586a3013703eed15422d2dabf507f3d	79534b5c2341c1672cd30fe17536f9c8e30d4f3ddcdc0736d972d3ded23bf1a0	2853166

@@ -2,6 +2,13 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.18 — Speedrun controls and lobby split management
+
+- Advanced Speedrun menu now prioritizes native-synchronized timer controls, map selection, file management and the comparison table. Technical route editing, hotkeys and HUD placement are separate collapsible sections.
+- Import and manage the two official maps before starting gameplay. Per-map drafts remain separate and auto-save persists imported routes. A stale picker result is rejected if the map or timer context changes.
+- Explicit Start, Split, Stop and Reset controls, while preserving automatic native start and matching gates. Reset waits at zero, and the final split stops the timer. Live PB delta, target countdown, gold best segments and a frozen comparison baseline preserve meaningful deltas even after a new PB.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51997671205) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51997683313) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51997688078) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51997696333) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-76). In-game validation remains required.
+
 ## 0.9.1-beta.17 — Configurable ghosts and LiveSplit persistence
 
 - Configurable playback capacity from 1 to 100 (16 default), independent of bulk management, with a staged memory budget and gradual 3D spawning.
