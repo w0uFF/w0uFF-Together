@@ -2,6 +2,12 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.2-beta.3 — Clear timing history scope
+
+- Choose Original map, The Corporate Ladder or Both maps with one click, then confirm the explicit choice. No intermediate checkbox or submit.
+- Both-map history reset validates all selected drafts before changing either. Non-targeted plans, checkpoints, and linked LiveSplit files stay intact; saved local plans have independent backups.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52008374469) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52008465911) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52008473612) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52008482385) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-81). Confirmation UI needs in-game validation.
+
 ## 0.9.2-beta.2 — Corporate Ladder split labels
 
 - Short route labels follow the original map style; the final split is Lightbringer.
