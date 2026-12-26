@@ -2,6 +2,12 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.2-beta.2 — Corporate Ladder split labels
+
+- Short route labels follow the original map style; the final split is Lightbringer.
+- Legacy Corporate labels and imported plans normalize automatically; PBs, best segments, attempts, checkpoint gates, and clear-history state are retained.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52007119409) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52007128040) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52007133708) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52007139734) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-80). Corporate Finish trigger remains experimental pending game validation.
+
 ## 0.9.2-beta.1 — Speedrun HUD clarity
 
 - Start the 0.9.2 Speedrun Studio cycle. The native IGT line shows only observed seconds; the HUD's delta refers exclusively to PB comparisons once a comparison exists.

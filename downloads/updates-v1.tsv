@@ -59,3 +59,6 @@ DEV-36-78	27499314	f2e0316a021b711c0a616a04937a9be3bdcbdec8bc3e272e8ae9a77216868
 # WOUFF_PUBLIC_VERSION	DEV-36-79	0.9.2-beta.1
 # WOUFF_UPDATE_SUMMARY	DEV-36-79	Speedrun HUD: remove misleading RTA-vs-IGT delta; PB comparison only. | Fit longer split names and clarify Save local plan.
 DEV-36-79	27499314	69e766a5a964c3c5697be098da829d5f2ccbd44b1dd6bc6362fa6f25001f9eae	1efbd9e727ff125b95c52c3fef7ad9cdeb9e7dddedacbf32cc98687f815a954b	2863010
+# WOUFF_PUBLIC_VERSION	DEV-36-80	0.9.2-beta.2
+# WOUFF_UPDATE_SUMMARY	DEV-36-80	Corporate Ladder splits: concise names, Lightbringer finale. | Old split names, timing history and automatic gates remain compatible.
+DEV-36-80	27499314	6041bbf883fdcc86cb5db0bdbb7fa835dd0dd31832514f7026f05127880abf48	3042b8354f45bc02122233c95561a781054667fd0dbd3a1ed0dfc271efc0cadb	2864815
