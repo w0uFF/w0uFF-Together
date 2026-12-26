@@ -53,3 +53,6 @@ DEV-36-76	27499314	bb05564d3af279f5a7df0063e59120ce3586a3013703eed15422d2dabf507
 # WOUFF_PUBLIC_VERSION	DEV-36-77	0.9.1-beta.19
 # WOUFF_UPDATE_SUMMARY	DEV-36-77	LiveSplit Export: choose filename and folder using asynchronous Save As. | Clear timing history per map without deleting split routes or triggers.
 DEV-36-77	27499314	a868b91b73c4b23ea0859a32fe406c2132a8f3f237b1b29dbbc32025b5290d9c	edab664516e7535667e65958cbc7445a3702afc6be9dc983e80860925558105b	2856916
+# WOUFF_PUBLIC_VERSION	DEV-36-78	0.9.1-beta.20
+# WOUFF_UPDATE_SUMMARY	DEV-36-78	The Corporate Ladder: 11 automatic checkpoint splits and experimental Finish. | Import Corporate Ladder .lss with map-specific auto-matching.
+DEV-36-78	27499314	f2e0316a021b711c0a616a04937a9be3bdcbdec8bc3e272e8ae9a77216868cf5	5e9a5eb3e39ad9af6fe5088c45cfe5129470132604cd3257c7050fbe7e26e04a	2862788

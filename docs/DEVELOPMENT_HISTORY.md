@@ -2,6 +2,12 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.20 — The Corporate Ladder autosplits
+
+- Native independent reference derived from the supplied December 17, 2026 checkpoint data: 11 horizontal/height rules with bypass support and experimental Finish from verified SDK GameState flags (no external ASL execution or fixed memory pointers).
+- Corporate map-specific .lss game title accepted only for its intended map. Default recognized corporate name matching, native preset and optional profile opt-out preserve original-map support and linked comparisons.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52001599709) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52001606493) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52001612342) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52001621570) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-78). All gates and especially Finish require in-game validation.
+
 ## 0.9.1-beta.19 — LiveSplit export and timing history
 
 - Asynchronous native Save As chooses a local .lss filename and location; atomic writer refuses invalid destinations and unauthorized replacement. The game render thread never waits for the file picker.
