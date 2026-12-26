@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.12 — Full Reset and Ghost Library UX
+
+- Experimental native full-map reset through the DLL, with mode/player choice restoration, an optional native return-to-character-selection button, actual loading phase status, and original reset fallback. Full map reload boundaries synchronize practice timer and automatic ghost recording. Favorites now use a star and the list filter is separate from auto-clean.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51976050925) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51976059176) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51976075588) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-70). Windows compilation, portable tests, source reconstruction and all release assets verified; native widget behavior, travel, cosmetics, and multiplayer await actual in-game validation.
+
 ## 0.9.1-beta.11 — Ghost Recording Save Filter
 
 - Optional minimum peak height or elapsed duration, with independent either/both modes; default remains saving every recording. Evaluation runs before archive creation, uses the maximum recorded height, and permits manual saving of the latest skipped recording. Existing profiles load default settings without modification; named profiles persist the new filter. No changes to existing archive data, recording/playback state machine, PAKs or automatic cleanup.
