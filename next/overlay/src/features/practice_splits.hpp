@@ -91,6 +91,14 @@ inline bool merge_linked_split_comparisons(split_plan& imported,const split_plan
     }
     imported.attempts=std::max(imported.attempts,local.attempts);return true;
 }
+// A lobby import has an explicit target, so no native pawn is required.
+// If a game starts during that picker, discard the stale result rather than
+// applying an incorrect route or replacing an active attempt.
+inline bool manual_split_import_context(bool from_lobby,bool live_map,std::string_view native_map,
+        std::string_view target,std::string_view draft_map,bool timer_running){
+    return valid_split_map(target)&&target==draft_map&&!timer_running&&
+        (from_lobby?!live_map:(live_map&&native_map==target));
+}
 struct split_timing_update {split_plan plan;uint64_t revision=0,sequence=0;};
 inline bool within_split_gate(const practice_segment& s,const split_point& p){
     if(!valid_split_point(p))return false;
@@ -183,6 +191,7 @@ inline bool export_practice_lss(std::ostream& out,const split_plan& plan){
 class practice_timer {
     mutable std::mutex mutex_;
     split_plan plan_;
+    std::vector<split_plan> map_drafts_;
     split_state state_=split_state::idle;
     split_context identity_;
     split_point previous_{};
@@ -204,6 +213,14 @@ class practice_timer {
     static bool valid(const split_context& c){return c.allowed&&c.world>=0&&c.pawn>=0&&c.mode>=0&&c.mode<=5&&valid_split_map(c.map)&&valid_split_point(c.position);}
     bool same(const split_context& c)const{return valid(c)&&c.world==identity_.world&&c.pawn==identity_.pawn&&c.mode==identity_.mode&&c.map==identity_.map;}
     bool active()const{return state_==split_state::armed||state_==split_state::running;}
+    bool remember_current_map(){
+        if(!valid_split_map(plan_.map))return true;
+        auto it=std::find_if(map_drafts_.begin(),map_drafts_.end(),[&](const auto& item){return item.map==plan_.map;});
+        if(it!=map_drafts_.end()){*it=plan_;return true;}
+        if(map_drafts_.size()>=64)return false;
+        map_drafts_.push_back(plan_);return true;
+    }
+    void install_plan(split_plan plan){plan_=std::move(plan);state_=split_state::idle;current_.clear();elapsed_=0;++revision_;}
     void clear_comparisons(){for(auto& s:plan_.segments){s.pb_ms=-1;s.best_ms=-1;}plan_.attempts=0;++revision_;}
     void start_now(uint64_t now,const split_point& p){state_=split_state::running;start_=last_=now;elapsed_=0;current_.clear();previous_=p;if(plan_.attempts<10000000)++plan_.attempts;++revision_;publish_timing();}
     void split_now(){
@@ -223,15 +240,37 @@ public:
     void set_auto_save(bool enabled){std::lock_guard lock(mutex_);auto_save_=enabled;if(!enabled)pending_timing_.clear();}
     std::vector<split_timing_update> take_timing_updates(){std::lock_guard lock(mutex_);std::vector<split_timing_update> result;result.swap(pending_timing_);return result;}
     split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_,completion_revision_};}
+    std::optional<uint64_t> completed_elapsed() const {std::lock_guard lock(mutex_);if(state_!=split_state::complete)return {};return static_cast<uint64_t>(elapsed_);}
     std::optional<std::pair<split_plan,uint64_t>> completed_plan() const {std::lock_guard lock(mutex_);if(!latest_completed_)return {};return std::pair{*latest_completed_,completion_revision_};}
-    bool replace_plan(split_plan plan){std::lock_guard lock(mutex_);if(active()||!valid_split_plan(plan))return false;plan_=std::move(plan);state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;}
+    // Both the lobby editor and gameplay select from one synchronized draft
+    // cache. An empty draft is remembered too; it must not resurrect old splits.
+    bool select_map(std::string map,std::optional<split_plan> fallback={},bool native_switch=false,
+                    std::optional<uint64_t> expected_revision={}){
+        std::lock_guard lock(mutex_);
+        if(!valid_split_map(map)||(expected_revision&&revision_!=*expected_revision))return false;
+        if(plan_.map==map)return true;
+        if(active()&&!native_switch)return false;
+        if(fallback&&(!valid_split_plan(*fallback)||fallback->map!=map))return false;
+        if(!remember_current_map())return false;
+        auto it=std::find_if(map_drafts_.begin(),map_drafts_.end(),[&](const auto& item){return item.map==map;});
+        if(it!=map_drafts_.end()){auto next=std::move(*it);map_drafts_.erase(it);install_plan(std::move(next));}
+        else if(fallback)install_plan(std::move(*fallback));
+        else install_plan({std::move(map),{},0});
+        return true;
+    }
+    bool replace_plan(split_plan plan){
+        std::lock_guard lock(mutex_);
+        if(active()||!valid_split_plan(plan)||(plan_.map!=plan.map&&!remember_current_map()))return false;
+        install_plan(std::move(plan));return true;
+    }
     bool replace_plan_if_unchanged(split_plan plan,uint64_t revision,uint64_t completion){
         std::lock_guard lock(mutex_);if(active()||revision_!=revision||completion_revision_!=completion||!valid_split_plan(plan))return false;
-        plan_=std::move(plan);state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;
+        if(plan_.map!=plan.map&&!remember_current_map())return false;
+        install_plan(std::move(plan));return true;
     }
     bool add_segment(std::string map,practice_segment item){
         std::lock_guard lock(mutex_);if(active()||!valid_split_map(map)||!valid_segment(item)||plan_.segments.size()>=split_max_segments)return false;
-        if(!plan_.segments.empty()&&plan_.map!=map)return false;
+        if(!plan_.map.empty()&&plan_.map!=map)return false;
         plan_.map=std::move(map);plan_.segments.push_back(std::move(item));clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
     }
     bool edit_segment(size_t index,practice_segment item){
@@ -249,7 +288,7 @@ public:
         const auto next=static_cast<size_t>(static_cast<std::ptrdiff_t>(index)+direction);
         std::swap(plan_.segments[index],plan_.segments[next]);clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
     }
-    bool clear_plan(){std::lock_guard lock(mutex_);if(active())return false;plan_={};state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;}
+    bool clear_plan(){std::lock_guard lock(mutex_);if(active())return false;plan_.segments.clear();plan_.attempts=0;state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;}
     bool arm(const split_context& ctx){
         std::lock_guard lock(mutex_);if(active()||!valid(ctx)||!valid_split_plan(plan_)||plan_.map!=ctx.map)return false;
         identity_=ctx;state_=split_state::armed;elapsed_=0;current_.clear();return true;
@@ -333,13 +372,18 @@ class basic_practice_timer {
     std::uint64_t start_=0;
 public:
     basic_timer_view view()const noexcept{return state_;}
+    void finish_at(uint64_t elapsed)noexcept{
+        if(state_.phase==basic_timer_phase::running){state_.elapsed_ms=elapsed;state_.phase=basic_timer_phase::stopped;}
+    }
     // A native start edge arms a monotonic real-world clock. The IGT is
     // displayed only as a separate observation; it never drives elapsed_ms.
     bool observe(bool enabled,int world,bool begun,bool finished,int native_s,
                  std::uint64_t now,int action=0,int countdown_s=-1,bool resetting=false) noexcept {
         if(!enabled){*this=basic_practice_timer{};return false;}
         if(!enabled_){enabled_=true;state_={};world_=-1;seen_wait_=false;previous_begun_=false;}
-        if(world<0){if(state_.phase==basic_timer_phase::running)state_.phase=basic_timer_phase::stopped;
+        if(world<0){
+            if(action==2||action==3){state_={};}
+            else if(state_.phase==basic_timer_phase::running){if(now>=start_)state_.elapsed_ms=now-start_;state_.phase=basic_timer_phase::stopped;}
             world_=-1;previous_begun_=false;seen_wait_=true;return false;}
         if(world_!=world){
             const bool waiting_before=seen_wait_;
@@ -355,10 +399,11 @@ public:
         previous_begun_=begun;
         if(state_.phase==basic_timer_phase::running){
             if(now>=start_)state_.elapsed_ms=now-start_;
-            if(finished||action==1)state_.phase=basic_timer_phase::stopped;
+            if(finished||action==1||action==4)state_.phase=basic_timer_phase::stopped;
             return false;
         }
-        if(start_edge||(action==1&&begun&&!finished)){
+        if(action==4)return false;
+        if(start_edge||((action==1||action==5)&&begun&&!finished)){
             state_.phase=basic_timer_phase::running;
             state_.matched_native_start=start_edge;
             state_.elapsed_ms=0;start_=now;seen_wait_=false;return true;

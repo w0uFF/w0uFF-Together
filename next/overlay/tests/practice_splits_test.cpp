@@ -33,6 +33,29 @@ int main(){
      assert(source.segments[0].pb_ms==400&&source.segments[1].pb_ms==800&&source.segments[0].best_ms==300&&source.attempts==3);
      source.segments[0].name="Different";assert(!merge_linked_split_comparisons(source,completed[0].plan));
     }
+    {practice_timer maps;const auto initial=maps.view();
+     assert(maps.select_map("L_Game02",classic_reference_plan(),false,initial.revision));
+     const auto first=maps.view();assert(first.plan.segments.size()==14);
+     assert(!maps.select_map("L_ReturnToHell_P",{},false,initial.revision));
+     assert(maps.select_map("L_ReturnToHell_P",{},false,first.revision));
+     assert(maps.view().plan.map=="L_ReturnToHell_P"&&maps.view().plan.segments.empty());
+     assert(!maps.add_segment("L_Game02",{"Wrong",split_gate::manual}));
+     assert(maps.add_segment("L_ReturnToHell_P",{"Second map",split_gate::manual}));
+     assert(maps.select_map("L_Game02"));assert(maps.view().plan.segments.size()==14);
+     assert(maps.clear_plan());assert(maps.view().plan.map=="L_Game02");
+     assert(maps.select_map("L_ReturnToHell_P"));assert(maps.view().plan.segments[0].name=="Second map");
+     split_context live{1,1,0,0,"L_ReturnToHell_P",true,{0,0,0}};
+     assert(maps.start_from_native(live,1000,0));assert(!maps.select_map("L_Game02"));
+     assert(maps.select_map("L_Game02",classic_reference_plan(),true));assert(maps.view().plan.segments.empty());
+     assert(maps.select_map("L_ReturnToHell_P"));assert(maps.view().plan.attempts==1);
+     assert(manual_split_import_context(true,false,"","L_Game02","L_Game02",false));
+     assert(!manual_split_import_context(true,true,"L_Game02","L_Game02","L_Game02",false));
+     assert(!manual_split_import_context(true,false,"","L_Game02","L_ReturnToHell_P",false));
+     assert(manual_split_import_context(false,true,"L_Game02","L_Game02","L_Game02",false));
+     assert(!manual_split_import_context(false,true,"L_ReturnToHell_P","L_Game02","L_Game02",false));
+     assert(!manual_split_import_context(false,true,"L_Game02","L_Game02","L_Game02",true));
+     assert(!manual_split_import_context(false,false,"","L_Game02","L_Game02",false));
+    }
     wouff::basic_timer_view timer{wouff::basic_timer_phase::running,1000,true,1,-1};
     assert(wouff::basic_timer_display(timer,10000,10040).elapsed_ms==1040);
     auto delayed=wouff::basic_timer_display(timer,10000,11000);assert(delayed.stale&&delayed.elapsed_ms==1000);
@@ -49,7 +72,7 @@ int main(){
  c.position={300,0,150};t.observe(c,1900,true,false);
  auto v=t.view();assert(v.state==split_state::complete&&v.current==std::vector<int64_t>({450,800})&&v.plan.segments[1].pb_ms==800&&v.plan.segments[1].best_ms==350);
  assert(v.observed_igt_s==1&&v.completion_revision>0);
- auto completed=t.completed_plan();assert(completed&&completed->first.segments[1].pb_ms==800);
+ auto completed=t.completed_plan();assert(completed&&completed->first.segments[1].pb_ms==800);assert(t.completed_elapsed()==800);
  std::stringstream file;assert(write_split_plan(file,v.plan));auto roundtrip=read_split_plan(file);assert(roundtrip&&roundtrip->segments[1].pb_ms==800);
  std::stringstream xml;assert(export_practice_lss(xml,*roundtrip));assert(xml.str().find("<RealTime>00:00:00.800</RealTime>")!=std::string::npos);
  assert(xml_escape_split("<&\"")=="&lt;&amp;&quot;");
@@ -155,6 +178,21 @@ int main(){
     basic.observe(false,5,true,false,1,3500);
     assert(basic.view().elapsed_ms==0);
     assert(!basic.observe(true,6,true,false,12,4000)); // mid-run enable never claims synchronized
+    {basic_practice_timer controls;
+     assert(!controls.observe(true,1,false,false,0,100));
+     assert(controls.observe(true,1,true,false,1,200));
+     assert(!controls.observe(true,1,true,false,2,1200,5)); // Start does not toggle a running timer.
+     assert(controls.view().phase==basic_timer_phase::running&&controls.view().elapsed_ms==1000);
+     assert(!controls.observe(true,1,true,false,2,1300,4));assert(controls.view().phase==basic_timer_phase::stopped&&controls.view().elapsed_ms==1100);
+     assert(!controls.observe(true,1,true,false,3,2000));assert(controls.view().elapsed_ms==1100);
+     assert(!controls.observe(true,1,true,false,3,2100,3));assert(controls.view().phase==basic_timer_phase::waiting&&controls.view().elapsed_ms==0);
+     assert(!controls.observe(true,1,true,false,4,3000)); // Reset never re-starts on the same live edge.
+     assert(controls.observe(true,1,true,false,4,3100,5));controls.finish_at(1250);
+     assert(controls.view().phase==basic_timer_phase::stopped&&controls.view().elapsed_ms==1250);
+     assert(!controls.observe(true,-1,false,false,-1,4500,3));assert(controls.view().phase==basic_timer_phase::waiting&&controls.view().elapsed_ms==0);
+     assert(!controls.observe(true,2,false,false,0,5000));
+     assert(controls.observe(true,2,true,false,1,5100));assert(controls.view().matched_native_start);
+    }
     basic_practice_timer race;
     assert(!race.observe(true,-1,false,false,-1,100));
     // GameBegun is already true while chained characters are not yet attached.

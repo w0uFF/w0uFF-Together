@@ -339,6 +339,7 @@ namespace big
         wouff::basic_timer_view basic_timer{};
         std::uint64_t basic_timer_sample_ms=0;
         char split_map[97]{};
+        bool split_native_running=false;
         bool ghost_eligible=false;
         bool ghost_floor_valid=false,ghost_race=false;double ghost_floor_cm=0;
         char ghost_map[97]{};
@@ -2629,44 +2630,42 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     }
 
 
-    // Select the native map's plan without requiring the Speedrun tab to be
-    // open. Preserve drafts in memory when switching maps, prefer saved plans
-    // over the built-in reference, and never apply Classic gates elsewhere.
-    static void ensure_automatic_split_plan(const std::string& map){
-        static std::unordered_map<std::string,wouff::split_plan> drafts;
-        static std::string last_map;
-        if(g_prepared_split_ready.load()){
-            std::lock_guard lock(g_prepared_split_mutex);
-            if(g_prepared_split_plan&&g_prepared_split_plan->map==map){
-                // No mid-run replacement: the timer rechecks its active state
-                // under its own mutex. A prepared source waits for the next run.
-                auto candidate=*g_prepared_split_plan;
-                const auto existing=g_practice_timer.view();
-                wouff::merge_linked_split_comparisons(candidate,existing.plan);
-                if(g_practice_timer.replace_plan_if_unchanged(std::move(candidate),existing.revision,existing.completion_revision)){
-                    last_map=map;g_prepared_split_plan.reset();g_prepared_split_ready.store(false);return;
-                }
-            }
-        }
-        auto current=g_practice_timer.view();
-        if(current.plan.map==map&&!current.plan.segments.empty()){last_map=map;return;}
-        if(map==last_map)return;
-        last_map=map;
-        if(!current.plan.segments.empty()&&wouff::valid_split_plan(current.plan))drafts[current.plan.map]=current.plan;
-        g_practice_timer.reset();
-        if(auto it=drafts.find(map);it!=drafts.end()){g_practice_timer.replace_plan(it->second);return;}
+    // Load only a bounded local plan. A corrupt file is preserved rather than
+    // silently replaced by the reference preset.
+    static std::optional<wouff::split_plan> split_map_fallback(const std::string& map){
+        if(!wouff::valid_split_map(map))return {};
         try{
             const auto directory=g_file_manager.get_project_file("./practice_splits").get_path();
             const auto path=directory/(map+".txt");
-            if(hud_regular_file(path)&&std::filesystem::file_size(path)<=128*1024){
-                std::ifstream in(path,std::ios::binary);
-                auto plan=wouff::read_split_plan(in);
-                if(plan&&plan->map==map&&g_practice_timer.replace_plan(std::move(*plan)))return;
-                // A corrupt saved plan is not silently replaced or overwritten.
-                return;
+            const auto attr=::GetFileAttributesW(path.c_str());
+            if(attr!=INVALID_FILE_ATTRIBUTES){
+                if(!hud_regular_file(path)||std::filesystem::file_size(path)>128*1024)return {};
+                std::ifstream in(path,std::ios::binary);auto plan=wouff::read_split_plan(in);
+                return plan&&plan->map==map?std::move(plan):std::optional<wouff::split_plan>{};
             }
-        }catch(...){return;}
-        if(map=="L_Game02")g_practice_timer.replace_plan(wouff::classic_reference_plan());
+            const auto error=::GetLastError();
+            if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND)return {};
+            if(map=="L_Game02")return wouff::classic_reference_plan();
+        }catch(...){}
+        return {};
+    }
+    static void apply_prepared_split_plan(const std::string& map){
+        if(!g_prepared_split_ready.load())return;
+        std::lock_guard lock(g_prepared_split_mutex);
+        if(!g_prepared_split_plan||g_prepared_split_plan->map!=map)return;
+        auto candidate=*g_prepared_split_plan;const auto existing=g_practice_timer.view();
+        if(existing.plan.map!=map)return;
+        wouff::merge_linked_split_comparisons(candidate,existing.plan);
+        if(g_practice_timer.replace_plan_if_unchanged(std::move(candidate),existing.revision,existing.completion_revision)){
+            g_prepared_split_plan.reset();g_prepared_split_ready.store(false);
+        }
+    }
+    // Only the native game thread may interrupt an attempt when its world
+    // changes. The lobby editor selects the same cache with a revision guard.
+    static void ensure_automatic_split_plan(const std::string& map){
+        const auto current=g_practice_timer.view();
+        if(current.plan.map!=map&&!g_practice_timer.select_map(map,split_map_fallback(map),true))return;
+        apply_prepared_split_plan(map);
     }
 
     // Practice RTA is a local stopwatch; report observed in-game seconds separately.
@@ -2675,7 +2674,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity,int attempt_identity){
         try{
             const int action=g_speedrun_action.exchange(0);
-            g_snap.split_eligible=false;g_snap.split_map[0]='\0';
+            g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;
             const bool enabled=g_speedrun_enabled.load();
             const bool splits=g_speedrun_splits_enabled.load();
             const bool menu_open=g_gui&&g_gui->is_open();
@@ -2688,9 +2687,13 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const int countdown_s=has_game&&race?game->Timer:-1;
             const bool finished=has_game&&race&&game->IsRaceScoreFinalised;
             const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished,game->IsResetting);
+            g_snap.split_native_running=native_running;
             const auto now=::GetTickCount64();
+            // 1 is the existing Page Up start/split (or stopwatch toggle),
+            // 4 explicit Stop, 5 explicit Start, 6 explicit Split.
+            const bool split_action=splits&&(action==6||(action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running));
             const bool started=g_basic_timer.observe(enabled,has_game?attempt_identity:-1,native_running,
-                finished,native_s,now,splits&&action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running?0:action,countdown_s,has_game&&game->IsResetting);
+                finished,native_s,now,split_action?0:action,countdown_s,has_game&&game->IsResetting);
             g_snap.basic_timer=g_basic_timer.view();g_snap.basic_timer_sample_ms=now;
             if(!enabled&&!menu_open){g_practice_timer.cancel();return;}
             wouff::split_context ctx;
@@ -2710,17 +2713,22 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             static bool pending_start=false;
             if(!enabled||!splits){pending_start=false;g_practice_timer.cancel();return;}
-            if(ctx.allowed)ensure_automatic_split_plan(ctx.map);
+            if(ctx.allowed&&native_running)ensure_automatic_split_plan(ctx.map);
             if(action==3||action==2){pending_start=false;g_practice_timer.reset();return;}
+            if(action==4){pending_start=false;g_practice_timer.cancel();return;}
             if(started&&!discontinuity){g_practice_timer.reset();pending_start=true;}
             if(discontinuity||!native_running||finished)pending_start=false;
             if(pending_start&&ctx.allowed){
                 if(g_practice_timer.start_from_native(ctx,now,g_snap.basic_timer.elapsed_ms))pending_start=false;
             }
             if(!native_running||finished){g_practice_timer.cancel();return;}
-            if(action==1&&!started)pending_start=false;
-            g_practice_timer.observe(ctx,now,false,action==1&&!started,discontinuity);
-        }catch(...){g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';}
+            if(split_action&&!started)pending_start=false;
+            if(g_basic_timer.view().phase!=wouff::basic_timer_phase::running){g_practice_timer.cancel();return;}
+            g_practice_timer.observe(ctx,now,false,split_action&&!started,discontinuity);
+            if(const auto elapsed=g_practice_timer.completed_elapsed()){
+                g_basic_timer.finish_at(*elapsed);g_snap.basic_timer=g_basic_timer.view();
+            }
+        }catch(...){g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;}
     }
 
 static void snapshot_body()
@@ -2741,7 +2749,7 @@ static void snapshot_body()
         g_snap.input_overlay_valid=false;
         g_snap.ghost_eligible=false;
         g_snap.ghost_projection_count=0;
-        g_snap.split_eligible=false;g_snap.split_map[0]='\0';
+        g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;
         if(!World)g_snap.race_height_count=0;
         g_snap.world_valid = World != nullptr;
         g_snap.level_valid = Level != nullptr;
@@ -3057,7 +3065,7 @@ static void snapshot_body()
                 g_ghost_session.interrupt();
             }
             g_snap.ghost_status=g_ghost_session.status();
-            g_speedrun_action.store(0);g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';
+            g_speedrun_action.store(0);g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;
             g_snap.basic_timer={};g_snap.basic_timer_sample_ms=0;
 			g_pawn              = nullptr;
 			g_player_controller = nullptr;
@@ -4395,6 +4403,17 @@ static void snapshot_body()
             g_split_file_status="Loaded saved map plan and practice comparisons.";return true;
         }catch(...){g_split_file_status="Could not load saved split plan.";return false;}
     }
+    static bool split_plan_matches_disk(const wouff::split_view& view){
+        if(!wouff::valid_split_plan(view.plan))return false;
+        try{
+            const auto path=split_directory()/(view.plan.map+".txt");
+            if(!ghost_file_plain(path)||std::filesystem::file_size(path)>128*1024)return false;
+            std::ifstream in(path,std::ios::binary);const auto saved=wouff::read_split_plan(in);
+            if(!saved||saved->map!=view.plan.map)return false;
+            std::ostringstream a,b;
+            return wouff::write_split_plan(a,view.plan)&&wouff::write_split_plan(b,*saved)&&a.str()==b.str();
+        }catch(...){return false;}
+    }
     static void export_split_lss(const wouff::split_view& view){
         if(!wouff::valid_split_plan(view.plan)){g_split_file_status="No split plan to export.";return;}
         try{
@@ -4431,7 +4450,7 @@ static void snapshot_body()
         wouff::split_source source;
         std::string status;
         uint64_t revision=0,completion=0,generation=0;
-        bool automatic=false;
+        bool automatic=false,from_lobby=false;
     };
     static std::future<split_import_result> g_split_import_future;
     static bool split_import_busy(){return g_split_import_future.valid();}
@@ -4445,13 +4464,13 @@ static void snapshot_body()
         if(!next.upsert(g_mod_profile_applied,settings,true)||!persist_mod_profiles(next))
             g_split_file_status+=" Source path could not be saved to the named profile.";
     }
-    static void start_split_import(HWND owner,wouff::split_source source,bool automatic){
+    static void start_split_import(HWND owner,wouff::split_source source,bool automatic,bool from_lobby=false){
         if(split_import_busy()||!wouff::valid_split_map(source.map))return;
         const auto view=g_practice_timer.view();const auto generation=g_split_source_generation;
         try{
             const auto saved_path=automatic?split_directory()/(source.map+".txt"):std::filesystem::path{};
-            g_split_import_future=std::async(std::launch::async,[owner,source=std::move(source),automatic,generation,saved_path,revision=view.revision,completion=view.completion_revision]() mutable {
-                split_import_result result{{},std::move(source),{},revision,completion,generation,automatic};
+            g_split_import_future=std::async(std::launch::async,[owner,source=std::move(source),automatic,from_lobby,generation,saved_path,revision=view.revision,completion=view.completion_revision]() mutable {
+                split_import_result result{{},std::move(source),{},revision,completion,generation,automatic,from_lobby};
                 const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
                 if(FAILED(init)){result.status="Could not initialise the split importer.";return result;}
                 struct com_scope{~com_scope(){::CoUninitialize();}} scope;
@@ -4501,8 +4520,8 @@ static void snapshot_body()
             g_split_file_status=automatic?"Reading the profile's split source...":"Choose a LiveSplit file in the Windows picker...";
         }catch(...){g_split_file_status="Could not start the split importer.";}
     }
-    static void import_split_lss(HWND owner,const std::string& map,bool legacy){
-        start_split_import(owner,{{},map,legacy},false);
+    static void import_split_lss(HWND owner,const std::string& map,bool legacy,bool from_lobby){
+        start_split_import(owner,{{},map,legacy},false,from_lobby);
     }
     static void poll_split_import(const game_snapshot_t* snapshot){
         if(split_import_busy()&&g_split_import_future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
@@ -4514,16 +4533,23 @@ static void snapshot_body()
                         if(r.automatic){
                             std::lock_guard lock(g_prepared_split_mutex);g_prepared_split_plan=std::move(*r.plan);g_prepared_split_ready.store(true);
                             g_split_file_status+=" Ready for the configured map; applied before the next compatible run starts.";
-                        }else if(!snapshot||!snapshot->split_eligible||r.source.map!=snapshot->split_map||
-                            snapshot->basic_timer.phase==wouff::basic_timer_phase::running||
+                        }else if(!wouff::manual_split_import_context(r.from_lobby,snapshot&&snapshot->split_native_running,
+                            snapshot&&snapshot->split_eligible?std::string_view(snapshot->split_map):std::string_view{},
+                            r.source.map,g_practice_timer.view().plan.map,
+                            snapshot&&snapshot->basic_timer.phase==wouff::basic_timer_phase::running)||
                             !g_practice_timer.replace_plan_if_unchanged(std::move(*r.plan),r.revision,r.completion)){
                             g_split_file_status="Map, timer or draft changed while the picker was open; import cancelled.";
                         }else{
-                            g_split_file_status+=g_split_auto_save?" Times will auto-save during practice.":" Save plan to keep this draft.";
-                            if(wouff::valid_split_source(r.source)){
-                                remember_split_source(r.source);
-                                
-                            }
+                            // Persist the selected map's imported route before any
+                            // run so switching maps or restarting does not lose it.
+                            const auto imported_status=g_split_file_status;
+                            if(g_split_auto_save){
+                                const auto imported=g_practice_timer.view();
+                                if(imported.plan.map==r.source.map&&save_split_plan(imported,true))
+                                    g_split_file_status=imported_status+" Saved this map's plan.";
+                                else g_split_file_status=imported_status+" Could not auto-save the plan; use Save plan.";
+                            }else g_split_file_status+=" Save plan to keep this draft.";
+                            if(wouff::valid_split_source(r.source))remember_split_source(r.source);
                         }
                     }
                 }
@@ -4604,13 +4630,75 @@ static void snapshot_body()
         }
     }
     static void draw_speedrun_controls(const game_snapshot_t& snapshot,unsigned menu_key,HWND owner){
-        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"SPEEDRUN / PRACTICE TIMER");
+        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"SPEEDRUN");
         bool enabled=g_speedrun_enabled.load();
-        if(ImGui::Checkbox("Enable practice timer",&enabled))g_speedrun_enabled.store(enabled);
-        draw_hud_placement_controls("Customize timer HUD placement",timer_hud_placement);
-        ImGui::TextWrapped("Independent real-time stopwatch. Enable before the game starts; the native start signal starts our clock.");
+        if(ImGui::Checkbox("Enable timer",&enabled))g_speedrun_enabled.store(enabled);
+        ImGui::SameLine();
         bool advanced=g_speedrun_splits_enabled.load();
-        if(ImGui::Checkbox("Show optional splits",&advanced))g_speedrun_splits_enabled.store(advanced);
+        if(ImGui::Checkbox("Enable splits",&advanced))g_speedrun_splits_enabled.store(advanced);
+        auto view=g_practice_timer.view();
+        const auto basic=snapshot.basic_timer;
+        const bool running=basic.phase==wouff::basic_timer_phase::running;
+        // The timer is the first thing the player sees. The native start is
+        // still automatic; the explicit actions are only manual overrides.
+        ImGui::SeparatorText("Run controls");
+        const auto time=wouff::split_time_text(static_cast<int64_t>(basic.elapsed_ms));
+        ImGui::TextColored(running?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.80f,.85f,.94f,1.f),
+            "%s  |  %s",time.c_str(),!enabled?"DISABLED":running?"RUNNING":basic.phase==wouff::basic_timer_phase::stopped?"STOPPED":"READY");
+        if(basic.observed_countdown_s>=0)ImGui::Text("Race remaining: %d:%02d",basic.observed_countdown_s/60,basic.observed_countdown_s%60);
+        else if(basic.observed_igt_s>=0)ImGui::Text("Native game time: %d s",basic.observed_igt_s);
+        const bool can_start=enabled&&!running&&snapshot.split_native_running;
+        if(!can_start)ImGui::BeginDisabled();
+        if(ImGui::Button("Start"))g_speedrun_action.store(5);
+        if(!can_start)ImGui::EndDisabled();
+        ImGui::SameLine();
+        const bool can_split=enabled&&advanced&&running&&view.state==wouff::split_state::running;
+        if(!can_split)ImGui::BeginDisabled();
+        if(ImGui::Button("Split"))g_speedrun_action.store(6);
+        if(!can_split)ImGui::EndDisabled();
+        ImGui::SameLine();
+        if(!enabled||!running)ImGui::BeginDisabled();
+        if(ImGui::Button("Stop"))g_speedrun_action.store(4);
+        if(!enabled||!running)ImGui::EndDisabled();
+        ImGui::SameLine();
+        if(!enabled)ImGui::BeginDisabled();
+        if(ImGui::Button("Reset"))g_speedrun_action.store(3);
+        if(!enabled)ImGui::EndDisabled();
+        ImGui::TextDisabled("Starts automatically with the game. Reset waits at zero for the next start.");
+
+        ImGui::SeparatorText("Split plan");
+        const bool active=split_running(view.state)||running||(snapshot.split_native_running&&!snapshot.split_eligible);
+        const bool import_busy=split_import_busy();
+        const bool map_detected=snapshot.split_native_running&&snapshot.split_eligible&&wouff::valid_split_map(snapshot.split_map);
+        static std::string lobby_map="L_Game02";
+        static bool initial_map=true;
+        if(initial_map){if(wouff::valid_split_source_map(g_split_source.map)&&!g_split_source.path.empty())lobby_map=g_split_source.map;initial_map=false;}
+        if(map_detected&&wouff::valid_split_source_map(snapshot.split_map))lobby_map=snapshot.split_map;
+        const auto friendly=[](std::string_view map)->const char*{
+            if(map=="L_Game02")return "Chained Together (Original map)";
+            if(map=="L_ReturnToHell_P")return "The Corporate Ladder";
+            return "Current map";
+        };
+        std::string map=map_detected?std::string(snapshot.split_map):lobby_map;
+        if(active||import_busy||map_detected)ImGui::BeginDisabled();
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x,370.f));
+        if(ImGui::BeginCombo("Map",friendly(map))){
+            for(const auto* option:{"L_Game02","L_ReturnToHell_P"}){
+                if(ImGui::Selectable(friendly(option),map==option)){lobby_map=option;map=option;}
+                if(map==option)ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        if(active||import_busy||map_detected)ImGui::EndDisabled();
+        ImGui::TextDisabled("%s",map_detected?"Map follows the current game.":"Choose a map before starting a game. Each map has its own draft.");
+        if(!active&&!import_busy){
+            if(view.plan.map!=map)g_practice_timer.select_map(map,split_map_fallback(map),false,view.revision);
+            apply_prepared_split_plan(map);view=g_practice_timer.view();
+        }
+        const bool plan_matches=view.plan.map==map;
+        const bool has_plan=plan_matches&&!view.plan.segments.empty();
+        if(!advanced)ImGui::TextDisabled("Splits are disabled in the HUD. You can still manage your plans here.");
+        if(active)ImGui::TextDisabled("Stop or reset the active attempt to edit or import splits.");
         if(ImGui::Checkbox("Auto-save split times",&g_split_auto_save)){
             g_practice_timer.set_auto_save(g_split_auto_save);
             if(!g_mod_profiles.builtin(g_mod_profile_applied)){
@@ -4620,36 +4708,84 @@ static void snapshot_body()
                 }
             }
         }
-        ImGui::TextDisabled("Automatically saves attempts, best segments and personal bests.");
-        ImGui::Hotkey(advanced?"Start / next split":"Start / stop timer",g_split_action_hotkey);ImGui::Hotkey("Reset attempt",g_split_reset_hotkey);
-        if(normalize_timer_modifier_keys())hotkey::save_hotkeys();
-        ImGui::TextDisabled("Defaults: Page Up / Page Down. Modifier-only keys are not timer shortcuts.");
-        if(split_key_conflicts(g_split_action_hotkey.get_vk_value(),menu_key)||split_key_conflicts(g_split_reset_hotkey.get_vk_value(),menu_key))
-            ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict. Choose unused timer keys.");
-        auto view=g_practice_timer.view();
-        const std::string map=snapshot.split_map;
-        static std::string attempted_map;
-        if(snapshot.split_eligible&&map!=attempted_map){
-            attempted_map=map;
-            if(view.plan.segments.empty()||view.plan.map!=map&&view.revision==g_split_saved_revision){load_split_plan(map);view=g_practice_timer.view();}
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Automatically save imported plans, attempts, best segments and PBs. Disable to save manually.");
+
+        // Common file operations are always visible, independent of HUD
+        // settings or whether the player has entered a map.
+        const bool locked=active||import_busy||!plan_matches;
+        if(locked)ImGui::BeginDisabled();
+        static bool use_legacy=true;
+        static std::string import_confirm_map;static bool import_confirm_live=false;
+        const bool legacy=map=="L_Game02"&&use_legacy;
+        if(ImGui::Button("Import LiveSplit (.lss)")){
+            if(!has_plan)import_split_lss(owner,map,legacy,!map_detected);
+            else {import_confirm_map=map;import_confirm_live=map_detected;ImGui::OpenPopup("Import and replace split draft?");}
         }
-        const bool active=split_running(view.state);
-        const auto basic=snapshot.basic_timer;
-        ImGui::Text("%s | %s",basic.phase==wouff::basic_timer_phase::running?"RUNNING":basic.phase==wouff::basic_timer_phase::stopped?"STOPPED":"READY",wouff::split_time_text(static_cast<int64_t>(basic.elapsed_ms)).c_str());
-        if(basic.observed_countdown_s>=0)ImGui::Text("Race remaining: %d:%02d",basic.observed_countdown_s/60,basic.observed_countdown_s%60);
-        else if(basic.observed_igt_s>=0)ImGui::Text("Observed native IGT: %d s",basic.observed_igt_s);
-        if(ImGui::Button("Arm for next game start"))g_speedrun_action.store(2);
-        ImGui::SameLine();if(ImGui::Button(advanced?"Start / split now":"Start / stop now"))g_speedrun_action.store(1);
-        ImGui::SameLine();if(ImGui::Button("Reset attempt"))g_speedrun_action.store(3);
-        if(!advanced)return;
-        if(!map.empty()&&!view.plan.map.empty()&&view.plan.map!=map)ImGui::TextDisabled("Previous map plan is hidden in the HUD; load or import a plan for the current map.");
-        ImGui::SeparatorText("Split plan");
-        ImGui::TextDisabled("Map: %s | Plan: %s",map.empty()?"not detected":map.c_str(),view.plan.map.empty()?"none":view.plan.map.c_str());
-        const bool import_busy=split_import_busy();
-        if(active||import_busy)ImGui::BeginDisabled();
-        if(snapshot.split_eligible){
-            if(map=="L_Game02"&&ImGui::Button("Classic reference gates (legacy)")){
-                if(view.plan.segments.empty())g_practice_timer.replace_plan(wouff::classic_reference_plan());
+        if(ImGui::BeginPopupModal("Import and replace split draft?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Import replaces only this map's draft. With auto-save enabled, it saves the imported plan and keeps a backup of the previous plan.");
+            if(ImGui::Button("Choose file")){ImGui::CloseCurrentPopup();if(import_confirm_map==map&&import_confirm_live==map_detected&&!locked)import_split_lss(owner,map,legacy,!map_detected);else g_split_file_status="Map or timer changed; import cancelled."; }
+            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("Load saved plan")){
+            if(!has_plan||view.revision==g_split_saved_revision||split_plan_matches_disk(view))load_split_plan(map);
+            else ImGui::OpenPopup("Discard unsaved split changes?");
+        }
+        if(ImGui::BeginPopupModal("Discard unsaved split changes?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Load this map's saved plan and replace unsaved changes?");
+            if(ImGui::Button("Load saved plan")){load_split_plan(map);ImGui::CloseCurrentPopup();}
+            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+        }
+        if(!has_plan)ImGui::BeginDisabled();
+        if(ImGui::Button("Save plan"))save_split_plan(g_practice_timer.view());
+        ImGui::SameLine();if(ImGui::Button("Export LiveSplit (.lss)"))export_split_lss(g_practice_timer.view());
+        if(!has_plan)ImGui::EndDisabled();
+        if(map=="L_Game02"){
+            ImGui::Checkbox("Match known splits to automatic gates",&use_legacy);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Match recognizable Original map split names to legacy positional gates. Unmatched splits stay manual.");
+        }
+        if(locked)ImGui::EndDisabled();
+        if(import_busy)ImGui::TextDisabled("Split import in progress — the game remains responsive.");
+        if(!g_split_source.path.empty()){
+            ImGui::TextDisabled("Linked LiveSplit source (%s)",friendly(g_split_source.map));
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",g_split_source.path.c_str());
+            ImGui::SameLine();
+            if(active||import_busy)ImGui::BeginDisabled();
+            if(ImGui::Button("Forget source path")){g_split_file_status="Split source link cleared; current draft unchanged.";remember_split_source({});}
+            if(active||import_busy)ImGui::EndDisabled();
+        }
+        if(!g_split_file_status.empty())ImGui::TextWrapped("%s",g_split_file_status.c_str());
+
+        // Comparison data comes before technical authoring controls.
+        view=g_practice_timer.view();
+        if(view.plan.map==map&&!view.plan.segments.empty()){
+            int64_t sum_best=0;bool all_best=true;
+            for(const auto& segment:view.plan.segments){if(segment.best_ms<0)all_best=false;else sum_best+=segment.best_ms;}
+            ImGui::Text("Attempts: %u   |   PB: %s   |   Sum of best: %s",view.plan.attempts,
+                wouff::split_time_text(view.plan.segments.back().pb_ms).c_str(),wouff::split_time_text(all_best?sum_best:-1).c_str());
+            const float table_height=ImGui::GetTextLineHeightWithSpacing()*static_cast<float>(std::min<size_t>(view.plan.segments.size()+2,10));
+            if(ImGui::BeginTable("practice_split_table",5,ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_RowBg|ImGuiTableFlags_ScrollY,ImVec2(0,table_height))){
+                ImGui::TableSetupColumn("Split");ImGui::TableSetupColumn("Current");ImGui::TableSetupColumn("PB");ImGui::TableSetupColumn("Delta");ImGui::TableSetupColumn("Best seg.");
+                ImGui::TableSetupScrollFreeze(0,1);ImGui::TableHeadersRow();
+                for(size_t i=0;i<view.plan.segments.size();++i){
+                    const auto& segment=view.plan.segments[i];ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
+                    const bool next=running&&i==view.current.size();
+                    if(next)ImGui::TextColored(ImVec4(1.f,.84f,.53f,1.f),"%s",segment.name.c_str());else ImGui::TextUnformatted(segment.name.c_str());
+                    const bool done=i<view.current.size();ImGui::TableSetColumnIndex(1);ImGui::TextUnformatted(wouff::split_time_text(done?view.current[i]:-1).c_str());
+                    ImGui::TableSetColumnIndex(2);ImGui::TextUnformatted(wouff::split_time_text(segment.pb_ms).c_str());
+                    ImGui::TableSetColumnIndex(3);
+                    if(done&&segment.pb_ms>=0){const auto gap=view.current[i]-segment.pb_ms;ImGui::TextColored(gap<=0?ImVec4(.43f,.88f,.67f,1.f):ImVec4(1.f,.53f,.53f,1.f),"%+.2f",gap/1000.);}
+                    else ImGui::TextDisabled("-");
+                    ImGui::TableSetColumnIndex(4);ImGui::TextUnformatted(wouff::split_time_text(segment.best_ms).c_str());
+                }
+                ImGui::EndTable();
+            }
+        }else ImGui::TextDisabled("No split plan. Import a LiveSplit file or create a route below.");
+
+        if(ImGui::CollapsingHeader("Edit split route")){
+            if(locked)ImGui::BeginDisabled();
+            if(map=="L_Game02"&&ImGui::Button("Load Original map reference gates")){
+                if(!has_plan)g_practice_timer.replace_plan(wouff::classic_reference_plan());
                 else ImGui::OpenPopup("Replace draft with reference gates?");
             }
             if(ImGui::BeginPopupModal("Replace draft with reference gates?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
@@ -4657,72 +4793,43 @@ static void snapshot_body()
                 if(ImGui::Button("Replace draft")){g_practice_timer.replace_plan(wouff::classic_reference_plan());ImGui::CloseCurrentPopup();}
                 ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
             }
-            if(ImGui::Button("Load saved map plan")){
-                if(view.plan.segments.empty()||view.revision==g_split_saved_revision)load_split_plan(map);
-                else ImGui::OpenPopup("Discard unsaved split changes?");
-            }
-            if(ImGui::BeginPopupModal("Discard unsaved split changes?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-                ImGui::TextWrapped("Load the saved map plan and replace unsaved changes?");
-                if(ImGui::Button("Load saved plan")){load_split_plan(map);ImGui::CloseCurrentPopup();}
-                ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
-            }
-            static bool use_legacy=false;
-            if(map=="L_Game02")ImGui::Checkbox("Match known Classic names to legacy gates",&use_legacy);
-            const bool legacy=map=="L_Game02"&&use_legacy;
-            if(ImGui::Button("Import LiveSplit (.lss)")){
-                if(view.plan.segments.empty())import_split_lss(owner,map,legacy);
-                else ImGui::OpenPopup("Import and replace split draft?");
-            }
-            if(ImGui::BeginPopupModal("Import and replace split draft?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-                ImGui::TextWrapped("Import replaces the current draft. The last saved plan stays on disk until you save the imported plan or auto-save records a new attempt.");
-                if(ImGui::Button("Choose file")){ImGui::CloseCurrentPopup();import_split_lss(owner,map,legacy);}
-                ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
-            }
+            if(map=="L_Game02")ImGui::TextDisabled("Legacy reference gates are not validated on this build.");
             static std::string name;
             static int gate=2;
             static float radius=500.f;
             const char* kinds[]={"Manual","Height threshold","Position radius","Position radius and above"};
             ImGui::InputText("New split name",&name);
-            ImGui::Combo("Trigger",&gate,kinds,4);
-            if(gate>=2)ImGui::SliderFloat("Radius (cm)",&radius,25.f,10000.f,"%.0f");
-            if(ImGui::Button("Add split at current position")){
+            if(map_detected)ImGui::Combo("Trigger",&gate,kinds,4);
+            const int effective_gate=map_detected?gate:0;
+            if(effective_gate>=2)ImGui::SliderFloat("Radius (cm)",&radius,25.f,10000.f,"%.0f");
+            if(!map_detected)ImGui::TextDisabled("New lobby splits use Manual; edit their trigger coordinates below.");
+            if(ImGui::Button(map_detected?"Add split at current position":"Add manual split")){
                 const auto p=snapshot.pawn_location;
-                if(g_practice_timer.add_segment(map,{name,static_cast<wouff::split_gate>(gate),{p.X,p.Y,p.Z},radius})){
+                const wouff::split_point position=map_detected?wouff::split_point{p.X,p.Y,p.Z}:wouff::split_point{};
+                if(g_practice_timer.add_segment(map,{name,static_cast<wouff::split_gate>(effective_gate),position,radius})){
                     name.clear();g_split_file_status="Added split. Comparisons reset for the changed plan.";
                 }else g_split_file_status="Cannot add: use a name, matching map, and fewer than 64 splits.";
             }
-        }
-        draw_split_editor(snapshot,g_practice_timer.view());
-        if(ImGui::Button("New blank draft"))ImGui::OpenPopup("Clear split draft?");
-        if(ImGui::BeginPopupModal("Clear split draft?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-            ImGui::TextWrapped("Clear the draft and comparisons? The last saved file is kept.");
-            if(ImGui::Button("Clear draft")){g_practice_timer.clear_plan();ImGui::CloseCurrentPopup();}
-            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
-        }
-        if(ImGui::Button("Save plan"))save_split_plan(g_practice_timer.view());
-        ImGui::SameLine();if(ImGui::Button("Export LiveSplit (.lss)"))export_split_lss(g_practice_timer.view());
-        if(active||import_busy)ImGui::EndDisabled();
-        if(import_busy)ImGui::TextDisabled("Split import in progress — the game remains responsive.");
-        if(!g_split_source.path.empty()){
-            ImGui::TextDisabled("Linked LiveSplit source (%s)",g_split_source.map.c_str());
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",g_split_source.path.c_str());
-            ImGui::SameLine();if(active||import_busy)ImGui::BeginDisabled();
-            if(ImGui::Button("Forget source path")){g_split_file_status="Split source link cleared; current draft unchanged.";remember_split_source({});}
-            if(active||import_busy)ImGui::EndDisabled();
-        }
-        if(!g_split_file_status.empty())ImGui::TextWrapped("%s",g_split_file_status.c_str());
-        ImGui::TextDisabled("Classic reference is a legacy timing preset, not validated on this build. TAS routes do not use these gates.");
-        view=g_practice_timer.view();
-        if(ImGui::BeginTable("practice_split_table",4,ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_RowBg)){
-            ImGui::TableSetupColumn("Split");ImGui::TableSetupColumn("Current");ImGui::TableSetupColumn("PB");ImGui::TableSetupColumn("Best seg.");
-            ImGui::TableHeadersRow();
-            for(size_t i=0;i<view.plan.segments.size();++i){
-                const auto& segment=view.plan.segments[i];ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);ImGui::TextUnformatted(segment.name.c_str());
-                ImGui::TableSetColumnIndex(1);ImGui::TextUnformatted(wouff::split_time_text(i<view.current.size()?view.current[i]:-1).c_str());
-                ImGui::TableSetColumnIndex(2);ImGui::TextUnformatted(wouff::split_time_text(segment.pb_ms).c_str());
-                ImGui::TableSetColumnIndex(3);ImGui::TextUnformatted(wouff::split_time_text(segment.best_ms).c_str());
+            if(plan_matches)draw_split_editor(snapshot,g_practice_timer.view());
+            if(ImGui::Button("New blank draft"))ImGui::OpenPopup("Clear split draft?");
+            if(ImGui::BeginPopupModal("Clear split draft?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+                ImGui::TextWrapped("Clear this map's draft and comparisons? The last saved file is kept.");
+                if(ImGui::Button("Clear draft")){g_practice_timer.clear_plan();ImGui::CloseCurrentPopup();}
+                ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
             }
-            ImGui::EndTable();
+            if(locked)ImGui::EndDisabled();
+        }
+        if(ImGui::CollapsingHeader("Keyboard shortcuts")){
+            ImGui::Hotkey(advanced?"Start / next split":"Start / stop timer",g_split_action_hotkey);
+            ImGui::Hotkey("Reset attempt",g_split_reset_hotkey);
+            if(normalize_timer_modifier_keys())hotkey::save_hotkeys();
+            ImGui::TextDisabled("Defaults: Page Up / Page Down. Modifier-only keys are not timer shortcuts.");
+            if(split_key_conflicts(g_split_action_hotkey.get_vk_value(),menu_key)||split_key_conflicts(g_split_reset_hotkey.get_vk_value(),menu_key))
+                ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict. Choose unused timer keys.");
+        }
+        if(ImGui::CollapsingHeader("Timer HUD and placement")){
+            draw_hud_placement_controls("Customize timer HUD placement",timer_hud_placement);
+            ImGui::TextWrapped("Independent real-time stopwatch. Native game time is observed separately.");
         }
     }
 
