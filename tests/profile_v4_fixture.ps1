@@ -124,11 +124,14 @@ public static class FakeChainedTogether {
     $actualScript=[IO.File]::ReadAllText($registered)
     $signature='function Show-Chooser([string]$Initial,[bool]$ModEnabled){'
     Check ($actualScript.Contains($signature)) 'fixture chooser target exists'
-    $simulated=$actualScript.Replace($signature,($signature+" `n"+'  [IO.File]::WriteAllText((Join-Path $GameRoot "fixture-chooser.txt"),$Initial)'+ "`n"+'  return @{request=$Initial;remember=$false;enabled=$ModEnabled}'+"`n"))
+    $simulated=$actualScript.Replace($signature,($signature+" `n"+'  [IO.File]::WriteAllText((Join-Path $GameRoot "fixture-chooser.txt"),$Initial)'+ "`n"+'  return @{request=$Initial;remember=$false;enabled=$ModEnabled;channel=$UpdateChannel}'+"`n"))
     [IO.File]::WriteAllText($registered,$simulated,[Text.UTF8Encoding]::new($false))
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 "argument with spaces"') -Wait -PassThru
     Check ($p.ExitCode -eq 0) 'start wrapper returns successful game exit'
     Check (Test-Path (Join-Path $game 'fixture-chooser.txt')) 'old remembered preference still opens chooser'
+    $channelMarker=Join-Path (Split-Path -Parent $registered) 'UpdateChannel.txt'
+    Check ((Get-Content -Raw $channelMarker) -ceq 'Public') 'first launch defaults to Public'
+
     Check ((Get-Content -Raw (Join-Path $game 'fixture-argv.txt')) -ceq '-dx12|argument with spaces') 'wrapper forwards original game arguments'
     Remove-Item (Join-Path $game 'fixture-argv.txt'),(Join-Path $game 'fixture-chooser.txt')
     $cancelled=$actualScript.Replace($signature,($signature+"`n"+'  [IO.File]::WriteAllText((Join-Path $GameRoot "fixture-chooser.txt"),$Initial)'+"`n"+'  return $null'+"`n"))
@@ -142,9 +145,9 @@ public static class FakeChainedTogether {
   $flag=Join-Path $GameRoot "fixture-update-check.txt"
   if(-not(Test-Path $flag)){
     [IO.File]::WriteAllText($flag,"clicked")
-    return @{request="1 2 0";remember=$false;enabled=$false;update=$true}
+    return @{request="1 2 0";remember=$false;enabled=$false;update=$true;channel="Dev"}
   }
-  [IO.File]::WriteAllText($flag,("$Initial|$ModEnabled|$UpdateStatus"))
+  [IO.File]::WriteAllText($flag,("$Initial|$ModEnabled|$UpdateChannel|$UpdateStatus"))
   return $null
 '@
     $checked=$actualScript.Replace($signature,($signature+" `n"+$checkBody+"`n"))
@@ -152,8 +155,9 @@ public static class FakeChainedTogether {
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
     Check ($p.ExitCode -eq 0) 'manual update check returns to chooser'
     $checkResult=Get-Content -Raw (Join-Path $game 'fixture-update-check.txt')
-    Check ($checkResult -like '1 2 0|False|Could not read the installed Steam game build*') 'manual check preserves draft choices and gives explicit unavailable-build status'
+    Check ($checkResult -like '1 2 0|False|Dev|Could not read the installed Steam game build*') 'manual check preserves draft choices and gives explicit unavailable-build status'
     Check ((Hash $prefPath) -eq $beforeCheck -and -not(Test-Path (Join-Path $game 'fixture-argv.txt'))) 'check does not stage a profile or start the game'
+    Check ((Get-Content -Raw $channelMarker) -ceq 'Dev') 'explicit Dev selection is persisted across chooser reopen'
     [IO.File]::WriteAllText($registered,$actualScript,[Text.UTF8Encoding]::new($false))
     & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -DisableMod -RememberChoice
     Check (-not(Test-Path $dll)) 'Mod Off removes the active DLL'
@@ -258,8 +262,22 @@ public static class FakeChainedTogether {
     [IO.File]::WriteAllText($binaryMarker,(Hash $installedWrapper))
     & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
     Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'beta.15 launcher upgrades to update summaries'
+    # The current pre-channel launcher is a known migration source, and
+    # updating files must not reset an explicitly selected release channel.
+    $preChannelSource='b09b2911e723310f6f3c81b23054d79ea41e5bb3c0514a04197822efb1d9dae9'
+    $savedChannel=Join-Path $wrapperDir 'UpdateChannel.txt'
+    [IO.File]::WriteAllText($savedChannel,'Dev')
+    [IO.File]::WriteAllText($sourceMarker,$preChannelSource)
+    [IO.File]::WriteAllText($binaryMarker,('0'*64))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -ne 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq $preChannelSource) 'modified pre-channel launcher refused'
+    [IO.File]::WriteAllText($binaryMarker,(Hash $installedWrapper))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'pre-channel launcher upgraded'
+    Check ((Get-Content -Raw $savedChannel) -ceq 'Dev') 'installer preserves selected Dev channel'
     $accountTest=Start-Process -FilePath (Resolve-Path 'dist/WouffSetupStub.exe') -ArgumentList '--test-account-selection' -Wait -PassThru
     Check ($accountTest.ExitCode -eq 0) 'unique previous registration reused; ambiguous and foreign records refused'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}
+
 

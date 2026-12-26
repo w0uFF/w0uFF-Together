@@ -53,7 +53,19 @@ internal static class SteamProfileLauncher
             get { return "https://github.com/w0uFF/w0uFF-Together/releases/download/"+Version.ToLowerInvariant()+"/WouffTogether-Setup-"+Version+".exe"; }
         }
     }
-    const string ManifestUrl="https://raw.githubusercontent.com/w0uFF/w0uFF-Together/main/downloads/updates-v1.tsv";
+    const string ManifestUrl="https://raw.githubusercontent.com/w0uFF/w0uFF-Together/release/public/downloads/updates-v1.tsv";
+    const string DevManifestUrl="https://raw.githubusercontent.com/w0uFF/w0uFF-Together/release/dev/downloads/updates-v1.tsv";
+    static string ReadChannel(string win64){
+        try {
+            var path=Path.Combine(win64,"WouffProfileLauncher","v3","UpdateChannel.txt");
+            var fi=new FileInfo(path);
+            if(fi.Exists&&fi.Length<=16&&(fi.Attributes&FileAttributes.ReparsePoint)==0&&File.ReadAllText(path).Trim()=="Dev")return "Dev";
+        }catch{}
+        return "Public";
+    }
+    static string ChannelManifest(string channel){return channel=="Dev"?DevManifestUrl:ManifestUrl;}
+    static Release Identify(List<Release> records,string hash){foreach(var r in records)if(r.DllHash==hash)return r;return null;}
+
     static bool IsHash(string value){return Regex.IsMatch(value??"","^[0-9a-f]{64}$",RegexOptions.CultureInvariant);}
     static List<Release> ParseManifest(string text){
         var items=new List<Release>();
@@ -128,9 +140,11 @@ internal static class SteamProfileLauncher
     }
     static Release SelectUpdate(List<Release> releases,string installedHash,string build){
         if(!IsHash(installedHash)||String.IsNullOrEmpty(build))return null;
-        Release installed=null,best=null;
-        foreach(var r in releases)if(r.DllHash==installedHash)installed=r;
-        if(installed==null)return null; // private or modified builds are never downgraded
+        return SelectForInstalled(releases,Identify(releases,installedHash),build);
+    }
+    static Release SelectForInstalled(List<Release> releases,Release installed,string build){
+        if(installed==null||String.IsNullOrEmpty(build))return null; // never guess or downgrade an unknown build
+        Release best=null;
         foreach(var r in releases)if(r.Build==build&&Newer(r,installed)&&(best==null||Newer(r,best)))best=r;
         return best;
     }
@@ -165,7 +179,7 @@ internal static class SteamProfileLauncher
     }
     static bool AllowedUri(Uri uri,bool manifest){
         if(uri.Scheme!=Uri.UriSchemeHttps||!uri.IsDefaultPort||!String.IsNullOrEmpty(uri.UserInfo))return false;
-        if(manifest)return String.Equals(uri.GetLeftPart(UriPartial.Path),ManifestUrl,StringComparison.Ordinal)&&
+        if(manifest)return (String.Equals(uri.GetLeftPart(UriPartial.Path),ManifestUrl,StringComparison.Ordinal)||String.Equals(uri.GetLeftPart(UriPartial.Path),DevManifestUrl,StringComparison.Ordinal))&&
             Regex.IsMatch(uri.Query,@"^\?check=[0-9]{1,20}$",RegexOptions.CultureInvariant)&&String.IsNullOrEmpty(uri.Fragment);
         return uri.Host=="github.com"||uri.Host=="release-assets.githubusercontent.com"||uri.Host=="objects.githubusercontent.com";
     }
@@ -197,9 +211,9 @@ internal static class SteamProfileLauncher
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool SetForegroundWindow(IntPtr handle);
-    static bool AskUpdate(Release release){
+    static bool AskUpdate(Release release,string channel){
         using(var form=new Form{Text="Wouff Together Update",Width=510,Height=330,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
-            var text=new Label{Text=release.DisplayVersion+" is available for your installed game build ("+release.Build+")."};
+            var text=new Label{Text=channel+" channel: "+release.DisplayVersion+" is available for your installed game build ("+release.Build+")."};
             text.SetBounds(18,16,455,40);
             var heading=new Label{Text="What's new in "+release.DisplayVersion};heading.SetBounds(18,60,455,23);
             var notes=new TextBox{Text=DisplaySummary(release),Multiline=true,ReadOnly=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,TabStop=false};
@@ -226,20 +240,30 @@ internal static class SteamProfileLauncher
         status="Update check: unknown installation.";
         if(build==null){status="Could not read the installed Steam game build. Update check skipped.";return false;}
         if(installed==null){status="Steam build "+build+" | Mod version could not be verified. Run the full installer.";return false;}
+        string channel=ReadChannel(win64);bool identifiedFromDev=false;
         Release release;Release installedRelease=null;
         try {
             ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
-            var manifest=Download(ManifestUrl+"?check="+DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture),65536,manual?12000:6000,true);
+            var manifest=Download(ChannelManifest(channel)+"?check="+DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture),65536,manual?12000:6000,true);
             var records=ParseManifest(new UTF8Encoding(false,true).GetString(manifest));
-            foreach(var entry in records)if(entry.DllHash==installed)installedRelease=entry;
-            if(installedRelease==null){status="Steam build "+build+" | Unlisted mod version. No automatic update offered.";return false;}
-            release=SelectUpdate(records,installed,build);
+            installedRelease=Identify(records,installed);
+            // Public never selects a Dev candidate. Consult Dev solely to
+            // identify a known installed test binary when switching channels.
+            if(installedRelease==null&&channel=="Public"){
+                try {
+                    var history=Download(DevManifestUrl+"?check="+DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture),65536,manual?12000:6000,true);
+                    installedRelease=Identify(ParseManifest(new UTF8Encoding(false,true).GetString(history)),installed);
+                    identifiedFromDev=installedRelease!=null;
+                }catch{}
+            }
+            if(installedRelease==null){status=channel+" | Unlisted mod version. No automatic update offered.";return false;}
+            release=SelectForInstalled(records,installedRelease,build);
         }catch{status="Could not check for updates (network or manifest error). Play is still available.";return false;}
         if(release==null){
-            status=NoUpdateStatus(installedRelease,build);return false;
+            status=channel+" | "+(identifiedFromDev?installedRelease.DisplayVersion+" Dev installed; no newer Public release (no downgrade).":NoUpdateStatus(installedRelease,build));return false;
         }
-        status=installedRelease.DisplayVersion+" | "+release.DisplayVersion+" available";
-        if(!AskUpdate(release))return false;
+        status=channel+" | "+installedRelease.DisplayVersion+" | "+release.DisplayVersion+" available";
+        if(!AskUpdate(release,channel))return false;
         string path=null;
         try {
             var bytes=Download(release.AssetUrl,(int)release.Length,60000,false);
@@ -289,12 +313,19 @@ internal static class SteamProfileLauncher
         if(!AllowedUri(new Uri(ManifestUrl+"?check=12345"),true)||
            AllowedUri(new Uri(ManifestUrl+"?invalid=12345"),true)||
            AllowedUri(new Uri("https://example.com/updates-v1.tsv?check=1"),true))return 6;
+        if(ChannelManifest("Public")!=ManifestUrl||ChannelManifest("Dev")!=DevManifestUrl||ChannelManifest("invalid")!=ManifestUrl)return 17;
+        if(!AllowedUri(new Uri(DevManifestUrl+"?check=1"),true)||AllowedUri(new Uri(DevManifestUrl+"?check=1#bad"),true))return 18;
+        // Switching an installed Dev to older Public must not downgrade.
+        if(SelectForInstalled(records,semUpdate,"100")!=null)return 19;
+        // A newer approved public release can update a recognized Dev binary.
+        if(SelectForInstalled(semRecords,records[1],"100")!=semUpdate)return 20;
         return 0;
     }
     // Check button re-enters the wrapper without applying or saving the current
     // profile. Pass the transient choices back to the next chooser only.
     static int RunChooser(string power,string script,string root,string dir,string status,ref string draft){
-        var args="-NoLogo -NoProfile -File "+Quote(script)+" -GameRoot "+Quote(root)+" -PrepareLaunch -UpdateStatus "+Quote(status);
+        var win64=Directory.GetParent(Directory.GetParent(dir).FullName).FullName;
+        var args="-NoLogo -NoProfile -File "+Quote(script)+" -GameRoot "+Quote(root)+" -PrepareLaunch -UpdateStatus "+Quote(status)+" -UpdateChannel "+Quote(ReadChannel(win64));
         if(Regex.IsMatch(draft??"",@"^[01] [012] 0 [01]$"))args+=" -DraftChoice "+Quote(draft);
         var si=new ProcessStartInfo(power,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=dir,RedirectStandardOutput=true};
         using(var p=Process.Start(si)){

@@ -7,6 +7,7 @@ param(
   [switch]$RegisterForRestart,
   [switch]$InstallOnly,
   [switch]$PrepareLaunch,
+  [ValidateSet('Public','Dev')][string]$UpdateChannel='Public',
   [string]$UpdateStatus="Update check is available when launching through Steam.",
   [ValidatePattern('^[01] [012] 0 [01]$')][string]$DraftChoice,
   [ValidatePattern('^[01] [012] [01]$')][string]$Selection,
@@ -90,7 +91,7 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
     try{$gameIcon=[Drawing.Icon]::ExtractAssociatedIcon($iconExe);if($gameIcon){$form.Icon=$gameIcon;break}}catch{}
   }
   $form.Text='w0uFF Together | Startup Profile';$form.StartPosition='CenterScreen'
-  $form.ClientSize=[Drawing.Size]::new(520,457);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
+  $form.ClientSize=[Drawing.Size]::new(520,517);$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false;$form.MinimizeBox=$false
   $form.BackColor=[Drawing.Color]::FromArgb(24,28,40);$form.ForeColor=[Drawing.Color]::White
   $font=[Drawing.Font]::new('Segoe UI',11);$form.Font=$font
   function Place($ctrl,[int]$x,[int]$y,[int]$w,[int]$h){$ctrl.SetBounds($x,$y,$w,$h);$form.Controls.Add($ctrl)}
@@ -104,10 +105,16 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 218 470 32
   $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 264 470 30
   $note=[Windows.Forms.Label]::new();$note.Text='';$note.Font=[Drawing.Font]::new('Segoe UI',10);$note.ForeColor=[Drawing.Color]::LightGray;Place $note 24 304 470 28
-  $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 408 124 35
-  $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::White;$cancel.BackColor=[Drawing.Color]::FromArgb(50,56,74);Place $cancel 236 408 124 35
+  $play=[Windows.Forms.Button]::new();$play.Text='Play';$play.DialogResult=[Windows.Forms.DialogResult]::OK;$play.BackColor=[Drawing.Color]::FromArgb(99,73,170);$play.ForeColor=[Drawing.Color]::White;Place $play 370 468 124 35
+  $cancel=[Windows.Forms.Button]::new();$cancel.Text='Cancel';$cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel;$cancel.ForeColor=[Drawing.Color]::White;$cancel.BackColor=[Drawing.Color]::FromArgb(50,56,74);Place $cancel 236 468 124 35
   $versionLabel=[Windows.Forms.Label]::new();$versionLabel.Text=$UpdateStatus;$versionLabel.Font=[Drawing.Font]::new('Segoe UI',9);$versionLabel.ForeColor=[Drawing.Color]::LightGray;Place $versionLabel 24 338 470 59
-  $check=[Windows.Forms.Button]::new();$check.Text='Check for updates';$check.DialogResult=[Windows.Forms.DialogResult]::Retry;$check.BackColor=[Drawing.Color]::FromArgb(50,56,74);$check.ForeColor=[Drawing.Color]::White;$check.Enabled=[bool]$PrepareLaunch;Place $check 24 408 201 35
+  $channelLabel=[Windows.Forms.Label]::new();$channelLabel.Text='Update channel';Place $channelLabel 24 399 180 24
+  $channel=[Windows.Forms.ComboBox]::new();$channel.DropDownStyle='DropDownList'
+  [void]$channel.Items.AddRange(@('Public (validated)','Dev (test builds)'));$channel.SelectedIndex=if($UpdateChannel -eq 'Dev'){1}else{0}
+  $channel.Enabled=[bool]$PrepareLaunch;Place $channel 207 394 287 30
+  $channelHint=[Windows.Forms.Label]::new();$channelHint.Text='Dev may be unstable. Switching channels never forces a downgrade.'
+  $channelHint.Font=[Drawing.Font]::new('Segoe UI',9);$channelHint.ForeColor=[Drawing.Color]::LightGray;Place $channelHint 24 430 470 24
+  $check=[Windows.Forms.Button]::new();$check.Text='Check for updates';$check.DialogResult=[Windows.Forms.DialogResult]::Retry;$check.BackColor=[Drawing.Color]::FromArgb(50,56,74);$check.ForeColor=[Drawing.Color]::White;$check.Enabled=[bool]$PrepareLaunch;Place $check 24 468 201 35
   $form.AcceptButton=$play;$form.CancelButton=$cancel
   $parts=$Initial.Split(' ');$select.SelectedIndex=[int]$parts[1];$race.Checked=$parts[0] -eq '1'
   $updateStatus={
@@ -137,11 +144,11 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   try {
     $result=$form.ShowDialog()
     if($result -eq [Windows.Forms.DialogResult]::Retry -and $PrepareLaunch){
-      return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked;update=$true}
+      return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked;update=$true;channel=$(if($channel.SelectedIndex -eq 1){'Dev'}else{'Public'})}
     }
     if($result -ne [Windows.Forms.DialogResult]::OK){return $null}
-    return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked}
-  }finally{$frontTimer.Stop();$frontTimer.Dispose();$note.Font.Dispose();$versionLabel.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
+    return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked;channel=$(if($channel.SelectedIndex -eq 1){'Dev'}else{'Public'})}
+  }finally{$frontTimer.Stop();$frontTimer.Dispose();$note.Font.Dispose();$versionLabel.Font.Dispose();$channelHint.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
 }
 
 if(-not $GameRoot){$GameRoot=Find-GameRoot}
@@ -192,7 +199,7 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4')
+        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}
@@ -295,6 +302,16 @@ else{
   if($PrepareLaunch -and $DraftChoice){$requested=$DraftChoice.Substring(0,5);$enabled=$DraftChoice.EndsWith(' 1')}
   $choice=Show-Chooser $requested $enabled
   if($null -eq $choice){if($PrepareLaunch){exit 3};return}
+  if($PrepareLaunch){
+    # Persist only a deliberate Play/Check selection and do not touch unknown links.
+    $channelPath=Join-Path $PSScriptRoot 'UpdateChannel.txt'
+    if(Test-Path -LiteralPath $channelPath){
+      $item=Get-Item -LiteralPath $channelPath
+      if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe update channel setting.'}
+    }
+    if($choice.channel -notin @('Public','Dev')){throw 'Invalid update channel.'}
+    Write-AtomicText $channelPath $choice.channel
+  }
   if($PrepareLaunch -and $choice.update){Write-Output ("WOUFF_UPDATE_DRAFT {0} {1}" -f $choice.request,[int]$choice.enabled);exit 4}
 }
 Assert-Profile $choice.request
