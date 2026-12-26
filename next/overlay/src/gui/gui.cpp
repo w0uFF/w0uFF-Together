@@ -90,8 +90,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-86";
-    static constexpr char wouff_display_build[]="0.9.2-beta.8";
+    static constexpr char wouff_build_id[]="DEV-36-87";
+    static constexpr char wouff_display_build[]="0.9.2-beta.9";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -298,7 +298,7 @@ namespace big
     static std::atomic_bool g_ghost_native_live{false};
     static std::atomic_int g_ghost_pending{0};
     static std::atomic_bool g_ghost_missed_start{false};
-    static std::atomic_int g_ghost_limit{10};
+    static wouff::ghost_limit_restage g_ghost_limit_restage; // render thread only
     static std::atomic_int g_ghost_playback_limit{static_cast<int>(wouff::ghost_default_active)};
     static std::atomic_bool g_ghost_height_hud{true};
     static std::atomic_bool g_ghost_native_mesh{true};
@@ -554,7 +554,7 @@ namespace big
         s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
         s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();s.splits_source=g_split_source;s.splits_auto_save=g_split_auto_save;
         s.fly_speed=g_fly_speed.load();s.fly_scroll=g_fly_scroll_adjust.load();s.fly_pitch=g_fly_camera_pitch.load();s.fly_hold=g_fly_hold_mode.load();
-        s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();s.ghost_playback_limit=g_ghost_playback_limit.load();s.reset_behavior=native_full_reset::behavior();
+        s.race_seconds=g_requested_race_seconds.load();s.ghost_playback_limit=g_ghost_playback_limit.load();s.ghost_limit=s.ghost_playback_limit;s.reset_behavior=native_full_reset::behavior();
         s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();s.ghost_cancel_on_assist=g_ghost_cancel_on_assist.load();
         s.ghost_save_minimum=wouff::unpack_ghost_save_filter(g_ghost_save_minimum.load());
         s.ghost_auto_record=g_ghost_auto_record_enabled.load();s.ghost_auto_play=g_ghost_auto_play_enabled.load();
@@ -581,7 +581,7 @@ namespace big
         g_input_overlay_requested.store(s.input);g_race_height_enabled.store(s.minimap);
         g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);set_split_profile_source(s.splits_source);g_split_auto_save=s.splits_auto_save;g_practice_timer.set_auto_save(g_split_auto_save);
         g_fly_speed.store(s.fly_speed);g_fly_scroll_adjust.store(s.fly_scroll);g_fly_camera_pitch.store(s.fly_pitch);g_fly_hold_mode.store(s.fly_hold);
-        g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);g_ghost_playback_limit.store(s.ghost_playback_limit);native_full_reset::set_behavior(s.reset_behavior);
+        g_requested_race_seconds.store(s.race_seconds);g_ghost_limit_restage.clear();g_ghost_playback_limit.store(s.ghost_playback_limit);native_full_reset::set_behavior(s.reset_behavior);
         g_ghost_native_mesh.store(s.ghost_model);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);g_ghost_mesh_opacity.store(s.ghost_opacity);g_ghost_cancel_on_assist.store(s.ghost_cancel_on_assist);
         g_ghost_profile_restage.store(true);
         g_ghost_profile_choices=s.ghost_selection;g_character_detailed_capture=s.telemetry_detailed;
@@ -3607,7 +3607,7 @@ static void snapshot_body()
         }
         try{
             std::vector<wouff::ghost_run> selected;
-            const size_t per_map=wouff::ghost_automatic_limit(g_ghost_limit.load(),g_ghost_playback_limit.load());
+            const size_t per_map=wouff::ghost_playback_limit(g_ghost_playback_limit.load());
             const size_t limit=manual?wouff::ghost_playback_limit(g_ghost_playback_limit.load()):wouff::ghost_max_staged;
             std::unordered_map<std::string,size_t> map_counts;std::size_t selected_memory=0;bool memory_limited=false;
             for(const auto& candidate:g_ghost_candidates){
@@ -4182,16 +4182,12 @@ static void snapshot_body()
         ImGui::SameLine();if(ImGui::Button("Refresh archive list")){scan_ghost_candidates();selection_changed=true;}
         int playback_limit=g_ghost_playback_limit.load();
         if(ImGui::SliderInt("Max simultaneous ghosts",&playback_limit,1,static_cast<int>(wouff::ghost_max_active))){
-            g_ghost_playback_limit.store(playback_limit);selection_changed=true;
+            g_ghost_playback_limit.store(playback_limit);g_ghost_limit_restage.edited();
         }
         ImGui::TextWrapped("Default: 16. Higher limits are experimental and may affect performance. Long replays also use more memory.");
         if(ImGui::Checkbox("Auto-pick best ghosts only when none are selected",&g_ghost_auto_best))selection_changed=true;
-        if(g_ghost_auto_best){
-            int limit=g_ghost_limit.load();
-            if(ImGui::SliderInt("Max automatic ghosts",&limit,1,static_cast<int>(wouff::ghost_max_active))){g_ghost_limit.store(limit);selection_changed=true;}
-            ImGui::TextDisabled("Effective automatic maximum: %zu",wouff::ghost_automatic_limit(limit,playback_limit));
-        }
-        ImGui::TextWrapped("Checked ghosts always take priority. No unchecked ghost will be added to an explicit selection.");
+        ImGui::TextWrapped("The same simultaneous limit applies to automatic and manually selected ghosts. Checked ghosts always take priority.");
+        if(g_ghost_limit_restage.pending()&&auto_play)ImGui::TextDisabled("Ghost playback selection will refresh after editing.");
         ImGui::SeparatorText("Ghost library cleanup");
         draw_ghost_library_policy();
         ImGui::SeparatorText("Ghost list filters");
@@ -4284,6 +4280,7 @@ static void snapshot_body()
         }
 
         if(!active&&selection_changed&&g_ghost_remove_request.empty()&&!g_ghost_undo_requested&&auto_play){
+            g_ghost_limit_restage.clear(); // this refresh already uses the latest cap
             if(!prepare_ghost_bank(snapshot,auto_record)&&auto_play){
                 // Keep the user's preference and recording; never reuse stale playback.
                 g_ghost_session.replace_bank({},true);
@@ -4913,10 +4910,10 @@ static void snapshot_body()
         }
         if(!has_plan)ImGui::EndDisabled();
         if(wouff::valid_split_source_map(map)){
-            ImGui::Checkbox("Match known splits to automatic gates",map=="L_Game02"?&use_legacy:&use_corporate);
+            ImGui::Checkbox("Enable AutoSplit",map=="L_Game02"?&use_legacy:&use_corporate);
             if(ImGui::IsItemHovered())ImGui::SetTooltip(map=="L_Game02"?
-                "Match recognizable Original map split names to legacy positional gates. Unmatched splits stay manual.":
-                "Match Corporate Ladder checkpoint names, including the native Finish event (experimental). Unmatched splits stay manual.");
+                "When importing, match recognizable Hell To Heaven split names to automatic gates. Unmatched splits stay manual.":
+                "When importing, match Corporate Ladder checkpoint names to automatic gates, including the experimental native Finish. Unmatched splits stay manual.");
         }
         if(locked)ImGui::EndDisabled();
         if(import_busy)ImGui::TextDisabled("Split import in progress — the game remains responsive.");
@@ -6319,6 +6316,15 @@ static void snapshot_body()
                 ImGui::Text("Rescue teleport: %s",rescue_status[rs>=0&&rs<=7?rs:7]);
             }
             ImGui::End();
+        }
+        // Archive reads and validation are expensive. Do not repeat them on
+        // every slider movement. A pending edit survives tab/menu closure
+        // and waits until native gameplay and interaction have both ended.
+        if(!g_ghost_auto_play_enabled.load())g_ghost_limit_restage.clear();
+        else if(s_snap_valid&&g_ghost_limit_restage.pending()&&
+            g_ghost_limit_restage.take(ImGui::IsAnyItemActive()||ImGui::IsMouseDown(ImGuiMouseButton_Left),
+                ghost_edit_idle()&&g_ghost_remove_request.empty()&&!g_ghost_undo_requested&&!g_ghost_profile_restage.load())){
+            if(!prepare_ghost_bank(s_snap,g_ghost_auto_record_enabled.load()))g_ghost_session.replace_bank({},true);
         }
         // HUD windows are submitted after the studio menu so placement
         // previews are available as independent, focusable windows.

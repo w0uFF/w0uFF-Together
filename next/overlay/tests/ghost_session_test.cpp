@@ -258,6 +258,15 @@ int main(){
     assert(expanded.arm(c,false,"SeparateMapsAndSDKs"));assert(expanded.step(c,{0,0,0,100,0},18000,true,false,100).selected==100);expanded.cancel();
     assert(ghost_automatic_limit(100,16)==16&&ghost_automatic_limit(10,100)==10);
     assert(ghost_playback_limit(0)==1&&ghost_playback_limit(101)==100);
+    { // 100 drag frames must coalesce into exactly one archive reload.
+        ghost_limit_restage restage;int rebuilds=0;
+        for(int i=1;i<=100;++i){restage.edited();if(restage.take(true,true))++rebuilds;}
+        assert(rebuilds==0&&restage.pending());
+        assert(!restage.take(false,false)); // live game / unavailable context
+        assert(restage.take(false,true));++rebuilds;
+        assert(!restage.take(false,true)&&rebuilds==1&&!restage.pending());
+        restage.edited();restage.clear();assert(!restage.take(false,true)); // other refresh handled it
+    }
     assert(ghost_staging_fits(0,ghost_staging_memory_budget));
     assert(!ghost_staging_fits(ghost_staging_memory_budget,1));
     assert(!ghost_staging_fits(ghost_staging_memory_budget+1,0));

@@ -15,7 +15,21 @@ inline constexpr bool valid_ghost_playback_limit(int value) noexcept {
 inline constexpr std::size_t ghost_playback_limit(int value) noexcept {
     return static_cast<std::size_t>(std::clamp(value,1,static_cast<int>(ghost_max_active)));
 }
+// Legacy profile compatibility only; the live UI now uses one playback cap.
 inline constexpr std::size_t ghost_automatic_limit(int automatic,int playback) noexcept {
     return std::min(ghost_playback_limit(automatic),ghost_playback_limit(playback));
 }
+// A drag can modify the preview dozens of times. Coalesce expensive archive
+// staging to one idle frame after interaction ends, even if the tab closes.
+class ghost_limit_restage {
+    bool pending_=false;
+public:
+    void edited() noexcept {pending_=true;}
+    void clear() noexcept {pending_=false;}
+    bool pending() const noexcept {return pending_;}
+    bool take(bool interacting,bool ready) noexcept {
+        if(!pending_||interacting||!ready)return false;
+        pending_=false;return true;
+    }
+};
 }
