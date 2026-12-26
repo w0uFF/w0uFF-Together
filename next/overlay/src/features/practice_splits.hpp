@@ -77,6 +77,21 @@ inline bool valid_split_plan(const split_plan& p){
     }
     return true;
 }
+// A linked LiveSplit source is read-only. Reconcile only the very same
+// ordered route; keep local gates and one coherent cumulative PB run.
+inline bool merge_linked_split_comparisons(split_plan& imported,const split_plan& local){
+    if(!valid_split_plan(imported)||!valid_split_plan(local)||imported.map!=local.map||imported.segments.size()!=local.segments.size())return false;
+    for(size_t i=0;i<local.segments.size();++i)if(imported.segments[i].name!=local.segments[i].name)return false;
+    const bool local_pb=local.segments.back().pb_ms>=0&&(imported.segments.back().pb_ms<0||local.segments.back().pb_ms<=imported.segments.back().pb_ms);
+    for(size_t i=0;i<local.segments.size();++i){
+        auto& dst=imported.segments[i];const auto& src=local.segments[i];
+        dst.gate=src.gate;dst.target=src.target;dst.radius=src.radius;
+        if(local_pb)dst.pb_ms=src.pb_ms;
+        if(src.best_ms>=0&&(dst.best_ms<0||src.best_ms<dst.best_ms))dst.best_ms=src.best_ms;
+    }
+    imported.attempts=std::max(imported.attempts,local.attempts);return true;
+}
+struct split_timing_update {split_plan plan;uint64_t revision=0,sequence=0;};
 inline bool within_split_gate(const practice_segment& s,const split_point& p){
     if(!valid_split_point(p))return false;
     switch(s.gate){
@@ -173,6 +188,16 @@ class practice_timer {
     split_point previous_{};
     uint64_t start_=0,last_=0,revision_=0,completion_revision_=0;
     std::optional<split_plan> latest_completed_;
+    std::vector<split_timing_update> pending_timing_;
+    uint64_t timing_sequence_=0;
+    bool auto_save_=true;
+    void publish_timing(){
+        if(!auto_save_)return;
+        auto it=std::find_if(pending_timing_.begin(),pending_timing_.end(),[&](const auto& x){return x.plan.map==plan_.map;});
+        split_timing_update update{plan_,revision_,++timing_sequence_};
+        if(it!=pending_timing_.end())*it=std::move(update);
+        else if(pending_timing_.size()<16)pending_timing_.push_back(std::move(update));
+    }
     int64_t elapsed_=0;
     int observed_igt_=-1;
     std::vector<int64_t> current_;
@@ -180,7 +205,7 @@ class practice_timer {
     bool same(const split_context& c)const{return valid(c)&&c.world==identity_.world&&c.pawn==identity_.pawn&&c.mode==identity_.mode&&c.map==identity_.map;}
     bool active()const{return state_==split_state::armed||state_==split_state::running;}
     void clear_comparisons(){for(auto& s:plan_.segments){s.pb_ms=-1;s.best_ms=-1;}plan_.attempts=0;++revision_;}
-    void start_now(uint64_t now,const split_point& p){state_=split_state::running;start_=last_=now;elapsed_=0;current_.clear();previous_=p;if(plan_.attempts<10000000)++plan_.attempts;++revision_;}
+    void start_now(uint64_t now,const split_point& p){state_=split_state::running;start_=last_=now;elapsed_=0;current_.clear();previous_=p;if(plan_.attempts<10000000)++plan_.attempts;++revision_;publish_timing();}
     void split_now(){
         if(state_!=split_state::running||current_.size()>=plan_.segments.size())return;
         auto& next=plan_.segments[current_.size()];
@@ -192,11 +217,18 @@ class practice_timer {
                 for(size_t i=0;i<current_.size();++i)plan_.segments[i].pb_ms=current_[i];
             state_=split_state::complete;latest_completed_=plan_;completion_revision_=revision_;
         }
+        publish_timing();
     }
 public:
+    void set_auto_save(bool enabled){std::lock_guard lock(mutex_);auto_save_=enabled;if(!enabled)pending_timing_.clear();}
+    std::vector<split_timing_update> take_timing_updates(){std::lock_guard lock(mutex_);std::vector<split_timing_update> result;result.swap(pending_timing_);return result;}
     split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_,completion_revision_};}
     std::optional<std::pair<split_plan,uint64_t>> completed_plan() const {std::lock_guard lock(mutex_);if(!latest_completed_)return {};return std::pair{*latest_completed_,completion_revision_};}
     bool replace_plan(split_plan plan){std::lock_guard lock(mutex_);if(active()||!valid_split_plan(plan))return false;plan_=std::move(plan);state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;}
+    bool replace_plan_if_unchanged(split_plan plan,uint64_t revision,uint64_t completion){
+        std::lock_guard lock(mutex_);if(active()||revision_!=revision||completion_revision_!=completion||!valid_split_plan(plan))return false;
+        plan_=std::move(plan);state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;
+    }
     bool add_segment(std::string map,practice_segment item){
         std::lock_guard lock(mutex_);if(active()||!valid_split_map(map)||!valid_segment(item)||plan_.segments.size()>=split_max_segments)return false;
         if(!plan_.segments.empty()&&plan_.map!=map)return false;

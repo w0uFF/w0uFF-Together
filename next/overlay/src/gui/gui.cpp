@@ -282,6 +282,7 @@ namespace big
     static wouff::practice_timer g_practice_timer;
     static wouff::basic_practice_timer g_basic_timer;
     static std::atomic_bool g_speedrun_splits_enabled{false};
+    static bool g_split_auto_save=true; // render-owned preference
     static std::atomic_bool g_speedrun_enabled{false};
     static std::atomic_int g_speedrun_action{0};
     static std::atomic_int g_ghost_command{0};
@@ -500,6 +501,19 @@ namespace big
     // Only configuration is saved; Fly activation, teleport requests, recording
     // sessions, elapsed run time and actual game objects are never restored.
     static wouff::settings_profiles g_mod_profiles;
+    // Profile import is UI-owned. Only a parsed, validated plan crosses to
+    // the game thread, and it can be consumed only for its configured map.
+    static wouff::split_source g_split_source;
+    static uint64_t g_split_source_generation=0;
+    static bool g_split_source_pending=false;
+    static std::mutex g_prepared_split_mutex;
+    static std::optional<wouff::split_plan> g_prepared_split_plan;
+    static std::atomic_bool g_prepared_split_ready{false};
+    static void set_split_profile_source(const wouff::split_source& source){
+        g_split_source=source;++g_split_source_generation;g_split_source_pending=!source.path.empty();
+        std::lock_guard lock(g_prepared_split_mutex);g_prepared_split_plan.reset();g_prepared_split_ready.store(false);
+    }
+
     static bool g_ghost_auto_best=false,g_ghost_compatible_only=true;
     static std::atomic_bool g_ghost_profile_restage{false};
     static std::vector<wouff::ghost_profile_choice> g_ghost_profile_choices;
@@ -525,7 +539,7 @@ namespace big
         for(const auto& f:wouff::features)if(wouff::feature_registry::enabled(f.id))
             s.feature_mask|=1u<<static_cast<unsigned>(f.id);
         s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
-        s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();
+        s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();s.splits_source=g_split_source;s.splits_auto_save=g_split_auto_save;
         s.fly_speed=g_fly_speed.load();s.fly_scroll=g_fly_scroll_adjust.load();s.fly_pitch=g_fly_camera_pitch.load();s.fly_hold=g_fly_hold_mode.load();
         s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();s.ghost_playback_limit=g_ghost_playback_limit.load();s.reset_behavior=native_full_reset::behavior();
         s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();s.ghost_cancel_on_assist=g_ghost_cancel_on_assist.load();
@@ -552,7 +566,7 @@ namespace big
         g_wouff_fly_mode_state.store(false);
         for(const auto& f:wouff::features)wouff::feature_registry::set(f.id,(s.feature_mask&(1u<<static_cast<unsigned>(f.id)))!=0);
         g_input_overlay_requested.store(s.input);g_race_height_enabled.store(s.minimap);
-        g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);
+        g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);set_split_profile_source(s.splits_source);g_split_auto_save=s.splits_auto_save;g_practice_timer.set_auto_save(g_split_auto_save);
         g_fly_speed.store(s.fly_speed);g_fly_scroll_adjust.store(s.fly_scroll);g_fly_camera_pitch.store(s.fly_pitch);g_fly_hold_mode.store(s.fly_hold);
         g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);g_ghost_playback_limit.store(s.ghost_playback_limit);native_full_reset::set_behavior(s.reset_behavior);
         g_ghost_native_mesh.store(s.ghost_model);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);g_ghost_mesh_opacity.store(s.ghost_opacity);g_ghost_cancel_on_assist.store(s.ghost_cancel_on_assist);
@@ -2621,6 +2635,19 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     static void ensure_automatic_split_plan(const std::string& map){
         static std::unordered_map<std::string,wouff::split_plan> drafts;
         static std::string last_map;
+        if(g_prepared_split_ready.load()){
+            std::lock_guard lock(g_prepared_split_mutex);
+            if(g_prepared_split_plan&&g_prepared_split_plan->map==map){
+                // No mid-run replacement: the timer rechecks its active state
+                // under its own mutex. A prepared source waits for the next run.
+                auto candidate=*g_prepared_split_plan;
+                const auto existing=g_practice_timer.view();
+                wouff::merge_linked_split_comparisons(candidate,existing.plan);
+                if(g_practice_timer.replace_plan_if_unchanged(std::move(candidate),existing.revision,existing.completion_revision)){
+                    last_map=map;g_prepared_split_plan.reset();g_prepared_split_ready.store(false);return;
+                }
+            }
+        }
         auto current=g_practice_timer.view();
         if(current.plan.map==map&&!current.plan.segments.empty()){last_map=map;return;}
         if(map==last_map)return;
@@ -4288,7 +4315,7 @@ static void snapshot_body()
 
 
     static std::string g_split_file_status;
-    static uint64_t g_split_saved_revision=0,g_split_attempted_revision=0;
+    static uint64_t g_split_saved_revision=0;
     static std::filesystem::path split_directory(){return g_file_manager.get_project_file("./practice_splits").get_path();}
     static bool prepare_split_directory(const std::filesystem::path& directory){
         std::filesystem::create_directories(directory);
@@ -4300,8 +4327,7 @@ static void snapshot_body()
         const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         return std::to_string(now)+"_"+std::to_string(++sequence);
     }
-    static bool save_split_plan(const wouff::split_view& view){
-        g_split_attempted_revision=view.revision;
+    static bool save_split_plan(const wouff::split_view& view,bool automatic=false){
         if(!wouff::valid_split_plan(view.plan)){g_split_file_status="No valid split plan to save.";return false;}
         try{
             const auto directory=split_directory();
@@ -4309,12 +4335,33 @@ static void snapshot_body()
             const auto target=directory/(view.plan.map+".txt");
             const auto suffix=split_unique_suffix();
             const auto temporary=directory/(view.plan.map+"_"+suffix+".tmp");
-            const auto backup=directory/(view.plan.map+"_backup_"+suffix+".txt");
+            auto backup=directory/(view.plan.map+"_backup_"+suffix+".txt");
             if(std::filesystem::exists(temporary)||std::filesystem::exists(backup)){
                 g_split_file_status="File name collision; nothing overwritten.";return false;
             }
             const bool existing=std::filesystem::exists(target);
             if(existing&&!ghost_file_plain(target)){g_split_file_status="Existing plan is not a regular file.";return false;}
+            if(existing&&automatic){
+                // Keep one rolling previous copy for timing-only changes,
+                // but retain unique backups when the route changes.
+                std::ifstream prior(target,std::ios::binary);
+                const auto old=std::filesystem::file_size(target)<=128*1024?wouff::read_split_plan(prior):std::optional<wouff::split_plan>{};
+                prior.close();
+                if(!old||old->map!=view.plan.map){g_split_file_status="Invalid saved plan preserved.";return false;}
+                bool same=old->segments.size()==view.plan.segments.size();
+                if(same)for(size_t i=0;i<old->segments.size();++i){
+                    const auto& a=old->segments[i];const auto& b=view.plan.segments[i];
+                    if(a.name!=b.name||a.gate!=b.gate||a.target.x!=b.target.x||a.target.y!=b.target.y||a.target.z!=b.target.z||a.radius!=b.radius){same=false;break;}
+                }
+                if(same){
+                    const auto rolling=directory/(view.plan.map+"_autosave_previous.txt");
+                    if(!std::filesystem::exists(rolling))backup=rolling;
+                    else if(ghost_file_plain(rolling)&&std::filesystem::file_size(rolling)<=128*1024){
+                        std::ifstream previous(rolling,std::ios::binary);const auto plan=wouff::read_split_plan(previous);
+                        if(plan&&plan->map==view.plan.map)backup=rolling;
+                    }
+                }
+            }
             bool ok=false;
             {
                 std::ofstream out(temporary,std::ios::binary|std::ios::trunc);
@@ -4323,9 +4370,17 @@ static void snapshot_body()
             if(ok)ok=existing?::ReplaceFileW(target.c_str(),temporary.c_str(),backup.c_str(),0,nullptr,nullptr)!=FALSE:
                 ::MoveFileExW(temporary.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
             if(!ok){std::error_code ec;std::filesystem::remove(temporary,ec);g_split_file_status="Could not save plan; current draft retained.";return false;}
-            g_split_saved_revision=view.revision;
-            g_split_file_status="Saved split plan (previous version backed up if present).";return true;
+            const auto current=g_practice_timer.view();
+            if(current.revision==view.revision&&current.plan.map==view.plan.map)g_split_saved_revision=view.revision;
+            g_split_file_status=automatic?"Auto-saved attempts, best segments and PB.":"Saved split plan (previous version backed up if present).";return true;
         }catch(...){g_split_file_status="Could not save split plan.";return false;}
+    }
+    static void process_split_autosave(){
+        for(auto& update:g_practice_timer.take_timing_updates()){
+            if(!g_split_auto_save)continue;
+            wouff::split_view exact;exact.plan=std::move(update.plan);exact.revision=update.revision;
+            if(!save_split_plan(exact,true))g_split_file_status+=" Auto-save failed; use Save plan to retry.";
+        }
     }
     static bool load_split_plan(std::string map){
         if(!wouff::valid_split_map(map))return false;
@@ -4337,7 +4392,6 @@ static void snapshot_body()
             auto plan=wouff::read_split_plan(in);
             if(!plan||plan->map!=map||!g_practice_timer.replace_plan(std::move(*plan))){g_split_file_status="Invalid or incompatible split plan; draft unchanged.";return false;}
             g_split_saved_revision=g_practice_timer.view().revision;
-            g_split_attempted_revision=g_split_saved_revision;
             g_split_file_status="Loaded saved map plan and practice comparisons.";return true;
         }catch(...){g_split_file_status="Could not load saved split plan.";return false;}
     }
@@ -4372,43 +4426,112 @@ static void snapshot_body()
             default:return "Idle";
         }
     }
-    static void import_split_lss(HWND owner,const std::string& map,bool legacy){
-        if(!wouff::valid_split_map(map))return;
+    struct split_import_result {
+        std::optional<wouff::split_plan> plan;
+        wouff::split_source source;
+        std::string status;
+        uint64_t revision=0,completion=0,generation=0;
+        bool automatic=false;
+    };
+    static std::future<split_import_result> g_split_import_future;
+    static bool split_import_busy(){return g_split_import_future.valid();}
+    static void remember_split_source(const wouff::split_source& source){
+        // A manual import (or Forget path) changes only the source metadata
+        // in the currently loaded named profile, not unrelated settings.
+        set_split_profile_source(source);g_split_source_pending=false;
+        if(g_mod_profiles.builtin(g_mod_profile_applied))return;
+        const auto* previous=g_mod_profiles.find(g_mod_profile_applied);if(!previous)return;
+        auto settings=*previous;settings.splits_source=source;auto next=g_mod_profiles;
+        if(!next.upsert(g_mod_profile_applied,settings,true)||!persist_mod_profiles(next))
+            g_split_file_status+=" Source path could not be saved to the named profile.";
+    }
+    static void start_split_import(HWND owner,wouff::split_source source,bool automatic){
+        if(split_import_busy()||!wouff::valid_split_map(source.map))return;
+        const auto view=g_practice_timer.view();const auto generation=g_split_source_generation;
         try{
-            std::vector<wchar_t> filename(32768,L'\0');
-            OPENFILENAMEW dialog{};
-            dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=owner;
-            dialog.lpstrFilter=L"LiveSplit splits (*.lss)\0*.lss\0\0";
-            dialog.lpstrFile=filename.data();dialog.nMaxFile=static_cast<DWORD>(filename.size());
-            dialog.lpstrTitle=L"Import a LiveSplit practice plan";dialog.lpstrDefExt=L"lss";
-            dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY|OFN_DONTADDTORECENT;
-            if(!::GetOpenFileNameW(&dialog)){
-                if(::CommDlgExtendedError()!=0)g_split_file_status="Could not open the file picker.";
-                return;
-            }
-            const std::filesystem::path path(filename.data());
-            if(!ghost_file_plain(path)){g_split_file_status="Choose a regular local .lss file.";return;}
-            std::ifstream in(path,std::ios::binary|std::ios::ate);
-            if(!in){g_split_file_status="Could not read the selected .lss file.";return;}
-            const std::streamoff n=in.tellg();
-            if(n<=0||n>static_cast<std::streamoff>(wouff::lss_max_bytes)){
-                g_split_file_status="LSS file must be between 1 byte and 4 MiB.";return;
-            }
-            std::string bytes(static_cast<size_t>(n),'\0');
-            in.seekg(0);
-            if(!in.read(bytes.data(),static_cast<std::streamsize>(n))||in.peek()!=std::char_traits<char>::eof()){
-                g_split_file_status="LSS read failed or file changed; draft unchanged.";return;
-            }
-            auto plan=wouff::import_lss(bytes,map);
-            if(!plan){g_split_file_status="Unsupported or invalid LSS file; draft unchanged.";return;}
-            const auto mapped=legacy?wouff::attach_classic_reference_gates(*plan):0;
-            const auto count=plan->segments.size();
-            if(!g_practice_timer.replace_plan(std::move(*plan))){
-                g_split_file_status="Cannot replace the active plan; draft unchanged.";return;
-            }
-            g_split_file_status="Imported "+std::to_string(count)+" splits ("+std::to_string(mapped)
-                +" legacy gates). RealTime comparisons only; Save plan to keep this draft.";
-        }catch(...){g_split_file_status="LSS import failed; draft unchanged.";}
+            const auto saved_path=automatic?split_directory()/(source.map+".txt"):std::filesystem::path{};
+            g_split_import_future=std::async(std::launch::async,[owner,source=std::move(source),automatic,generation,saved_path,revision=view.revision,completion=view.completion_revision]() mutable {
+                split_import_result result{{},std::move(source),{},revision,completion,generation,automatic};
+                const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+                if(FAILED(init)){result.status="Could not initialise the split importer.";return result;}
+                struct com_scope{~com_scope(){::CoUninitialize();}} scope;
+                try{
+                    std::filesystem::path path;
+                    if(!automatic){
+                        // The native picker and XML parser run off DX/ImGui's
+                        // render thread: no blocking modal work in Present.
+                        std::vector<wchar_t> filename(32768,L'\0');OPENFILENAMEW dialog{};
+                        dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=::IsWindow(owner)?owner:nullptr;
+                        dialog.lpstrFilter=L"LiveSplit splits (*.lss)\0*.lss\0\0";
+                        dialog.lpstrFile=filename.data();dialog.nMaxFile=static_cast<DWORD>(filename.size());
+                        dialog.lpstrTitle=L"Import a LiveSplit practice plan";dialog.lpstrDefExt=L"lss";
+                        dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY|OFN_DONTADDTORECENT;
+                        if(!::GetOpenFileNameW(&dialog)){
+                            result.status=::CommDlgExtendedError()!=0?"Could not open the file picker.":"Import cancelled.";return result;
+                        }
+                        path=std::filesystem::path(filename.data());const auto text=path.u8string();
+                        result.source.path.assign(reinterpret_cast<const char*>(text.data()),text.size());
+                    }else{
+                        if(!wouff::valid_split_source(result.source)||result.source.path.empty()){result.status="Invalid profile splits_path.";return result;}
+                        path=std::filesystem::u8path(result.source.path);
+                    }
+                    if(!wouff::valid_split_source_path(result.source.path)||!ghost_file_plain(path)){
+                        result.status="Choose a regular local .lss file; source not found or unsupported.";return result;
+                    }
+                    std::ifstream in(path,std::ios::binary|std::ios::ate);
+                    if(!in){result.status="Could not read the selected .lss file.";return result;}
+                    const std::streamoff n=in.tellg();
+                    if(n<=0||n>static_cast<std::streamoff>(wouff::lss_max_bytes)){result.status="LSS file must be between 1 byte and 4 MiB.";return result;}
+                    std::string bytes(static_cast<size_t>(n),'\0');in.seekg(0);
+                    if(!in.read(bytes.data(),static_cast<std::streamsize>(n))||in.peek()!=std::char_traits<char>::eof()){
+                        result.status="LSS read failed or file changed; draft unchanged.";return result;
+                    }
+                    auto plan=wouff::import_lss(bytes,result.source.map);
+                    if(!plan){result.status="Unsupported or invalid LSS file; draft unchanged.";return result;}
+                    const auto mapped=result.source.match_legacy&&result.source.map=="L_Game02"?wouff::attach_classic_reference_gates(*plan):0;
+                    result.status="Imported "+std::to_string(plan->segments.size())+" splits ("+std::to_string(mapped)+" legacy gates). RealTime comparisons only.";
+                    if(automatic&&ghost_file_plain(saved_path)&&std::filesystem::file_size(saved_path)<=128*1024){
+                        std::ifstream saved(saved_path,std::ios::binary);
+                        const auto local=wouff::read_split_plan(saved);
+                        if(local&&wouff::merge_linked_split_comparisons(*plan,*local))result.status+=" Saved comparisons retained.";
+                    }
+                    result.plan=std::move(*plan);return result;
+                }catch(...){result.status="LSS import failed; draft unchanged.";return result;}
+            });
+            g_split_file_status=automatic?"Reading the profile's split source...":"Choose a LiveSplit file in the Windows picker...";
+        }catch(...){g_split_file_status="Could not start the split importer.";}
+    }
+    static void import_split_lss(HWND owner,const std::string& map,bool legacy){
+        start_split_import(owner,{{},map,legacy},false);
+    }
+    static void poll_split_import(const game_snapshot_t* snapshot){
+        if(split_import_busy()&&g_split_import_future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+            try{
+                auto r=g_split_import_future.get();
+                if(r.generation==g_split_source_generation){
+                    g_split_file_status=r.status;
+                    if(r.plan){
+                        if(r.automatic){
+                            std::lock_guard lock(g_prepared_split_mutex);g_prepared_split_plan=std::move(*r.plan);g_prepared_split_ready.store(true);
+                            g_split_file_status+=" Ready for the configured map; applied before the next compatible run starts.";
+                        }else if(!snapshot||!snapshot->split_eligible||r.source.map!=snapshot->split_map||
+                            snapshot->basic_timer.phase==wouff::basic_timer_phase::running||
+                            !g_practice_timer.replace_plan_if_unchanged(std::move(*r.plan),r.revision,r.completion)){
+                            g_split_file_status="Map, timer or draft changed while the picker was open; import cancelled.";
+                        }else{
+                            g_split_file_status+=g_split_auto_save?" Times will auto-save during practice.":" Save plan to keep this draft.";
+                            if(wouff::valid_split_source(r.source)){
+                                remember_split_source(r.source);
+                                
+                            }
+                        }
+                    }
+                }
+            }catch(...){g_split_file_status="Split import failed; draft unchanged.";}
+        }
+        if(!split_import_busy()&&g_split_source_pending){
+            g_split_source_pending=false;start_split_import(nullptr,g_split_source,true);
+        }
     }
     static void draw_split_editor(const game_snapshot_t& snapshot,const wouff::split_view& view){
         static size_t selected=0;
@@ -4488,6 +4611,16 @@ static void snapshot_body()
         ImGui::TextWrapped("Independent real-time stopwatch. Enable before the game starts; the native start signal starts our clock.");
         bool advanced=g_speedrun_splits_enabled.load();
         if(ImGui::Checkbox("Show optional splits",&advanced))g_speedrun_splits_enabled.store(advanced);
+        if(ImGui::Checkbox("Auto-save split times",&g_split_auto_save)){
+            g_practice_timer.set_auto_save(g_split_auto_save);
+            if(!g_mod_profiles.builtin(g_mod_profile_applied)){
+                if(const auto* previous=g_mod_profiles.find(g_mod_profile_applied)){
+                    auto settings=*previous;settings.splits_auto_save=g_split_auto_save;auto next=g_mod_profiles;
+                    if(next.upsert(g_mod_profile_applied,settings,true))persist_mod_profiles(next);
+                }
+            }
+        }
+        ImGui::TextDisabled("Automatically saves attempts, best segments and personal bests.");
         ImGui::Hotkey(advanced?"Start / next split":"Start / stop timer",g_split_action_hotkey);ImGui::Hotkey("Reset attempt",g_split_reset_hotkey);
         if(normalize_timer_modifier_keys())hotkey::save_hotkeys();
         ImGui::TextDisabled("Defaults: Page Up / Page Down. Modifier-only keys are not timer shortcuts.");
@@ -4512,7 +4645,8 @@ static void snapshot_body()
         if(!map.empty()&&!view.plan.map.empty()&&view.plan.map!=map)ImGui::TextDisabled("Previous map plan is hidden in the HUD; load or import a plan for the current map.");
         ImGui::SeparatorText("Split plan");
         ImGui::TextDisabled("Map: %s | Plan: %s",map.empty()?"not detected":map.c_str(),view.plan.map.empty()?"none":view.plan.map.c_str());
-        if(active)ImGui::BeginDisabled();
+        const bool import_busy=split_import_busy();
+        if(active||import_busy)ImGui::BeginDisabled();
         if(snapshot.split_eligible){
             if(map=="L_Game02"&&ImGui::Button("Classic reference gates (legacy)")){
                 if(view.plan.segments.empty())g_practice_timer.replace_plan(wouff::classic_reference_plan());
@@ -4540,7 +4674,7 @@ static void snapshot_body()
                 else ImGui::OpenPopup("Import and replace split draft?");
             }
             if(ImGui::BeginPopupModal("Import and replace split draft?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-                ImGui::TextWrapped("Import replaces the current draft. The last saved plan stays on disk until you save the imported plan.");
+                ImGui::TextWrapped("Import replaces the current draft. The last saved plan stays on disk until you save the imported plan or auto-save records a new attempt.");
                 if(ImGui::Button("Choose file")){ImGui::CloseCurrentPopup();import_split_lss(owner,map,legacy);}
                 ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
             }
@@ -4567,7 +4701,15 @@ static void snapshot_body()
         }
         if(ImGui::Button("Save plan"))save_split_plan(g_practice_timer.view());
         ImGui::SameLine();if(ImGui::Button("Export LiveSplit (.lss)"))export_split_lss(g_practice_timer.view());
-        if(active)ImGui::EndDisabled();
+        if(active||import_busy)ImGui::EndDisabled();
+        if(import_busy)ImGui::TextDisabled("Split import in progress — the game remains responsive.");
+        if(!g_split_source.path.empty()){
+            ImGui::TextDisabled("Linked LiveSplit source (%s)",g_split_source.map.c_str());
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",g_split_source.path.c_str());
+            ImGui::SameLine();if(active||import_busy)ImGui::BeginDisabled();
+            if(ImGui::Button("Forget source path")){g_split_file_status="Split source link cleared; current draft unchanged.";remember_split_source({});}
+            if(active||import_busy)ImGui::EndDisabled();
+        }
         if(!g_split_file_status.empty())ImGui::TextWrapped("%s",g_split_file_status.c_str());
         ImGui::TextDisabled("Classic reference is a legacy timing preset, not validated on this build. TAS routes do not use these gates.");
         view=g_practice_timer.view();
@@ -4587,13 +4729,6 @@ static void snapshot_body()
     static void draw_speedrun_hud(const game_snapshot_t& snapshot){
         if(!g_speedrun_enabled.load())return;
         const auto view=g_speedrun_splits_enabled.load()?g_practice_timer.view():wouff::split_view{};
-        if(view.completion_revision>g_split_saved_revision&&view.completion_revision!=g_split_attempted_revision){
-            const auto complete=g_practice_timer.completed_plan();
-            if(complete){
-                wouff::split_view exact;exact.plan=complete->first;exact.revision=complete->second;
-                save_split_plan(exact);
-            }
-        }
         if(!g_speedrun_enabled.load())return;
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<390||display.y<400)return;
@@ -4882,7 +5017,18 @@ static void snapshot_body()
             normalize_timer_modifier_keys();hotkey::save_hotkeys();
             m_table.insert_or_assign("timer_hotkeys_paged_v2",true);save_pref();g_timer_keys_migration_pending=false;
         }
-        ensure_mod_profiles_loaded();flush_hud_layout();poll_ghost_export();
+        ensure_mod_profiles_loaded();flush_hud_layout();poll_ghost_export();process_split_autosave();poll_split_import(s_snap_valid?&s_snap:nullptr);
+        if(g_mod_profile_applied=="Default"&&(
+            m_table["wouff_splits_path"].value_or(std::string{})!=g_split_source.path||
+            m_table["wouff_splits_map"].value_or(std::string{"L_Game02"})!=g_split_source.map||
+            m_table["wouff_splits_match_legacy"].value_or(false)!=g_split_source.match_legacy)){
+            m_table.insert_or_assign("wouff_splits_path",g_split_source.path);
+            m_table.insert_or_assign("wouff_splits_map",g_split_source.map);
+            m_table.insert_or_assign("wouff_splits_match_legacy",g_split_source.match_legacy);save_pref();
+        }
+        if(m_table["wouff_splits_auto_save"].value_or(true)!=g_split_auto_save){
+            m_table.insert_or_assign("wouff_splits_auto_save",g_split_auto_save);save_pref();
+        }
         if(s_snap_valid){
             save_completed_ghost(s_snap.ghost_status.completion);
             restore_ghost_profile_choices(s_snap);
@@ -6146,6 +6292,10 @@ static void snapshot_body()
 			};
 
             g_timer_keys_migration_pending=!m_table["timer_hotkeys_paged_v2"].value_or(false);
+            g_split_auto_save=m_table["wouff_splits_auto_save"].value_or(true);g_practice_timer.set_auto_save(g_split_auto_save);
+            const wouff::split_source default_source{m_table["wouff_splits_path"].value_or(std::string{}),
+                m_table["wouff_splits_map"].value_or(std::string{"L_Game02"}),m_table["wouff_splits_match_legacy"].value_or(false)};
+            if(wouff::valid_split_source(default_source))set_split_profile_source(default_source);
 			constexpr auto is_open_at_startup_name = "is_open_at_startup";
 			init_node(m_table, m_is_open_at_startup, is_open_at_startup_name, false);
 			constexpr auto onboarded_name = "onboarded";

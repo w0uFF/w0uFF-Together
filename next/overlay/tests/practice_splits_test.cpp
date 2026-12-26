@@ -6,6 +6,33 @@
 #include <sstream>
 using namespace wouff;
 int main(){
+    {wouff::practice_timer imported;auto first=wouff::classic_reference_plan();assert(imported.replace_plan(first));
+     auto prior=imported.view();auto changed=first;changed.segments[0].name="Imported";
+     assert(!imported.replace_plan_if_unchanged(changed,prior.revision+1,prior.completion_revision));
+     assert(!imported.replace_plan_if_unchanged(changed,prior.revision,prior.completion_revision+1));
+     assert(imported.replace_plan_if_unchanged(changed,prior.revision,prior.completion_revision));
+     assert(imported.view().plan.segments[0].name=="Imported");
+     assert(!imported.replace_plan_if_unchanged(first,prior.revision,prior.completion_revision));}
+
+    {practice_timer partial;split_context ctx{1,1,0,0,"Map",true,{0,0,0}};
+     const split_plan plan{"Map",{{"A",split_gate::manual},{"B",split_gate::manual}},0};
+     assert(partial.replace_plan(plan));assert(partial.take_timing_updates().empty());
+     partial.observe(ctx,1000,false,true);auto started=partial.take_timing_updates();
+     assert(started.size()==1&&started[0].plan.attempts==1&&started[0].plan.segments[0].best_ms==-1);
+     partial.observe(ctx,1400,false,true);partial.reset();auto saved=partial.take_timing_updates();
+     assert(saved.size()==1&&saved[0].plan.segments[0].best_ms==400&&saved[0].plan.segments[1].pb_ms==-1);
+     std::stringstream file;assert(write_split_plan(file,saved[0].plan));auto reloaded=read_split_plan(file);
+     assert(reloaded&&reloaded->attempts==1&&reloaded->segments[0].best_ms==400);
+     partial.set_auto_save(false);partial.observe(ctx,2000,false,true);partial.observe(ctx,2300,false,true);
+     assert(partial.take_timing_updates().empty());assert(partial.view().plan.segments[0].best_ms==300);
+     partial.reset();partial.set_auto_save(true);assert(partial.take_timing_updates().empty());
+     partial.observe(ctx,3000,false,true);partial.observe(ctx,3400,false,true);partial.observe(ctx,3800,false,true);
+     auto completed=partial.take_timing_updates();assert(completed.size()==1&&completed[0].plan.segments.back().pb_ms==800);
+     auto source=plan;source.attempts=2;source.segments[0].pb_ms=450;source.segments[1].pb_ms=900;source.segments[0].best_ms=350;
+     assert(merge_linked_split_comparisons(source,completed[0].plan));
+     assert(source.segments[0].pb_ms==400&&source.segments[1].pb_ms==800&&source.segments[0].best_ms==300&&source.attempts==3);
+     source.segments[0].name="Different";assert(!merge_linked_split_comparisons(source,completed[0].plan));
+    }
     wouff::basic_timer_view timer{wouff::basic_timer_phase::running,1000,true,1,-1};
     assert(wouff::basic_timer_display(timer,10000,10040).elapsed_ms==1040);
     auto delayed=wouff::basic_timer_display(timer,10000,11000);assert(delayed.stale&&delayed.elapsed_ms==1000);

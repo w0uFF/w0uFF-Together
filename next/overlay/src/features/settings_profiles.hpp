@@ -3,6 +3,7 @@
 #include "ghost_save_filter.hpp"
 #include "full_reset_policy.hpp"
 #include "ghost_limits.hpp"
+#include "split_source.hpp"
 #include <array>
 #include <algorithm>
 #include <string_view>
@@ -25,6 +26,8 @@ struct mod_settings {
     // feature gates are indexed by the registry; no transient action state.
     unsigned feature_mask=0;
     bool input=false,minimap=false,timer=false,splits=false;
+    split_source splits_source{};
+    bool splits_auto_save=true;
     bool fly_scroll=true,fly_pitch=true,fly_hold=false;
     float fly_speed=600.f;
     int race_seconds=0,ghost_limit=10,ghost_playback_limit=static_cast<int>(ghost_default_active);
@@ -50,7 +53,7 @@ inline bool valid_mod_settings(const mod_settings& s){
        (s.race_seconds!=0&&s.race_seconds<60)||!valid_ghost_playback_limit(s.ghost_limit)||!valid_ghost_playback_limit(s.ghost_playback_limit)||
        !std::isfinite(s.ghost_opacity)||s.ghost_opacity<.10f||s.ghost_opacity>1.f||!valid_hud_layout(s.hud)||!std::isfinite(s.radius)||s.radius<1||s.radius>5000||
        s.segments<1||s.segments>100)return false;
-    if(s.ghost_selection.size()>ghost_max_active||!valid_ghost_save_filter(s.ghost_save_minimum)||!valid_full_reset_behavior(s.reset_behavior))return false;
+    if(!valid_split_source(s.splits_source)||s.ghost_selection.size()>ghost_max_active||!valid_ghost_save_filter(s.ghost_save_minimum)||!valid_full_reset_behavior(s.reset_behavior))return false;
     for(size_t i=0;i<s.ghost_selection.size();++i){const auto& g=s.ghost_selection[i];
         if(!valid_profile_ghost_token(g.map)||!valid_profile_ghost_token(g.build)||!valid_profile_ghost_token(g.label)||
            std::find(s.ghost_selection.begin(),s.ghost_selection.begin()+i,g)!=s.ghost_selection.begin()+i)return false;
@@ -103,8 +106,9 @@ struct settings_profiles {
 inline bool write_settings_profiles(std::ostream& out,const settings_profiles& p){
     if(!p.contains(p.startup)||p.entries.size()>4096)return false;
     out.imbue(std::locale::classic());out<<std::setprecision(9);
-    const bool extended=std::any_of(p.entries.begin(),p.entries.end(),[](const auto& e){const auto& s=e.settings;return s.ghost_playback_limit!=static_cast<int>(ghost_default_active)||s.ghost_limit>static_cast<int>(ghost_default_active)||s.ghost_selection.size()>ghost_default_active;});
-    out<<(extended?"WOUFF_SETTINGS_V8 ":"WOUFF_SETTINGS_V7 ")<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
+    const bool with_source=std::any_of(p.entries.begin(),p.entries.end(),[](const auto& e){return e.settings.splits_source!=split_source{}||!e.settings.splits_auto_save;});
+    const bool extended=with_source||std::any_of(p.entries.begin(),p.entries.end(),[](const auto& e){const auto& s=e.settings;return s.ghost_playback_limit!=static_cast<int>(ghost_default_active)||s.ghost_limit>static_cast<int>(ghost_default_active)||s.ghost_selection.size()>ghost_default_active;});
+    out<<(with_source?"WOUFF_SETTINGS_V9 ":extended?"WOUFF_SETTINGS_V8 ":"WOUFF_SETTINGS_V7 ")<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
     for(const auto& e:p.entries){
         const auto& s=e.settings;
         if(!valid_profile_name(e.name)||p.builtin(e.name)||!valid_mod_settings(s))return false;
@@ -117,7 +121,7 @@ inline bool write_settings_profiles(std::ostream& out,const settings_profiles& p
         out<<' '<<s.ghost_model<<' '<<s.ghost_height<<' '<<s.ghost_cards<<' '<<s.ghost_opacity<<' '<<s.ghost_cancel_on_assist;
         out<<' '<<s.ghost_auto_record<<' '<<s.ghost_auto_play<<' '<<s.ghost_auto_best<<' '<<false<<' '<<s.ghost_compatible_only<<' '<<s.ghost_selection.size();
         for(const auto& g:s.ghost_selection)out<<' '<<g.map<<' '<<g.build<<' '<<g.label;
-        out<<' '<<s.telemetry_detailed<<' '<<s.reset_behavior;if(extended)out<<' '<<s.ghost_playback_limit;out<<'\n';
+        out<<' '<<s.telemetry_detailed<<' '<<s.reset_behavior;if(extended)out<<' '<<s.ghost_playback_limit;if(with_source)out<<' '<<std::quoted(s.splits_source.path)<<' '<<std::quoted(s.splits_source.map)<<' '<<s.splits_source.match_legacy<<' '<<s.splits_auto_save;out<<'\n';
     }
     return out.good();
 }
@@ -125,7 +129,7 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
     std::string bytes;char c;while(source.get(c)){if(bytes.size()>=2*1024*1024)return {};bytes+=c;}if(!source.eof())return {};
     std::istringstream in(bytes);in.imbue(std::locale::classic());
     settings_profiles p;std::string magic;size_t n=0;
-    if(!(in>>magic>>std::quoted(p.startup)>>n)||(magic!="WOUFF_SETTINGS_V1"&&magic!="WOUFF_SETTINGS_V2"&&magic!="WOUFF_SETTINGS_V3"&&magic!="WOUFF_SETTINGS_V4"&&magic!="WOUFF_SETTINGS_V5"&&magic!="WOUFF_SETTINGS_V6"&&magic!="WOUFF_SETTINGS_V7"&&magic!="WOUFF_SETTINGS_V8")||n>4096)return {};
+    if(!(in>>magic>>std::quoted(p.startup)>>n)||(magic!="WOUFF_SETTINGS_V1"&&magic!="WOUFF_SETTINGS_V2"&&magic!="WOUFF_SETTINGS_V3"&&magic!="WOUFF_SETTINGS_V4"&&magic!="WOUFF_SETTINGS_V5"&&magic!="WOUFF_SETTINGS_V6"&&magic!="WOUFF_SETTINGS_V7"&&magic!="WOUFF_SETTINGS_V8"&&magic!="WOUFF_SETTINGS_V9")||n>4096)return {};
     for(size_t i=0;i<n;++i){
         std::string name;mod_settings s;
         if(!(in>>std::quoted(name)>>s.feature_mask>>s.input>>s.minimap>>s.timer>>s.splits>>
@@ -133,19 +137,20 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
         for(auto& k:s.action_keys)if(!(in>>k))return {};
         for(auto v:{&s.hud.input,&s.hud.race,&s.hud.ghost,&s.hud.timer})if(!(in>>v->custom>>v->horizontal>>v->vertical))return {};
         if(magic!="WOUFF_SETTINGS_V1"){auto& v=s.hud.coordinates;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
-        if(magic=="WOUFF_SETTINGS_V3"||magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8"){auto& v=s.hud.race_cards;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
+        if(magic=="WOUFF_SETTINGS_V3"||magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9"){auto& v=s.hud.race_cards;if(!(in>>v.custom>>v.horizontal>>v.vertical))return {};}
         if(!(in>>s.foot>>s.hitbox>>s.nearby>>s.radius>>s.segments))return {};
         for(auto& color:s.color)if(!(in>>color))return {};
-        if((magic=="WOUFF_SETTINGS_V3"||magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8")&&!(in>>s.ghost_model>>s.ghost_height>>s.ghost_cards>>s.ghost_opacity))return {};
-        if((magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8")&&!(in>>s.ghost_cancel_on_assist))return {};
-        if(magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8"){
+        if((magic=="WOUFF_SETTINGS_V3"||magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9")&&!(in>>s.ghost_model>>s.ghost_height>>s.ghost_cards>>s.ghost_opacity))return {};
+        if((magic=="WOUFF_SETTINGS_V4"||magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9")&&!(in>>s.ghost_cancel_on_assist))return {};
+        if(magic=="WOUFF_SETTINGS_V5"||magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9"){
             size_t count=0;bool retired_physical_pose=false; // V5 legacy field: consume, never enable.
-            if(!(in>>s.ghost_auto_record>>s.ghost_auto_play>>s.ghost_auto_best>>retired_physical_pose>>s.ghost_compatible_only>>count)||count>(magic=="WOUFF_SETTINGS_V8"?ghost_max_active:ghost_default_active))return {};
+            if(!(in>>s.ghost_auto_record>>s.ghost_auto_play>>s.ghost_auto_best>>retired_physical_pose>>s.ghost_compatible_only>>count)||count>((magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9")?ghost_max_active:ghost_default_active))return {};
             for(size_t j=0;j<count;++j){ghost_profile_choice g;if(!(in>>g.map>>g.build>>g.label))return {};s.ghost_selection.push_back(std::move(g));}
         }
-        if((magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8")&&!(in>>s.telemetry_detailed))return {};
-        if((magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8")&&!(in>>s.reset_behavior))return {};
-        if(magic=="WOUFF_SETTINGS_V8"&&!(in>>s.ghost_playback_limit))return {};
+        if((magic=="WOUFF_SETTINGS_V6"||magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9")&&!(in>>s.telemetry_detailed))return {};
+        if((magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9")&&!(in>>s.reset_behavior))return {};
+        if((magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9")&&!(in>>s.ghost_playback_limit))return {};
+        if(magic=="WOUFF_SETTINGS_V9"&&!(in>>std::quoted(s.splits_source.path)>>std::quoted(s.splits_source.map)>>s.splits_source.match_legacy>>s.splits_auto_save))return {};
         if(!p.upsert(name,s,false))return {};
     }
     std::string rest;if(in>>rest||!p.contains(p.startup))return {};

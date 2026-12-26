@@ -17,6 +17,26 @@ int main(){
     auto j=serialize_profile_json(entry);assert(j["[FLY]"]["fly_enabled"].is_boolean()&&j["[FLY]"]["fly_enabled"]==true);
     auto roundtrip=deserialize_profile_json(profile_json::parse(j.dump(2)));assert(roundtrip&&*roundtrip==entry);
     auto old_reset=j;old_reset.erase("[RESET]");assert(deserialize_profile_json(old_reset)==entry);
+    auto old_split_source=j;old_split_source.erase("splits_path");old_split_source.erase("splits_map");old_split_source.erase("splits_match_legacy");old_split_source.erase("splits_auto_save");
+    assert(deserialize_profile_json(old_split_source)==entry);
+    auto linked=entry;linked.settings.splits_source={R"(C:\Users\runner\Documents\LiveSplits\ChainedTogetherAny.lss)","L_Game02",false};
+    assert(valid_split_source(linked.settings.splits_source));
+    auto linked_json=serialize_profile_json(linked);assert(linked_json["splits_path"]==linked.settings.splits_source.path);
+    assert(deserialize_profile_json(linked_json)==linked);
+    auto external=old_split_source;external["splits_path"]=linked.settings.splits_source.path;assert(deserialize_profile_json(external)==linked);
+    auto disabled=linked;disabled.settings.splits_auto_save=false;
+    assert(deserialize_profile_json(serialize_profile_json(disabled))==disabled);
+    auto invalid_auto=linked_json;invalid_auto["splits_auto_save"]="false";assert(!deserialize_profile_json(invalid_auto));
+    settings_profiles off_profiles;assert(off_profiles.upsert(disabled.name,disabled.settings,false));
+    std::stringstream off_text;assert(write_settings_profiles(off_text,off_profiles));assert(read_settings_profiles(off_text)==off_profiles);
+    auto second=linked;second.settings.splits_source.map="L_ReturnToHell_P";assert(deserialize_profile_json(serialize_profile_json(second))==second);
+    for(auto invalid:{"https://example.test/a.lss",R"(\\server\file.lss)",R"(C:relative.lss)",R"(C:\file.exe)",R"(C:\file.lss:stream)"}){
+        auto bad=linked_json;bad["splits_path"]=invalid;assert(!deserialize_profile_json(bad));
+    }
+    auto invalid_map=linked_json;invalid_map["splits_map"]="Workshop";assert(!deserialize_profile_json(invalid_map));
+    settings_profiles linked_profiles;assert(linked_profiles.upsert(linked.name,linked.settings,false));
+    std::stringstream linked_text;assert(write_settings_profiles(linked_text,linked_profiles));assert(linked_text.str().starts_with("WOUFF_SETTINGS_V9"));assert(read_settings_profiles(linked_text)==linked_profiles);
+
     auto old_ghost=j;old_ghost["[GHOSTS]"].erase("playback_limit");assert(deserialize_profile_json(old_ghost)==entry);
     auto high=entry;high.settings.ghost_playback_limit=100;high.settings.ghost_limit=75;high.settings.ghost_selection.clear();
     for(int i=0;i<100;++i)high.settings.ghost_selection.push_back({"L_Game02","SDK_27499314","Run_"+std::to_string(i)});
