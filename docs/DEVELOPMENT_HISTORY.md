@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.14 — Simplified Full Reset
+
+- Single native Reset Game action reloads the map and returns to character selection; the player starts the next run with Play. Removes the redundant second button and automatic launch logic, maps legacy reset behavior to the full reload, preserves the original confirmation dialogue, releases the loading screen at lobby arrival and keeps the original reset opt-out.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51982604837) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51982611268) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51982618282) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-72). Windows build, portable fixtures and release packaging verified; in-game behavior requires validation.
+
 ## 0.9.1-beta.13 — Full Reset follow-up
 
 - Native lobby discovery accepts the stock no-owner creation path. Local choices use verified local controllers, native lobby actors and GameState arrays; online restoration uses player identities. Removed four-character initialization gate for auto restart. Native asynchronous and fresh-world loading screens bridge the transition without indefinite manual waiting. Last reset-stage diagnostic added.
