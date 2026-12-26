@@ -249,6 +249,15 @@ public static class FakeChainedTogether {
     & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
     Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'known Beta 36-53 registration upgrades to semantic launcher'
     Check ((Get-Content -Raw $binaryMarker).Trim() -eq (Hash $installedWrapper)) 'upgraded launcher binary marker verified'
+    # The immediately previous public launcher must also upgrade with its verified marker.
+    $beta15Source='a1ae3e75a4ac918d964bb93b965171f2b8d1deebf5d168c3511fa81339d684de'
+    [IO.File]::WriteAllText($sourceMarker,$beta15Source)
+    [IO.File]::WriteAllText($binaryMarker,('0'*64))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -ne 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq $beta15Source) 'modified beta.15 launcher refused'
+    [IO.File]::WriteAllText($binaryMarker,(Hash $installedWrapper))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'beta.15 launcher upgrades to update summaries'
     $accountTest=Start-Process -FilePath (Resolve-Path 'dist/WouffSetupStub.exe') -ArgumentList '--test-account-selection' -Wait -PassThru
     Check ($accountTest.ExitCode -eq 0) 'unique previous registration reused; ambiguous and foreign records refused'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
