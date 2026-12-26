@@ -145,4 +145,27 @@ int main(){
     assert(race.observe(true,11,practice_native_running(5,false,true,1799,false),false,-1,2800,0,1799));
     assert(race.view().elapsed_ms==0);
 
+    // Reset on the same map: recycled UObject indices alone cannot identify
+    // attempts. The new GameState instance must use a fresh epoch.
+    native_attempt_identity identity;
+    const auto old_epoch=identity.observe(100,5,200,7);
+    assert(old_epoch>0&&identity.observe(100,5,200,7)==old_epoch);
+    const auto new_epoch=identity.observe(100,5,201,7);
+    assert(new_epoch!=old_epoch);
+    assert(identity.observe(0,-1,0,-1)==-1);
+    assert(identity.observe(100,5,201,7)!=new_epoch);
+    assert(!practice_native_running(5,true,true,1790,false,true));
+    assert(!practice_native_running(0,true,true,42,false,true));
+    basic_practice_timer reset;
+    assert(!reset.observe(true,old_epoch,false,false,0,100));
+    assert(reset.observe(true,old_epoch,true,false,1,200));
+    reset.observe(true,old_epoch,true,false,24,24200);
+    assert(!reset.observe(true,old_epoch,false,false,24,24210,0,-1,true));
+    assert(reset.view().phase==basic_timer_phase::waiting&&reset.view().elapsed_ms==0);
+    assert(!reset.observe(true,new_epoch,false,false,0,26000));
+    assert(reset.observe(true,new_epoch,true,false,1,27000));
+    assert(reset.view().matched_native_start&&reset.view().elapsed_ms==0);
+    reset.observe(true,new_epoch,true,false,2,28000);
+    assert(reset.view().elapsed_ms==1000);
+
 }

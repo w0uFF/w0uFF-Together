@@ -291,4 +291,30 @@ int main(){
     wings.step(wing_ctx,{0,0,0,300,0},1100,true);wings.stop();
     auto wingrun=wings.completed();assert(wingrun&&wings_ghost_label(wingrun->label)&&race_ghost_label(wingrun->label)&&assisted_ghost_label(wingrun->label));
     assert(!wings_ghost_label("RACE_Run_NoWings")&&!wings_ghost_label("Imported_RACE_Run_123"));
+    // One waiting snapshot between attempts: finish the first recording,
+    // offer the next auto-arm on that very snapshot, and retain the saved run
+    // when the second session starts. Explicit manual cancel is separate.
+    ghost_session fast_reset;
+    ghost_auto_record reset_auto;ghost_prearm reset_prearm;
+    auto first_context=c;first_context.world=10;
+    auto next_context=first_context;next_context.world=11;
+    assert(reset_auto.offer(true,false,false,false));reset_prearm.request(1,false);
+    assert(reset_prearm.observe(true,true,1000)==1);
+    assert(fast_reset.arm(first_context,true,"FastReset1",false));
+    fast_reset.step(first_context,{0,0,0,100,0},1000,true);
+    fast_reset.step(first_context,{0,0,0,200,0},1100,false);
+    assert(!reset_auto.offer(true,true,true,false));
+    assert(!reset_auto.offer(true,false,true,false)); // active old attempt
+    fast_reset.stop();
+    assert(fast_reset.status().completion==1);
+    assert(reset_auto.offer(true,false,false,false)); // re-arm immediately
+    reset_prearm.request(1,false);
+    assert(reset_prearm.observe(true,true,2000)==1); // next tick is GO
+    assert(fast_reset.arm(next_context,true,"FastReset2",false));
+    fast_reset.step(next_context,{0,0,0,100,0},2000,true);
+    assert(fast_reset.completed()->label=="FastReset1");
+    assert(fast_reset.status().elapsed_ms==0&&fast_reset.status().completion==1);
+    fast_reset.step(next_context,{0,0,0,200,0},2100,false);
+    fast_reset.stop();assert(fast_reset.status().completion==2&&fast_reset.completed()->label=="FastReset2");
+
 }

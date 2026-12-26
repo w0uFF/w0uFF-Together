@@ -2445,8 +2445,9 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // Practice ghosts are recorded poses only: never create an Unreal pawn,
     // modify collision, replay inputs, add a network participant or alter scores.
     // The game-thread snapshot owns all UObject reads and projection calls.
+    static wouff::native_attempt_identity g_native_attempt_identity;
     static void snapshot_practice_ghosts(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* pawn,
-                                         SDK::APlayerController* controller,bool manual_teleport) {
+                                         SDK::APlayerController* controller,bool manual_teleport,int attempt_identity) {
         try {
             const int command=g_ghost_command.exchange(0);
             g_snap.ghost_eligible=false;
@@ -2457,7 +2458,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const auto prior=g_snap.ghost_status.state;
             const bool active=prior==G::armed_record||prior==G::armed_play||prior==G::running_record||prior==G::running_play;
             const bool finished=game&&static_cast<int>(game->Selected_Game_Mode)==5&&game->IsRaceScoreFinalised;
-            const bool live=world&&game&&wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished);
+            const bool live=world&&game&&wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished,game->IsResetting);
             g_ghost_native_live.store(live);
             static bool automatic_pending=false;
             const bool profile_ready=!g_ghost_profile_restage.load();
@@ -2481,10 +2482,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 static SDK::UWorld* cached_world=nullptr;
                 static int cached_index=-1;
                 static std::string map;
-                if(world!=cached_world||world->Index!=cached_index){
-                    cached_world=world;cached_index=world->Index;map=world->GetName();
+                if(world!=cached_world||attempt_identity!=cached_index){
+                    cached_world=world;cached_index=attempt_identity;map=world->GetName();
                 }
-                ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.native_teleport=pawn->IsRecentlyTeleported;
+                ctx.world=attempt_identity;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.native_teleport=pawn->IsRecentlyTeleported;
                 auto bounded_id=[](const SDK::FString& value)->std::string{
                     if(value.Num()<0||value.Num()>21)return "Invalid";
                     return value.ToString();
@@ -2542,7 +2543,14 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             // A normal run boundary must save the valid prefix before a new context
             // is sampled. Explicit Cancel/teleport/Fly and invalid pose gaps remain cancellations.
             if(active&&(finished||!live||!ctx.allowed||g_ghost_session.context_changed(ctx))){
-                g_ghost_session.stop();g_snap.ghost_status=g_ghost_session.status();return;
+                g_ghost_session.stop();g_snap.ghost_status=g_ghost_session.status();
+                // Finalize before offering the next attempt. A fast same-map
+                // reload can expose only one waiting snapshot before GO.
+                if(!live&&command==0&&g_ghost_auto.offer(automatic_enabled,false,false,g_ghost_prearm.pending()!=0)){
+                    g_ghost_prearm.request(automatic_command,false);automatic_pending=true;
+                }
+                g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
+                return;
             }
             const auto now=::GetTickCount64();
             const int begin=g_ghost_prearm.observe(live,ctx.allowed,now);
@@ -2619,7 +2627,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // Practice RTA is a local stopwatch; report observed in-game seconds separately.
     // No GameState timer, Race score, player data or input is ever changed.
     static void snapshot_practice_timer(SDK::UWorld* world,SDK::AGS_Game_C* game,
-            SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity){
+            SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity,int attempt_identity){
         try{
             const int action=g_speedrun_action.exchange(0);
             g_snap.split_eligible=false;g_snap.split_map[0]='\0';
@@ -2634,10 +2642,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const int native_s=has_game&&!race?game->Timer:-1;
             const int countdown_s=has_game&&race?game->Timer:-1;
             const bool finished=has_game&&race&&game->IsRaceScoreFinalised;
-            const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished);
+            const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished,game->IsResetting);
             const auto now=::GetTickCount64();
-            const bool started=g_basic_timer.observe(enabled,has_game?world->Index:-1,native_running,
-                finished,native_s,now,splits&&action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running?0:action,countdown_s);
+            const bool started=g_basic_timer.observe(enabled,has_game?attempt_identity:-1,native_running,
+                finished,native_s,now,splits&&action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running?0:action,countdown_s,has_game&&game->IsResetting);
             g_snap.basic_timer=g_basic_timer.view();g_snap.basic_timer_sample_ms=now;
             if(!enabled&&!menu_open){g_practice_timer.cancel();return;}
             wouff::split_context ctx;
@@ -2645,10 +2653,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 static SDK::UWorld* world_cache=nullptr;
                 static int world_index=-1;
                 static std::string map;
-                if(world!=world_cache||world->Index!=world_index){
-                    world_cache=world;world_index=world->Index;map=world->GetName();
+                if(world!=world_cache||attempt_identity!=world_index){
+                    world_cache=world;world_index=attempt_identity;map=world->GetName();
                 }
-                ctx.world=world->Index;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.map=map;
+                ctx.world=attempt_identity;ctx.pawn=pawn->Index;ctx.mode=static_cast<int>(game->Selected_Game_Mode);ctx.map=map;
                 if(ctx.mode>=0&&ctx.mode<5)ctx.observed_igt_s=game->Timer;
                 const auto where=g_snap.pawn_location;
                 ctx.position={where.X,where.Y,where.Z};
@@ -2733,10 +2741,13 @@ static void snapshot_body()
             auto* active_gs = World->GameState;
             auto* active_game = active_gs && active_gs->IsA(SDK::AGS_Game_C::StaticClass()) ? static_cast<SDK::AGS_Game_C*>(active_gs) : nullptr;
             const int active_mode = active_game ? static_cast<int>(active_game->Selected_Game_Mode) : -1;
+            const int attempt_identity=g_native_attempt_identity.observe(
+                reinterpret_cast<std::uintptr_t>(World),World->Index,
+                reinterpret_cast<std::uintptr_t>(active_game),active_game?active_game->Index:-1);
             if(g_character_telemetry.running()&&g_character_capture_state.load()!=0&&active_game){
-                capture_world=World->Index;
+                capture_world=attempt_identity;
                 capture_native_live=wouff::practice_native_running(active_mode,active_game->GameBegun,
-                    active_game->CharactersAreAttached,active_game->Timer,active_mode==5&&active_game->IsRaceScoreFinalised);
+                    active_game->CharactersAreAttached,active_game->Timer,active_mode==5&&active_game->IsRaceScoreFinalised,active_game->IsResetting);
             }
             bool ghost_discontinuity=false,ghost_manual_teleport=false;
             snapshot_chain_probe(active_game,g_pawn);
@@ -2863,9 +2874,9 @@ static void snapshot_body()
                 }
 			}
 
-            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport);
+            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity);
             guarded_native_ghost_visuals(World,g_pawn);
-            snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity);
+            snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity);
 
 			// ---- 快照：脚底投影 ----
 			g_snap.foot_on_screen = false;
@@ -2952,9 +2963,10 @@ static void snapshot_body()
 		else
 		{
 			// 主菜单/换关卡：清空快照有效位
-            snapshot_practice_ghosts(nullptr,nullptr,nullptr,nullptr,false);
+            g_native_attempt_identity.observe(0,-1,0,-1);
+            snapshot_practice_ghosts(nullptr,nullptr,nullptr,nullptr,false,-1);
             guarded_native_ghost_visuals(nullptr,nullptr);
-            snapshot_practice_timer(nullptr,nullptr,nullptr,nullptr,false);
+            snapshot_practice_timer(nullptr,nullptr,nullptr,nullptr,false,-1);
 			g_snap.pawn_valid              = false;
 			g_snap.player_controller_valid = false;
             g_snap.controller_source = 0;

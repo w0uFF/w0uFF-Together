@@ -274,9 +274,26 @@ inline basic_timer_display_view basic_timer_display(const basic_timer_view& view
 // The native upward timer and Race countdown both start when characters
 // attach; GameBegun alone can be observed earlier. Race can begin independently
 // of that flag. No game state is written by this predicate.
-inline bool practice_native_running(int mode,bool begun,bool attached,int timer,bool finished)noexcept{
-    return attached&&timer>0&&(mode==5 ? !finished : begun);
+inline bool practice_native_running(int mode,bool begun,bool attached,int timer,bool finished,bool resetting=false)noexcept{
+    return !resetting&&attached&&timer>0&&(mode==5 ? !finished : begun);
 }
+// UObject indices may be recycled during a same-map reload. Identify a new
+// native world/GameState instance even if the package name and indices match.
+class native_attempt_identity {
+    std::uintptr_t world_=0,game_=0;
+    int world_index_=-1,game_index_=-1,epoch_=0;
+public:
+    int observe(std::uintptr_t world,int world_index,std::uintptr_t game,int game_index) noexcept{
+        if(!world||!game||world_index<0||game_index<0){
+            world_=game_=0;world_index_=game_index_=-1;return -1;
+        }
+        if(world!=world_||game!=game_||world_index!=world_index_||game_index!=game_index_){
+            world_=world;game_=game;world_index_=world_index;game_index_=game_index;
+            epoch_=epoch_==2147483647?1:epoch_+1;
+        }
+        return epoch_;
+    }
+};
 class basic_practice_timer {
     basic_timer_view state_{};
     bool enabled_=false,seen_wait_=false,previous_begun_=false;
@@ -287,7 +304,7 @@ public:
     // A native start edge arms a monotonic real-world clock. The IGT is
     // displayed only as a separate observation; it never drives elapsed_ms.
     bool observe(bool enabled,int world,bool begun,bool finished,int native_s,
-                 std::uint64_t now,int action=0,int countdown_s=-1) noexcept {
+                 std::uint64_t now,int action=0,int countdown_s=-1,bool resetting=false) noexcept {
         if(!enabled){*this=basic_practice_timer{};return false;}
         if(!enabled_){enabled_=true;state_={};world_=-1;seen_wait_=false;previous_begun_=false;}
         if(world<0){if(state_.phase==basic_timer_phase::running)state_.phase=basic_timer_phase::stopped;
@@ -298,6 +315,8 @@ public:
         }
         state_.observed_igt_s=native_s;
         state_.observed_countdown_s=countdown_s;
+        if(resetting){state_.phase=basic_timer_phase::waiting;state_.elapsed_ms=0;
+            state_.matched_native_start=false;seen_wait_=true;previous_begun_=false;return false;}
         if(!begun){seen_wait_=true;if(state_.phase==basic_timer_phase::running){if(now>=start_)state_.elapsed_ms=now-start_;state_.phase=basic_timer_phase::stopped;}}
         if(action==2||action==3){state_.phase=basic_timer_phase::waiting;state_.elapsed_ms=0;state_.matched_native_start=false;previous_begun_=begun;return false;}
         const bool start_edge=begun&&!previous_begun_&&seen_wait_&&!finished;
