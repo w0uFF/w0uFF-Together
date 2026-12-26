@@ -110,6 +110,27 @@ int main(){
      assert(incoming.attempts==1&&incoming.segments[0].best_ms==600&&incoming.segments[1].pb_ms==-1);
      std::stringstream v1;assert(write_split_plan(v1,old));assert(v1.str().starts_with("WOUFF_SPLIT_PLAN_V1"));auto v1r=read_split_plan(v1);assert(v1r&&!v1r->local_comparisons_only);
     }
+    {practice_timer timer;auto original=classic_reference_plan(),corporate=corporate_reference_plan();
+     original.attempts=25;corporate.attempts=12;
+     for(size_t i=0;i<original.segments.size();++i){original.segments[i].pb_ms=(i+1)*2000;original.segments[i].best_ms=1500;}
+     for(size_t i=0;i<corporate.segments.size();++i){corporate.segments[i].pb_ms=(i+1)*3000;corporate.segments[i].best_ms=2500;}
+     const auto serialize=[](const split_plan& p){std::ostringstream o;assert(write_split_plan(o,p));return o.str();};
+     assert(timer.replace_plan(original));const auto initial=timer.view();
+     assert(!timer.clear_timing_history_for_maps(initial.revision,original.map,{{original.map,{}},{corporate.map,{}}}));
+     assert(serialize(timer.view().plan)==serialize(original)); // no partial clear when other plan unavailable
+     const auto only_other=timer.clear_timing_history_for_maps(initial.revision,original.map,{{corporate.map,corporate}});
+     assert(only_other&&only_other->size()==1&&only_other->front().plan.map==corporate.map);
+     assert(serialize(timer.view().plan)==serialize(original)); // selected map and data unchanged
+     assert(timer.select_map(corporate.map));auto cleared=timer.view().plan;
+     assert(cleared.attempts==0&&cleared.local_comparisons_only&&cleared.segments.back().pb_ms==-1);
+     assert(cleared.segments.back().gate==corporate.segments.back().gate);
+     assert(timer.replace_plan(corporate));assert(timer.select_map(original.map));
+     auto both=timer.clear_timing_history_for_maps(timer.view().revision,original.map,{{original.map,{}},{corporate.map,{}}});
+     assert(both&&both->size()==2&&timer.view().plan.map==original.map);
+     for(const auto& item:*both){assert(item.plan.attempts==0&&item.plan.local_comparisons_only);for(const auto& segment:item.plan.segments)assert(segment.pb_ms==-1&&segment.best_ms==-1);}
+     assert(timer.select_map(corporate.map)&&timer.view().plan.attempts==0);
+     assert(timer.select_map(original.map)&&timer.view().plan.attempts==0);
+    }
     {const auto route=corporate_reference_plan();assert(valid_split_plan(route)&&route.segments.size()==12);
      const std::vector<std::string> expected={"Career path","Dumping grounds","Rush hour","Chains of torment","Career steps","Lower city","Concrete jungle","World summit","One with nature","Container yard","Retirement path","Lightbringer"};
      for(size_t i=0;i<expected.size();++i)assert(route.segments[i].name==expected[i]);

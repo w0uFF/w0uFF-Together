@@ -88,8 +88,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-80";
-    static constexpr char wouff_display_build[]="0.9.2-beta.2";
+    static constexpr char wouff_build_id[]="DEV-36-81";
+    static constexpr char wouff_display_build[]="0.9.2-beta.3";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -4800,23 +4800,49 @@ static void snapshot_body()
         ImGui::SameLine();if(ImGui::Button("Export LiveSplit (.lss)"))export_split_lss(owner,g_practice_timer.view());
         if(!has_plan)ImGui::EndDisabled();
         static std::string clear_history_map;static uint64_t clear_history_revision=0;
+        static int clear_history_scope=0;
         if(!has_plan)ImGui::BeginDisabled();
         ImGui::SameLine();
         if(ImGui::Button("Clear timing history")){
-            clear_history_map=view.plan.map;clear_history_revision=view.revision;ImGui::OpenPopup("Clear timing history?");
+            clear_history_map=view.plan.map;clear_history_revision=view.revision;clear_history_scope=0;
+            ImGui::OpenPopup("Clear timing history?");
         }
         if(ImGui::BeginPopupModal("Clear timing history?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-            ImGui::TextWrapped("Clear attempts, personal best and best segment times for this map? Split names and triggers stay intact. The previous saved plan is backed up; linked LiveSplit files are not changed.");
-            if(ImGui::Button("Clear times")){
-                if(!locked&&clear_history_map==map&&g_practice_timer.clear_timing_history(clear_history_revision,clear_history_map)){
-                    auto reset=g_practice_timer.view();
-                    if(reset.plan.map==clear_history_map&&save_split_plan(reset))
-                        g_split_file_status="Timing history cleared. Split route retained; previous saved plan backed up.";
-                    else g_split_file_status="Timing history cleared in memory. Could not save; use Save local plan.";
-                }else g_split_file_status="Map, timer or draft changed; history reset cancelled.";
-                ImGui::CloseCurrentPopup();
+            if(clear_history_scope==0){
+                ImGui::TextUnformatted("Which map's timing history do you want to clear?");
+                const float button_width=std::max(240.f,ImGui::GetContentRegionAvail().x);
+                if(ImGui::Button("Original map",ImVec2(button_width,0)))clear_history_scope=1;
+                if(ImGui::Button("The Corporate Ladder",ImVec2(button_width,0)))clear_history_scope=2;
+                if(ImGui::Button("Both maps",ImVec2(button_width,0)))clear_history_scope=3;
+                if(!wouff::valid_split_source_map(clear_history_map)&&ImGui::Button("Current map",ImVec2(button_width,0)))clear_history_scope=4;
+                if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            }else{
+                const char* scope=clear_history_scope==1?"Original map":clear_history_scope==2?"The Corporate Ladder":clear_history_scope==3?"Both maps":"Current map";
+                ImGui::Text("Clear timing history for: %s?",scope);
+                ImGui::TextWrapped("Attempts, personal best and best segment times will be cleared. Split names and triggers stay intact. Each previous saved plan is backed up; linked LiveSplit files are not changed.");
+                if(ImGui::Button("Clear times")){
+                    if(!locked&&clear_history_map==map){
+                        std::vector<wouff::practice_timer::history_target> targets;
+                        if(clear_history_scope&1)targets.emplace_back("L_Game02",split_map_fallback("L_Game02"));
+                        if(clear_history_scope&2)targets.emplace_back("L_ReturnToHell_P",split_map_fallback("L_ReturnToHell_P"));
+                        if(clear_history_scope==4)targets.emplace_back(clear_history_map,split_map_fallback(clear_history_map));
+                        const auto reset=g_practice_timer.clear_timing_history_for_maps(clear_history_revision,clear_history_map,targets);
+                        if(reset){
+                            std::string failed;
+                            for(const auto& item:*reset)if(!save_split_plan(item)){
+                                if(!failed.empty())failed+=", ";
+                                failed+=friendly(item.plan.map);
+                            }
+                            if(failed.empty())g_split_file_status=std::string("Timing history cleared: ")+scope+". Split routes retained; previous saved plans backed up.";
+                            else g_split_file_status="Timing history cleared in memory. Could not save: "+failed+". Select the affected map and use Save local plan to retry.";
+                        }else g_split_file_status="Map, timer or draft changed, or a requested plan is unavailable. Nothing was cleared.";
+                    }else g_split_file_status="Map, timer or draft changed; history reset cancelled.";
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();if(ImGui::Button("Back"))clear_history_scope=0;
+                ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+            ImGui::EndPopup();
         }
         if(!has_plan)ImGui::EndDisabled();
         if(wouff::valid_split_source_map(map)){

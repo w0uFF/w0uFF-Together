@@ -477,14 +477,46 @@ public:
         const auto next=static_cast<size_t>(static_cast<std::ptrdiff_t>(index)+direction);
         std::swap(plan_.segments[index],plan_.segments[next]);clear_comparisons();state_=split_state::idle;clear_attempt();return true;
     }
-    bool clear_timing_history(uint64_t expected_revision,std::string_view expected_map){
+    // Clear one or both independent drafts without changing the selected map.
+    // Validate the entire requested scope before mutating any draft or queued save.
+    using history_target=std::pair<std::string,std::optional<split_plan>>;
+    std::optional<std::vector<split_view>> clear_timing_history_for_maps(
+        uint64_t expected_revision,std::string_view expected_map,const std::vector<history_target>& targets){
         std::lock_guard lock(mutex_);
-        if(active()||revision_!=expected_revision||plan_.map!=expected_map||!valid_split_plan(plan_))return false;
-        clear_comparisons();plan_.local_comparisons_only=true;state_=split_state::idle;clear_attempt();
+        if(active()||revision_!=expected_revision||plan_.map!=expected_map||targets.empty()||targets.size()>2)return {};
+        auto drafts=map_drafts_;
+        auto selected=plan_;
+        std::vector<split_view> cleared;
+        bool selected_cleared=false;
+        for(const auto& [map,fallback]:targets){
+            if(!valid_split_map(map))return {};
+            if(std::any_of(cleared.begin(),cleared.end(),[&](const auto& v){return v.plan.map==map;}))return {};
+            auto it=std::find_if(drafts.begin(),drafts.end(),[&](const auto& item){return item.map==map;});
+            split_plan* target=nullptr;
+            if(selected.map==map){target=&selected;selected_cleared=true;}
+            else if(it!=drafts.end())target=&*it;
+            else{
+                if(!fallback||fallback->map!=map||!valid_split_plan(*fallback)||drafts.size()>=64)return {};
+                drafts.push_back(*fallback);target=&drafts.back();
+            }
+            if(!valid_split_plan(*target))return {};
+            for(auto& segment:target->segments){segment.pb_ms=-1;segment.best_ms=-1;}
+            target->attempts=0;target->local_comparisons_only=true;
+            split_view cleared_view;cleared_view.plan=*target;cleared_view.revision=revision_+1;
+            cleared.push_back(std::move(cleared_view));
+        }
+        plan_=std::move(selected);map_drafts_=std::move(drafts);++revision_;
+        if(selected_cleared){state_=split_state::idle;clear_attempt();}
+        const auto affected=[&](std::string_view map){
+            return std::any_of(cleared.begin(),cleared.end(),[&](const auto& v){return v.plan.map==map;});
+        };
         pending_timing_.erase(std::remove_if(pending_timing_.begin(),pending_timing_.end(),
-            [&](const auto& pending){return pending.plan.map==plan_.map;}),pending_timing_.end());
-        if(latest_completed_&&latest_completed_->map==plan_.map)latest_completed_.reset();
-        return true;
+            [&](const auto& pending){return affected(pending.plan.map);}),pending_timing_.end());
+        if(latest_completed_&&affected(latest_completed_->map))latest_completed_.reset();
+        return cleared;
+    }
+    bool clear_timing_history(uint64_t expected_revision,std::string_view expected_map){
+        return clear_timing_history_for_maps(expected_revision,expected_map,{{std::string(expected_map),{}}}).has_value();
     }
     bool clear_plan(){std::lock_guard lock(mutex_);if(active())return false;plan_.segments.clear();plan_.attempts=0;state_=split_state::idle;clear_attempt();++revision_;return true;}
     bool arm(const split_context& ctx){
