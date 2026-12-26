@@ -106,9 +106,10 @@ struct settings_profiles {
 inline bool write_settings_profiles(std::ostream& out,const settings_profiles& p){
     if(!p.contains(p.startup)||p.entries.size()>4096)return false;
     out.imbue(std::locale::classic());out<<std::setprecision(9);
+    const bool with_corporate=std::any_of(p.entries.begin(),p.entries.end(),[](const auto& e){return !e.settings.splits_source.match_corporate;});
     const bool with_source=std::any_of(p.entries.begin(),p.entries.end(),[](const auto& e){return e.settings.splits_source!=split_source{}||!e.settings.splits_auto_save;});
     const bool extended=with_source||std::any_of(p.entries.begin(),p.entries.end(),[](const auto& e){const auto& s=e.settings;return s.ghost_playback_limit!=static_cast<int>(ghost_default_active)||s.ghost_limit>static_cast<int>(ghost_default_active)||s.ghost_selection.size()>ghost_default_active;});
-    out<<(with_source?"WOUFF_SETTINGS_V9 ":extended?"WOUFF_SETTINGS_V8 ":"WOUFF_SETTINGS_V7 ")<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
+    out<<(with_corporate?"WOUFF_SETTINGS_V10 ":with_source?"WOUFF_SETTINGS_V9 ":extended?"WOUFF_SETTINGS_V8 ":"WOUFF_SETTINGS_V7 ")<<std::quoted(p.startup)<<' '<<p.entries.size()<<'\n';
     for(const auto& e:p.entries){
         const auto& s=e.settings;
         if(!valid_profile_name(e.name)||p.builtin(e.name)||!valid_mod_settings(s))return false;
@@ -121,7 +122,7 @@ inline bool write_settings_profiles(std::ostream& out,const settings_profiles& p
         out<<' '<<s.ghost_model<<' '<<s.ghost_height<<' '<<s.ghost_cards<<' '<<s.ghost_opacity<<' '<<s.ghost_cancel_on_assist;
         out<<' '<<s.ghost_auto_record<<' '<<s.ghost_auto_play<<' '<<s.ghost_auto_best<<' '<<false<<' '<<s.ghost_compatible_only<<' '<<s.ghost_selection.size();
         for(const auto& g:s.ghost_selection)out<<' '<<g.map<<' '<<g.build<<' '<<g.label;
-        out<<' '<<s.telemetry_detailed<<' '<<s.reset_behavior;if(extended)out<<' '<<s.ghost_playback_limit;if(with_source)out<<' '<<std::quoted(s.splits_source.path)<<' '<<std::quoted(s.splits_source.map)<<' '<<s.splits_source.match_legacy<<' '<<s.splits_auto_save;out<<'\n';
+        out<<' '<<s.telemetry_detailed<<' '<<s.reset_behavior;if(extended)out<<' '<<s.ghost_playback_limit;if(with_source)out<<' '<<std::quoted(s.splits_source.path)<<' '<<std::quoted(s.splits_source.map)<<' '<<s.splits_source.match_legacy<<' '<<s.splits_auto_save;if(with_corporate)out<<' '<<s.splits_source.match_corporate;out<<'\n';
     }
     return out.good();
 }
@@ -129,7 +130,8 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
     std::string bytes;char c;while(source.get(c)){if(bytes.size()>=2*1024*1024)return {};bytes+=c;}if(!source.eof())return {};
     std::istringstream in(bytes);in.imbue(std::locale::classic());
     settings_profiles p;std::string magic;size_t n=0;
-    if(!(in>>magic>>std::quoted(p.startup)>>n)||(magic!="WOUFF_SETTINGS_V1"&&magic!="WOUFF_SETTINGS_V2"&&magic!="WOUFF_SETTINGS_V3"&&magic!="WOUFF_SETTINGS_V4"&&magic!="WOUFF_SETTINGS_V5"&&magic!="WOUFF_SETTINGS_V6"&&magic!="WOUFF_SETTINGS_V7"&&magic!="WOUFF_SETTINGS_V8"&&magic!="WOUFF_SETTINGS_V9")||n>4096)return {};
+    if(!(in>>magic>>std::quoted(p.startup)>>n)||(magic!="WOUFF_SETTINGS_V1"&&magic!="WOUFF_SETTINGS_V2"&&magic!="WOUFF_SETTINGS_V3"&&magic!="WOUFF_SETTINGS_V4"&&magic!="WOUFF_SETTINGS_V5"&&magic!="WOUFF_SETTINGS_V6"&&magic!="WOUFF_SETTINGS_V7"&&magic!="WOUFF_SETTINGS_V8"&&magic!="WOUFF_SETTINGS_V9"&&magic!="WOUFF_SETTINGS_V10")||n>4096)return {};
+    const bool v10=magic=="WOUFF_SETTINGS_V10";if(v10)magic="WOUFF_SETTINGS_V9";
     for(size_t i=0;i<n;++i){
         std::string name;mod_settings s;
         if(!(in>>std::quoted(name)>>s.feature_mask>>s.input>>s.minimap>>s.timer>>s.splits>>
@@ -151,6 +153,7 @@ inline std::optional<settings_profiles> read_settings_profiles(std::istream& sou
         if((magic=="WOUFF_SETTINGS_V7"||magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9")&&!(in>>s.reset_behavior))return {};
         if((magic=="WOUFF_SETTINGS_V8"||magic=="WOUFF_SETTINGS_V9")&&!(in>>s.ghost_playback_limit))return {};
         if(magic=="WOUFF_SETTINGS_V9"&&!(in>>std::quoted(s.splits_source.path)>>std::quoted(s.splits_source.map)>>s.splits_source.match_legacy>>s.splits_auto_save))return {};
+        if(v10&&!(in>>s.splits_source.match_corporate))return {};
         if(!p.upsert(name,s,false))return {};
     }
     std::string rest;if(in>>rest||!p.contains(p.startup))return {};

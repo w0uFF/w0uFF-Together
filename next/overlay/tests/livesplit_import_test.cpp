@@ -39,6 +39,13 @@ int main(){
  split_plan match{"L_Game02",{{"The Car Race (313m)",split_gate::manual,{0,0,0},500,3000,3000},{"Car race experiment",split_gate::manual,{0,0,0},500,4000,1000}},1};
  assert(attach_classic_reference_gates(match)==1&&match.segments[0].gate==split_gate::sphere&&match.segments[0].pb_ms==3000&&match.segments[1].gate==split_gate::manual);
  match.map="OtherMap";assert(attach_classic_reference_gates(match)==0);
+ const auto corporate=corporate_reference_plan();std::stringstream corporate_xml;assert(export_practice_lss(corporate_xml,corporate));
+ assert(corporate_xml.str().find("Chained Together - The Corporate Ladder")!=std::string::npos);
+ auto corp=import_lss(corporate_xml.str(),"L_ReturnToHell_P");assert(corp&&corp->segments.size()==12);
+ assert(!import_lss(corporate_xml.str(),"L_Game02"));assert(attach_classic_reference_gates(*corp)==0);
+ assert(attach_corporate_reference_gates(*corp)==12&&corp->segments[0].gate==split_gate::corporate_checkpoint&&corp->segments.back().gate==split_gate::native_finish);
+ auto unknown=*corp;unknown.segments[0].name="Not the Career Path";unknown.segments[0].gate=split_gate::manual;
+ assert(attach_corporate_reference_gates(unknown)==11&&unknown.segments[0].gate==split_gate::manual);
  // Exercise the exact atomic writer called by the asynchronous Save As worker.
  const auto dir=std::filesystem::temp_directory_path()/(L"WouffSplitExportTest_"+std::to_wstring(::GetCurrentProcessId())+L"_"+std::to_wstring(::GetTickCount64()));
  assert(std::filesystem::create_directory(dir));

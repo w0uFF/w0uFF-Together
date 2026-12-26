@@ -88,8 +88,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-77";
-    static constexpr char wouff_display_build[]="0.9.1-beta.19";
+    static constexpr char wouff_build_id[]="DEV-36-78";
+    static constexpr char wouff_display_build[]="0.9.1-beta.20";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -2647,6 +2647,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const auto error=::GetLastError();
             if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND)return {};
             if(map=="L_Game02")return wouff::classic_reference_plan();
+            if(map=="L_ReturnToHell_P")return wouff::corporate_reference_plan();
         }catch(...){}
         return {};
     }
@@ -2709,6 +2710,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 if(ctx.mode>=0&&ctx.mode<5)ctx.observed_igt_s=game->Timer;
                 const auto where=g_snap.pawn_location;
                 ctx.position={where.X,where.Y,where.Z};
+                ctx.end_passed=game->bHasPassedEndCinematic;ctx.end_launched=game->EndCinematicAlreadyLaunched;
                 ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_split_map(map)&&wouff::valid_split_point(ctx.position);
                 if(ctx.allowed){g_snap.split_eligible=true;std::snprintf(g_snap.split_map,sizeof(g_snap.split_map),"%s",map.c_str());}
             }
@@ -2722,7 +2724,14 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(pending_start&&ctx.allowed){
                 if(g_practice_timer.start_from_native(ctx,now,g_snap.basic_timer.elapsed_ms))pending_start=false;
             }
-            if(!native_running||finished){g_practice_timer.cancel();return;}
+            if(!native_running||finished){
+                if(ctx.allowed&&game&&!game->IsResetting&&g_practice_timer.observe_native_finish(ctx,now,discontinuity)){
+                    if(const auto elapsed=g_practice_timer.completed_elapsed()){
+                        g_basic_timer.finish_at(*elapsed);g_snap.basic_timer=g_basic_timer.view();
+                    }
+                }else g_practice_timer.cancel();
+                return;
+            }
             if(split_action&&!started)pending_start=false;
             if(g_basic_timer.view().phase!=wouff::basic_timer_phase::running){g_practice_timer.cancel();return;}
             g_practice_timer.observe(ctx,now,false,split_action&&!started,discontinuity);
@@ -4529,8 +4538,9 @@ static void snapshot_body()
                     }
                     auto plan=wouff::import_lss(bytes,result.source.map);
                     if(!plan){result.status="Unsupported or invalid LSS file; draft unchanged.";return result;}
-                    const auto mapped=result.source.match_legacy&&result.source.map=="L_Game02"?wouff::attach_classic_reference_gates(*plan):0;
-                    result.status="Imported "+std::to_string(plan->segments.size())+" splits ("+std::to_string(mapped)+" legacy gates). RealTime comparisons only.";
+                    const auto mapped=result.source.map=="L_Game02"&&result.source.match_legacy?wouff::attach_classic_reference_gates(*plan):
+                        result.source.map=="L_ReturnToHell_P"&&result.source.match_corporate?wouff::attach_corporate_reference_gates(*plan):0;
+                    result.status="Imported "+std::to_string(plan->segments.size())+" splits ("+std::to_string(mapped)+" recognized automatic gates). RealTime comparisons only.";
                     if(automatic&&ghost_file_plain(saved_path)&&std::filesystem::file_size(saved_path)<=128*1024){
                         std::ifstream saved(saved_path,std::ios::binary);
                         const auto local=wouff::read_split_plan(saved);
@@ -4542,8 +4552,8 @@ static void snapshot_body()
             g_split_file_status=automatic?"Reading the profile's split source...":"Choose a LiveSplit file in the Windows picker...";
         }catch(...){g_split_file_status="Could not start the split importer.";}
     }
-    static void import_split_lss(HWND owner,const std::string& map,bool legacy,bool from_lobby){
-        start_split_import(owner,{{},map,legacy},false,from_lobby);
+    static void import_split_lss(HWND owner,const std::string& map,bool matching,bool from_lobby){
+        start_split_import(owner,{{},map,map=="L_Game02"&&matching,map!="L_ReturnToHell_P"||matching},false,from_lobby);
     }
     static void poll_split_import(const game_snapshot_t* snapshot){
         if(split_import_busy()&&g_split_import_future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
@@ -4604,14 +4614,14 @@ static void snapshot_body()
         }
         ImGui::InputText("Name##edit_split",&draft.name);
         int gate=static_cast<int>(draft.gate);
-        const char* kinds[]={"Manual","Height threshold","Position radius","Position radius and above"};
-        if(ImGui::Combo("Trigger##edit_split",&gate,kinds,4))draft.gate=static_cast<wouff::split_gate>(gate);
-        if(gate>=2){
+        const char* kinds[]={"Manual","Height threshold","Position radius","Position radius and above","Corporate checkpoint","Native Finish (experimental)"};
+        if(ImGui::Combo("Trigger##edit_split",&gate,kinds,view.plan.map=="L_ReturnToHell_P"?6:4))draft.gate=static_cast<wouff::split_gate>(gate);
+        if(gate>=2&&gate<=4){
             ImGui::InputDouble("X (cm)",&draft.target.x,0,0,"%.2f");
             ImGui::InputDouble("Y (cm)",&draft.target.y,0,0,"%.2f");
             ImGui::InputDouble("Radius (cm)##edit",&draft.radius,0,0,"%.2f");
         }
-        if(gate>=1){
+        if(gate>=1&&gate<=4){
             ImGui::InputDouble("Z (cm)",&draft.target.z,0,0,"%.2f");
             if(snapshot.split_eligible&&view.plan.map==snapshot.split_map&&ImGui::Button("Use current position")){
                 const auto p=snapshot.pawn_location;draft.target={p.X,p.Y,p.Z};
@@ -4763,16 +4773,16 @@ static void snapshot_body()
         // settings or whether the player has entered a map.
         const bool locked=active||file_busy||!plan_matches;
         if(locked)ImGui::BeginDisabled();
-        static bool use_legacy=true;
+        static bool use_legacy=true,use_corporate=true;
         static std::string import_confirm_map;static bool import_confirm_live=false;
-        const bool legacy=map=="L_Game02"&&use_legacy;
+        const bool matching=map=="L_Game02"?use_legacy:map=="L_ReturnToHell_P"?use_corporate:false;
         if(ImGui::Button("Import LiveSplit (.lss)")){
-            if(!has_plan)import_split_lss(owner,map,legacy,!map_detected);
+            if(!has_plan)import_split_lss(owner,map,matching,!map_detected);
             else {import_confirm_map=map;import_confirm_live=map_detected;ImGui::OpenPopup("Import and replace split draft?");}
         }
         if(ImGui::BeginPopupModal("Import and replace split draft?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::TextWrapped("Import replaces only this map's draft. With auto-save enabled, it saves the imported plan and keeps a backup of the previous plan.");
-            if(ImGui::Button("Choose file")){ImGui::CloseCurrentPopup();if(import_confirm_map==map&&import_confirm_live==map_detected&&!locked)import_split_lss(owner,map,legacy,!map_detected);else g_split_file_status="Map or timer changed; import cancelled."; }
+            if(ImGui::Button("Choose file")){ImGui::CloseCurrentPopup();if(import_confirm_map==map&&import_confirm_live==map_detected&&!locked)import_split_lss(owner,map,matching,!map_detected);else g_split_file_status="Map or timer changed; import cancelled."; }
             ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
         }
         ImGui::SameLine();
@@ -4809,9 +4819,11 @@ static void snapshot_body()
             ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
         }
         if(!has_plan)ImGui::EndDisabled();
-        if(map=="L_Game02"){
-            ImGui::Checkbox("Match known splits to automatic gates",&use_legacy);
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("Match recognizable Original map split names to legacy positional gates. Unmatched splits stay manual.");
+        if(wouff::valid_split_source_map(map)){
+            ImGui::Checkbox("Match known splits to automatic gates",map=="L_Game02"?&use_legacy:&use_corporate);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip(map=="L_Game02"?
+                "Match recognizable Original map split names to legacy positional gates. Unmatched splits stay manual.":
+                "Match Corporate Ladder checkpoint names, including the native Finish event (experimental). Unmatched splits stay manual.");
         }
         if(locked)ImGui::EndDisabled();
         if(import_busy)ImGui::TextDisabled("Split import in progress — the game remains responsive.");
@@ -4859,24 +4871,26 @@ static void snapshot_body()
 
         if(ImGui::CollapsingHeader("Edit split route")){
             if(locked)ImGui::BeginDisabled();
-            if(map=="L_Game02"&&ImGui::Button("Load Original map reference gates")){
-                if(!has_plan)g_practice_timer.replace_plan(wouff::classic_reference_plan());
+            if(wouff::valid_split_source_map(map)&&ImGui::Button("Load map reference gates")){
+                if(!has_plan)g_practice_timer.replace_plan(map=="L_Game02"?wouff::classic_reference_plan():wouff::corporate_reference_plan());
                 else ImGui::OpenPopup("Replace draft with reference gates?");
             }
             if(ImGui::BeginPopupModal("Replace draft with reference gates?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-                ImGui::TextWrapped("Replace current draft and its comparisons with the Classic reference plan? The saved file remains unchanged until saved.");
-                if(ImGui::Button("Replace draft")){g_practice_timer.replace_plan(wouff::classic_reference_plan());ImGui::CloseCurrentPopup();}
+                ImGui::TextWrapped("Replace current draft and its comparisons with the selected map reference plan? The saved file remains unchanged until saved.");
+                if(ImGui::Button("Replace draft")){g_practice_timer.replace_plan(map=="L_Game02"?wouff::classic_reference_plan():wouff::corporate_reference_plan());ImGui::CloseCurrentPopup();}
                 ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
             }
             if(map=="L_Game02")ImGui::TextDisabled("Legacy reference gates are not validated on this build.");
+            if(map=="L_ReturnToHell_P")ImGui::TextDisabled("Corporate Ladder reference: Finish is experimental; use manual Split if needed.");
             static std::string name;
             static int gate=2;
             static float radius=500.f;
-            const char* kinds[]={"Manual","Height threshold","Position radius","Position radius and above"};
+            const char* kinds[]={"Manual","Height threshold","Position radius","Position radius and above","Corporate checkpoint","Native Finish (experimental)"};
             ImGui::InputText("New split name",&name);
-            if(map_detected)ImGui::Combo("Trigger",&gate,kinds,4);
+            if(map!="L_ReturnToHell_P"&&gate>=4)gate=2;
+            if(map_detected)ImGui::Combo("Trigger",&gate,kinds,map=="L_ReturnToHell_P"?6:4);
             const int effective_gate=map_detected?gate:0;
-            if(effective_gate>=2)ImGui::SliderFloat("Radius (cm)",&radius,25.f,10000.f,"%.0f");
+            if(effective_gate>=2&&effective_gate<=4)ImGui::SliderFloat("Radius (cm)",&radius,25.f,10000.f,"%.0f");
             if(!map_detected)ImGui::TextDisabled("New lobby splits use Manual; edit their trigger coordinates below.");
             if(ImGui::Button(map_detected?"Add split at current position":"Add manual split")){
                 const auto p=snapshot.pawn_location;
@@ -5223,10 +5237,12 @@ static void snapshot_body()
         if(g_mod_profile_applied=="Default"&&(
             m_table["wouff_splits_path"].value_or(std::string{})!=g_split_source.path||
             m_table["wouff_splits_map"].value_or(std::string{"L_Game02"})!=g_split_source.map||
-            m_table["wouff_splits_match_legacy"].value_or(false)!=g_split_source.match_legacy)){
+            m_table["wouff_splits_match_legacy"].value_or(false)!=g_split_source.match_legacy||
+            m_table["wouff_splits_match_corporate"].value_or(true)!=g_split_source.match_corporate)){
             m_table.insert_or_assign("wouff_splits_path",g_split_source.path);
             m_table.insert_or_assign("wouff_splits_map",g_split_source.map);
-            m_table.insert_or_assign("wouff_splits_match_legacy",g_split_source.match_legacy);save_pref();
+            m_table.insert_or_assign("wouff_splits_match_legacy",g_split_source.match_legacy);
+            m_table.insert_or_assign("wouff_splits_match_corporate",g_split_source.match_corporate);save_pref();
         }
         if(m_table["wouff_splits_auto_save"].value_or(true)!=g_split_auto_save){
             m_table.insert_or_assign("wouff_splits_auto_save",g_split_auto_save);save_pref();
@@ -6496,7 +6512,7 @@ static void snapshot_body()
             g_timer_keys_migration_pending=!m_table["timer_hotkeys_paged_v2"].value_or(false);
             g_split_auto_save=m_table["wouff_splits_auto_save"].value_or(true);g_practice_timer.set_auto_save(g_split_auto_save);
             const wouff::split_source default_source{m_table["wouff_splits_path"].value_or(std::string{}),
-                m_table["wouff_splits_map"].value_or(std::string{"L_Game02"}),m_table["wouff_splits_match_legacy"].value_or(false)};
+                m_table["wouff_splits_map"].value_or(std::string{"L_Game02"}),m_table["wouff_splits_match_legacy"].value_or(false),m_table["wouff_splits_match_corporate"].value_or(true)};
             if(wouff::valid_split_source(default_source))set_split_profile_source(default_source);
 			constexpr auto is_open_at_startup_name = "is_open_at_startup";
 			init_node(m_table, m_is_open_at_startup, is_open_at_startup_name, false);

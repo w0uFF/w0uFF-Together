@@ -136,7 +136,9 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
     }
     if(hr!=S_FALSE||!root_seen||!path.empty()||plan.segments.empty())return {};
     auto game=lss_trim(game_name);
-    if(!game.empty()&&_wcsicmp(game.c_str(),L"Chained Together")!=0&&_wcsicmp(game.c_str(),L"ChainedTogether")!=0)return {};
+    const bool corporate_title=_wcsicmp(game.c_str(),L"Chained Together - The Corporate Ladder")==0;
+    if(corporate_title&&plan.map!="L_ReturnToHell_P")return {};
+    if(!game.empty()&&!corporate_title&&_wcsicmp(game.c_str(),L"Chained Together")!=0&&_wcsicmp(game.c_str(),L"ChainedTogether")!=0)return {};
     attempts=lss_trim(attempts);
     unsigned n=0;for(wchar_t c:attempts){if(c<L'0'||c>L'9'||n>1000000){n=0;break;}n=n*10+unsigned(c-L'0');}
     plan.attempts=std::min(n,10000000u);
@@ -174,5 +176,19 @@ inline size_t attach_classic_reference_gates(split_plan& plan){
     }
     return mapped;
 }
+inline size_t attach_corporate_reference_gates(split_plan& plan){
+    if(plan.map!="L_ReturnToHell_P")return 0;
+    const auto reference=corporate_reference_plan();
+    size_t mapped=0;
+    for(auto& segment:plan.segments){
+        const auto key=classic_split_key(segment.name);
+        for(const auto& entry:reference.segments){
+            if(key!=classic_split_key(entry.name))continue;
+            segment.gate=entry.gate;segment.target=entry.target;segment.radius=entry.radius;++mapped;break;
+        }
+    }
+    return mapped;
+}
+
 }
 #endif

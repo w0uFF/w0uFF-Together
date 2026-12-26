@@ -10,6 +10,7 @@ struct split_source {
     std::string path;
     std::string map="L_Game02";
     bool match_legacy=false;
+    bool match_corporate=true; // newly supported Corporate map defaults to recognized automatic gates
     bool operator==(const split_source&)const=default;
 };
 inline bool valid_split_source_map(std::string_view map) noexcept {
@@ -25,6 +26,6 @@ inline bool valid_split_source_path(std::string_view path) noexcept {
     return suffix[0]=='.'&&(suffix[1]=='l'||suffix[1]=='L')&&(suffix[2]=='s'||suffix[2]=='S')&&(suffix[3]=='s'||suffix[3]=='S');
 }
 inline bool valid_split_source(const split_source& source) noexcept {
-    return valid_split_source_path(source.path)&&valid_split_source_map(source.map)&&(!source.match_legacy||source.map=="L_Game02");
+    return valid_split_source_path(source.path)&&valid_split_source_map(source.map);
 }
 }

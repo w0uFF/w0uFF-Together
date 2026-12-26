@@ -17,7 +17,7 @@ int main(){
     auto j=serialize_profile_json(entry);assert(j["[FLY]"]["fly_enabled"].is_boolean()&&j["[FLY]"]["fly_enabled"]==true);
     auto roundtrip=deserialize_profile_json(profile_json::parse(j.dump(2)));assert(roundtrip&&*roundtrip==entry);
     auto old_reset=j;old_reset.erase("[RESET]");assert(deserialize_profile_json(old_reset)==entry);
-    auto old_split_source=j;old_split_source.erase("splits_path");old_split_source.erase("splits_map");old_split_source.erase("splits_match_legacy");old_split_source.erase("splits_auto_save");
+    auto old_split_source=j;old_split_source.erase("splits_path");old_split_source.erase("splits_map");old_split_source.erase("splits_match_legacy");old_split_source.erase("splits_match_corporate");old_split_source.erase("splits_auto_save");
     assert(deserialize_profile_json(old_split_source)==entry);
     auto linked=entry;linked.settings.splits_source={R"(C:\Users\runner\Documents\LiveSplits\ChainedTogetherAny.lss)","L_Game02",false};
     assert(valid_split_source(linked.settings.splits_source));
@@ -37,6 +37,12 @@ int main(){
     settings_profiles linked_profiles;assert(linked_profiles.upsert(linked.name,linked.settings,false));
     std::stringstream linked_text;assert(write_settings_profiles(linked_text,linked_profiles));assert(linked_text.str().starts_with("WOUFF_SETTINGS_V9"));assert(read_settings_profiles(linked_text)==linked_profiles);
 
+    auto corp=linked;corp.settings.splits_source.map="L_ReturnToHell_P";corp.settings.splits_source.match_corporate=false;
+    assert(deserialize_profile_json(serialize_profile_json(corp))==corp);
+    auto legacy_corp=serialize_profile_json(corp);legacy_corp.erase("splits_match_corporate");auto corp_default=deserialize_profile_json(legacy_corp);
+    assert(corp_default&&corp_default->settings.splits_source.match_corporate);
+    settings_profiles corp_profiles;assert(corp_profiles.upsert(corp.name,corp.settings,false));std::stringstream corp_text;
+    assert(write_settings_profiles(corp_text,corp_profiles)&&corp_text.str().starts_with("WOUFF_SETTINGS_V10")&&read_settings_profiles(corp_text)==corp_profiles);
     auto old_ghost=j;old_ghost["[GHOSTS]"].erase("playback_limit");assert(deserialize_profile_json(old_ghost)==entry);
     auto high=entry;high.settings.ghost_playback_limit=100;high.settings.ghost_limit=75;high.settings.ghost_selection.clear();
     for(int i=0;i<100;++i)high.settings.ghost_selection.push_back({"L_Game02","SDK_27499314","Run_"+std::to_string(i)});

@@ -110,6 +110,31 @@ int main(){
      assert(incoming.attempts==1&&incoming.segments[0].best_ms==600&&incoming.segments[1].pb_ms==-1);
      std::stringstream v1;assert(write_split_plan(v1,old));assert(v1.str().starts_with("WOUFF_SPLIT_PLAN_V1"));auto v1r=read_split_plan(v1);assert(v1r&&!v1r->local_comparisons_only);
     }
+    {const auto route=corporate_reference_plan();assert(valid_split_plan(route)&&route.segments.size()==12);
+     const auto first=route.segments[0];assert(first.name=="The Career Path (143m)"&&first.target.x==20708.4&&first.target.z==11949.9);
+     const auto& p=first.target;
+     assert(within_split_gate(first,{p.x+2499,p.y,p.z-150}));
+     assert(!within_split_gate(first,{p.x+2501,p.y,p.z-150}));
+     assert(!within_split_gate(first,{p.x,p.y,p.z-151}));
+     assert(within_split_gate(first,{p.x+10000,p.y,p.z+4000}));
+     assert(!within_split_gate(first,{p.x+10000,p.y,p.z+3999}));
+     assert(entering_split_gate(first,{p.x,p.y,p.z},{p.x,p.y,p.z})); // current-level predicate, not sphere edge
+     std::stringstream file;assert(write_split_plan(file,route));auto loaded=read_split_plan(file);
+     assert(loaded&&loaded->segments.front().gate==split_gate::corporate_checkpoint&&loaded->segments.back().gate==split_gate::native_finish);
+     auto wrong=route;wrong.map="L_Game02";assert(!valid_split_plan(wrong));
+     practice_timer t;split_plan compact{"L_ReturnToHell_P",{{"A",split_gate::corporate_checkpoint,{0,0,100},2500},{"B",split_gate::corporate_checkpoint,{0,0,200},2500},{"Finish",split_gate::native_finish,{},500}},0};
+     assert(t.replace_plan(compact));split_context ctx{1,1,0,0,"L_ReturnToHell_P",true,{0,0,4500}};
+     assert(t.start_from_native(ctx,1000,0));t.observe(ctx,1100,false,false);assert(t.view().current.size()==1);
+     t.observe(ctx,1200,false,false);assert(t.view().current.size()==2);
+     t.observe(ctx,1300,false,false);assert(t.view().current.size()==2);
+     ctx.end_launched=true;assert(t.observe_native_finish(ctx,1400));assert(t.view().state==split_state::complete&&t.view().current.back()==400);
+     assert(!t.observe_native_finish(ctx,1500));t.reset();
+     assert(t.start_from_native(ctx,2000,0));t.observe(ctx,2100,false,false);t.observe(ctx,2200,false,false);
+     assert(!t.observe_native_finish(ctx,2300)); // a stale true flag cannot finish the next attempt
+     ctx.end_passed=true;t.observe(ctx,2400,false,false);assert(t.view().state==split_state::complete);
+     auto incoming=route,manual=route;for(auto& x:manual.segments)x.gate=split_gate::manual;
+     assert(merge_linked_split_comparisons(incoming,manual));assert(incoming.segments[0].gate==split_gate::corporate_checkpoint);
+    }
     wouff::basic_timer_view timer{wouff::basic_timer_phase::running,1000,true,1,-1};
     assert(wouff::basic_timer_display(timer,10000,10040).elapsed_ms==1040);
     auto delayed=wouff::basic_timer_display(timer,10000,11000);assert(delayed.stale&&delayed.elapsed_ms==1000);
