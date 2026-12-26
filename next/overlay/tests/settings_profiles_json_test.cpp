@@ -17,6 +17,15 @@ int main(){
     auto j=serialize_profile_json(entry);assert(j["[FLY]"]["fly_enabled"].is_boolean()&&j["[FLY]"]["fly_enabled"]==true);
     auto roundtrip=deserialize_profile_json(profile_json::parse(j.dump(2)));assert(roundtrip&&*roundtrip==entry);
     auto old_reset=j;old_reset.erase("[RESET]");assert(deserialize_profile_json(old_reset)==entry);
+    auto old_ghost=j;old_ghost["[GHOSTS]"].erase("playback_limit");assert(deserialize_profile_json(old_ghost)==entry);
+    auto high=entry;high.settings.ghost_playback_limit=100;high.settings.ghost_limit=75;high.settings.ghost_selection.clear();
+    for(int i=0;i<100;++i)high.settings.ghost_selection.push_back({"L_Game02","SDK_27499314","Run_"+std::to_string(i)});
+    auto high_json=serialize_profile_json(high);assert(deserialize_profile_json(high_json)==high);
+    auto invalid_limit=high_json;invalid_limit["[GHOSTS]"]["playback_limit"]=101;assert(!deserialize_profile_json(invalid_limit));
+    invalid_limit=high_json;invalid_limit["[GHOSTS]"]["playback_limit"]=0;assert(!deserialize_profile_json(invalid_limit));
+    invalid_limit=high_json;invalid_limit["[GHOSTS]"]["playback_limit"]=9.5;assert(!deserialize_profile_json(invalid_limit));
+    high.settings.ghost_selection.push_back({"L_Game02","SDK_27499314","Run_extra"});assert(!deserialize_profile_json(serialize_profile_json(high)));
+
     auto reset_selection=entry;reset_selection.settings.reset_behavior=2;
     assert(deserialize_profile_json(serialize_profile_json(reset_selection))==reset_selection);
     auto invalid_reset=j;invalid_reset["[RESET]"]["behavior"]=3;assert(!deserialize_profile_json(invalid_reset));

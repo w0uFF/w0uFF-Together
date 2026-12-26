@@ -88,7 +88,7 @@ int main(){
     assert(s.arm(c,true,"Run5"));s.step(c,p,2600,true);
     assert(s.step(c,p,3200,true).state==ghost_state::stopped);
     for(int i=0;i<15;++i){auto item=*last;item.label="Archive_"+std::to_string(i);assert(s.import_run(std::move(item)));}
-    assert(s.status().archived==ghost_max_active);
+    assert(s.status().archived==ghost_default_active);
     assert(s.arm(c,false,"Many"));assert(s.step(c,{0,0,0,100,0},4000,true,false,3).selected==3);
     s.cancel();assert(s.status().visible==0);
     assert(s.arm(c,true,"RunStopped"));s.stop();assert(s.status().completion==2);
@@ -235,8 +235,33 @@ int main(){
     for(std::size_t i=0;i<ghost_max_active;++i){auto item=*last;item.label="Best_"+std::to_string(i);item.poses.back().z=2000+i*100;assert(ranked.import_run(std::move(item)));}
     assert(ranked.arm(c,true,"Low"));ranked.step(c,{0,0,0,100,0},10000,true);ranked.step(c,{0,0,0,110,0},10050,true);ranked.stop();
     assert(ranked.completed()&&ranked.completed()->label=="Low"&&ranked.status().archived==ghost_max_active);
-    assert(ranked.arm(c,false,"BestAgain"));assert(ranked.step(c,{0,0,0,100,0},11000,true).selected==ghost_max_active);
+    assert(ranked.arm(c,false,"BestAgain"));assert(ranked.step(c,{0,0,0,100,0},11000,true,false,ghost_max_active).selected==ghost_max_active);
     auto best_frame=ranked.step(c,{0,0,0,100,0},11100,true);for(size_t i=0;i<best_frame.visible;++i)assert(best_frame.ghosts[i].pose.z>=2000);
+    // Explicit bulk selections can stage 100 real archives. The render frame
+    // is bounded independently of archive count and the caller's requested cap.
+    std::vector<ghost_run> many;
+    for(int i=99;i>=0;--i){auto item=*last;item.label="Capacity_"+std::to_string(i);item.poses.back().z=2000+i;many.push_back(std::move(item));}
+    ghost_session expanded;assert(expanded.replace_bank(many,true));
+    for(auto count:std::array<std::size_t,5>{1,16,32,64,100}){
+        assert(expanded.arm(c,false,"MassPlayback"));auto full=expanded.step(c,{0,0,0,100,0},15000,true,false,count);
+        assert(full.selected==count&&full.visible==count);
+        for(size_t i=0;i<full.visible;++i)assert(full.ghosts[i].slot==static_cast<int>(i));
+        auto final=expanded.step(c,{0,0,0,100,0},15100,true,false,count);
+        for(size_t i=0;i<final.visible;++i)assert(final.ghosts[i].pose.z==2000+static_cast<double>(i));
+        expanded.cancel();
+    }
+    assert(expanded.arm(c,false,"DefaultLimit"));assert(expanded.step(c,{0,0,0,100,0},16000,true).selected==ghost_default_active);expanded.cancel();
+    assert(expanded.arm(c,false,"ClampedLimit"));assert(expanded.step(c,{0,0,0,100,0},17000,true,false,1000).selected==ghost_max_active);expanded.cancel();
+    auto other_map=many.front();other_map.map_key="L_ReturnToHell_P";other_map.label="OtherMap";
+    auto other_sdk=many.front();other_sdk.build_key="OtherSDK";other_sdk.label="OtherSDK";
+    many.push_back(other_map);many.push_back(other_sdk);assert(expanded.replace_bank(std::move(many),true));
+    assert(expanded.arm(c,false,"SeparateMapsAndSDKs"));assert(expanded.step(c,{0,0,0,100,0},18000,true,false,100).selected==100);expanded.cancel();
+    assert(ghost_automatic_limit(100,16)==16&&ghost_automatic_limit(10,100)==10);
+    assert(ghost_playback_limit(0)==1&&ghost_playback_limit(101)==100);
+    assert(ghost_staging_fits(0,ghost_staging_memory_budget));
+    assert(!ghost_staging_fits(ghost_staging_memory_budget,1));
+    assert(!ghost_staging_fits(ghost_staging_memory_budget+1,0));
+    assert(ghost_run_memory_bytes(*last)>=last->poses.size()*sizeof(ghost_pose));
     // Recording and playback can be independently selected in the same attempt.
     ghost_session independent;assert(independent.replace_bank({*last},true));
     assert(independent.arm(c,true,"RecordOnly",false));

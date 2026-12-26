@@ -1,5 +1,6 @@
 #pragma once
 #include "ghost_rig.hpp"
+#include "ghost_limits.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -19,7 +20,6 @@ namespace wouff {
 // Local practice-only pose archives. Not input automation or an official run.
 inline constexpr std::size_t ghost_max_poses=144001; // 20 Hz, two hours
 inline constexpr std::uint64_t ghost_max_duration_ms=7200000;
-inline constexpr std::size_t ghost_max_active=16;
 // Stable archive IDs: append new states, never reorder the serialized values.
 enum class ghost_anim_kind : unsigned char {idle=0,run=1,rise=2,fall=3,climb=4,swim=5,pull=6,swing=7,bounce=8,slide=9,look=10,zipline=11,sprint=12,walk=13,mantle_low=14,mantle_high=15,unknown=255};
 inline constexpr std::size_t ghost_anim_count=16;
@@ -119,6 +119,14 @@ struct ghost_run {
     bool native_mantle_phase=false;
     bool native_swim_visual=false;
 };
+// Account for retained vector capacities, including legacy rigs. Labels and
+// allocator overhead are covered by a conservative per-run allowance.
+inline std::size_t ghost_run_memory_bytes(const ghost_run& r) noexcept {
+    return 1024+r.poses.capacity()*sizeof(ghost_pose)+(r.rig?r.rig->frames.capacity()*sizeof(ghost_rig_frame)+4096:0);
+}
+inline bool ghost_staging_fits(std::size_t used,std::size_t added) noexcept {
+    return used<=ghost_staging_memory_budget&&added<=ghost_staging_memory_budget-used;
+}
 // GameState CalculateTeamHeight uses (pawn Z - MapLowestHeight Z) / 100.
 // Keep fractional metres for local analysis; never invent a baseline.
 inline std::optional<double> ghost_height_m(double world_z_cm,double native_floor_cm) noexcept {

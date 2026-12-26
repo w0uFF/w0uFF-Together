@@ -51,7 +51,7 @@ inline profile_json serialize_profile_json(const settings_profile& p){
                     {"coordinates",profile_placement_json(s.hud.coordinates)},{"race_cards",profile_placement_json(s.hud.race_cards)}}}}},
         {"[RACE]",{{"native_race_unlock",bit(5)},{"duration_seconds",s.race_seconds}}},
         {"[RESET]",{{"behavior",s.reset_behavior}}},
-        {"[GHOSTS]",{{"limit",s.ghost_limit},{"native_model",s.ghost_model},{"height_hud",s.ghost_height},{"race_cards",s.ghost_cards},
+        {"[GHOSTS]",{{"limit",s.ghost_limit},{"playback_limit",s.ghost_playback_limit},{"native_model",s.ghost_model},{"height_hud",s.ghost_height},{"race_cards",s.ghost_cards},
                    {"opacity",s.ghost_opacity},{"cancel_on_assist",s.ghost_cancel_on_assist},{"auto_record",s.ghost_auto_record},
                    {"auto_play",s.ghost_auto_play},{"auto_best",s.ghost_auto_best},{"compatible_only",s.ghost_compatible_only},{"selected",ghosts},{"minimum_run_to_save",{{"mode",ghost_save_mode_name(s.ghost_save_minimum.mode)},
                    {"minimum_height_m",s.ghost_save_minimum.height_m},{"minimum_duration_minutes",s.ghost_save_minimum.minutes}}}}},
@@ -106,6 +106,9 @@ inline std::optional<settings_profile> deserialize_profile_json(const profile_js
         if(const auto reset=j.find("[RESET]");reset!=j.end()){
             if(!reset->is_object()||!profile_read_value(*reset,"behavior",s.reset_behavior)||!valid_full_reset_behavior(s.reset_behavior))return {};
         }
+        // Original "limit" controlled automatic picks only. Old profiles keep
+        // that preference and default manual simultaneous playback to 16.
+        if(g.contains("playback_limit")&&!profile_read_value(g,"playback_limit",s.ghost_playback_limit))return {};
         // Earlier JSON files and legacy text profiles default to saving every run.
         if(const auto filter=g.find("minimum_run_to_save");filter!=g.end()){
             std::string mode;
@@ -132,7 +135,7 @@ inline std::optional<settings_profile> deserialize_profile_json(const profile_js
         if(!color.is_array()||color.size()!=s.color.size())return {};
         for(size_t i=0;i<s.color.size();++i){if(!color[i].is_number())return {};s.color[i]=color[i].get<float>();}
         const auto& selected=g.at("selected");
-        if(!selected.is_array()||selected.size()>16)return {};
+        if(!selected.is_array()||selected.size()>ghost_max_active)return {};
         for(const auto& item:selected){
             ghost_profile_choice choice;
             if(!item.is_object()||!profile_read_value(item,"map",choice.map)||!profile_read_value(item,"build",choice.build)||

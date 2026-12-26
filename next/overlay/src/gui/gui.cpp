@@ -87,8 +87,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-74";
-    static constexpr char wouff_display_build[]="0.9.1-beta.16";
+    static constexpr char wouff_build_id[]="DEV-36-75";
+    static constexpr char wouff_display_build[]="0.9.1-beta.17";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -295,6 +295,7 @@ namespace big
     static std::atomic_int g_ghost_pending{0};
     static std::atomic_bool g_ghost_missed_start{false};
     static std::atomic_int g_ghost_limit{10};
+    static std::atomic_int g_ghost_playback_limit{static_cast<int>(wouff::ghost_default_active)};
     static std::atomic_bool g_ghost_height_hud{true};
     static std::atomic_bool g_ghost_native_mesh{true};
     static std::atomic_bool g_ghost_race_cards{true};
@@ -526,7 +527,7 @@ namespace big
         s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
         s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();
         s.fly_speed=g_fly_speed.load();s.fly_scroll=g_fly_scroll_adjust.load();s.fly_pitch=g_fly_camera_pitch.load();s.fly_hold=g_fly_hold_mode.load();
-        s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();s.reset_behavior=native_full_reset::behavior();
+        s.race_seconds=g_requested_race_seconds.load();s.ghost_limit=g_ghost_limit.load();s.ghost_playback_limit=g_ghost_playback_limit.load();s.reset_behavior=native_full_reset::behavior();
         s.ghost_model=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();s.ghost_opacity=g_ghost_mesh_opacity.load();s.ghost_cancel_on_assist=g_ghost_cancel_on_assist.load();
         s.ghost_save_minimum=wouff::unpack_ghost_save_filter(g_ghost_save_minimum.load());
         s.ghost_auto_record=g_ghost_auto_record_enabled.load();s.ghost_auto_play=g_ghost_auto_play_enabled.load();
@@ -553,7 +554,7 @@ namespace big
         g_input_overlay_requested.store(s.input);g_race_height_enabled.store(s.minimap);
         g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);
         g_fly_speed.store(s.fly_speed);g_fly_scroll_adjust.store(s.fly_scroll);g_fly_camera_pitch.store(s.fly_pitch);g_fly_hold_mode.store(s.fly_hold);
-        g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);native_full_reset::set_behavior(s.reset_behavior);
+        g_requested_race_seconds.store(s.race_seconds);g_ghost_limit.store(s.ghost_limit);g_ghost_playback_limit.store(s.ghost_playback_limit);native_full_reset::set_behavior(s.reset_behavior);
         g_ghost_native_mesh.store(s.ghost_model);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);g_ghost_mesh_opacity.store(s.ghost_opacity);g_ghost_cancel_on_assist.store(s.ghost_cancel_on_assist);
         g_ghost_profile_restage.store(true);
         g_ghost_profile_choices=s.ghost_selection;g_character_detailed_capture=s.telemetry_detailed;
@@ -1888,7 +1889,15 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     static constexpr ImU32 ghost_palette[]={IM_COL32(254,182,76,230),IM_COL32(91,212,237,230),IM_COL32(189,146,255,230),
         IM_COL32(111,224,162,230),IM_COL32(255,118,145,230),IM_COL32(165,189,255,230),IM_COL32(238,231,141,230),
         IM_COL32(73,201,190,230),IM_COL32(240,149,225,230),IM_COL32(191,223,116,230),IM_COL32(255,209,179,230),IM_COL32(130,176,94,230),IM_COL32(64,135,240,230),IM_COL32(232,97,230,230),IM_COL32(240,242,242,230),IM_COL32(237,138,56,230)};
-    static_assert(std::size(ghost_palette)==wouff::ghost_max_active);
+    static_assert(std::size(ghost_palette)==wouff::ghost_default_active);
+    static ImU32 ghost_slot_colour(int slot){
+        if(slot<0)return ghost_palette[0];
+        if(static_cast<size_t>(slot)<std::size(ghost_palette))return ghost_palette[slot];
+        // Golden-angle spacing, with two saturation levels for higher slots.
+        float r,g,b;const float hue=std::fmod(static_cast<float>(slot)*.61803398875f,1.f);
+        ImGui::ColorConvertHSVtoRGB(hue,slot%2?.62f:.78f,slot%3?.95f:.82f,r,g,b);
+        return IM_COL32(static_cast<int>(r*255.f),static_cast<int>(g*255.f),static_cast<int>(b*255.f),230);
+    }
 
     struct native_ghost_part {
         SDK::USkeletalMeshComponent* component=nullptr;
@@ -2032,8 +2041,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     }
     static void update_visual_material(SDK::UMeshComponent* component,int colour_slot,float opacity){
         static constexpr SDK::FLinearColor colours[]={{1.f,.65f,.2f,1.f},{.32f,.83f,1.f,1.f},{.74f,.57f,1.f,1.f},{.42f,1.f,.63f,1.f},{1.f,.36f,.51f,1.f},{.64f,.74f,1.f,1.f},{.95f,.91f,.52f,1.f},{.29f,.79f,.75f,1.f},{.94f,.57f,.87f,1.f},{.75f,.88f,.43f,1.f},{1.f,.82f,.7f,1.f},{.51f,.69f,.37f,1.f},{.25f,.53f,.94f,1.f},{.91f,.38f,.9f,1.f},{.94f,.95f,.95f,1.f},{.93f,.54f,.22f,1.f}};
-        static_assert(std::size(colours)==wouff::ghost_max_active);
-        auto tint=colours[colour_slot];tint.A=opacity;
+        static_assert(std::size(colours)==wouff::ghost_default_active);
+        SDK::FLinearColor tint{};
+        if(colour_slot>=0&&static_cast<size_t>(colour_slot)<std::size(colours))tint=colours[colour_slot];
+        else{const auto c=ghost_slot_colour(colour_slot);tint.R=(c&255u)/255.f;tint.G=((c>>8)&255u)/255.f;tint.B=((c>>16)&255u)/255.f;}
+        tint.A=opacity;
         static const auto tint_name=SDK::UKismetStringLibrary::Conv_StringToName(SDK::FString(L"Tint"));
         static const auto color_name=SDK::UKismetStringLibrary::Conv_StringToName(SDK::FString(L"Color"));
         static const auto opacity_name=SDK::UKismetStringLibrary::Conv_StringToName(SDK::FString(L"Opacity"));
@@ -2173,7 +2185,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             label->SetText(SDK::UKismetTextLibrary::Conv_StringToText(SDK::FString(name)));
             label->SetHorizontalAlignment(SDK::EHorizTextAligment::EHTA_Center);
             label->SetVerticalAlignment(SDK::EVerticalTextAligment::EVRTA_TextCenter);
-            const auto c=ghost_palette[marker.slot];SDK::FColor rgb{};
+            const auto c=ghost_slot_colour(marker.slot);SDK::FColor rgb{};
             rgb.R=static_cast<uint8_t>((c>>IM_COL32_R_SHIFT)&255u);rgb.G=static_cast<uint8_t>((c>>IM_COL32_G_SHIFT)&255u);
             rgb.B=static_cast<uint8_t>((c>>IM_COL32_B_SHIFT)&255u);rgb.A=255;
             label->SetTextRenderColor(rgb);label->SetWorldSize(26.f);
@@ -2289,8 +2301,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         }
         const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
         bool seen[wouff::ghost_max_active]{};
-        int displayed=0; const auto now=::GetTickCount64();
-        for(size_t i=0;i<g_snap.ghost_status.visible;++i){
+        int displayed=0;std::size_t spawned=0;const auto now=::GetTickCount64();
+        for(size_t i=0;i<g_snap.ghost_status.visible&&i<wouff::ghost_max_active;++i){
             const auto& marker=g_snap.ghost_status.ghosts[i];
             if(marker.slot<0||marker.slot>=static_cast<int>(wouff::ghost_max_active))continue;
             const auto& pose=marker.pose;auto& slot=g_native_ghost_slots[marker.slot];seen[marker.slot]=true;
@@ -2304,7 +2316,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(slot.blocked)continue;
             auto* actor=valid_visual_actor(slot);
             if(!actor){
-                slot={};
+                // Avoid a single-frame spike when many skeletal actors and
+                // their mesh parts are first spawned. Unspawned slots still
+                // have their normal marker and are retried next frame.
+                if(g_snap.ghost_status.visible>wouff::ghost_default_active&&spawned>=8)continue;
+                ++spawned;slot={};
                 slot.heading=marker.body_yaw?pose.yaw:source_rot.Yaw;slot.pitch=marker.body_pitch?pose.pitch:0.;
                 slot.zoffset=std::clamp(dz,-200.,200.);
                 slot.mesh_yaw_offset=std::remainder(source->RelativeRotation.Yaw,360.);
@@ -2423,6 +2439,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     projection.label_anchor_valid=g_player_controller->ProjectWorldLocationToScreen(anchor,&projection.label_anchor,true)&&
                         std::isfinite(projection.label_anchor.X)&&std::isfinite(projection.label_anchor.Y);
                 }
+                break;
             }
             ++displayed;
         }
@@ -2571,11 +2588,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 g_ghost_session.arm(ctx,intent.record,label,intent.play);
             }
             if(!ctx.allowed||!live){g_snap.ghost_status=g_ghost_session.status();return;}
-            g_snap.ghost_status=g_ghost_session.step(ctx,pose,now,begin!=0,false,wouff::ghost_max_active);
+            g_snap.ghost_status=g_ghost_session.step(ctx,pose,now,begin!=0,false,wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
             const double map_floor=g_snap.ghost_floor_cm;
             const bool height_valid=g_snap.ghost_floor_valid;
             const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
-            for(size_t i=0;i<g_snap.ghost_status.visible;++i){
+            for(size_t i=0;i<g_snap.ghost_status.visible&&i<wouff::ghost_max_active;++i){
                 const auto& m=g_snap.ghost_status.ghosts[i];
                 auto& p=g_snap.ghost_projections[g_snap.ghost_projection_count++];
                 p={};p.slot=m.slot;p.scripted=m.scripted;
@@ -3478,9 +3495,9 @@ static void snapshot_body()
         }
         try{
             std::vector<wouff::ghost_run> selected;
-            const size_t per_map=static_cast<size_t>(std::clamp(g_ghost_limit.load(),1,static_cast<int>(wouff::ghost_max_active)));
-            const size_t limit=manual?wouff::ghost_max_active:wouff::ghost_max_staged;
-            std::unordered_map<std::string,size_t> map_counts;
+            const size_t per_map=wouff::ghost_automatic_limit(g_ghost_limit.load(),g_ghost_playback_limit.load());
+            const size_t limit=manual?wouff::ghost_playback_limit(g_ghost_playback_limit.load()):wouff::ghost_max_staged;
+            std::unordered_map<std::string,size_t> map_counts;std::size_t selected_memory=0;bool memory_limited=false;
             for(const auto& candidate:g_ghost_candidates){
                 if(!wouff::include_ghost_candidate(policy,candidate.selected))continue;
                 if(candidate.preview.build_key!="SDK_27499314"){
@@ -3488,6 +3505,8 @@ static void snapshot_body()
 
                 }
                 if(manual&&selected.size()>=limit)break;
+                const auto estimated=1024+candidate.preview.pose_count*sizeof(wouff::ghost_pose);
+                if(manual&&!wouff::ghost_staging_fits(selected_memory,estimated)){memory_limited=true;break;}
                 std::optional<wouff::ghost_run> run;
                 if(ghost_file_plain(candidate.path)){
                     std::error_code ec;const auto bytes=std::filesystem::file_size(candidate.path,ec);
@@ -3503,6 +3522,7 @@ static void snapshot_body()
                     continue;
                 }
                 run->rig.reset(); // legacy V4 archives remain readable; animated playback only.
+                const auto bytes=wouff::ghost_run_memory_bytes(*run);
                 const bool duplicate=std::any_of(selected.begin(),selected.end(),[&](const auto& item){
                     return item.map_key==run->map_key&&item.build_key==run->build_key&&item.label==run->label;});
                 if(duplicate){if(manual){g_ghost_archive_status="Selected archive identifiers are duplicated.";return false;}continue;}
@@ -3515,12 +3535,17 @@ static void snapshot_body()
                             if(it->map_key!=run->map_key)continue;
                             if(worst==selected.end()||wouff::better_ghost(wouff::rank_ghost(*worst),wouff::rank_ghost(*it)))worst=it;
                         }
-                        if(worst!=selected.end()&&wouff::better_ghost(score,wouff::rank_ghost(*worst)))*worst=std::move(*run);
+                        if(worst!=selected.end()&&wouff::better_ghost(score,wouff::rank_ghost(*worst))){
+                            const auto remaining=selected_memory-wouff::ghost_run_memory_bytes(*worst);
+                            if(wouff::ghost_staging_fits(remaining,bytes)){selected_memory=remaining+bytes;*worst=std::move(*run);}
+                            else memory_limited=true;
+                        }
                         continue;
                     }
                     if(selected.size()>=limit)continue;
                 }
-                ++map_counts[run->map_key];selected.push_back(std::move(*run));
+                if(!wouff::ghost_staging_fits(selected_memory,bytes)){memory_limited=true;if(manual)break;continue;}
+                selected_memory+=bytes;++map_counts[run->map_key];selected.push_back(std::move(*run));
             }
             if(selected.empty()&&!recording){g_ghost_session.replace_bank({},true);g_ghost_archive_status="No compatible validated ghosts in the requested selection.";return false;}
             const auto count=selected.size();
@@ -3530,6 +3555,7 @@ static void snapshot_body()
                 g_ghost_archive_status="Could not stage ghost selection; previous bank retained.";return false;
             }
             g_ghost_archive_status="Staged "+std::to_string(count)+" validated archives. Map and start position will be checked at GO.";
+            if(memory_limited)g_ghost_archive_status+=" Replay memory budget reached; some selected archives will not play.";
             return true;
         }catch(...){g_ghost_archive_status="Could not validate selected ghost files; previous bank retained.";return false;}
     }
@@ -3537,7 +3563,7 @@ static void snapshot_body()
     static std::vector<wouff::ghost_profile_choice> capture_ghost_profile_choices(){
         if(g_ghost_profile_restage.load())return g_ghost_profile_choices;
         std::vector<wouff::ghost_profile_choice> saved;
-        for(const auto& c:g_ghost_candidates)if(c.selected&&saved.size()<wouff::ghost_max_active)
+        for(const auto& c:g_ghost_candidates)if(c.selected&&saved.size()<wouff::ghost_playback_limit(g_ghost_playback_limit.load()))
             saved.push_back({c.preview.map_key,c.preview.build_key,c.preview.label});
         return saved;
     }
@@ -3673,7 +3699,7 @@ static void snapshot_body()
             const bool scanned=scan_ghost_candidates(false);
             const auto count=std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& c){return c.selected;});
             bool selected=false;
-            if(scanned&&count<static_cast<std::ptrdiff_t>(wouff::ghost_max_active))for(auto& c:g_ghost_candidates)if(c.path==dest){c.selected=true;selected=true;break;}
+            if(scanned&&count<static_cast<std::ptrdiff_t>(wouff::ghost_playback_limit(g_ghost_playback_limit.load())))for(auto& c:g_ghost_candidates)if(c.path==dest){c.selected=true;selected=true;break;}
             g_ghost_archive_status="Imported "+run->label+(selected?". Selected for next run; map and start checked at GO.":". Saved; choose it in the archive list when a playback slot is available.");
         }catch(...){g_ghost_archive_status="Import failed. Existing archives are unchanged.";}
     }
@@ -4042,10 +4068,16 @@ static void snapshot_body()
         if(active)ImGui::BeginDisabled();
         if(ImGui::Button("Import Ghost")){import_shared_ghost(g_renderer->m_window_handle);selection_changed=true;}
         ImGui::SameLine();if(ImGui::Button("Refresh archive list")){scan_ghost_candidates();selection_changed=true;}
+        int playback_limit=g_ghost_playback_limit.load();
+        if(ImGui::SliderInt("Max simultaneous ghosts",&playback_limit,1,static_cast<int>(wouff::ghost_max_active))){
+            g_ghost_playback_limit.store(playback_limit);selection_changed=true;
+        }
+        ImGui::TextWrapped("Default: 16. Higher limits are experimental and may affect performance. Long replays also use more memory.");
         if(ImGui::Checkbox("Auto-pick best ghosts only when none are selected",&g_ghost_auto_best))selection_changed=true;
         if(g_ghost_auto_best){
             int limit=g_ghost_limit.load();
             if(ImGui::SliderInt("Max automatic ghosts",&limit,1,static_cast<int>(wouff::ghost_max_active))){g_ghost_limit.store(limit);selection_changed=true;}
+            ImGui::TextDisabled("Effective automatic maximum: %zu",wouff::ghost_automatic_limit(limit,playback_limit));
         }
         ImGui::TextWrapped("Checked ghosts always take priority. No unchecked ghost will be added to an explicit selection.");
         ImGui::SeparatorText("Ghost library cleanup");
@@ -4067,8 +4099,8 @@ static void snapshot_body()
                 if(!candidate.selected&&(!g_ghost_favorites_only||g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)))&&(!g_ghost_compatible_only||candidate.preview.build_key=="SDK_27499314")){candidate.selected=true;++count;selection_changed=true;}
             }
         }
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Select all indexed ghosts matching the current filters. Playback remains limited to the first 16 compatible selections.");
-        ImGui::SameLine();ImGui::Text("%zu selected | max %zu playback",count,wouff::ghost_max_active);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Select all indexed ghosts matching the current filters. Playback uses the first selections up to your simultaneous limit.");
+        ImGui::SameLine();ImGui::Text("%zu selected | max %zu playback",count,wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
         if(ImGui::BeginChild("##ghost_archive_picker",ImVec2(0,200),true)){
             for(size_t i=0;i<g_ghost_candidates.size();++i){
                 auto& candidate=g_ghost_candidates[i];
@@ -4121,7 +4153,7 @@ static void snapshot_body()
         if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
         if(!edit_allowed)ImGui::EndDisabled();
         if(!edit_allowed)ImGui::TextDisabled("Return to the lobby to delete or restore ghosts.");
-        ImGui::TextWrapped("All checked files can be exported or deleted. Playback uses up to 16 compatible selections in list order; different maps/SDKs cannot play in the current run. Profiles retain the first 16 selections.");
+        ImGui::TextWrapped("All checked files can be exported or deleted. Playback and saved profiles use the first selections up to your simultaneous limit. Different maps/SDKs cannot play in the current run.");
         if(active)ImGui::EndDisabled();
         if(ImGui::BeginPopupModal("Remove selected ghosts?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::Text("Move %zu selected ghost(s) to Trash?",g_ghost_remove_confirm.size());
@@ -4171,19 +4203,20 @@ static void snapshot_body()
         const bool preview=g_gui&&g_gui->is_open()&&count==0&&(g_ghost_pending.load()!=0||g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load());
         if(!preview&&count==0)return;
         const auto display=ImGui::GetIO().DisplaySize;if(display.x<480||display.y<370)return;
-        const int total=preview?1:count;
+        const int total=preview?1:std::min(count,static_cast<int>(wouff::ghost_max_cards));
+        const int extra=std::max(0,count-total);const float extra_h=extra?25.f:0.f;
         const float row=72.f,gap=5.f;
-        const int max_rows=std::max(1,static_cast<int>((display.y-20.f+gap)/(row+gap)));
+        const int max_rows=std::max(1,static_cast<int>((display.y-20.f+gap-extra_h)/(row+gap)));
         const int cols=(total+max_rows-1)/max_rows,rows=(total+cols-1)/cols;
         const float width=std::min(282.f,(display.x-20.f-(cols-1)*gap)/cols);
         const float height=rows*(row+gap)-gap,block_width=cols*width+(cols-1)*gap;
         ImDrawList* draw=nullptr;
-        const auto origin=draggable_hud("##race_ghost_cards",display,block_width,height,{45.f,display.y*.41f},ghost_cards_placement,&draw);
+        const auto origin=draggable_hud("##race_ghost_cards",display,block_width,height+extra_h,{45.f,display.y*.41f},ghost_cards_placement,&draw);
         if(!draw)return;
         for(int i=0;i<total;++i){
             const auto& g=snapshot.ghost_projections[i];
             const int slot=preview?0:g.slot;if(slot<0||slot>=static_cast<int>(wouff::ghost_max_active))continue;
-            const auto colour=ghost_palette[slot];const float y=origin.y+(i%rows)*(row+gap),x=origin.x+(i/rows)*(width+gap);
+            const auto colour=ghost_slot_colour(slot);const float y=origin.y+(i%rows)*(row+gap),x=origin.x+(i/rows)*(width+gap);
             draw->AddRectFilled({x,y},{x+width,y+row},IM_COL32(0,0,0,218),5.f);
             draw->AddRectFilled({x,y},{x+5.f,y+row},colour,3.f);
             char name[48]{};std::snprintf(name,sizeof(name),"GHOST %d%s",slot+1,preview?" / PREVIEW":"");
@@ -4201,6 +4234,12 @@ static void snapshot_body()
             draw->AddText({x+width-12.f-ImGui::CalcTextSize(cur).x,y+28.f},colour,cur);
             draw->AddText({x+width-12.f-ImGui::CalcTextSize(delta).x,y+48.f},delta_colour,delta);
         }
+        if(extra){
+            const ImVec2 min{origin.x,origin.y+height+3.f},max{origin.x+block_width,origin.y+height+extra_h};
+            draw->AddRectFilled(min,max,IM_COL32(0,0,0,218),5.f);
+            char more[64]{};std::snprintf(more,sizeof(more),"+%d more ghosts active",extra);
+            draw->AddText({min.x+8.f,min.y+3.f},IM_COL32(225,227,233,255),more);
+        }
     }
 
     static void draw_practice_ghosts(const game_snapshot_t& snapshot){
@@ -4212,7 +4251,7 @@ static void snapshot_body()
         for(int i=0;i<count;++i){
             const auto& ghost=snapshot.ghost_projections[i];
             if(ghost.native_label||(!ghost.visible&&!ghost.label_anchor_valid)||ghost.slot<0||ghost.slot>=static_cast<int>(wouff::ghost_max_active))continue;
-            const auto colour=ghost_palette[ghost.slot];
+            const auto colour=ghost_slot_colour(ghost.slot);
             const auto& origin=ghost.native_mesh&&ghost.label_anchor_valid?ghost.label_anchor:ghost.centre;
             const ImVec2 centre{static_cast<float>(origin.X),static_cast<float>(origin.Y)};
             if(centre.x<0||centre.x>display.x||centre.y<0||centre.y>display.y)continue;

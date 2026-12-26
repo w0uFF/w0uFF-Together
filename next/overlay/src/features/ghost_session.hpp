@@ -91,7 +91,6 @@ inline ghost_selection_policy choose_ghost_selection(std::size_t checked,bool al
 inline bool include_ghost_candidate(ghost_selection_policy mode,bool checked) noexcept {
     return mode==ghost_selection_policy::automatic_best||(mode==ghost_selection_policy::selected_only&&checked);
 }
-inline constexpr std::size_t ghost_max_staged=40;
 class ghost_session {
     mutable std::mutex mutex_;
     std::vector<std::shared_ptr<const ghost_run>> bank_,playing_;
@@ -127,6 +126,13 @@ class ghost_session {
             bank_.erase(worst);
         }
         if(bank_.size()>=ghost_max_staged)bank_.erase(bank_.begin());
+        // Preserve the recording for disk even when the in-memory bank is full.
+        const auto bytes=ghost_run_memory_bytes(*run);std::size_t used=0;
+        for(const auto& item:bank_)used+=ghost_run_memory_bytes(*item);
+        while(!bank_.empty()&&!ghost_staging_fits(used,bytes)){
+            used-=ghost_run_memory_bytes(*bank_.front());bank_.erase(bank_.begin());
+        }
+        if(!ghost_staging_fits(used,bytes))return true;
         bank_.push_back(std::move(run));return true;
     }
     bool finish_recording(ghost_state final_state=ghost_state::saved) {
@@ -163,7 +169,7 @@ class ghost_session {
         if(state_==ghost_state::running_play||state_==ghost_state::running_record){
             for(std::size_t i=0;i<playing_.size();++i){
                 auto p=ghost_sample(*playing_[i],last_elapsed_);
-                if(p)f.ghosts[f.visible++]={*p,static_cast<int>(i),playing_[i]->scripted_tas,playing_[i]->body_yaw,playing_[i]->body_pitch};
+                if(p&&f.visible<f.ghosts.size())f.ghosts[f.visible++]={*p,static_cast<int>(i),playing_[i]->scripted_tas,playing_[i]->body_yaw,playing_[i]->body_pitch};
             }
         }
         return f;
@@ -180,9 +186,11 @@ public:
         std::lock_guard lock(mutex_);
         if(active(state_)||runs.size()>ghost_max_staged)return false;
         std::vector<std::shared_ptr<const ghost_run>> staged;
-        staged.reserve(runs.size());
+        staged.reserve(runs.size());std::size_t used=0;
         for(auto& run:runs){
-            if(!valid_ghost_run(run))return false;
+            const auto bytes=ghost_run_memory_bytes(run);
+            if(!ghost_staging_fits(used,bytes)||!valid_ghost_run(run))return false;
+            used+=bytes;
             for(const auto& item:staged)
                 if(item->label==run.label&&item->map_key==run.map_key&&item->build_key==run.build_key)return false;
             staged.push_back(std::make_shared<const ghost_run>(std::move(run)));
@@ -211,7 +219,7 @@ public:
     bool context_changed(const ghost_context& observed) const {
         std::lock_guard lock(mutex_);return active(state_)&&!same(observed,identity_);
     }
-    ghost_frame step(const ghost_context& observed,ghost_pose pose,std::uint64_t now_ms,bool begin,bool discontinuity=false,std::size_t max_ghosts=ghost_max_active) {
+    ghost_frame step(const ghost_context& observed,ghost_pose pose,std::uint64_t now_ms,bool begin,bool discontinuity=false,std::size_t max_ghosts=ghost_default_active) {
         std::lock_guard lock(mutex_);
         if(!active(state_))return frame();
         if(discontinuity||((observed.assisted_fly||observed.assisted_teleport)&&observed.cancel_on_assist&&(state_==ghost_state::armed_record||state_==ghost_state::running_record))){clear_active(ghost_state::cancelled);return frame();}

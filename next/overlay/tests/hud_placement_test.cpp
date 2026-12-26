@@ -106,9 +106,12 @@ int main(){
     assert(prev&&prev->find("Ghost practice")&&!prev->find("Ghost practice")->ghost_cancel_on_assist);
     auto invalid_choice=config;invalid_choice.ghost_selection.push_back(config.ghost_selection.front());
     assert(!wouff::valid_mod_settings(invalid_choice));
-    auto expanded=config;expanded.ghost_limit=16;expanded.ghost_selection.clear();
-    for(int i=0;i<16;++i)expanded.ghost_selection.push_back({"L_Game02","SDK_27499314","Run_"+std::to_string(i)});
+    auto expanded=config;expanded.ghost_limit=100;expanded.ghost_playback_limit=100;expanded.ghost_selection.clear();
+    for(int i=0;i<100;++i)expanded.ghost_selection.push_back({"L_Game02","SDK_27499314","Run_"+std::to_string(i)});
     assert(wouff::valid_mod_settings(expanded));
+    wouff::settings_profiles expanded_profiles;assert(expanded_profiles.upsert("Mass ghosts",expanded,false));
+    std::stringstream expanded_bytes;assert(wouff::write_settings_profiles(expanded_bytes,expanded_profiles));
+    assert(expanded_bytes.str().starts_with("WOUFF_SETTINGS_V8"));assert(wouff::read_settings_profiles(expanded_bytes)==expanded_profiles);
     expanded.ghost_selection.push_back({"L_Game02","SDK_27499314","Run_extra"});
     assert(!wouff::valid_mod_settings(expanded));
     invalid_choice=config;invalid_choice.ghost_selection.front().label="../unsafe";
