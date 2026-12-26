@@ -26,7 +26,7 @@ struct discord_activity {
     bool operator==(const discord_activity&)const=default;
 };
 inline std::string discord_map_name(std::string_view map){
-    if(map=="L_Game02")return "Original map";
+    if(map=="L_Game02")return "Hell To Heaven";
     if(map=="L_ReturnToHell_P")return "The Corporate Ladder";
     if(map=="Workshop")return "Workshop map";
     return "Current map";
