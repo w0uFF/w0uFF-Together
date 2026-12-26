@@ -4,6 +4,15 @@ using namespace wouff;
 int main(){
     assert(full_reset_supported_map("L_Game02")&&full_reset_supported_map("L_ReturnToHell_P"));
     assert(!full_reset_supported_map("L_MainMenu")&&!full_reset_supported_map("Workshop"));
+    assert(full_reset_race_button_allowed(5,true,true,false,true,true,"L_ReturnToHell_P"));
+    assert(full_reset_race_button_allowed(5,true,true,false,true,true,"L_Game02"));
+    assert(!full_reset_race_button_allowed(0,true,true,false,true,true,"L_Game02"));
+    assert(!full_reset_race_button_allowed(5,false,true,false,true,true,"L_Game02"));
+    assert(!full_reset_race_button_allowed(5,true,false,false,true,true,"L_Game02"));
+    assert(!full_reset_race_button_allowed(5,true,true,true,true,true,"L_Game02"));
+    assert(!full_reset_race_button_allowed(5,true,true,false,false,true,"L_Game02"));
+    assert(!full_reset_race_button_allowed(5,true,true,false,true,false,"L_Game02"));
+    assert(!full_reset_race_button_allowed(5,true,true,false,true,true,"Workshop"));
     assert(valid_full_reset_behavior(0)&&valid_full_reset_behavior(1)&&valid_full_reset_behavior(2)&&!valid_full_reset_behavior(3));
     assert(normalize_full_reset_behavior(0)==full_reset_behavior::native);
     assert(normalize_full_reset_behavior(1)==full_reset_behavior::character_selection);

@@ -8,6 +8,8 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PS_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/SteamCorePro_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_ConfirmQuit_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_SettingsMain_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Button_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Lobby_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BFL_CustomFunctions_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_LobbyCharacter_classes.hpp"
@@ -20,8 +22,6 @@
 #include <cstring>
 #include <string>
 #include <algorithm>
-#include <cmath>
-#include <cfloat>
 namespace big::native_full_reset {
 using namespace SDK;
 using wouff::full_reset_behavior;
@@ -36,6 +36,8 @@ static UWorld* current_world=nullptr;
 static AGS_Game_C* current_game=nullptr;
 static APlayerController* current_pc=nullptr;
 static int current_epoch=-1;
+static UW_Button_C* race_reset_button=nullptr;
+static int race_reset_button_index=-1;
 struct player_choice {
     wouff::full_reset_player_key key{};
     E_ChoosenChar character{};E_TeamCodes team{};
@@ -332,6 +334,40 @@ static void progress_job(UWorld* world,AGS_Game_C* game,APlayerController* pc,in
     finish_job(4);
 
 }
+// The stock Race pause menu collapses RelaunchButton_1 in InitRelaunchButtons.
+// Reveal the SAME native button, whose original click creates W_ConfirmQuit
+// with Quit=false. Its confirmation goes through the existing full reset hook.
+// Do not reveal VerticalBox_1 (the other native Race-restricted controls).
+static void update_race_reset_button(UWorld* world,AGS_Game_C* game,APlayerController* pc){
+    if(!world||!game||!pc||!pc->IsA(APC_Game_C::StaticClass()))return;
+    auto* raw=static_cast<APC_Game_C*>(pc)->ActiveSettingsMenu;
+    if(!raw||!raw->IsA(UW_SettingsMain_C::StaticClass()))return;
+    auto* menu=static_cast<UW_SettingsMain_C*>(raw);
+    if(menu->IsInMainMenu||!menu->IsInViewport()||menu->GetOwningPlayer()!=pc)return;
+    auto* button=menu->RelaunchButton_1;
+    if(!button||!button->IsA(UW_Button_C::StaticClass())||!button->GetParent())return;
+    const bool host=is_host(world,game,pc);
+    const int mode=static_cast<int>(game->Selected_Game_Mode);
+    const bool ours=button==race_reset_button&&still_object(race_reset_button,race_reset_button_index);
+    const bool allowed=mode==5&&host&&wouff::full_reset_race_button_allowed(mode,host,
+        game->GameBegun&&!game->EndCinematicPassed(),game->IsResetting||g_phase.load()!=0,
+        behavior()!=static_cast<int>(full_reset_behavior::native),g_confirm.load()!=nullptr,world->GetName());
+    if(allowed){
+        if(!ours||button->GetVisibility()!=ESlateVisibility::Visible){
+            // W_Button::SetText updates the child widget only. Its original
+            // localized Text property remains intact for the native modes.
+            button->SetText(UKismetTextLibrary::Conv_StringToText(FString(L"Restart Race")));
+            button->SetVisibility(ESlateVisibility::Visible);
+            race_reset_button=button;race_reset_button_index=button->Index;
+        }
+        return;
+    }
+    if(ours){
+        button->SetText(button->Text);
+        button->SetVisibility(mode!=5&&host&&game->GameBegun&&!game->EndCinematicPassed()?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+        race_reset_button=nullptr;race_reset_button_index=-1;
+    }
+}
 static void safe_tick(UWorld* world,AGS_Game_C* game,APlayerController* pc,int epoch) noexcept{
     try{
         current_world=world;current_game=game;current_pc=pc;current_epoch=epoch;
@@ -341,6 +377,7 @@ static void safe_tick(UWorld* world,AGS_Game_C* game,APlayerController* pc,int e
             static int resolve_wait=0;
             if(--resolve_wait<=0){resolve_wait=30;resolve_functions();}
             progress_job(world,game,pc,epoch);
+            update_race_reset_button(world,game,pc);
         }
     }catch(...){g_status.store(5);}
 }
@@ -362,31 +399,5 @@ void draw_settings(){
         const auto stage=g_wait_stage.load();
         if(stage>=0&&stage<6)ImGui::TextDisabled("Last reset stage: %s",stages[stage]);
     }
-}
-void draw_loading_status(){
-    const int phase=g_phase.load();if(!phase)return;
-    const char* detail=phase==1?"Reloading map...":"Returning to the lobby...";
-    const auto display=ImGui::GetIO().DisplaySize;
-    if(display.x<=0.f||display.y<=0.f)return;
-    auto* draw=ImGui::GetForegroundDrawList();
-    const char* title="Loading...";
-    auto* font=ImGui::GetFont();
-    const float base=ImGui::GetFontSize(),heading=base*1.35f;
-    const auto title_size=font->CalcTextSizeA(heading,FLT_MAX,0.f,title);
-    const auto detail_size=ImGui::CalcTextSize(detail);
-    const float width=std::max(220.f,std::max(title_size.x,detail_size.x)+48.f),height=heading+base+52.f;
-    const ImVec2 min{(display.x-width)*.5f,(display.y-height)*.5f},max{min.x+width,min.y+height};
-    draw->AddRectFilled(min,max,IM_COL32(13,15,22,248),10.f);
-    draw->AddRect(min,max,IM_COL32(118,151,204,205),10.f);
-    draw->AddText(font,heading,{(display.x-title_size.x)*.5f,min.y+14.f},IM_COL32(248,249,255,255),title);
-    draw->AddText({(display.x-detail_size.x)*.5f,min.y+heading+19.f},IM_COL32(192,205,225,255),detail);
-    // An indeterminate animated indicator, driven by the DX render clock,
-    // remains live even when Unreal's game thread is busy loading assets.
-    const float track_left=min.x+20.f,track_right=max.x-20.f,track_y=max.y-16.f;
-    draw->AddRectFilled({track_left,track_y},{track_right,track_y+4.f},IM_COL32(42,52,72,255),2.f);
-    const float segment=(track_right-track_left)*.27f;
-    const float t=static_cast<float>(std::fmod(ImGui::GetTime(),1.4)/1.4);
-    const float x=track_left+(track_right-track_left-segment)*(0.5f-0.5f*std::cos(t*6.2831853f));
-    draw->AddRectFilled({x,track_y},{x+segment,track_y+4.f},IM_COL32(133,180,255,255),2.f);
 }
 }

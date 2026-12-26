@@ -87,8 +87,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-73";
-    static constexpr char wouff_display_build[]="0.9.1-beta.15";
+    static constexpr char wouff_build_id[]="DEV-36-74";
+    static constexpr char wouff_display_build[]="0.9.1-beta.16";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -3711,7 +3711,7 @@ static void snapshot_body()
         if(ghost_export_busy())return;
         std::vector<std::filesystem::path> selected;
         for(const auto& item:g_ghost_candidates)if(item.selected)selected.push_back(item.path);
-        if(selected.empty()||selected.size()>wouff::ghost_max_active)return;
+        if(selected.empty())return;
         try{
             const auto directory=ghost_directory();
             g_ghost_archive_status="Opening selected original ghosts...";
@@ -4062,13 +4062,13 @@ static void snapshot_body()
         if(ImGui::Button("Clear selection")){for(auto& candidate:g_ghost_candidates)candidate.selected=false;selection_changed=true;}
         size_t count=0;for(const auto& candidate:g_ghost_candidates)if(candidate.selected)++count;
         ImGui::SameLine();
-        if(ImGui::Button("Select up to 16")){
+        if(ImGui::Button("Select all")){
             for(auto& candidate:g_ghost_candidates){
-                if(count>=wouff::ghost_max_active)break;
                 if(!candidate.selected&&(!g_ghost_favorites_only||g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)))&&(!g_ghost_compatible_only||candidate.preview.build_key=="SDK_27499314")){candidate.selected=true;++count;selection_changed=true;}
             }
         }
-        ImGui::SameLine();ImGui::Text("%zu / %zu selected",count,wouff::ghost_max_active);
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Select all indexed ghosts matching the current filters. Playback remains limited to the first 16 compatible selections.");
+        ImGui::SameLine();ImGui::Text("%zu selected | max %zu playback",count,wouff::ghost_max_active);
         if(ImGui::BeginChild("##ghost_archive_picker",ImVec2(0,200),true)){
             for(size_t i=0;i<g_ghost_candidates.size();++i){
                 auto& candidate=g_ghost_candidates[i];
@@ -4079,13 +4079,10 @@ static void snapshot_body()
                 const bool other_map=snapshot.ghost_eligible&&candidate.preview.map_key!=snapshot.ghost_map;
                 if(g_ghost_compatible_only&&!matches&&!candidate.selected)continue;
                 ImGui::PushID(static_cast<int>(i));
-                const bool unavailable=!candidate.selected&&count>=wouff::ghost_max_active;
-                if(unavailable)ImGui::BeginDisabled();
                 if(ImGui::Checkbox("##select",&candidate.selected)){
                     if(candidate.selected)++count;else if(count)--count;
                     selection_changed=true;
                 }
-                if(unavailable)ImGui::EndDisabled();
                 ImGui::SameLine();
                 const bool favorite_disabled=!g_ghost_policy_valid;
                 if(favorite_disabled)ImGui::BeginDisabled();
@@ -4124,10 +4121,12 @@ static void snapshot_body()
         if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
         if(!edit_allowed)ImGui::EndDisabled();
         if(!edit_allowed)ImGui::TextDisabled("Return to the lobby to delete or restore ghosts.");
-        ImGui::TextDisabled("Checked files are used for playback and export. Different SDKs are export only.");
+        ImGui::TextWrapped("All checked files can be exported or deleted. Playback uses up to 16 compatible selections in list order; different maps/SDKs cannot play in the current run. Profiles retain the first 16 selections.");
         if(active)ImGui::EndDisabled();
         if(ImGui::BeginPopupModal("Remove selected ghosts?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::Text("Move %zu selected ghost(s) to Trash?",g_ghost_remove_confirm.size());
+            const auto favorites=std::count_if(g_ghost_remove_confirm.begin(),g_ghost_remove_confirm.end(),[](const auto& item){return g_ghost_library_policy.is_favorite(wouff::ghost_identity(item.preview));});
+            if(favorites>0)ImGui::TextColored(ImVec4(1.f,.72f,.33f,1.f),"Includes %zu favorite ghost(s).",static_cast<size_t>(favorites));
             ImGui::TextDisabled("You can undo the last removal.");
             const bool can_remove=ghost_edit_idle()&&!g_ghost_remove_confirm.empty();
             if(!can_remove)ImGui::BeginDisabled();
@@ -4775,7 +4774,6 @@ static void snapshot_body()
         poll_profile_restart();
 		if (!g_lua_manager)
 		{
-            native_full_reset::draw_loading_status();
 			return;
 		}
 
@@ -5822,8 +5820,6 @@ static void snapshot_body()
             }
         }
 
-        // Draw after all normal HUDs so the loading panel cannot be obscured.
-        native_full_reset::draw_loading_status();
 		pop_theme_colors();
 	}
 

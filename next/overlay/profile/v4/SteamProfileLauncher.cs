@@ -39,7 +39,7 @@ internal static class SteamProfileLauncher
     // Fixed repository, fixed asset names and explicit Steam build IDs.
     // Unknown versions, offline checks and incompatible patches never force an update.
     internal sealed class Release {
-        internal string Version, Build, DllHash, SetupHash, PublicVersion;
+        internal string Version, Build, DllHash, SetupHash, PublicVersion, Summary;
         internal long Length;
         internal int Major, Minor;
         internal string DisplayVersion {
@@ -63,7 +63,19 @@ internal static class SteamProfileLauncher
         // Old launchers ignore comment lines; keep the V1 five-field update
         // records, ordering, asset URLs and hash validation unchanged.
         var publicVersions=new Dictionary<string,string>(StringComparer.Ordinal);
+        var summaries=new Dictionary<string,string>(StringComparer.Ordinal);
         foreach(var line in lines){
+            if(line.StartsWith("# WOUFF_UPDATE_SUMMARY\t",StringComparison.Ordinal)){
+                // Optional, display-only metadata. An old launcher ignores the
+                // comment; malformed notes must not block a verified update.
+                var note=line.Split('\t');
+                if(note.Length==3&&Regex.IsMatch(note[1],@"^DEV-[0-9]{1,6}-[0-9]{1,6}$",RegexOptions.CultureInvariant)&&
+                    !summaries.ContainsKey(note[1])){
+                    string summary=FormatSummary(note[2]);
+                    if(summary!=null)summaries.Add(note[1],summary);
+                }
+                continue;
+            }
             if(!line.StartsWith("# WOUFF_PUBLIC_VERSION\t",StringComparison.Ordinal))continue;
             var fields=line.Split('\t');
             if(fields.Length!=3||!Regex.IsMatch(fields[1],@"^DEV-[0-9]{1,6}-[0-9]{1,6}$",RegexOptions.CultureInvariant)||
@@ -84,6 +96,7 @@ internal static class SteamProfileLauncher
             var entry=new Release{Version=fields[0],Build=fields[1],DllHash=fields[2],SetupHash=fields[3],Length=length,
                 Major=Int32.Parse(version.Groups[1].Value,CultureInfo.InvariantCulture),Minor=Int32.Parse(version.Groups[2].Value,CultureInfo.InvariantCulture)};
             string publicVersion;if(publicVersions.TryGetValue(entry.Version,out publicVersion))entry.PublicVersion=publicVersion;
+            string summary;if(summaries.TryGetValue(entry.Version,out summary))entry.Summary=summary;
             foreach(var old in items){
                 if(old.Version==entry.Version&&(old.DllHash!=entry.DllHash||old.SetupHash!=entry.SetupHash||old.Length!=entry.Length))
                     throw new FormatException("Conflicting release hashes.");
@@ -93,6 +106,22 @@ internal static class SteamProfileLauncher
             items.Add(entry);
         }
         return items;
+    }
+    static string FormatSummary(string value){
+        if(String.IsNullOrEmpty(value)||value.Length>640)return null;
+        foreach(char ch in value)if(Char.IsControl(ch))return null;
+        var bullets=value.Split(new[]{" | "},StringSplitOptions.None);
+        if(bullets.Length<1||bullets.Length>4)return null;
+        var b=new StringBuilder();
+        foreach(string raw in bullets){
+            string bullet=raw.Trim();if(bullet.Length==0||bullet.Length>150)return null;
+            if(b.Length>0)b.Append(Environment.NewLine);
+            b.Append("\u2022 ");b.Append(bullet);
+        }
+        return b.ToString();
+    }
+    static string DisplaySummary(Release release){
+        return String.IsNullOrEmpty(release.Summary)?"No summary is available for this release.":release.Summary;
     }
     static bool Newer(Release candidate,Release current){
         return candidate.Major>current.Major||(candidate.Major==current.Major&&candidate.Minor>current.Minor);
@@ -169,12 +198,16 @@ internal static class SteamProfileLauncher
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool SetForegroundWindow(IntPtr handle);
     static bool AskUpdate(Release release){
-        using(var form=new Form{Text="Wouff Together Update",Width=470,Height=180,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
-            var text=new Label{Text=release.DisplayVersion+" is available for your installed game build ("+release.Build+").\nUpdate now, or keep your current version?"};
-            text.SetBounds(18,16,420,65);
-            var yes=new Button{Text="Update",DialogResult=DialogResult.Yes};yes.SetBounds(320,92,115,31);
-            var no=new Button{Text="Keep this version",DialogResult=DialogResult.No};no.SetBounds(160,92,152,31);
-            form.Controls.Add(text);form.Controls.Add(yes);form.Controls.Add(no);form.CancelButton=no;form.AcceptButton=no;
+        using(var form=new Form{Text="Wouff Together Update",Width=510,Height=330,StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false}){
+            var text=new Label{Text=release.DisplayVersion+" is available for your installed game build ("+release.Build+")."};
+            text.SetBounds(18,16,455,40);
+            var heading=new Label{Text="What's new in "+release.DisplayVersion};heading.SetBounds(18,60,455,23);
+            var notes=new TextBox{Text=DisplaySummary(release),Multiline=true,ReadOnly=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,TabStop=false};
+            notes.SetBounds(18,88,455,125);
+            var question=new Label{Text="Update now, or keep your current version?"};question.SetBounds(18,222,455,23);
+            var yes=new Button{Text="Update",DialogResult=DialogResult.Yes};yes.SetBounds(358,252,115,31);
+            var no=new Button{Text="Later",DialogResult=DialogResult.No};no.SetBounds(236,252,114,31);
+            form.Controls.Add(text);form.Controls.Add(heading);form.Controls.Add(notes);form.Controls.Add(question);form.Controls.Add(yes);form.Controls.Add(no);form.CancelButton=no;form.AcceptButton=no;
             // Make the newly opened prompt visible even when the Steam window
             // has focus. Release TopMost shortly after display.
             using(var frontTimer=new System.Windows.Forms.Timer{Interval=1200}){
@@ -245,6 +278,14 @@ internal static class SteamProfileLauncher
             NoUpdateStatus(semUpdate,"100")!="0.9.0-beta.1 | Up to date")return 8;
         try{ParseManifest(semver+"\n# WOUFF_PUBLIC_VERSION\tDEV-36-58\t0.9.0-beta.2");return 9;}catch(FormatException){}
         try{ParseManifest(semver+"\n# WOUFF_PUBLIC_VERSION\tDEV-36-59\tinvalid");return 10;}catch(FormatException){}
+        var notesManifest=semver+"\n# WOUFF_UPDATE_SUMMARY\tDEV-36-58\tRestart Race | Clearer loading status";
+        var withNotes=SelectUpdate(ParseManifest(notesManifest),a,"100");
+        if(withNotes==null||DisplaySummary(withNotes)!="\u2022 Restart Race"+Environment.NewLine+"\u2022 Clearer loading status")return 11;
+        if(DisplaySummary(semUpdate)!="No summary is available for this release.")return 12;
+        if(SelectUpdate(ParseManifest(semver+"\n# WOUFF_UPDATE_SUMMARY\tDEV-36-58\tbad\tfield"),a,"100").Version!="DEV-36-58")return 13;
+        if(SelectUpdate(ParseManifest(semver+"\n# WOUFF_UPDATE_SUMMARY\tDEV-36-58\t"+new string('x',151)),a,"100").Summary!=null)return 14;
+        if(SelectUpdate(ParseManifest(notesManifest+"\n# WOUFF_UPDATE_SUMMARY\tDEV-36-58\tduplicate"),a,"100").Summary!=withNotes.Summary)return 15;
+        if(FormatSummary("a | b | c | d | e")!=null||FormatSummary("a | ")!=null||FormatSummary("a\u0001b")!=null)return 16;
         if(!AllowedUri(new Uri(ManifestUrl+"?check=12345"),true)||
            AllowedUri(new Uri(ManifestUrl+"?invalid=12345"),true)||
            AllowedUri(new Uri("https://example.com/updates-v1.tsv?check=1"),true))return 6;

@@ -13,6 +13,12 @@ inline full_reset_behavior normalize_full_reset_behavior(int n) noexcept{
     return n==static_cast<int>(full_reset_behavior::native)?full_reset_behavior::native:full_reset_behavior::character_selection;
 }
 inline bool full_reset_supported_map(std::string_view map) noexcept{return map=="L_Game02"||map=="L_ReturnToHell_P";}
+// The native Race menu hides Reset Game. Only the authoritative host may
+// reveal it when the same full-reset handler can actually perform the action.
+inline bool full_reset_race_button_allowed(int mode,bool host,bool active,bool resetting,
+    bool reset_enabled,bool confirmed_hook,std::string_view map) noexcept {
+    return mode==5&&host&&active&&!resetting&&reset_enabled&&confirmed_hook&&full_reset_supported_map(map);
+}
 struct full_reset_player_key {std::uint64_t steam=0;int player_id=-1;bool local_host=false;};
 using full_reset_player_keys=std::array<full_reset_player_key,full_reset_max_players>;
 using full_reset_matches=std::array<int,full_reset_max_players>;
