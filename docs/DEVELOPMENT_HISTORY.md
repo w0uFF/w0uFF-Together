@@ -2,6 +2,11 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.1-beta.11 — Ghost Recording Save Filter
+
+- Optional minimum peak height or elapsed duration, with independent either/both modes; default remains saving every recording. Evaluation runs before archive creation, uses the maximum recorded height, and permits manual saving of the latest skipped recording. Existing profiles load default settings without modification; named profiles persist the new filter. No changes to existing archive data, recording/playback state machine, PAKs or automatic cleanup.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/51866602403) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51866602381) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/51866602366) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-69). Windows compilation, 14 portable tests, source reconstruction and all eight assets verified. Actual in-game save filtering awaits playtest.
+
 ## 0.9.1-beta.10 — JSON Profiles, Favorites & Ghost Cleanup
 
 - Store one JSON per named configuration, preserving legacy V1–V6 files and previously nested JSON files through additive migration. Export opens Explorer with original selected archives instead of copying them. Optional age-based cleanup is disabled by default; global favorites, active selections and saved profile selections are protected. Cleanup runs outside gameplay and does not traverse Exports or Trash.
