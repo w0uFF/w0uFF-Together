@@ -85,6 +85,19 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: amd64
+      - name: Verify Discord local IPC against a mock named-pipe server
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $json = Get-ChildItem -LiteralPath 'w0uFF-Together' -Recurse -Filter json.hpp | Where-Object { $_.FullName -like '*\third_party\json\single_include\nlohmann\json.hpp' } | Select-Object -First 1
+          if (!$json) { throw 'Vendored JSON header missing' }
+          $include = $json.Directory.Parent.FullName
+          cl.exe /nologo /std:c++20 /EHsc /utf-8 /I w0uFF-Together/src "/I$include" w0uFF-Together/tests/discord_presence_rpc_test.cpp /Fe:discord_presence_rpc_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Discord IPC fixture compile failed' }
+          $fixture = & ./discord_presence_rpc_test.exe
+          $fixture | Write-Host
+          if ($LASTEXITCODE -ne 0 -or ($fixture -join "`n") -notmatch 'DISCORD_LOCAL_IPC_FIXTURE_OK') { throw 'Discord mock local IPC fixture failed' }
       - name: Configure and compile
         shell: pwsh
         run: |

@@ -18,6 +18,8 @@
 #include "features/frame_metrics.hpp"
 #include "features/input_overlay_sample.hpp"
 #include "features/hud_snapshot_mailbox.hpp"
+#include "features/discord_presence_rpc.hpp"
+#include <ctime>
 
 //Include just the files needed for faster compilation
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_structs.hpp"
@@ -88,8 +90,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-81";
-    static constexpr char wouff_display_build[]="0.9.2-beta.3";
+    static constexpr char wouff_build_id[]="DEV-36-82";
+    static constexpr char wouff_display_build[]="0.9.2-beta.4";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -309,11 +311,20 @@ namespace big
     static std::atomic_bool g_checkpoint_scan_requested{false};
     static std::atomic_uint64_t g_rescue_preview_request{0}; // world index and actor index, not UE pointers
     static std::atomic_int g_rescue_preview_status{0}; // idle/queued/arrived/blocked/stale/no floor/no room/native failed
+    struct discord_presence_snapshot {
+        char details[129]{},state[129]{};
+        int64_t start=0,end=0;
+        uint64_t sampled_ms=0;
+        bool main_menu=false;
+    };
+    static wouff::discord_presence_client g_discord_presence;
+    static std::atomic_int g_discord_choice{-1}; // -1 not chosen, 0 off, 1 on; local consent
 	struct game_snapshot_t
 	{
 		bool pawn_valid              = false;
 		bool player_controller_valid = false;
         bool world_valid             = false;
+        discord_presence_snapshot discord{};
         bool level_valid             = false;
         // Native session / Race unlock diagnostics (game-thread snapshot)
         bool session_gi_valid            = false;
@@ -729,6 +740,7 @@ namespace big
         }
 
 		init_pref();
+        g_discord_presence.start();
 
 		g_renderer->add_dx_callback({[this]
 		                             {
@@ -754,6 +766,7 @@ namespace big
 
 	gui::~gui()
 	{
+        g_discord_presence.stop();
         g_character_telemetry.stop_and_wait();
         // Best effort on orderly unloading; forced process termination cannot be guaranteed.
         try {
@@ -1899,6 +1912,57 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
     }
 
+    // Observe the actual native run, even if the Practice Timer and Coordinates
+    // overlays are hidden. The Discord worker never dereferences game objects.
+    static void snapshot_discord_presence(SDK::UWorld* world,SDK::AGS_Game_C* game,
+            SDK::ABP_Character_C* pawn,int attempt_identity,bool manual_teleport){
+        static wouff::discord_run_tracker tracker;
+        static int map_epoch=-1;
+        static std::string map;
+        static std::optional<double> floor;
+        static uint64_t next_floor=0;
+        const auto now=::GetTickCount64();
+        wouff::discord_run_sample sample;
+        sample.unix_seconds=static_cast<int64_t>(std::time(nullptr));
+        bool menu=false;
+        if(world&&game&&attempt_identity>=0){
+            if(map_epoch!=attempt_identity){map_epoch=attempt_identity;map=world->GetName();floor.reset();next_floor=0;}
+            sample.world=attempt_identity;
+            sample.map=game->InMod?std::string_view("Workshop"):std::string_view(map);
+            sample.mode=static_cast<int>(game->Selected_Game_Mode);
+            sample.players=g_snap.active_player_states>0?g_snap.active_player_states:
+                g_snap.gi_players_in_session>0?g_snap.gi_players_in_session:(g_snap.standalone_verified&&pawn?1:-1);
+            sample.seconds=game->Timer;
+            sample.resetting=game->IsResetting;
+            sample.finished=sample.mode==5?game->IsRaceScoreFinalised:(game->bHasPassedEndCinematic||game->EndCinematicAlreadyLaunched);
+            sample.live=!sample.resetting&&!sample.finished&&game->CharactersAreAttached&&
+                (sample.mode==5?sample.seconds>0:(game->GameBegun&&sample.seconds>=0));
+            if(pawn&&pawn->IsLocallyControlled()){
+                sample.flying=pawn->FlyMode;sample.teleported=manual_teleport;
+                if(g_snap.player_height_valid)sample.height=g_snap.player_height_m;
+                else{
+                    if(now>=next_floor){double z=0.;if(try_map_floor(game,&z))floor=z;else floor.reset();next_floor=now+1000;}
+                    if(floor)sample.height=wouff::ghost_height_m(g_snap.pawn_location.Z,*floor);
+                }
+            }
+        }else{
+            map_epoch=-1;floor.reset();next_floor=0;
+            menu=world&&world->GetName()=="L_MainMenu";
+        }
+        tracker.update(sample);
+        // Keep peak sampling each game tick; format compact, pointer-free data
+        // only at 5 Hz. The IPC worker coalesces/rate limits outgoing updates.
+        if(!g_snap.discord.sampled_ms||now-g_snap.discord.sampled_ms>=200||g_snap.discord.main_menu!=menu){
+            auto a=tracker.format(sample);
+            if(sample.world<0&&!menu)a.details=world?"In lobby":"Loading";
+            discord_presence_snapshot next;
+            std::snprintf(next.details,sizeof(next.details),"%s",a.details.c_str());
+            std::snprintf(next.state,sizeof(next.state),"%s",a.state.c_str());
+            next.start=a.start;next.end=a.end;next.sampled_ms=now;next.main_menu=menu;
+            g_snap.discord=next;
+        }
+    }
+
     // A native visual is a plain Engine SkeletalMeshActor, never a game
     // character, player state or pawn. Opt-in and local session only.
     // The marker is retained on every failure, including unavailable assets.
@@ -2938,6 +3002,7 @@ static void snapshot_body()
                 }
 			}
 
+            snapshot_discord_presence(World,active_game,g_pawn,attempt_identity,ghost_manual_teleport);
             snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity);
             guarded_native_ghost_visuals(World,g_pawn);
             snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity);
@@ -3029,6 +3094,7 @@ static void snapshot_body()
 			// 主菜单/换关卡：清空快照有效位
             g_native_attempt_identity.observe(0,-1,0,-1);
             native_full_reset::tick(nullptr,nullptr,nullptr,-1);
+            snapshot_discord_presence(World,nullptr,nullptr,-1,false);
             snapshot_practice_ghosts(nullptr,nullptr,nullptr,nullptr,false,-1);
             guarded_native_ghost_visuals(nullptr,nullptr);
             snapshot_practice_timer(nullptr,nullptr,nullptr,nullptr,false,-1);
@@ -3067,6 +3133,7 @@ static void snapshot_body()
 		__except (EXCEPTION_EXECUTE_HANDLER)
 		{
             g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
+            g_snap.discord={};
             g_snap.race_height_mode=false;g_snap.race_height_visible=false;g_snap.input_overlay_valid=false;
             g_snap.ghost_eligible=false;g_snap.ghost_projection_count=0;
             if(g_ghost_command.load()==4){
@@ -5260,6 +5327,33 @@ static void snapshot_body()
 			s_snap_valid = true;
 		}
 
+        // A one-time choice in the main menu, never while a run is active.
+        static bool discord_prompt_seen=false;
+        if(g_discord_choice.load()==-1&&!discord_prompt_seen&&s_snap_valid&&s_snap.discord.main_menu&&m_onboarded->ref<bool>()){
+            discord_prompt_seen=true;ImGui::OpenPopup("Discord Rich Presence");
+        }
+        if(ImGui::BeginPopupModal("Discord Rich Presence",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            if(!s_snap_valid||!s_snap.discord.main_menu){discord_prompt_seen=false;ImGui::CloseCurrentPopup();ImGui::EndPopup();}
+            else{
+            ImGui::TextWrapped("Share Chained Together Speedrun activity on Discord? Map, mode, player count, current height, run peak, timer and training status are sent to the local Discord client. No account login is needed.");
+            ImGui::TextWrapped("This is a separate activity from the detected game. Choose No thanks if you have hidden Chained Together in Discord. You can change this anytime in Settings/Config.");
+            if(ImGui::Button("Enable Rich Presence")){g_discord_choice.store(1);m_table.insert_or_assign("discord_presence_choice",1);save_pref();ImGui::CloseCurrentPopup();}
+            ImGui::SameLine();if(ImGui::Button("No thanks")){g_discord_choice.store(0);m_table.insert_or_assign("discord_presence_choice",0);save_pref();ImGui::CloseCurrentPopup();}
+            ImGui::EndPopup();
+            }
+        }
+        static uint64_t discord_last_poll=0;
+        static int discord_last_choice=-2;
+        const auto discord_now=::GetTickCount64();
+        const int discord_choice=g_discord_choice.load();
+        if(discord_now-discord_last_poll>=200||discord_choice!=discord_last_choice){
+            discord_last_poll=discord_now;discord_last_choice=discord_choice;
+            std::optional<wouff::discord_activity> a;
+            if(discord_choice==1&&s_snap_valid&&s_snap.discord.sampled_ms&&discord_now>=s_snap.discord.sampled_ms&&discord_now-s_snap.discord.sampled_ms<=5000&&s_snap.discord.details[0]){
+                a=wouff::discord_activity{s_snap.discord.details,s_snap.discord.state,s_snap.discord.start,s_snap.discord.end};
+            }
+            g_discord_presence.publish(discord_choice==1,std::move(a));
+        }
         ensure_hud_layout_loaded();
         if(g_timer_keys_migration_pending&&mod_profile_hotkeys_ready()){
             if(g_split_action_hotkey.get_vk_value()==VK_F9)g_split_action_hotkey.set_vk_value(VK_PRIOR);
@@ -5589,6 +5683,15 @@ static void snapshot_body()
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "MODULE SETTINGS");
                         draw_mod_profiles();
                         native_full_reset::draw_settings();
+                        ImGui::SeparatorText("Discord Rich Presence");
+                        bool share_discord=g_discord_choice.load()==1;
+                        if(ImGui::Checkbox("Share live run activity on Discord",&share_discord)){
+                            g_discord_choice.store(share_discord?1:0);
+                            m_table.insert_or_assign("discord_presence_choice",share_discord?1:0);save_pref();
+                            if(!share_discord)g_discord_presence.publish(false,{});
+                        }
+                        ImGui::TextDisabled("%s",!share_discord?"Off":g_discord_presence.status()==2?"Activity acknowledged by Discord":g_discord_presence.status()==3?"Discord rejected/unavailable; retrying":"Waiting for Discord");
+                        ImGui::TextWrapped("Shares map, mode, player count, height, run peak, time and active training status. No names, account IDs or lobby details.");
                         ImGui::SeparatorText("Startup launcher");
                         draw_show_launcher_setting();
                         ImGui::SeparatorText("Modules");
@@ -6543,6 +6646,7 @@ static void snapshot_body()
 				}
 			};
 
+            {const int choice=m_table["discord_presence_choice"].value_or(-1);g_discord_choice.store(choice==1?1:choice==0?0:-1);}
             g_timer_keys_migration_pending=!m_table["timer_hotkeys_paged_v2"].value_or(false);
             g_split_auto_save=m_table["wouff_splits_auto_save"].value_or(true);g_practice_timer.set_auto_save(g_split_auto_save);
             const wouff::split_source default_source{m_table["wouff_splits_path"].value_or(std::string{}),

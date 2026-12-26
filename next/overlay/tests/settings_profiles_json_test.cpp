@@ -1,3 +1,4 @@
+#include "features/discord_presence_payload.hpp"
 #include "features/settings_profiles_store.hpp"
 #include "features/ghost_library_policy.hpp"
 #include <cassert>
@@ -5,6 +6,15 @@
 
 int main(){
     using namespace wouff;
+    {discord_activity activity{"Original map | Race | 4 players","842 m | Run peak: 910 m",0,2000};
+     const auto msg=discord_presence_payload(activity,1234,"n1");
+     assert(msg["cmd"]=="SET_ACTIVITY"&&msg["args"]["pid"]==1234&&msg["args"]["activity"]["type"]==0&&msg["args"]["activity"]["timestamps"]["end"]==2000);
+     assert(!msg["args"]["activity"].contains("secrets")&&!msg["args"]["activity"].contains("party")&&!msg["args"]["activity"]["timestamps"].contains("start"));
+     assert(discord_presence_payload({},1234,"n2")["args"]["activity"].is_null());
+     assert(std::string(discord_presence_app_id)=="1586491945708949536");
+     const auto frame=discord_ipc_frame(1,"abc");assert(frame.size()==11&&frame[0]==1&&frame[4]==3&&frame[8]=='a'&&frame[10]=='c');
+     assert(discord_ipc_frame(0,std::string(65537,'x')).empty());
+    }
     mod_settings s;s.feature_mask=63;s.input=true;s.minimap=true;s.timer=true;s.splits=true;
     s.fly_scroll=false;s.fly_pitch=false;s.fly_hold=true;s.fly_speed=1725.f;s.race_seconds=900;s.ghost_limit=16;
     s.ghost_model=false;s.ghost_height=false;s.ghost_cards=false;s.ghost_cancel_on_assist=true;s.ghost_opacity=.63f;

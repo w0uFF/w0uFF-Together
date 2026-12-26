@@ -1,0 +1,93 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace wouff {
+// Only game state is exported. Do not include names, account IDs, lobby
+// secrets, paths, player positions or other users' individual telemetry.
+struct discord_run_sample {
+    int world=-1,mode=-1,players=-1,seconds=-1;
+    std::string_view map;
+    bool live=false,resetting=false,finished=false,flying=false,teleported=false;
+    std::optional<double> height;
+    int64_t unix_seconds=0;
+};
+struct discord_activity {
+    std::string details,state;
+    int64_t start=0,end=0;
+    bool operator==(const discord_activity&)const=default;
+};
+inline std::string discord_map_name(std::string_view map){
+    if(map=="L_Game02")return "Original map";
+    if(map=="L_ReturnToHell_P")return "The Corporate Ladder";
+    if(map=="Workshop")return "Workshop map";
+    return "Current map";
+}
+// Original SoloPlay_W / Update Game Mode bytecode: normal=0, beginner=1,
+// lava=2, workshop=4. Native Race enum=5. Unknown values stay unlabeled.
+inline std::string discord_mode_name(int mode){
+    switch(mode){case 0:return "Normal";case 1:return "Beginner";case 2:return "Lava";case 4:return "Workshop";case 5:return "Race";default:return "Game";}
+}
+inline std::string discord_group_name(int mode,int players){
+    if(players<1||players>16)return {};
+    if(mode!=5){
+        if(players==1)return "Solo";if(players==2)return "Duo";if(players==3)return "Trio";if(players==4)return "Squad";
+    }
+    return std::to_string(players)+(players==1?" player":" players");
+}
+class discord_run_tracker {
+    int world_=-1,mode_=-1,previous_seconds_=-1;
+    std::string map_;
+    bool running_=false,assisted_=false,have_peak_=false;
+    double peak_=0;
+    int64_t timestamp_=0;
+    void reset_run(){running_=false;assisted_=false;have_peak_=false;peak_=0;timestamp_=0;previous_seconds_=-1;}
+public:
+    void update(const discord_run_sample& x){
+        if(x.world<0){world_=-1;mode_=-1;map_.clear();reset_run();return;}
+        if(x.world!=world_||x.mode!=mode_||x.map!=map_){world_=x.world;mode_=x.mode;map_=x.map;reset_run();}
+        if(x.resetting)reset_run();
+        const bool race=x.mode==5;
+        const bool live=x.live&&!x.resetting&&!x.finished;
+        if(live&&(!running_||(!race&&previous_seconds_>=0&&x.seconds>=0&&x.seconds<previous_seconds_-2)))reset_run();
+        if(live){
+            running_=true;assisted_|=x.flying||x.teleported;
+            if(x.height&&std::isfinite(*x.height)&&std::abs(*x.height)<=1000000.){
+                if(!have_peak_||*x.height>peak_)peak_=*x.height;
+                have_peak_=true;
+            }
+            if(x.seconds>=0&&x.seconds<=86400&&x.unix_seconds>0){
+                const auto t=race?x.unix_seconds+x.seconds:x.unix_seconds-x.seconds;
+                // Native seconds are quantized. Don't shift Discord's timer
+                // for normal one-second scheduling jitter.
+                if(!timestamp_||std::abs(t-timestamp_)>1)timestamp_=t;
+                previous_seconds_=x.seconds;
+            }
+        }else running_=false;
+    }
+    discord_activity format(const discord_run_sample& x)const{
+        if(x.world<0)return {"Main menu","",0,0};
+        const bool race=x.mode==5,live=x.live&&!x.resetting&&!x.finished;
+        std::string details;
+        if(x.flying)details="[FLYING] ";
+        else if(assisted_)details="[Training] ";
+        details+=discord_map_name(x.map)+" | "+discord_mode_name(x.mode);
+        const auto group=discord_group_name(x.mode,x.players);
+        if(!group.empty())details+=" | "+group;
+        discord_activity a{details,"Waiting to start",0,0};
+        if(x.resetting){a.state="Resetting run";return a;}
+        if(x.finished){a.state="Run finished";return a;}
+        if(!live){if(x.flying)a.state="Training";return a;}
+        if(x.height&&std::isfinite(*x.height)&&std::abs(*x.height)<=1000000.&&have_peak_){
+            a.state=std::to_string(std::llround(*x.height))+" m | Run peak: "+std::to_string(std::llround(peak_))+" m";
+        }else a.state="Height unavailable";
+        if(race)a.end=timestamp_;else a.start=timestamp_;
+        return a;
+    }
+    discord_activity observe(const discord_run_sample& x){update(x);return format(x);}
+};
+}
