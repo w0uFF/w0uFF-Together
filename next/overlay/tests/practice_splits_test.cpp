@@ -56,6 +56,36 @@ int main(){
      assert(!manual_split_import_context(false,true,"L_Game02","L_Game02","L_Game02",true));
      assert(!manual_split_import_context(false,false,"","L_Game02","L_Game02",false));
     }
+    {practice_timer delta;
+     split_plan comparison{"Map",{{"First",split_gate::manual,{},500,1000,950},{"Final",split_gate::manual,{},500,3000,1800}},8};
+     assert(delta.replace_plan(comparison));split_context ctx{1,1,0,0,"Map",true,{0,0,0}};
+     delta.observe(ctx,10000,false,true);
+     auto d=live_split_comparison(delta.view(),500,true);
+     assert(!d.live&&!d.delta_ms&&d.target_gap_ms==-500); // target remaining, not a fictional lead
+     d=live_split_comparison(delta.view(),1100,true);
+     assert(d.live&&d.delta_ms==100&&d.tone==split_pace_tone::behind_losing);
+     delta.observe(ctx,10800,false,true);auto view=delta.view();
+     auto row=completed_split_comparison(view,0);
+     assert(row.delta_ms==-200&&row.best_segment&&row.tone==split_pace_tone::gold);
+     assert(view.plan.segments[0].best_ms==800&&split_reference_best(view,0)==950);
+     d=live_split_comparison(view,1800,true);assert(!d.live&&d.delta_ms==-200&&d.target_gap_ms==-1200);
+     d=live_split_comparison(view,2900,true);assert(d.live&&d.delta_ms==-100&&d.tone==split_pace_tone::ahead_losing);
+     d=live_split_comparison(view,3100,true);assert(d.live&&d.delta_ms==100&&d.tone==split_pace_tone::behind_losing);
+     assert(!live_split_comparison(view,3100,false).live);
+     // Keep the 1s snapshot gap guard satisfied while reaching last split.
+     delta.observe(ctx,11700,false,false);delta.observe(ctx,12600,false,true);view=delta.view();
+     assert(view.state==split_state::complete&&view.plan.segments.back().pb_ms==2600);
+     assert(split_reference_pb(view,1)==3000&&completed_split_comparison(view,1).delta_ms==-400);
+     d=live_split_comparison(view,2600,false);assert(d.personal_best&&d.delta_ms==-400&&d.tone==split_pace_tone::new_pb);
+     delta.reset();view=delta.view();assert(view.comparison_pb.empty()&&split_reference_pb(view,1)==2600);
+     delta.observe(ctx,20000,false,true);assert(split_reference_pb(delta.view(),1)==2600);
+     assert(split_delta_text(-1234)=="-1.23"&&split_delta_text(567)=="+0.57"&&split_delta_text(61000)=="+01:01.000");
+     practice_timer first;auto no_pb=comparison;for(auto& x:no_pb.segments){x.pb_ms=-1;x.best_ms=-1;}
+     assert(first.replace_plan(no_pb));first.observe(ctx,30000,false,true);assert(!live_split_comparison(first.view(),500,true).delta_ms);
+     first.observe(ctx,30500,false,true);assert(completed_split_comparison(first.view(),0).best_segment);
+     first.observe(ctx,31000,false,true);auto new_first=live_split_comparison(first.view(),1000,false);
+     assert(new_first.first_pb&&new_first.personal_best&&!new_first.delta_ms);
+    }
     wouff::basic_timer_view timer{wouff::basic_timer_phase::running,1000,true,1,-1};
     assert(wouff::basic_timer_display(timer,10000,10040).elapsed_ms==1040);
     auto delayed=wouff::basic_timer_display(timer,10000,11000);assert(delayed.stale&&delayed.elapsed_ms==1000);

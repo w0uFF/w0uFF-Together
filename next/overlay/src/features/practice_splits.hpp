@@ -39,6 +39,7 @@ struct split_view {
     int64_t elapsed_ms=0;
     int observed_igt_s=-1;
     uint64_t revision=0,completion_revision=0;
+    std::vector<int64_t> comparison_pb,comparison_best; // frozen at attempt start
 };
 inline bool valid_split_map(std::string_view s){
     return !s.empty()&&s.size()<=96&&std::all_of(s.begin(),s.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'||c=='-';});
@@ -168,6 +169,92 @@ inline std::string split_time_text(int64_t ms,bool xml=false){
     out<<std::setw(2)<<m<<':'<<std::setw(2)<<sec<<'.'<<std::setw(3)<<frac;
     return out.str();
 }
+// Keep comparisons tied to the PB that existed when the attempt began.
+// Updating a PB on completion must not erase the winning deltas.
+inline int64_t split_reference_pb(const split_view& v,size_t i){
+    if(i>=v.plan.segments.size())return -1;
+    return v.comparison_pb.size()==v.plan.segments.size()?v.comparison_pb[i]:v.plan.segments[i].pb_ms;
+}
+inline int64_t split_reference_best(const split_view& v,size_t i){
+    if(i>=v.plan.segments.size())return -1;
+    return v.comparison_best.size()==v.plan.segments.size()?v.comparison_best[i]:v.plan.segments[i].best_ms;
+}
+enum class split_pace_tone {neutral,ahead_gaining,ahead_losing,behind_gaining,behind_losing,gold,new_pb};
+inline split_pace_tone split_delta_tone(int64_t delta,std::optional<int64_t> previous={}){
+    if(delta==0)return split_pace_tone::neutral;
+    if(delta<0)return previous&&delta>*previous?split_pace_tone::ahead_losing:split_pace_tone::ahead_gaining;
+    return previous&&delta<*previous?split_pace_tone::behind_gaining:split_pace_tone::behind_losing;
+}
+struct split_row_comparison{
+    std::optional<int64_t> delta_ms;
+    split_pace_tone tone=split_pace_tone::neutral;
+    bool best_segment=false;
+};
+inline split_row_comparison completed_split_comparison(const split_view& v,size_t i){
+    split_row_comparison result;
+    if(i>=v.current.size()||i>=v.plan.segments.size())return result;
+    const auto pb=split_reference_pb(v,i);
+    if(pb>=0){
+        result.delta_ms=v.current[i]-pb;
+        const auto prev_pb=i?split_reference_pb(v,i-1):0;
+        const std::optional<int64_t> previous=prev_pb>=0?std::optional<int64_t>{(i?v.current[i-1]:0)-prev_pb}:std::nullopt;
+        result.tone=split_delta_tone(*result.delta_ms,previous);
+    }
+    const auto best=split_reference_best(v,i),duration=v.current[i]-(i?v.current[i-1]:0);
+    // Gold only for a valid recorded segment beating the pre-attempt best.
+    result.best_segment=duration>=0&&v.comparison_best.size()==v.plan.segments.size()&&(best<0||duration<best);
+    if(result.best_segment)result.tone=split_pace_tone::gold;
+    return result;
+}
+struct split_live_comparison{
+    std::optional<int64_t> delta_ms;      // last confirmed or live cumulative difference
+    std::optional<int64_t> target_gap_ms; // clock minus next PB target, not spatial progress
+    split_pace_tone tone=split_pace_tone::neutral;
+    bool live=false,personal_best=false,first_pb=false;
+};
+// Between gates we cannot measure spatial progress from .lss alone. Hold
+// the last confirmed split delta until the running segment is losing time
+// against the matching PB segment, or the next cumulative PB is exceeded.
+inline split_live_comparison live_split_comparison(const split_view& v,int64_t elapsed,bool clock_running){
+    split_live_comparison result;
+    const auto n=v.plan.segments.size(),done=v.current.size();
+    if(!n||done>n)return result;
+    std::optional<int64_t> previous;
+    if(done){
+        const auto pb=split_reference_pb(v,done-1);
+        if(pb>=0){previous=v.current.back()-pb;result.delta_ms=previous;
+            std::optional<int64_t> prior;
+            if(done>1&&split_reference_pb(v,done-2)>=0)prior=v.current[done-2]-split_reference_pb(v,done-2);
+            result.tone=split_delta_tone(*previous,prior);
+        }
+    }
+    if(v.state==split_state::complete&&done==n&&v.comparison_pb.size()==n){
+        const auto old=split_reference_pb(v,n-1);
+        result.first_pb=old<0;result.personal_best=result.first_pb||v.current.back()<old;
+        if(result.personal_best)result.tone=split_pace_tone::new_pb;
+        return result;
+    }
+    if(!clock_running||v.state!=split_state::running||done>=n)return result;
+    const auto target=split_reference_pb(v,done);
+    if(target<0)return result;
+    // Render snapshots can lag a newly committed split by one frame.
+    if(done)elapsed=std::max(elapsed,v.current.back());
+    if(elapsed<0||elapsed>split_max_ms)return result;
+    const auto gap=elapsed-target;
+    result.target_gap_ms=gap;
+    if(gap>0||gap>previous.value_or(0)){
+        result.delta_ms=gap;result.live=true;
+        result.tone=split_delta_tone(gap,previous.value_or(0));
+    }
+    return result;
+}
+inline std::string split_delta_text(int64_t ms){
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<(ms<0?'-':'+');const auto magnitude=ms<0?-ms:ms;
+    if(magnitude>=60000)out<<split_time_text(magnitude);
+    else out<<std::fixed<<std::setprecision(2)<<magnitude/1000.;
+    return out.str();
+}
 inline std::string xml_escape_split(std::string_view s){
     std::string out;for(char c:s){switch(c){case '&':out+="&amp;";break;case '<':out+="&lt;";break;case '>':out+="&gt;";break;case '"':out+="&quot;";break;case '\'':out+="&apos;";break;default:out+=c;}}
     return out;
@@ -209,7 +296,7 @@ class practice_timer {
     }
     int64_t elapsed_=0;
     int observed_igt_=-1;
-    std::vector<int64_t> current_;
+    std::vector<int64_t> current_,comparison_pb_,comparison_best_;
     static bool valid(const split_context& c){return c.allowed&&c.world>=0&&c.pawn>=0&&c.mode>=0&&c.mode<=5&&valid_split_map(c.map)&&valid_split_point(c.position);}
     bool same(const split_context& c)const{return valid(c)&&c.world==identity_.world&&c.pawn==identity_.pawn&&c.mode==identity_.mode&&c.map==identity_.map;}
     bool active()const{return state_==split_state::armed||state_==split_state::running;}
@@ -220,9 +307,10 @@ class practice_timer {
         if(map_drafts_.size()>=64)return false;
         map_drafts_.push_back(plan_);return true;
     }
-    void install_plan(split_plan plan){plan_=std::move(plan);state_=split_state::idle;current_.clear();elapsed_=0;++revision_;}
+    void clear_attempt(){current_.clear();comparison_pb_.clear();comparison_best_.clear();elapsed_=0;}
+    void install_plan(split_plan plan){plan_=std::move(plan);state_=split_state::idle;clear_attempt();++revision_;}
     void clear_comparisons(){for(auto& s:plan_.segments){s.pb_ms=-1;s.best_ms=-1;}plan_.attempts=0;++revision_;}
-    void start_now(uint64_t now,const split_point& p){state_=split_state::running;start_=last_=now;elapsed_=0;current_.clear();previous_=p;if(plan_.attempts<10000000)++plan_.attempts;++revision_;publish_timing();}
+    void start_now(uint64_t now,const split_point& p){state_=split_state::running;start_=last_=now;clear_attempt();previous_=p;for(const auto& segment:plan_.segments){comparison_pb_.push_back(segment.pb_ms);comparison_best_.push_back(segment.best_ms);}if(plan_.attempts<10000000)++plan_.attempts;++revision_;publish_timing();}
     void split_now(){
         if(state_!=split_state::running||current_.size()>=plan_.segments.size())return;
         auto& next=plan_.segments[current_.size()];
@@ -239,7 +327,7 @@ class practice_timer {
 public:
     void set_auto_save(bool enabled){std::lock_guard lock(mutex_);auto_save_=enabled;if(!enabled)pending_timing_.clear();}
     std::vector<split_timing_update> take_timing_updates(){std::lock_guard lock(mutex_);std::vector<split_timing_update> result;result.swap(pending_timing_);return result;}
-    split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_,completion_revision_};}
+    split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_,completion_revision_,comparison_pb_,comparison_best_};}
     std::optional<uint64_t> completed_elapsed() const {std::lock_guard lock(mutex_);if(state_!=split_state::complete)return {};return static_cast<uint64_t>(elapsed_);}
     std::optional<std::pair<split_plan,uint64_t>> completed_plan() const {std::lock_guard lock(mutex_);if(!latest_completed_)return {};return std::pair{*latest_completed_,completion_revision_};}
     // Both the lobby editor and gameplay select from one synchronized draft
@@ -271,27 +359,27 @@ public:
     bool add_segment(std::string map,practice_segment item){
         std::lock_guard lock(mutex_);if(active()||!valid_split_map(map)||!valid_segment(item)||plan_.segments.size()>=split_max_segments)return false;
         if(!plan_.map.empty()&&plan_.map!=map)return false;
-        plan_.map=std::move(map);plan_.segments.push_back(std::move(item));clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
+        plan_.map=std::move(map);plan_.segments.push_back(std::move(item));clear_comparisons();state_=split_state::idle;clear_attempt();return true;
     }
     bool edit_segment(size_t index,practice_segment item){
         std::lock_guard lock(mutex_);if(active()||index>=plan_.segments.size()||!valid_segment(item))return false;
-        plan_.segments[index]=std::move(item);clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
+        plan_.segments[index]=std::move(item);clear_comparisons();state_=split_state::idle;clear_attempt();return true;
     }
     bool remove_segment(size_t index){
         std::lock_guard lock(mutex_);if(active()||index>=plan_.segments.size())return false;
-        plan_.segments.erase(plan_.segments.begin()+static_cast<std::ptrdiff_t>(index));clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
+        plan_.segments.erase(plan_.segments.begin()+static_cast<std::ptrdiff_t>(index));clear_comparisons();state_=split_state::idle;clear_attempt();return true;
     }
     bool move_segment(size_t index,int direction){
         std::lock_guard lock(mutex_);
         if(active()||index>=plan_.segments.size()||(direction!=-1&&direction!=1))return false;
         if((direction<0&&index==0)||(direction>0&&index+1>=plan_.segments.size()))return false;
         const auto next=static_cast<size_t>(static_cast<std::ptrdiff_t>(index)+direction);
-        std::swap(plan_.segments[index],plan_.segments[next]);clear_comparisons();state_=split_state::idle;current_.clear();elapsed_=0;return true;
+        std::swap(plan_.segments[index],plan_.segments[next]);clear_comparisons();state_=split_state::idle;clear_attempt();return true;
     }
-    bool clear_plan(){std::lock_guard lock(mutex_);if(active())return false;plan_.segments.clear();plan_.attempts=0;state_=split_state::idle;current_.clear();elapsed_=0;++revision_;return true;}
+    bool clear_plan(){std::lock_guard lock(mutex_);if(active())return false;plan_.segments.clear();plan_.attempts=0;state_=split_state::idle;clear_attempt();++revision_;return true;}
     bool arm(const split_context& ctx){
         std::lock_guard lock(mutex_);if(active()||!valid(ctx)||!valid_split_plan(plan_)||plan_.map!=ctx.map)return false;
-        identity_=ctx;state_=split_state::armed;elapsed_=0;current_.clear();return true;
+        identity_=ctx;state_=split_state::armed;clear_attempt();return true;
     }
     // A native stopwatch start is authoritative even if the pawn appears one
     // snapshot later. Match its monotonic origin, without inventing passed gates.
@@ -299,7 +387,7 @@ public:
         std::lock_guard lock(mutex_);if(!valid(ctx)||!valid_split_plan(plan_)||plan_.map!=ctx.map||elapsed>now||elapsed>static_cast<uint64_t>(split_max_ms))return false;
         identity_=ctx;start_now(now-elapsed,ctx.position);last_=now;elapsed_=static_cast<int64_t>(elapsed);return true;
     }
-    void reset(){std::lock_guard lock(mutex_);state_=split_state::idle;elapsed_=0;current_.clear();}
+    void reset(){std::lock_guard lock(mutex_);state_=split_state::idle;clear_attempt();}
     void cancel(){std::lock_guard lock(mutex_);if(active())state_=split_state::cancelled;observed_igt_=-1;}
     // manual_action begins an armed/idle practice attempt or marks the next split.
     // Movement arms the timer without requiring the menu to be clicked mid-run.

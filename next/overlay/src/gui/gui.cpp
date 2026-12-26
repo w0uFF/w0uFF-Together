@@ -87,8 +87,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-75";
-    static constexpr char wouff_display_build[]="0.9.1-beta.17";
+    static constexpr char wouff_build_id[]="DEV-36-76";
+    static constexpr char wouff_display_build[]="0.9.1-beta.18";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -4629,6 +4629,25 @@ static void snapshot_body()
             ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
         }
     }
+    static ImU32 split_pace_color(wouff::split_pace_tone tone){
+        using T=wouff::split_pace_tone;
+        switch(tone){
+            case T::ahead_gaining:return IM_COL32(88,230,145,255);
+            case T::ahead_losing:return IM_COL32(141,191,119,255);
+            case T::behind_gaining:return IM_COL32(235,162,150,255);
+            case T::behind_losing:return IM_COL32(255,99,110,255);
+            case T::gold:return IM_COL32(255,201,87,255);
+            case T::new_pb:return IM_COL32(83,190,255,255);
+            default:return IM_COL32(205,219,235,255);
+        }
+    }
+    static std::string split_comparison_label(const wouff::split_live_comparison& pace){
+        if(pace.first_pb)return "FIRST PB";
+        if(pace.personal_best)return "NEW PB "+(pace.delta_ms?wouff::split_delta_text(*pace.delta_ms):std::string{});
+        if(pace.delta_ms)return std::string(pace.live?"LIVE vs PB ":"Last split vs PB ")+wouff::split_delta_text(*pace.delta_ms);
+        if(pace.target_gap_ms)return "Next PB target";
+        return "No PB comparison yet";
+    }
     static void draw_speedrun_controls(const game_snapshot_t& snapshot,unsigned menu_key,HWND owner){
         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"SPEEDRUN");
         bool enabled=g_speedrun_enabled.load();
@@ -4642,9 +4661,16 @@ static void snapshot_body()
         // The timer is the first thing the player sees. The native start is
         // still automatic; the explicit actions are only manual overrides.
         ImGui::SeparatorText("Run controls");
-        const auto time=wouff::split_time_text(static_cast<int64_t>(basic.elapsed_ms));
-        ImGui::TextColored(running?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.80f,.85f,.94f,1.f),
+        
+        const auto clock=wouff::basic_timer_display(basic,snapshot.basic_timer_sample_ms,::GetTickCount64());
+        const auto time=wouff::split_time_text(static_cast<int64_t>(clock.elapsed_ms));
+        const auto live_pace=advanced?wouff::live_split_comparison(view,static_cast<int64_t>(clock.elapsed_ms),running):wouff::split_live_comparison{};
+        ImGui::TextColored(advanced&&view.state!=wouff::split_state::idle?ImGui::ColorConvertU32ToFloat4(split_pace_color(live_pace.tone)):running?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.80f,.85f,.94f,1.f),
             "%s  |  %s",time.c_str(),!enabled?"DISABLED":running?"RUNNING":basic.phase==wouff::basic_timer_phase::stopped?"STOPPED":"READY");
+        if(advanced&&(live_pace.delta_ms||live_pace.target_gap_ms||live_pace.personal_best)){
+            ImGui::SameLine();ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(split_pace_color(live_pace.tone)),"%s",split_comparison_label(live_pace).c_str());
+            if(live_pace.target_gap_ms)ImGui::Text("Next PB target %s: %s",*live_pace.target_gap_ms<0?"in":"over",wouff::split_delta_text(*live_pace.target_gap_ms<0?-*live_pace.target_gap_ms:*live_pace.target_gap_ms).substr(1).c_str());
+        }
         if(basic.observed_countdown_s>=0)ImGui::Text("Race remaining: %d:%02d",basic.observed_countdown_s/60,basic.observed_countdown_s%60);
         else if(basic.observed_igt_s>=0)ImGui::Text("Native game time: %d s",basic.observed_igt_s);
         const bool can_start=enabled&&!running&&snapshot.split_native_running;
@@ -4765,18 +4791,23 @@ static void snapshot_body()
                 wouff::split_time_text(view.plan.segments.back().pb_ms).c_str(),wouff::split_time_text(all_best?sum_best:-1).c_str());
             const float table_height=ImGui::GetTextLineHeightWithSpacing()*static_cast<float>(std::min<size_t>(view.plan.segments.size()+2,10));
             if(ImGui::BeginTable("practice_split_table",5,ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_RowBg|ImGuiTableFlags_ScrollY,ImVec2(0,table_height))){
-                ImGui::TableSetupColumn("Split");ImGui::TableSetupColumn("Current");ImGui::TableSetupColumn("PB");ImGui::TableSetupColumn("Delta");ImGui::TableSetupColumn("Best seg.");
+                ImGui::TableSetupColumn("Split");ImGui::TableSetupColumn("Current");ImGui::TableSetupColumn("Ref. PB");ImGui::TableSetupColumn("Delta");ImGui::TableSetupColumn("Best seg.");
                 ImGui::TableSetupScrollFreeze(0,1);ImGui::TableHeadersRow();
                 for(size_t i=0;i<view.plan.segments.size();++i){
                     const auto& segment=view.plan.segments[i];ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
                     const bool next=running&&i==view.current.size();
                     if(next)ImGui::TextColored(ImVec4(1.f,.84f,.53f,1.f),"%s",segment.name.c_str());else ImGui::TextUnformatted(segment.name.c_str());
                     const bool done=i<view.current.size();ImGui::TableSetColumnIndex(1);ImGui::TextUnformatted(wouff::split_time_text(done?view.current[i]:-1).c_str());
-                    ImGui::TableSetColumnIndex(2);ImGui::TextUnformatted(wouff::split_time_text(segment.pb_ms).c_str());
+                    ImGui::TableSetColumnIndex(2);ImGui::TextUnformatted(wouff::split_time_text(wouff::split_reference_pb(view,i)).c_str());
+                    const auto row=wouff::completed_split_comparison(view,i);
                     ImGui::TableSetColumnIndex(3);
-                    if(done&&segment.pb_ms>=0){const auto gap=view.current[i]-segment.pb_ms;ImGui::TextColored(gap<=0?ImVec4(.43f,.88f,.67f,1.f):ImVec4(1.f,.53f,.53f,1.f),"%+.2f",gap/1000.);}
+                    if(done&&row.delta_ms)ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(split_pace_color(row.tone)),"%s",wouff::split_delta_text(*row.delta_ms).c_str());
+                    else if(next&&live_pace.live&&live_pace.delta_ms)ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(split_pace_color(live_pace.tone)),"%s live",wouff::split_delta_text(*live_pace.delta_ms).c_str());
+                    else if(done&&row.best_segment)ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(split_pace_color(row.tone)),"Gold");
                     else ImGui::TextDisabled("-");
-                    ImGui::TableSetColumnIndex(4);ImGui::TextUnformatted(wouff::split_time_text(segment.best_ms).c_str());
+                    ImGui::TableSetColumnIndex(4);
+                    if(row.best_segment)ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(split_pace_color(row.tone)),"%s",wouff::split_time_text(segment.best_ms).c_str());
+                    else ImGui::TextUnformatted(wouff::split_time_text(segment.best_ms).c_str());
                 }
                 ImGui::EndTable();
             }
@@ -4836,23 +4867,43 @@ static void snapshot_body()
     static void draw_speedrun_hud(const game_snapshot_t& snapshot){
         if(!g_speedrun_enabled.load())return;
         const auto view=g_speedrun_splits_enabled.load()?g_practice_timer.view():wouff::split_view{};
-        if(!g_speedrun_enabled.load())return;
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<390||display.y<400)return;
-        const bool show_splits=g_speedrun_splits_enabled.load()&&((snapshot.split_eligible&&view.plan.map==snapshot.split_map)||(!snapshot.split_map[0]&&snapshot.basic_timer.phase==wouff::basic_timer_phase::stopped&&!view.current.empty()));
+        const bool show_splits=g_speedrun_splits_enabled.load()&&!view.plan.segments.empty()&&
+            ((snapshot.split_eligible&&view.plan.map==snapshot.split_map)||(!snapshot.split_map[0]&&snapshot.basic_timer.phase==wouff::basic_timer_phase::stopped&&!view.current.empty()));
         const size_t first=show_splits&&view.current.size()>2?view.current.size()-2:0;
         const size_t last=show_splits?std::min(first+5,view.plan.segments.size()):0;
-        const float h=82.f+23.f*static_cast<float>(last-first);
+        const float width=show_splits?336.f:310.f;
+        const float rows_y=show_splits?102.f:80.f;
+        const float h=rows_y+2.f+23.f*static_cast<float>(last-first);
         ImDrawList* draw=nullptr;
-        const ImVec2 origin=draggable_hud("##timer_hud_drag",display,310.f,h,{20.f,155.f},timer_hud_placement,&draw),bottom{origin.x+310.f,origin.y+h};
+        const ImVec2 origin=draggable_hud("##timer_hud_drag",display,width,h,{20.f,155.f},timer_hud_placement,&draw),bottom{origin.x+width,origin.y+h};
         if(!draw)return;
         draw->AddRectFilled(origin,bottom,IM_COL32(13,20,30,225),8.f);
         draw->AddRect(origin,bottom,IM_COL32(88,108,140,200),8.f);
         draw->PushClipRect(origin,bottom,true);
+        const auto right_text=[&](float x,float y,ImU32 colour,const std::string& value,float left){
+            const auto text_width=ImGui::CalcTextSize(value.c_str()).x;
+            draw->PushClipRect({origin.x+left,y},{origin.x+x,y+22},true);
+            draw->AddText({origin.x+x-text_width,y},colour,value.c_str());draw->PopClipRect();
+        };
         draw->AddText(ImVec2{origin.x+12,origin.y+7},IM_COL32(211,224,242,255),"PRACTICE TIMER / RTA");
         const auto display_clock=wouff::basic_timer_display(snapshot.basic_timer,snapshot.basic_timer_sample_ms,::GetTickCount64());
         const auto current=wouff::split_time_text(static_cast<int64_t>(display_clock.elapsed_ms));
-        draw->AddText(ImGui::GetFont(),26,ImVec2{origin.x+12,origin.y+27},IM_COL32(104,224,182,255),current.c_str());
+        const bool running=snapshot.basic_timer.phase==wouff::basic_timer_phase::running;
+        const auto pace=show_splits?wouff::live_split_comparison(view,static_cast<int64_t>(display_clock.elapsed_ms),running):wouff::split_live_comparison{};
+        const auto timer_color=show_splits?split_pace_color(pace.tone):IM_COL32(104,224,182,255);
+        draw->AddText(ImGui::GetFont(),26,ImVec2{origin.x+12,origin.y+27},timer_color,current.c_str());
+        if(show_splits){
+            const auto label=pace.personal_best?split_comparison_label(pace):
+                pace.delta_ms?std::string(pace.live?"LIVE PB ":"Last PB ")+wouff::split_delta_text(*pace.delta_ms):
+                pace.target_gap_ms?std::string("Next PB target"):std::string("No PB comparison yet");
+            const auto target=pace.target_gap_ms?std::string(*pace.target_gap_ms<0?"Target in ":"Target over ")+wouff::split_delta_text(*pace.target_gap_ms<0?-*pace.target_gap_ms:*pace.target_gap_ms).substr(1):std::string{};
+            const float target_left=target.empty()?width-12:std::max(160.f,width-12-ImGui::CalcTextSize(target.c_str()).x-8.f);
+            draw->PushClipRect({origin.x+12,origin.y+79},{origin.x+target_left,origin.y+101},true);
+            draw->AddText({origin.x+12,origin.y+79},split_pace_color(pace.tone),label.c_str());draw->PopClipRect();
+            if(!target.empty())right_text(width-12,origin.y+79,IM_COL32(169,185,208,255),target,target_left);
+        }
         char igt[96]{};
         if(display_clock.stale)std::snprintf(igt,sizeof(igt),"Game data delayed - last confirmed time");
         else if(snapshot.basic_timer.observed_countdown_s>=0&&snapshot.basic_timer.phase!=wouff::basic_timer_phase::waiting)
@@ -4864,18 +4915,18 @@ static void snapshot_body()
         else std::snprintf(igt,sizeof(igt),"RTA clock - IGT unavailable");
         draw->AddText(ImVec2{origin.x+12,origin.y+58},IM_COL32(157,175,196,255),igt);
         for(size_t i=first;i<last;++i){
-            const auto& segment=view.plan.segments[i];const float y=origin.y+80.f+23.f*static_cast<float>(i-first);
+            const auto& segment=view.plan.segments[i];const float y=origin.y+rows_y+23.f*static_cast<float>(i-first);
             const bool done=i<view.current.size(),next=i==view.current.size()&&split_running(view.state);
-            const ImU32 colour=next?IM_COL32(255,215,136,255):IM_COL32(205,219,235,255);
-            draw->PushClipRect(ImVec2{origin.x+12,y},ImVec2{origin.x+173,y+22},true);
+            const auto row=wouff::completed_split_comparison(view,i);
+            const ImU32 colour=next?IM_COL32(255,215,136,255):row.best_segment?split_pace_color(row.tone):IM_COL32(205,219,235,255);
+            if(next)draw->AddRectFilled({origin.x+5,y-2},{bottom.x-5,y+20},IM_COL32(44,55,72,180),3.f);
+            draw->PushClipRect(ImVec2{origin.x+12,y},ImVec2{origin.x+156,y+22},true);
             draw->AddText(ImVec2{origin.x+12,y},colour,segment.name.c_str());draw->PopClipRect();
-            const auto time=wouff::split_time_text(done?view.current[i]:segment.pb_ms);
-            draw->AddText(ImVec2{origin.x+175,y},colour,time.c_str());
-            if(done&&segment.pb_ms>=0){
-                const auto delta=view.current[i]-segment.pb_ms;char gap[32]{};
-                std::snprintf(gap,sizeof(gap),"%+.1f",delta/1000.);
-                draw->AddText(ImVec2{origin.x+257,y},delta<=0?IM_COL32(111,224,162,255):IM_COL32(255,136,136,255),gap);
-            }
+            const auto time=wouff::split_time_text(done?view.current[i]:wouff::split_reference_pb(view,i));
+            right_text(249.f,y,colour,time,156.f);
+            if(done&&row.delta_ms)right_text(width-12,y,split_pace_color(row.tone),wouff::split_delta_text(*row.delta_ms),252.f);
+            else if(done&&row.best_segment)right_text(width-12,y,split_pace_color(row.tone),"GOLD",252.f);
+            else if(next&&pace.live&&pace.delta_ms)right_text(width-12,y,split_pace_color(pace.tone),wouff::split_delta_text(*pace.delta_ms),252.f);
         }
         draw->PopClipRect();
     }
