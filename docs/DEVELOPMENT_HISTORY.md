@@ -2,6 +2,12 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.2-beta.11 — AutoSplit controls
+
+- Place Enable AutoSplit beside Enable timer and Enable splits. The runtime control disables automatic checkpoints and native finish while preserving manual splits, existing timing history, and configured routes. Defaults on; persists in profiles.
+- Keep separate Match automatic gates on import control to preserve file import behavior.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951281) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021952090) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951951) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951283) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-89). In-game test required before Public.
+
 ## 0.9.2-beta.10 — Combined Dev launcher, ghost sliders and Lava Retry
 
 - Add opt-in Dev/Public launcher channels, Public by default, with persisted selection and no automatic downgrade.

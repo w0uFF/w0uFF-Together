@@ -77,3 +77,6 @@ DEV-36-85	27499314	d33ffeb86031fc48381f1bead7d09160ef908b7b84f9542a1734262018199
 # WOUFF_PUBLIC_VERSION	DEV-36-88	0.9.2-beta.10
 # WOUFF_UPDATE_SUMMARY	DEV-36-88	Release channel selector (Public default, Dev opt-in). | Ghost slider fix and one simultaneous cap. | Lava Retry full reset, AutoSplit label.
 DEV-36-88	27499314	d90209fd69e5242cdcadc415762a85663581225ce18732d2949c6406c4448529	a24e51be1943c1179881e31858cdafb59d6fc2741c9b7069381d1295d3e4fe48	2887045
+# WOUFF_PUBLIC_VERSION	DEV-36-89	0.9.2-beta.11
+# WOUFF_UPDATE_SUMMARY	DEV-36-89	AutoSplit beside Timer and Splits, now a genuine automatic gate toggle. | Manual split remains available; settings persist.
+DEV-36-89	27499314	117f425e16618d9b29171b403b647ffe368784fe819a4eed0f2414483302f5f4	8a8d557ba01650c811dbd8cb904123617c98dcc1a08c60a51045b9e1e70d94cf	2887754
