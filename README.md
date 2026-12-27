@@ -49,7 +49,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ## Features
 
-**Dev beta: [0.9.2-beta.19](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-97).** The mod menu captures mouse clicks and scrolling. Settings cards use one main page scroll; timer controls fit on one row when space allows. Includes beta.18 compact ON/OFF controls, Fly speed slider, Race presets (15/30/60/120 minutes), enabled-feature summary, Full map reload in Settings and 24-hour Ghost Trash. Public remains beta.17.
+**Dev beta: [0.9.2-beta.20](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-98).** RTA-only LiveSplit plans show RTA comparisons; IGT stays the main timer. Live RTA deltas require an observed native start. Includes a dedicated Ghost Library, background Ghost import, direct Player Guide and Troubleshooting links, responsive settings, aligned state controls, and a startup-video skip request (ON by default; game behavior pending verification). Discord shows the map name on its own line. Public remains beta.17.
 
 Click any dashboard tile to open its settings. Each category shows its main controls first, with **Advanced settings** for more options. The Windows build and installer passed automated tests; in-game verification of the new timer and dashboard is pending.
 
