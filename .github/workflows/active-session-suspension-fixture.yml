@@ -1,0 +1,24 @@
+name: Active session suspension fixtures
+on:
+  push:
+    branches:
+      - dev/stable-master-dashboard-layout
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Compile policy and archive entrypoints
+        shell: cmd
+        run: |
+          cl /EHsc /std:c++20 /W4 /I next\overlay\src next\overlay\tests\session_master_policy_test.cpp /Fe:master_test.exe
+          if errorlevel 1 exit /b 1
+          master_test.exe
+          if errorlevel 1 exit /b 1
+          cl /EHsc /std:c++20 /W4 /I next\overlay\src next\overlay\tests\ghost_session_test.cpp /Fe:ghost_test.exe
+          if errorlevel 1 exit /b 1
+          ghost_test.exe
+          if errorlevel 1 exit /b 1
+          echo ACTIVE_SESSION_SUSPENSION_PASS
