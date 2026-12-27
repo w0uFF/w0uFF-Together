@@ -24,7 +24,7 @@ jobs:
           $race=$gui.Substring($raceStart,$hudStart-$raceStart)
           if($race.Contains('race_hud_placement') -or $race.Contains('g_race_height_enabled') -or $race.Contains('studio_pair(')){throw 'Race still contains HUD controls or redundant paired panel'}
           if(-not $race.Contains('draw_race_custom_minutes()') -or -not $race.Contains('studio_race_presets') -or -not $race.Contains('Race rules: private host')){throw 'Race duration or rules lost'}
-          if([regex]::Matches($gui,'draw_hud_placement_controls\("Customize height minimap placement",race_hud_placement\)').Count -ne 1){throw 'HUD minimap placement is not unique'}
+          if([regex]::Matches($gui,'&race_hud_placement').Count -ne 1 -or -not $gui.Contains('draw_enabled_hud_placement();')){throw 'HUD minimap placement is not unique'}
           if(-not $gui.Contains('tile("Height minimap","Show Race height",g_race_height_enabled.load()') -or -not $gui.Contains('if(studio.page!=P::race&&studio.page!=P::ghosts')){throw 'HUD toggle missing or Race advanced dropdown not excluded'}
       - name: Verify unchanged summary layout and violet profile styling
         shell: powershell
@@ -34,4 +34,8 @@ jobs:
           cl /EHsc /std:c++20 /W4 /WX /I next\overlay\src next\overlay\tests\dashboard_tile_summary_test.cpp /Fe:tile_summary_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\tile_summary_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cl /EHsc /std:c++20 /W4 /I next\overlay\src next\overlay\tests\hud_placement_test.cpp /Fe:hud_placement_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\hud_placement_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
