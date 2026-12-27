@@ -13,10 +13,10 @@ int main(){
     assert(a.state=="Beginner \xC2\xB7 Solo | 100m (Peak 100m)"&&a.start==980);
     x.teleported=true;x.height=200.;
     a=tracker.observe(x);
-    assert(a.state=="[Training] \xC2\xB7 Beginner \xC2\xB7 Solo | 200m (Peak 200m)");
+    assert(a.state=="[Training] \xC2\xB7 Beginner \xC2\xB7 Solo | 200m (Peak 200m)"&&a.start==980);
     x.flying=true;x.teleported=false;x.height=250.;
     a=tracker.observe(x);
-    assert(a.state=="[FLYING] \xC2\xB7 Beginner \xC2\xB7 Solo | 250m (Peak 250m)");
+    assert(a.state=="[FLYING] \xC2\xB7 Beginner \xC2\xB7 Solo | 250m (Peak 250m)"&&a.start==980);
     x.flying=false;x.height=150.;
     a=tracker.observe(x);
     assert(a.state=="[Training] \xC2\xB7 Beginner \xC2\xB7 Solo | 150m (Peak 250m)");
@@ -36,7 +36,7 @@ int main(){
     auto wing=wing_tracker.observe(w);
     assert(wing.state=="Beginner \xC2\xB7 Solo | 100m (Peak 100m)");
     w.gameplay_wings=true;wing=wing_tracker.observe(w);
-    assert(wing.state=="[Wings] \xC2\xB7 Beginner \xC2\xB7 Solo | 100m (Peak 100m)");
+    assert(wing.state=="[Wings] \xC2\xB7 Beginner \xC2\xB7 Solo | 100m (Peak 100m)"&&wing.start==980);
     w.teleported=true;wing=wing_tracker.observe(w);
     assert(wing.state.starts_with("[Training] \xC2\xB7 [Wings] \xC2\xB7 Beginner \xC2\xB7 Solo"));
     w.teleported=false;w.flying=true;wing=wing_tracker.observe(w);
