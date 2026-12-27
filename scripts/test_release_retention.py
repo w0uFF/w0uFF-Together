@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch, MagicMock
-from release_retention import plan, parse_manifest, prove_legacy_selection, verify_row, verified_asset, stable_release, upload_verified, legacy_selector_verified, rewrite_history, LEGACY_SELECTORS, ARCHIVE_URL
+from release_retention import plan, parse_manifest, prove_legacy_selection, verify_row, verified_asset, stable_release, upload_verified, legacy_selector_verified, rewrite_history, require_enable_marker, apply_retention, LEGACY_SELECTORS, ARCHIVE_URL, ENABLE_MARKER
 
 def tag(n): return "dev-36-"+str(n)
 def row(n,steam=1):
@@ -112,6 +112,22 @@ class Retention(unittest.TestCase):
         self.assertIn("/releases/download/dev-36-1/file.exe",updated)
     def test_manifest_line_limit(self):
         with self.assertRaises(ValueError): parse_manifest(manifest(row(1))+"# historical\n"*257)
+    def test_enable_marker_requires_exact_content(self):
+        for text in ("", "DISABLED\n", ENABLE_MARKER.rstrip(), ENABLE_MARKER+"\n"):
+            with patch("release_retention.read_text",return_value=text):
+                with self.assertRaises(ValueError): require_enable_marker("main-sha")
+        with patch("release_retention.read_text",return_value=ENABLE_MARKER):
+            require_enable_marker("main-sha")
+    def test_stale_plan_never_locks_or_deletes(self):
+        with patch("release_retention.live_snapshot",return_value=({"main":"new"},None,None,None,None)), patch("release_retention.take_lock") as lock, patch("release_retention.gh") as gh:
+            with self.assertRaises(ValueError): apply_retention([],expected_main="old")
+            lock.assert_not_called()
+            gh.assert_not_called()
+    def test_disabled_gate_never_locks_or_deletes(self):
+        with patch("release_retention.live_snapshot",return_value=({"main":"new"},None,None,None,None)), patch("release_retention.read_text",return_value="DISABLED\n"), patch("release_retention.take_lock") as lock, patch("release_retention.gh") as gh:
+            with self.assertRaises(ValueError): apply_retention([],expected_main="new")
+            lock.assert_not_called()
+            gh.assert_not_called()
     def test_draft_never_archived(self):
         self.releases[1]["draft"]=True
         p=plan(self.releases,self.refs,self.manifests,set())

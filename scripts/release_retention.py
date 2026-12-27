@@ -19,6 +19,8 @@ ARCHIVE_BRANCH = "archive/release-history"
 LOCK_BRANCH = "maintenance/release-retention-lock"
 LEGACY_PATH = "next/overlay/profile/v4/SteamProfileLauncher.cs"
 POLICY_GROUP = "wouff-release-maintenance"
+ENABLE_PATH = "scripts/release-retention-enabled"
+ENABLE_MARKER = "WOUFF_RELEASE_RETENTION_V1\n"
 # Exact whitespace/comment-normalized C# selectors verified on all 50
 # historical V1 tags, not heuristics based on release name/date.
 LEGACY_SELECTORS = ["staticboolNewer(Releasecandidate,Releasecurrent){returncandidate.Major>current.Major||(candidate.Major==current.Major&&candidate.Minor>current.Minor);}staticReleaseSelectUpdate(List<Release>releases,stringinstalledHash,stringbuild){if(!IsHash(installedHash)||String.IsNullOrEmpty(build))returnnull;Releaseinstalled=null,best=null;foreach(varrinreleases)if(r.DllHash==installedHash)installed=r;if(installed==null)returnnull;foreach(varrinreleases)if(r.Build==build&&Newer(r,installed)&&(best==null||Newer(r,best)))best=r;returnbest;}","staticboolNewer(Releasecandidate,Releasecurrent){returncandidate.Major>current.Major||(candidate.Major==current.Major&&candidate.Minor>current.Minor);}staticReleaseSelectUpdate(List<Release>releases,stringinstalledHash,stringbuild){if(!IsHash(installedHash)||String.IsNullOrEmpty(build))returnnull;returnSelectForInstalled(releases,Identify(releases,installedHash),build);}staticReleaseSelectForInstalled(List<Release>releases,Releaseinstalled,stringbuild){if(installed==null||String.IsNullOrEmpty(build))returnnull;Releasebest=null;foreach(varrinreleases)if(r.Build==build&&Newer(r,installed)&&(best==null||Newer(r,best)))best=r;returnbest;}"]
@@ -497,8 +499,14 @@ def migrate_links_and_comments(refs,retired):
     return updated
 
 
-def apply_retention(extra_pins):
+def require_enable_marker(main):
+    require(read_text(main,ENABLE_PATH)==ENABLE_MARKER,"Retention not enabled by current main marker")
+
+
+def apply_retention(extra_pins,expected_main=None):
     refs,manifests,releases,tagrefs,pins=live_snapshot(extra_pins)
+    require(expected_main is None or refs["main"]==expected_main,"Main changed after retention plan")
+    require_enable_marker(refs["main"])
     result=plan(releases,tagrefs,manifests,pins)
     require_publication_gate(refs)
     if not result["archive_candidates"] and not result["orphan_managed_tags"]:
@@ -510,6 +518,7 @@ def apply_retention(extra_pins):
     take_lock(lock)
     try:
         require(refs=={c:read_ref(c) for c in refs},"Live branches changed before backup")
+        require_enable_marker(refs["main"])
         targets={x["ref"].removeprefix("refs/tags/"):x["object"] for x in tagrefs}
         by_tag={r["tag_name"]:r for r in releases}
         retired=set(result["archive_candidates"])
@@ -545,6 +554,7 @@ def apply_retention(extra_pins):
                 "Live plan changed during backup; no deletion")
         require(all(parse_manifest(latest_manifests[k])==parse_manifest(manifests[k]) for k in CHANNELS),"Historical identity changed")
         require_publication_gate(refs)
+        require_enable_marker(refs["main"])
         for tag in result["archive_candidates"]:
             require(refs=={c:read_ref(c) for c in refs},"Live heads changed before delete")
             require(read_ref(LOCK_BRANCH)==lock,"Maintenance lock lost")
@@ -585,11 +595,12 @@ def main():
     parser.add_argument("--pin",action="append",default=[],help="Explicit additional managed release pin")
     parser.add_argument("--archive-tag",action="append",default=[],help="Prepare a specific candidate archive; never delete")
     parser.add_argument("--apply-retention",action="store_true",help="Archive, independently verify and retire eligible managed releases under the publication gate")
+    parser.add_argument("--expected-main",help="Exact main commit checked out during workflow plan")
     args=parser.parse_args()
     require(not (args.apply_retention and args.archive_tag),"Choose one maintenance mode")
     require(all(TAG.fullmatch(t) for t in args.pin+args.archive_tag),"Invalid managed release tag")
     if args.apply_retention:
-        apply_retention(args.pin)
+        apply_retention(args.pin,args.expected_main)
         return
     refs,manifests,releases,tagrefs,pins=live_snapshot(args.pin)
     result=plan(releases,tagrefs,manifests,pins)

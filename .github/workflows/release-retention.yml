@@ -1,5 +1,13 @@
 name: Release retention
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-retention.yml'
+      - '.github/workflows/sync-public-release.yml'
+      - 'scripts/release_retention.py'
+      - 'scripts/test_release_retention.py'
+      - 'scripts/release-retention-enabled'
   workflow_dispatch:
     inputs:
       apply:
@@ -26,11 +34,25 @@ jobs:
   plan:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.gate.outputs.enabled }}
+      head: ${{ steps.gate.outputs.head }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           persist-credentials: false
+      - name: Read deliberate retention enable marker
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ -f scripts/release-retention-enabled ] && printf 'WOUFF_RELEASE_RETENTION_V1\n' | cmp -s - scripts/release-retention-enabled; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+          fi
       - name: Retention regression tests
         run: python3 -m unittest discover -s scripts -p test_release_retention.py -v
       - name: Inspect releases and live channels (no writes)
@@ -62,7 +84,7 @@ jobs:
           python3 scripts/release_retention.py "${args[@]}"
   retire:
     # Enable automatic cleanup only after coordinated publication gate rollout.
-    if: vars.WOUFF_RELEASE_RETENTION_ENABLED == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.apply && inputs.archive_tags == '') || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
+    if: needs.plan.outputs.enabled == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.apply && inputs.archive_tags == '') || github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -72,9 +94,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.plan.outputs.head }}
           persist-credentials: false
       - name: Archive, independently verify and retire
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release_retention.py --apply-retention
+          PLANNED_MAIN: ${{ needs.plan.outputs.head }}
+        run: python3 scripts/release_retention.py --apply-retention --expected-main "$PLANNED_MAIN"
