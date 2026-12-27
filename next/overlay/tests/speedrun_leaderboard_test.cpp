@@ -39,6 +39,7 @@ template<class Pred> cached_view wait_view(cache_client& c,filter f,Pred pred){
 int main(int argc,char** argv){
     {
         const auto solo=dashboard_filters[0],duo=dashboard_filters[1];
+        for(const auto& key:dashboard_filters)assert(key.top==3&&request_path(key).find("top=3")!=std::string::npos);
         assert(dashboard_filters[2].map==map_id::corporate&&dashboard_filters[2].players==1);
         assert(dashboard_filters[3].map==map_id::corporate&&dashboard_filters[3].players==2);
         cached_view loading;auto sum=summarize_wr(loading,duo);
@@ -52,7 +53,8 @@ int main(int argc,char** argv){
         assert(presentation_state(v,solo)==ui_board_state::unavailable);
         auto records=std::make_shared<const board>(board{duo,"https://www.speedrun.com/Chained_Together?h=fixture",
             {{1,"run00001",{"Runner A","Runner B"},2521250,"2026-01-01"},
-             {1,"run00002",{"Other A","Other B"},2521250,"2026-01-02"}}});
+             {1,"run00002",{"Other A","Other B"},2521250,"2026-01-02"},
+             {3,"run00003",{"Third A","Third B"},2621250,"2026-01-03"}}});
         v={view_state::fresh,records};
         sum=summarize_wr(v,duo);
         assert(sum.names[0]=="Runner A"&&sum.names[1]=="Runner B"&&sum.time=="42:01.250"&&sum.ties==1);
@@ -86,13 +88,57 @@ int main(int argc,char** argv){
     const auto f=dashboard_filters[1];
     const auto path=request_path(f);
     assert(path.starts_with("/api/v1/leaderboards/46wrw771/category/q2563nyk?"));
-    for(auto fragment:{"top=1","embed=players","timing=ingame","var-68k3mr4n=qj7kz5oq","var-9l7yyj9l=lr3764wl","var-r8rrrvw8=q657gknl","var-38d99rxl=qzn4y8kq","var-jlzpp4xn=qke8609q"})assert(path.find(fragment)!=std::string::npos);
+    for(auto fragment:{"top=3","embed=players","timing=ingame","var-68k3mr4n=qj7kz5oq","var-9l7yyj9l=lr3764wl","var-r8rrrvw8=q657gknl","var-38d99rxl=qzn4y8kq","var-jlzpp4xn=qke8609q"})assert(path.find(fragment)!=std::string::npos);
     filter invalid=f;invalid.players=0;assert(request_path(invalid).empty());
     auto good=fixture(f);auto parsed=parse_board(f,good.dump());assert(parsed&&parsed->records.size()==1);
     assert(parsed->records[0].names.size()==2&&parsed->records[0].names[1]=="Fixture Player 2"&&parsed->records[0].igt_ms==2521250);
     assert(run_link("run00001")=="https://www.speedrun.com/Chained_Together/runs/run00001");
     assert(run_link("../bad").empty());
+    assert(parsed->records[0].video_url.empty());
+    assert(!destination_for(parsed->records[0]).video&&destination_for(parsed->records[0]).url==run_link("run00001"));
+    auto with_video=good;
+    with_video["data"]["runs"][0]["run"]["videos"]={{"links",json::array({{{"uri","https://www.youtube.com.evil.example/watch?v=HIipihhqPHQ"}},{{"uri","https://youtu.be/XrO9NzOZFF8?si=tracking&t=5s"}}})}};
+    parsed=parse_board(f,with_video.dump());assert(parsed&&parsed->records[0].names.size()==2);
+    const auto link=parsed->records[0];assert(link.video_url=="https://www.youtube.com/watch?v=XrO9NzOZFF8&t=5s");
+    assert(destination_for(link).video&&destination_for(link).url==link.video_url);
+    int steam_calls=0,browser_calls=0;std::string steam_url;std::wstring browser_url;
+    const auto steam=[&](const char* url){++steam_calls;steam_url=url;return true;};
+    const auto browser=[&](const wchar_t* url){++browser_calls;browser_url=url;return true;};
+    using P=wouff::external_link_preference;using R=wouff::wiki_open_result;
+    assert(request_run_destination(link,P::steam_overlay,steam,browser)==R::steam_requested&&steam_calls==1&&browser_calls==0&&steam_url==link.video_url);
+    assert(request_run_destination(link,P::browser,steam,browser)==R::browser_requested&&steam_calls==1&&browser_calls==1&&browser_url==std::wstring(link.video_url.begin(),link.video_url.end()));
+    assert(request_run_destination(link,P::steam_overlay,[&](const char*){++steam_calls;return false;},browser)==R::browser_requested&&steam_calls==2&&browser_calls==2);
+    auto fallback=link;fallback.video_url="https://youtube.com.evil.test/watch?v=HIipihhqPHQ";
+    assert(!destination_for(fallback).video&&destination_for(fallback).url==run_link(fallback.run_id));
+    assert(request_run_destination(fallback,P::steam_overlay,steam,browser)==R::steam_requested&&steam_url==run_link(fallback.run_id));
+    fallback.run_id="../bad";assert(request_run_destination(fallback,P::browser,steam,browser)==R::failed&&browser_calls==2);
+    assert(canonical_video_url("https://www.youtube.com/watch?v=HIipihhqPHQ&ab_channel=Fordioz")=="https://www.youtube.com/watch?v=HIipihhqPHQ");
+    assert(canonical_video_url("https://www.twitch.tv/videos/2193876158?t=2h4m10s")=="https://www.twitch.tv/videos/2193876158?t=2h4m10s");
+    assert(canonical_video_url("https://www.twitch.tv/videos/2467071951?filter=highlights&sort=time")=="https://www.twitch.tv/videos/2467071951");
+    assert(canonical_video_url("https://clips.twitch.tv/FastClip-123")=="https://clips.twitch.tv/FastClip-123");
+    assert(canonical_video_url("https://www.twitch.tv/runner/clip/FastClip-123")=="https://clips.twitch.tv/FastClip-123");
+    assert(canonical_video_url("https://player.vimeo.com/video/123456?h=abcdef1234#t=15s")=="https://vimeo.com/123456/abcdef1234#t=15s");
+    assert(canonical_video_url("https://www.youtube.com/watch?v=HIipihhqPHQ&redirect=https://evil.test")=="https://www.youtube.com/watch?v=HIipihhqPHQ");
+    for(auto invalid_url:{"http://youtu.be/HIipihhqPHQ","https://youtube.com.evil.test/watch?v=HIipihhqPHQ",
+        "https://youtube.com:443/watch?v=HIipihhqPHQ","https://youtube.com@evil.test/watch?v=HIipihhqPHQ",
+        "https://youtube.com/redirect?q=https://evil.test","https://youtu.be/HIipihhqPHQ%0a","https://youtu.be/HIipihhqPHQ\\\\evil",
+        "https://youtu.be/HIipihhqPHQ?t=1& t=2","https://www.youtube.com/watch?v=HIipihhqPHQ&v=G3s0STN7bb4",
+        "https://youtu.be/HIipihhqPHQ\n","javascript:alert(1)","file:///C:/test","https://evil.test/HIipihhqPHQ",
+        "https://www.twitch.tv/settings","https://vimeo.com/redirect","https://youtu.be/short"})assert(canonical_video_url(invalid_url).empty());
+    auto malformed=good;malformed["data"]["runs"][0]["run"]["videos"]={{"links",json::array({{{"uri",123}},{{"uri","https://unknown.example/run"}}})}};
+    parsed=parse_board(f,malformed.dump());assert(parsed&&parsed->records[0].video_url.empty());
+    assert(wouff::decode_link_preference("0")==P::steam_overlay&&wouff::decode_link_preference("1")==P::browser&&!wouff::decode_link_preference("2")&&!wouff::decode_link_preference("1\n"));
+    assert(wouff::encode_link_preference(P::steam_overlay)=='0'&&wouff::encode_link_preference(P::browser)=='1');
+    for(auto page:{wouff::wiki_page::player_guide,wouff::wiki_page::troubleshooting,wouff::wiki_page::speedrun}){
+        int called=0;assert(wouff::request_wiki_link(page,[&](auto){++called;return true;},browser,P::browser)==R::browser_requested&&called==0);
+        assert(wouff::request_wiki_link(page,[&](auto){++called;return true;},browser)==R::steam_requested&&called==1);
+    }
     auto empty=fixture(f,true);parsed=parse_board(f,empty.dump());assert(parsed&&parsed->records.empty());
+    auto top3=with_video;
+    auto second=top3["data"]["runs"][0];second["run"]["id"]="run00002";second["place"]=2;second["run"]["times"]["ingame_t"]=2600.;
+    auto third=second;third["run"]["id"]="run00003";third["place"]=3;third["run"]["times"]["ingame_t"]=2700.;
+    top3["data"]["runs"].push_back(second);top3["data"]["runs"].push_back(third);
+    assert(parse_board(f,top3.dump())->records.size()==3);
     auto reject=[&](json j){assert(!parse_board(f,j.dump()));};
     auto bad=good;bad["data"]["values"]["68k3mr4n"]="q6564jol";reject(bad);
     bad=good;bad["data"]["values"]["unexpected"]="invalid";reject(bad);

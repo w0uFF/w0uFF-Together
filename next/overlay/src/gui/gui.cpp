@@ -4889,6 +4889,87 @@ static void snapshot_body()
             ImGui::TextColored(ImVec4(1.f,.55f,.42f,1.f),"Could not save or read startup preference.");
         }
     }
+    // Global link routing is independent of named practice profiles.
+    // Atomic single-byte preference with verified read-back, like Startup.
+    static std::filesystem::path external_link_preference_path(){
+        return g_file_manager.get_project_folder("config").get_path()/L"LinkOpening.txt";
+    }
+    static std::optional<wouff::external_link_preference> read_external_link_preference(){
+        try{
+            const auto path=external_link_preference_path();
+            if(path.empty())return {};
+            const auto handle=::CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+            if(handle==INVALID_HANDLE_VALUE){
+                if(::GetLastError()==ERROR_FILE_NOT_FOUND)return wouff::default_external_link_preference;
+                return {};
+            }
+            BY_HANDLE_FILE_INFORMATION info{};char bytes[2]{};DWORD count=0;
+            const bool valid=::GetFileInformationByHandle(handle,&info)&&
+                !(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))&&
+                info.nFileSizeHigh==0&&info.nFileSizeLow==1&&::ReadFile(handle,bytes,2,&count,nullptr)&&count==1;
+            ::CloseHandle(handle);
+            return valid?wouff::decode_link_preference(std::string_view(bytes,count)):std::nullopt;
+        }catch(...){return {};}
+    }
+    static bool save_external_link_preference(wouff::external_link_preference preference){
+        try{
+            const auto target=external_link_preference_path();
+            if(target.empty())return false;
+            const DWORD attrs=::GetFileAttributesW(target.c_str());
+            const bool exists=attrs!=INVALID_FILE_ATTRIBUTES;
+            if(exists&&(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
+            if(!exists&&::GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
+            const auto tmp=std::filesystem::path(target.wstring()+L".tmp."+std::to_wstring(::GetCurrentProcessId())+L"."+std::to_wstring(::GetTickCount64()));
+            const auto handle=::CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+            if(handle==INVALID_HANDLE_VALUE)return false;
+            const char byte=wouff::encode_link_preference(preference);DWORD count=0;
+            const bool written=::WriteFile(handle,&byte,1,&count,nullptr)&&count==1&&::FlushFileBuffers(handle);
+            ::CloseHandle(handle);
+            if(!written||!::MoveFileExW(tmp.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH|(exists?MOVEFILE_REPLACE_EXISTING:0))){
+                ::DeleteFileW(tmp.c_str());return false;
+            }
+            return read_external_link_preference()==preference;
+        }catch(...){return false;}
+    }
+    struct external_link_ui_state{
+        std::optional<wouff::external_link_preference> preference=read_external_link_preference();
+        bool save_failed=false;
+    };
+    static external_link_ui_state& external_link_settings(){
+        static external_link_ui_state state;
+        return state;
+    }
+    static wouff::external_link_preference selected_link_preference(){
+        return external_link_settings().preference.value_or(wouff::default_external_link_preference);
+    }
+    static const char* link_route_hint(wouff::external_link_preference preference){
+        return preference==wouff::external_link_preference::browser?"Opens in your default browser.":"Steam Overlay if available, otherwise your browser.";
+    }
+    static void draw_external_link_settings(){
+        using P=wouff::external_link_preference;
+        auto& state=external_link_settings();
+        const auto preference=selected_link_preference();
+        const char* labels[]={"Steam Overlay","Browser"};
+        ImGui::TextUnformatted("Open links in");
+        studio_next_item(176.f);
+        ImGui::SetNextItemWidth(std::min(176.f,std::max(1.f,ImGui::GetContentRegionAvail().x)));
+        if(ImGui::BeginCombo("##external_link_route",labels[static_cast<unsigned>(preference)])){
+            for(unsigned n=0;n<2;++n){
+                const auto next=static_cast<P>(n);
+                if(ImGui::Selectable(labels[n],next==preference)){
+                    state.save_failed=!save_external_link_preference(next);
+                    if(!state.save_failed)state.preference=next;
+                }
+                if(next==preference)ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        studio_status_row(link_route_hint(selected_link_preference()),{"Steam Overlay if available, otherwise your browser.","Opens in your default browser."});
+        studio_status_row(state.save_failed?"Could not save. Previous choice kept.":!state.preference?"Could not read preference; using Steam Overlay.":"Global choice, independent of profiles.",
+            {"Could not save. Previous choice kept.","Could not read preference; using Steam Overlay.","Global choice, independent of profiles."},
+            state.save_failed||!state.preference?ImVec4(1.f,.55f,.42f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    }
     static void draw_fly_activation_controls(bool pawn_ready){
         bool enabled=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
         if(studio_toggle("Enable Fly hotkey",enabled)){
@@ -6514,7 +6595,7 @@ static void snapshot_body()
     using wiki_page=wouff::wiki_page;
     // The existing game runtime owns Steam initialization and callbacks.
     // Resolve only the exact versioned flat API observed in Valve's SDK.
-    static bool try_steam_wiki_unchecked(HMODULE module,wiki_page page){
+    static bool try_steam_url_unchecked(HMODULE module,const char* url){
         wouff::steam_wiki_api api;
         api.user=reinterpret_cast<decltype(api.user)>(::GetProcAddress(module,"SteamAPI_GetHSteamUser"));
         api.pipe=reinterpret_cast<decltype(api.pipe)>(::GetProcAddress(module,"SteamAPI_GetHSteamPipe"));
@@ -6524,28 +6605,30 @@ static void snapshot_body()
         api.overlay_enabled=reinterpret_cast<decltype(api.overlay_enabled)>(::GetProcAddress(module,"SteamAPI_ISteamUtils_IsOverlayEnabled"));
         api.activate=reinterpret_cast<decltype(api.activate)>(::GetProcAddress(module,"SteamAPI_ISteamFriends_ActivateGameOverlayToWebPage"));
         api.release_thread_memory=reinterpret_cast<decltype(api.release_thread_memory)>(::GetProcAddress(module,"SteamAPI_ReleaseCurrentThreadMemory"));
-        return wouff::request_steam_wiki(api,page);
+        return wouff::request_steam_url(api,url);
     }
-    static bool try_steam_wiki(HMODULE module,wiki_page page){
-        __try{return try_steam_wiki_unchecked(module,page);}
+    static bool try_steam_url(HMODULE module,const char* url){
+        __try{return try_steam_url_unchecked(module,url);}
         __except(EXCEPTION_EXECUTE_HANDLER){return false;}
     }
-    static wouff::wiki_open_result open_wiki_page(wiki_page page){
-        return wouff::request_wiki_link(page,[](wiki_page target){
-            HMODULE module=nullptr;
-            // Reference only the Steam module already loaded by the game.
-            if(!::GetModuleHandleExW(0,L"steam_api64.dll",&module))return false;
-            const bool requested=try_steam_wiki(module,target);
-            ::FreeLibrary(module);
-            return requested;
-        },[](const wchar_t* url){
-            // The policy supplies a fixed, approved HTTPS destination.
-            const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-            if(FAILED(init))return false;
-            struct com_scope{~com_scope(){::CoUninitialize();}} scope;
-            const auto opened=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",url,nullptr,nullptr,SW_SHOWNORMAL));
-            return opened>32;
-        });
+    static bool open_steam_url(const char* url){
+        HMODULE module=nullptr;
+        // Only use the Steam module already loaded by Chained Together.
+        if(!::GetModuleHandleExW(0,L"steam_api64.dll",&module))return false;
+        const bool requested=try_steam_url(module,url);
+        ::FreeLibrary(module);
+        return requested;
+    }
+    static bool open_browser_url(const wchar_t* url){
+        // Only fixed or canonicalized HTTPS destinations reach this adapter.
+        const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+        if(FAILED(init))return false;
+        struct com_scope{~com_scope(){::CoUninitialize();}} scope;
+        const auto opened=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",url,nullptr,nullptr,SW_SHOWNORMAL));
+        return opened>32;
+    }
+    static wouff::wiki_open_result open_wiki_page(wiki_page page,wouff::external_link_preference preference){
+        return wouff::request_wiki_link(page,[](wiki_page target){return open_steam_url(wouff::wiki_url(target));},open_browser_url,preference);
     }
     // One fixed line, with measured fallbacks instead of state-dependent
     // wrapping. The full value remains available in the tooltip/details popup.
@@ -6577,7 +6660,7 @@ static void snapshot_body()
     }
     static void draw_studio_header(wouff::studio_navigation& navigation,bool player_ready){
         static std::future<wouff::wiki_open_result> guide_request;
-        static std::string guide_status="Steam Overlay if available";
+        static std::string guide_status;
         static bool guide_failed=false;
         static const char* selected_link="Player Guide";
         if(guide_request.valid()&&guide_request.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
@@ -6644,7 +6727,7 @@ static void snapshot_body()
             if(ImGui::Button(label)&&!guide_request.valid()){
                 selected_link=label;
                 try{
-                    guide_request=std::async(std::launch::async,open_wiki_page,target);
+                    guide_request=std::async(std::launch::async,open_wiki_page,target,selected_link_preference());
                     guide_failed=false;
                     guide_status=std::string(label)+": opening...";
                 }catch(...){
@@ -6654,7 +6737,7 @@ static void snapshot_body()
             }
             if(ImGui::IsItemHovered()){
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                ImGui::SetTooltip("Open %s in Steam Overlay if available, otherwise your browser.",label);
+                ImGui::SetTooltip("Open %s. %s",label,link_route_hint(selected_link_preference()));
             }
         };
         link("Player Guide",wiki_page::player_guide);
@@ -6665,7 +6748,8 @@ static void snapshot_body()
         ImGui::EndDisabled();
         const auto color=guide_failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
         const char* compact=guide_failed?"Open failed":guide_request.valid()?"Opening...":"Guide";
-        dashboard_profile_line({guide_status,compact},color,guide_status); // no extra row on pending/result
+        const std::string current_status=guide_status.empty()?link_route_hint(selected_link_preference()):guide_status;
+        dashboard_profile_line({current_status,compact},color,current_status); // no extra row on pending/result
         };
         const float profile_width=ImGui::CalcTextSize("Save settings").x+ImGui::CalcTextSize("Load profile").x+4.f*style.FramePadding.x+style.ItemSpacing.x;
         const float title_region=std::max(title_width,info_width);
@@ -6982,6 +7066,8 @@ static void snapshot_body()
     static lb::cache_client* g_lb_client=nullptr;
     static std::future<wouff::wiki_open_result>* g_lb_link_request=nullptr;
     static bool g_lb_stopping=false;
+    static std::string g_lb_link_status,g_lb_link_kind;
+    static bool g_lb_link_failed=false;
     static lb::filter g_lb_filter{lb::map_id::hell,1,lb::category::any_restricted,lb::device::main,lb::major::current,50};
     void stop_leaderboard_client()noexcept{
         lb::cache_client* client=nullptr;
@@ -7015,28 +7101,86 @@ static void snapshot_body()
         ImGui::PopStyleColor();
         if(fitted!=text&&ImGui::IsItemHovered())ImGui::SetTooltip("%.*s",static_cast<int>(text.size()),text.data());
     }
-    static void leaderboard_open_source_button(){
-        static const char* status="Opens official game page";
-        static bool failed=false;
+    static void leaderboard_poll_link(){
         std::lock_guard lock(g_lb_owner_mutex);
         if(g_lb_link_request&&g_lb_link_request->wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
             auto out=wouff::wiki_open_result::failed;
             try{out=g_lb_link_request->get();}catch(...){}
             delete g_lb_link_request;g_lb_link_request=nullptr;
-            failed=out==wouff::wiki_open_result::failed;
-            status=failed?"Could not open Speedrun.com":out==wouff::wiki_open_result::steam_requested?"Steam Overlay requested":"Browser requested";
+            g_lb_link_failed=out==wouff::wiki_open_result::failed;
+            g_lb_link_status=g_lb_link_kind+(g_lb_link_failed?": open failed":
+                out==wouff::wiki_open_result::steam_requested?": Steam Overlay requested":": Browser requested");
         }
-        const bool disabled=g_lb_link_request||g_lb_stopping;
+    }
+    static std::pair<std::string,bool> leaderboard_link_feedback(){
+        std::lock_guard lock(g_lb_owner_mutex);
+        return {g_lb_link_status,g_lb_link_failed};
+    }
+    static bool leaderboard_link_pending(){
+        std::lock_guard lock(g_lb_owner_mutex);
+        return g_lb_link_request||g_lb_stopping;
+    }
+    template<class Work> static bool leaderboard_queue_link(const char* kind,Work work){
+        std::lock_guard lock(g_lb_owner_mutex);
+        if(g_lb_link_request||g_lb_stopping)return false;
+        g_lb_link_kind=kind;g_lb_link_failed=false;g_lb_link_status=g_lb_link_kind+": opening...";
+        try{
+            g_lb_link_request=new std::future<wouff::wiki_open_result>(std::async(std::launch::async,std::move(work)));
+            return true;
+        }catch(...){g_lb_link_failed=true;g_lb_link_status=g_lb_link_kind+": open failed";return false;}
+    }
+    static void leaderboard_open_source_button(){
+        const bool disabled=leaderboard_link_pending();
         if(disabled)ImGui::BeginDisabled();
         if(ImGui::Button("Open Speedrun.com")&&!disabled){
-            try{
-                g_lb_link_request=new std::future<wouff::wiki_open_result>(std::async(std::launch::async,open_wiki_page,wiki_page::speedrun));
-                status="Opening...";failed=false;
-            }catch(...){status="Could not open Speedrun.com";failed=true;}
+            const auto preference=selected_link_preference();
+            leaderboard_queue_link("Speedrun.com",[preference]{return open_wiki_page(wiki_page::speedrun,preference);});
         }
         if(disabled)ImGui::EndDisabled();
-        studio_next_item(ImGui::CalcTextSize(status).x);
-        leaderboard_compact_text(status,failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s",disabled?"Opening another link...":link_route_hint(selected_link_preference()));
+    }
+    static void leaderboard_runner_link(const lb::record& record,std::string_view name,bool compact){
+        const auto target=lb::destination_for(record);
+        const bool disabled=target.url.empty()||leaderboard_link_pending();
+        const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        auto* font=ImGui::GetFont();const float font_size=ImGui::GetFontSize();
+        const auto shown=compact?lb::fit_compact_text(name,width,[](std::string_view value){
+            return ImGui::CalcTextSize(value.data(),value.data()+value.size()).x;
+        }):std::string(name);
+        const float wrap=compact?0.f:width;
+        const auto size=font->CalcTextSizeA(font_size,std::numeric_limits<float>::max(),wrap,shown.data(),shown.data()+shown.size());
+        const float height=compact?ImGui::GetTextLineHeight():std::max(ImGui::GetTextLineHeight(),size.y);
+        const auto pos=ImGui::GetCursorScreenPos();
+        if(disabled)ImGui::BeginDisabled();
+        const bool pressed=ImGui::InvisibleButton("##runner_link",{width,height});
+        if(disabled)ImGui::EndDisabled();
+        const bool hovered=ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+        const bool focus=ImGui::IsItemFocused();
+        const auto color=disabled?ImVec4(.68f,.70f,.75f,1.f):
+            hovered||focus?ImVec4(.72f,.91f,1.f,1.f):ImVec4(.47f,.79f,.95f,1.f);
+        auto* draw=ImGui::GetWindowDrawList();
+        draw->PushClipRect(pos,{pos.x+width,pos.y+height},true);
+        if(!shown.empty())draw->AddText(font,font_size,pos,ImGui::GetColorU32(color),shown.data(),shown.data()+shown.size(),wrap);
+        if(!disabled&&(hovered||focus)&&!shown.empty()){
+            if(height<=ImGui::GetTextLineHeight()+.5f)
+                draw->AddLine({pos.x,pos.y+height-1.f},{pos.x+std::min(width,size.x),pos.y+height-1.f},ImGui::GetColorU32(color));
+            if(focus)draw->AddRect(pos,{pos.x+width,pos.y+height},ImGui::GetColorU32(color),2.f);
+        }
+        draw->PopClipRect();
+        if(hovered){
+            if(!disabled)ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("%.*s\n%s\n%s",static_cast<int>(name.size()),name.data(),
+                target.video?"Open verified run video":"Open official run page (no supported video link)",
+                disabled?"Opening another link...":link_route_hint(selected_link_preference()));
+        }
+        if(pressed&&!disabled){
+            lb::record link;link.run_id=record.run_id;link.video_url=record.video_url;
+            const auto preference=selected_link_preference();
+            leaderboard_queue_link(target.video?"Run video":"Run page",[link=std::move(link),preference]{
+                return lb::request_run_destination(link,preference,open_steam_url,open_browser_url);
+            });
+        }
     }
     static void draw_leaderboards_dashboard(wouff::studio_navigation& nav){
         const ImVec4 accent(.47f,.79f,.95f,1.f),muted(.68f,.70f,.75f,1.f),text_color=ImGui::GetStyleColorVec4(ImGuiCol_Text);
@@ -7094,6 +7238,7 @@ static void snapshot_body()
         });
     }
     static void draw_leaderboards_page(){
+        leaderboard_poll_link();
         // All choices are compile-time validated filter labels/IDs. These
         // are read-only official runs, unrelated to the player's local times.
         auto& f=g_lb_filter;
@@ -7134,17 +7279,21 @@ static void snapshot_body()
         if(!can_refresh)ImGui::EndDisabled();
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Automatic refresh every 15 minutes. Manual refresh is rate-limited to once a minute.");
         studio_next_button("Open Speedrun.com");leaderboard_open_source_button();
-        static std::string copied_link_status;
         const bool can_copy=view.data&&view.data->selection==f&&lb::valid_board_link(view.data->official_url);
         if(!can_copy)ImGui::BeginDisabled();
         if(ImGui::Button("Copy exact board link")){
             ImGui::SetClipboardText(view.data->official_url.c_str());
             const char* copied=ImGui::GetClipboardText();
-            copied_link_status=copied&&view.data->official_url==copied?"Board link copied.":"Clipboard copy could not be verified.";
+            const bool ok=copied&&view.data->official_url==copied;
+            std::lock_guard lock(g_lb_owner_mutex);
+            g_lb_link_status=ok?"Board link copied.":"Clipboard copy could not be verified.";g_lb_link_failed=!ok;
         }
         if(!can_copy)ImGui::EndDisabled();
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Copy the currently selected official filtered board URL.");
-        if(!copied_link_status.empty()){studio_next_item(ImGui::CalcTextSize(copied_link_status.c_str()).x);ImGui::TextWrapped("%s",copied_link_status.c_str());}
+        const auto [link_status,link_failed]=leaderboard_link_feedback();
+        const auto feedback=link_status.empty()?std::string("Click a runner to open the run video or official run page."):link_status;
+        studio_status_row(feedback.c_str(),{"Click a runner to open the run video or official run page.","Run video: Steam Overlay requested","Run page: Browser requested","Speedrun.com: Steam Overlay requested","Clipboard copy could not be verified."},
+            link_failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("%s",lb::source_label.data());
         const auto state=lb::presentation_state(view,f);
         const auto status=lb::board_status(view,f);
@@ -7168,10 +7317,14 @@ static void snapshot_body()
                 ImGui::TableSetupColumn(compact?"Runners / IGT":"Runners",ImGuiTableColumnFlags_WidthStretch);
                 if(!compact)ImGui::TableSetupColumn("IGT",ImGuiTableColumnFlags_WidthFixed,time_width);
                 ImGui::TableHeadersRow();
+                unsigned row_index=0;
                 for(const auto& record:view.data->records){
                     ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);ImGui::Text("%u",record.rank);
-                    ImGui::TableSetColumnIndex(1);
-                    for(const auto& name:record.names)ImGui::TextWrapped("%s",name.c_str());
+                    ImGui::TableSetColumnIndex(1);ImGui::PushID(static_cast<int>(row_index++));
+                    for(unsigned runner=0;runner<record.names.size();++runner){
+                        ImGui::PushID(static_cast<int>(runner));leaderboard_runner_link(record,record.names[runner],false);ImGui::PopID();
+                    }
+                    ImGui::PopID();
                     if(!compact)ImGui::TableSetColumnIndex(2);
                     ImGui::TextWrapped("%s",lb::igt_text(record.igt_ms).c_str());
                 }
@@ -7819,7 +7972,8 @@ static void snapshot_body()
                                 });
                             });
                             ImGui::Spacing();
-                            studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});
+                            studio_stacked_pair([&]{return studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});},
+                                [&]{return studio_card("External links","External links",settings_accent,ImGui::GetContentRegionAvail().x,[]{draw_external_link_settings();});});
                             break;
                         }
                         default:break;
