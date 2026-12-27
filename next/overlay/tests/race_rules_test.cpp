@@ -2,6 +2,16 @@
 #include <cassert>
 using namespace wouff;
 int main(){
+ // A paused Race section still observes native GO with requested=0.
+ // Resuming it after GO must not rebase the active countdown.
+ {race_countdown_session r;
+  r.observe(10,11,true,true,true,false,false,1800,0,0);
+  auto started=r.observe(10,11,true,true,true,true,false,1800,1800,0);
+  assert(!started.set_initial&&!started.set_remaining);
+  auto resumed=r.observe(10,11,true,true,true,true,false,1800,1799,3600);
+  assert(!resumed.set_initial&&!resumed.set_remaining&&resumed.remaining==1799);
+ }
+
  assert(race_minutes_to_seconds("-900")==60);
  assert(race_minutes_to_seconds("0")==60);
  assert(race_minutes_to_seconds("+15")==900);

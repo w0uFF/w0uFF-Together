@@ -3,6 +3,18 @@
 using namespace wouff;
 int main(){
     {
+        // Resuming automatic Ghosts mid-run must await the next native GO.
+        ghost_auto_record automatic;ghost_prearm arm;
+        assert(!automatic.offer(false,true,false,false));
+        assert(!automatic.offer(true,true,false,false));
+        assert(arm.pending()==0);
+        assert(automatic.offer(true,false,false,false));
+        arm.request(1,false);
+        assert(!arm.observe(false,false,100));
+        assert(arm.observe(true,true,200)==1);
+    }
+
+    {
         ghost_session session;
         ghost_context ctx{3,4,0,"Map","Build",true};
         ghost_run replay{"Map","Build","Existing",false,{}};

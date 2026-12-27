@@ -347,6 +347,14 @@ namespace big
     static std::atomic_int g_section_rejected{0};
     static std::atomic_int g_master_mode{0}; // 0 active, 1 suspend requested, 2 suspended, 3 resume requested
     static std::atomic_int g_master_block{static_cast<int>(wouff::session_master_block::unavailable)};
+    static std::array<std::atomic_int,4> g_section_blocks{
+        static_cast<int>(wouff::session_master_block::unavailable),static_cast<int>(wouff::session_master_block::unavailable),
+        static_cast<int>(wouff::session_master_block::unavailable),static_cast<int>(wouff::session_master_block::unavailable)};
+    static wouff::session_master_block section_permission_snapshot(section_id section) noexcept{
+        if(section==section_id::hud)return wouff::session_master_block::none;
+        const auto index=static_cast<unsigned>(section);
+        return index<g_section_blocks.size()?static_cast<wouff::session_master_block>(g_section_blocks[index].load(std::memory_order_acquire)):wouff::session_master_block::unavailable;
+    }
     static wouff::session_master_flags g_master_saved; // game thread only; no profile or config writes
     static bool master_runtime_suspended() noexcept{return g_master_mode.load(std::memory_order_acquire)>=2;}
     static std::atomic_int g_discord_choice{1}; // enabled by default; explicit Off is retained
@@ -3150,7 +3158,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         if(request==1||request==3||(g_speedrun_splits_enabled.load()&&g_gui&&g_gui->is_open()))
             context.active_run=context.active_run||g_practice_timer.view().state==wouff::split_state::running;
         context.fly=g_wouff_fly_mode_state.load()||(pawn&&pawn->FlyMode)||g_fly_runtime_status.load()==1||g_fly_runtime_status.load()==5;
-        context.camera=!context.active_run&&master_camera_active(pc);
+        context.camera=master_camera_active(pc); // also needed for the independent Training gate during a run
         const auto ghost=g_snap.ghost_status.state;
         context.recording=ghost==G::running_record||ghost==G::running_play||
             g_character_telemetry.running()||g_character_capture_state.load()!=0;
@@ -3161,14 +3169,24 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         // fully disabled before the original value is verified; return to main menu.
         context.race_countdown=game&&static_cast<int>(game->Selected_Game_Mode)==5&&g_current_race_seconds.load()!=1800;
         const auto reason=wouff::session_master_permission(context);
+        const wouff::session_section_context section_context{context,
+            context.active_run&&world&&game&&pc&&pawn&&pc->IsLocalPlayerController()&&pawn->IsLocallyControlled(),
+            g_character_telemetry.running()||g_character_capture_state.load()!=0,
+            g_teleports.has_pending(),ghost==G::running_record,
+            g_snap.basic_timer.phase==wouff::basic_timer_phase::running||g_practice_timer.view().state==wouff::split_state::running,
+            g_snap.race_countdown_editable};
         g_master_block.store(static_cast<int>(reason),std::memory_order_release);
+        for(unsigned n=0;n<g_section_blocks.size();++n){const auto section=static_cast<section_id>(n);
+            g_section_blocks[n].store(static_cast<int>(wouff::session_section_permission(section,!section_on(section),section_context)),std::memory_order_release);}
         if(section_request){
-            if(request!=0||reason!=B::none){g_section_rejected.store(static_cast<int>(reason!=B::none?reason:B::pending_action));}
+            const auto section=static_cast<section_id>(std::abs(section_request)-1);
+            const bool enabling=section_request>0;
+            const auto section_reason=wouff::session_section_permission(section,enabling,section_context);
+            if(request!=0||section_reason!=B::none){g_section_rejected.store(static_cast<int>(section_reason!=B::none?section_reason:B::pending_action));}
             else{
-                const auto section=static_cast<section_id>(std::abs(section_request)-1);
                 const bool on=section_request>0;
                 wouff::session_sections::set_enabled(section,on);
-                if(!on&&section==section_id::ghosts&&(ghost==G::armed_record||ghost==G::armed_play||g_ghost_pending.load()!=0))g_ghost_command.store(3);
+                if(wouff::section_stops_ghost(section,on,ghost==G::armed_record||ghost==G::armed_play||ghost==G::running_play||ghost==G::running_record||g_ghost_pending.load()!=0))g_ghost_command.store(3);
                 if(!on&&section==section_id::training){g_wouff_fly_mode_state.store(false);g_freecam_request.store(false);g_repeat_checkpoint_request.store(false);g_rescue_preview_request.store(0);(void)g_teleports.consume();}
                 if(!on&&section==section_id::speedrun)g_speedrun_action.store(0);
                 g_section_rejected.store(0);
@@ -3546,6 +3564,7 @@ static void snapshot_body()
 		{
             g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
             g_master_block.store(static_cast<int>(wouff::session_master_block::unavailable));
+            for(auto& gate:g_section_blocks)gate.store(static_cast<int>(wouff::session_master_block::unavailable));
             const int master_request=g_master_mode.load();if(master_request==1||master_request==3)g_master_mode.store(master_request==1?0:2);
             if(g_section_request.exchange(0))g_section_rejected.store(static_cast<int>(wouff::session_master_block::unavailable));
             g_snap.discord={};
@@ -5682,7 +5701,7 @@ static void snapshot_body()
         const auto main_tone=snapshot.run_assists.assisted()||comparison.compare_rta?wouff::split_timer_hud_tone::neutral:advanced?wouff::timer_hud_tone(view,live_pace,running,clock.stale):running&&!clock.stale?wouff::split_timer_hud_tone::ahead:wouff::split_timer_hud_tone::neutral;
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),32.f,ImGui::GetCursorScreenPos(),speedrun_timer_colour(main_tone),time.c_str());
         ImGui::Dummy({1.f,37.f});
-        ImGui::TextDisabled("%s",g_speedrun_action.load()!=0?"Timer action queued":!enabled?"Disabled":basic.completed?"Finished":running?"Running":basic.phase==wouff::basic_timer_phase::stopped?"Stopped":"Ready");
+        ImGui::TextDisabled("%s",g_speedrun_action.load()!=0?"Timer action queued":!enabled?"Disabled":basic.completed?"Finished":running?"Running":basic.phase==wouff::basic_timer_phase::stopped?"Stopped":snapshot.split_native_running?"Auto-start next run":"Ready");
         const std::string rta=basic.completed?(basic.final_rta_ms?wouff::split_time_text(static_cast<int64_t>(*basic.final_rta_ms)):"N/A"):
             advanced&&comparison.compare_rta&&comparison.rta_elapsed_ms?wouff::split_time_text(*comparison.rta_elapsed_ms):"N/A";
         const std::string rta_line="Real Time (RTA): "+rta;
@@ -6623,9 +6642,9 @@ static void snapshot_body()
         using P=wouff::studio_page;
         switch(page){
             case P::training:reserve_badge("0/3 enabled");reserve_badge("1/3 enabled");reserve_badge("2/3 enabled");reserve_badge("3/3 enabled");reserve_badge("Paused");reserve_value("Fly speed: 100000 cm/s");break;
-            case P::race:reserve_badge("Restart required");reserve_badge("Host controls");reserve_badge("Host only");reserve_badge("Paused");reserve_value("Runtime paused; loaded PAK/menu changes remain until restart.");reserve_value("86400 sec race");break;
-            case P::ghosts:reserve_badge("Record & Play");reserve_badge("Record");reserve_badge("Play");reserve_badge("Paused");reserve_badge("Off");reserve_value("Current playback limit: 100");break;
-            case P::speedrun:reserve_badge("Enabled");reserve_badge("Paused");reserve_badge("Off");reserve_value("AutoSplit OFF");reserve_value("Timer OFF");reserve_value("Splits OFF");break;
+            case P::race:reserve_badge("Restart required");reserve_badge("Host controls");reserve_badge("Host only");reserve_badge("Paused");reserve_value("Runtime paused; loaded PAK/menu changes remain until restart.");reserve_value("86400 sec race");reserve_value("Next Race: 86400 sec race");break;
+            case P::ghosts:reserve_badge("Record & Play");reserve_badge("Record");reserve_badge("Play");reserve_badge("Paused");reserve_badge("Off");reserve_value("Current playback limit: 100");reserve_value("Ghosts start next run");break;
+            case P::speedrun:reserve_badge("Enabled");reserve_badge("Paused");reserve_badge("Off");reserve_value("AutoSplit OFF");reserve_value("Timer OFF");reserve_value("Splits OFF");reserve_value("Auto-start next run");break;
             case P::hud:for(int n=0;n<=6;++n){const auto label=std::to_string(n)+" configured";reserve_badge(label.c_str());}reserve_badge("Hidden");reserve_value("HUD hidden; timing and recording continue.");reserve_value("Adjust overlay placement");reserve_value("No overlays");break;
             default:break;
         }
@@ -6743,6 +6762,13 @@ static void snapshot_body()
             case B::unavailable:return "Available in the main menu or character-selection lobby.";
             default:return "";
         }
+    }
+    static const char* section_block_text(section_id section,wouff::session_master_block block) noexcept{
+        using B=wouff::session_master_block;
+        if(section==section_id::speedrun&&block==B::active_run)return "Stop the active timer or finish this attempt first.";
+        if(section==section_id::ghosts&&block==B::active_recording)return "Stop and save the current recording, or finish the run first.";
+        if(section==section_id::training&&block==B::active_recording)return "Stop the active telemetry capture first.";
+        return master_block_text(block);
     }
     static std::optional<section_id> dashboard_section(wouff::studio_page p) noexcept{
         using P=wouff::studio_page;
@@ -7067,9 +7093,10 @@ static void snapshot_body()
                 control.present=true;control.on=enabled&&configured&&!locked;
                 control.pending=std::abs(section_pending)==static_cast<int>(*section)+1;
                 const bool hud=*section==section_id::hud;
-                control.available=!locked&&!section_pending&&wouff::section_can_resume(configured,!enabled)&&(hud||(!work_pending&&block==B::none));
-                control.reason=locked?"Resume session mods first.":!configured&&enabled?"Choose a feature in this category first.":!hud&&block!=B::none?master_block_text(block):
-                    !hud&&work_pending?"Wait for the current action to finish.":enabled?"Pause this section for this session.":"Resume your previously selected settings.";
+                const auto section_block=section_permission_snapshot(*section);
+                control.available=!locked&&!section_pending&&wouff::section_can_resume(configured,!enabled)&&(hud||(!work_pending&&section_block==B::none));
+                control.reason=locked?"Resume session mods first.":!configured&&enabled?"Choose a feature in this category first.":!hud&&section_block!=B::none?section_block_text(*section,section_block):
+                    !hud&&work_pending?"Wait for the current action to finish.":enabled&&*section==section_id::ghosts&&snapshot.ghost_status.state==wouff::ghost_state::running_record?"Stop recording using your save filter, then pause Ghosts.":enabled&&*section==section_id::ghosts&&snapshot.ghost_status.state==wouff::ghost_state::running_play?"Stop playback and pause Ghosts.":enabled?"Pause this section for this session.":snapshot.split_native_running&&(*section==section_id::ghosts||*section==section_id::speedrun)?"Resume settings. Automatic recording/timing starts on the next run.":snapshot.split_native_running&&*section==section_id::race?"Resume settings. Current Race duration stays unchanged.":"Resume your previously selected settings.";
                 if(!control.on)accent=ImVec4(.58f,.60f,.66f,1.f);
             }
             if(draw_studio_tile(page,state,info,value,action,grid.card_width,accent,primary,section?&control:nullptr)&&!section_pending)nav.open(page);
@@ -7092,11 +7119,11 @@ static void snapshot_body()
         const bool race_on=section_on(section_id::race);
         const bool race_restart=wouff::section_restart_remaining(installed.race_pak,installed.known!=0,native_race_residual);
         tile(P::race,!race_on?(race_restart?"Restart required":"Paused"):(valid&&snapshot.race_countdown_editable?"Host controls":"Host only"),"Race duration and native unlock",
-            !race_on&&race_restart?"Runtime paused; loaded PAK/menu changes remain until restart.":studio_race_duration(),"Race settings",amber);
+            !race_on&&race_restart?"Runtime paused; loaded PAK/menu changes remain until restart.":snapshot.race_height_mode&&snapshot.split_native_running?"Next Race: "+studio_race_duration():studio_race_duration(),"Race settings",amber);
         const bool record=section_on(section_id::ghosts)&&g_ghost_auto_record_enabled.load(),play=section_on(section_id::ghosts)&&g_ghost_auto_play_enabled.load();
-        tile(P::ghosts,!section_on(section_id::ghosts)?"Paused":record?(play?"Record & Play":"Record"):play?"Play":"Off","Record, play and manage runs","Current playback limit: "+std::to_string(g_ghost_playback_limit.load()),"My ghosts",green,true);
+        tile(P::ghosts,!section_on(section_id::ghosts)?"Paused":record?(play?"Record & Play":"Record"):play?"Play":"Off","Record, play and manage runs",snapshot.split_native_running&&snapshot.ghost_status.state!=wouff::ghost_state::running_record&&snapshot.ghost_status.state!=wouff::ghost_state::running_play&&(record||play)?"Ghosts start next run":"Current playback limit: "+std::to_string(g_ghost_playback_limit.load()),"My ghosts",green,true);
         tile(P::speedrun,!section_on(section_id::speedrun)?"Paused":timer?"Enabled":"Off","Timer, splits and personal best",
-            !timer?"Timer OFF":g_speedrun_splits_enabled.load()?(g_speedrun_autosplit_enabled.load()?"AutoSplit ON":"AutoSplit OFF"):"Splits OFF","Configure",cyan);
+            !timer?"Timer OFF":snapshot.split_native_running&&snapshot.basic_timer.phase==wouff::basic_timer_phase::waiting?"Auto-start next run":g_speedrun_splits_enabled.load()?(g_speedrun_autosplit_enabled.load()?"AutoSplit ON":"AutoSplit OFF"):"Splits OFF","Configure",cyan);
         const auto hud_status=section_on(section_id::hud)?std::to_string(studio_hud_count())+" configured":std::string{"Hidden"};
         std::string hud_detail;
         const auto add_hud=[&](bool enabled,const char* name){if(enabled){if(!hud_detail.empty())hud_detail+=" / ";hud_detail+=name;}};
@@ -7497,9 +7524,9 @@ static void snapshot_body()
                     }else if(const auto section=dashboard_section(studio.page);section&&!section_on(*section)){
                         studio_heading(studio_page_name(studio.page));
                         ImGui::TextWrapped("This section is paused for this session. Resume it to edit its settings.");
-                        const auto reason=static_cast<wouff::session_master_block>(g_master_block.load());
+                        const auto reason=section_permission_snapshot(*section);
                         const bool waiting=g_section_request.load()!=0;
-                        const bool can_resume=*section==section_id::hud||reason==wouff::session_master_block::none;
+                        const bool can_resume=reason==wouff::session_master_block::none;
                         ImGui::BeginDisabled(waiting||!can_resume||g_master_mode.load()!=0);
                         if(ImGui::Button(waiting?"Resuming...###resume_section":"Resume section###resume_section")){
                             g_section_rejected.store(0);
@@ -7507,7 +7534,9 @@ static void snapshot_body()
                             else{int expected=0;g_section_request.compare_exchange_strong(expected,static_cast<int>(*section)+1);}
                         }
                         ImGui::EndDisabled();
-                        if(!can_resume)ImGui::TextWrapped("%s",master_block_text(reason));
+                        if(!can_resume)ImGui::TextWrapped("%s",section_block_text(*section,reason));
+                        else if(s_snap.split_native_running&&(*section==section_id::ghosts||*section==section_id::speedrun))ImGui::TextWrapped("Automatic recording or timing starts on the next run.");
+                        else if(s_snap.split_native_running&&*section==section_id::race)ImGui::TextWrapped("Current Race duration stays unchanged.");
                         if(*section==section_id::race)ImGui::TextWrapped("To disable loaded Race/B-Hop PAKs, turn them off in the launcher and restart. Keep the Wouff Together DLL on to use this menu.");
                     }else{
                     studio_heading(studio_page_name(studio.page));
