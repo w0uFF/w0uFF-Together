@@ -43,5 +43,12 @@ int main(){
             assert(count==(dashboard_hit_contains(toggle,x,y)?0:1));
         }
     }
+    // Details uses the same bounded work-area modal as profile dialogs.
+    for(float width:{320.f,480.f,800.f,1280.f,2560.f})for(float height:{240.f,600.f,1080.f})for(float scale:{.75f,1.f,1.6f}){
+        const auto modal=make_profile_dialog(width,height,scale);
+        assert(modal.width>0.f&&modal.width<=width&&modal.max_height<=height);
+        assert((width-modal.width)*.5f>=0.f&&(height-modal.max_height)*.5f>=0.f);
+        assert(modal.padding*2.f<modal.width);
+    }
     std::cout<<"DASHBOARD_TILE_SUMMARY_PASS\n";
 }
