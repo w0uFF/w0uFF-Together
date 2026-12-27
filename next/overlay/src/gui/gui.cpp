@@ -4915,13 +4915,9 @@ static void snapshot_body()
         };
         const auto visible_count=[&]{return static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),visible_candidate));};
         const auto hidden_selected=[&]{return static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[&](const auto& candidate){return candidate.selected&&!visible_candidate(candidate);}));};
-        const auto open_library=[&](size_t visible,bool show_summary=true){
-            if(show_summary){
-                const auto selected=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& item){return item.selected;}));
-                ImGui::TextWrapped("%zu shown | %zu indexed | %zu selected (%zu hidden)",visible,g_ghost_candidates.size(),selected,hidden_selected());
-            }
-            const auto label="Open Ghost Library ("+std::to_string(visible)+")###open_ghost_library";
-            studio_next_button(label.c_str());
+        const auto layout=wouff::make_ghost_page_layout(ImGui::GetContentRegionAvail().x,ImGui::GetWindowHeight(),ImGui::GetTextLineHeightWithSpacing());
+        const auto open_library=[&](size_t visible){
+            const auto label="View all ghosts ("+std::to_string(visible)+")###open_ghost_library";
             if(ImGui::Button(label.c_str()))navigation.open(wouff::studio_page::ghost_library);
         };
         if(!library_only){
@@ -4934,9 +4930,14 @@ static void snapshot_body()
             const char* armed_text=armed_record?(armed_play?"Armed: record + play chosen ghosts":"Armed: record only"):"Armed: play ghosts only";
             const char* ghost_status=g_ghost_missed_start.load()?"Recording missed GO. Retry on the next run.":pending?armed_text:!active&&(auto_record||auto_play)?"Waiting for the next run.":ghost_state_name(state);
             studio_status_row(ghost_status,{"Recording missed GO. Retry on the next run.","Armed: record + play chosen ghosts","Armed: record only","Armed: play ghosts only","Waiting for the next run.","Cancelled: explicit cancel or strict recording option","Attempt interrupted: valid recorded part retained","No compatible archive within 2 m of this start","Idle"},g_ghost_missed_start.load()?ImVec4(1.f,.62f,.36f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_Text));
-            studio_pair("Record Ghost","Play Ghost",studio_feature_accent(auto_record),studio_feature_accent(auto_play),[&]{
+        }
+        const auto record_controls=[&]{
                 if(studio_toggle("Record each run",auto_record)){auto_record=!auto_record;g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;}
+                bool cancel_on_assist=g_ghost_cancel_on_assist.load();
+                if(studio_toggle("Cancel on Fly / manual teleport",cancel_on_assist))
+                    g_ghost_cancel_on_assist.store(!cancel_on_assist);
                 ImGui::TextWrapped("Recordings save when you leave or restart.");
+                ImGui::TextWrapped("Cancel OFF: keep assisted runs (labelled Assisted). Auto-pick excludes them.");
                 ImGui::Spacing();
                 ImGui::SeparatorText("Ghost save filter");
                 int save_mode=static_cast<int>(filter.mode);
@@ -4968,11 +4969,8 @@ static void snapshot_body()
                 }else{height_input();duration_input();}
                 if(filter_changed)g_ghost_save_minimum.store(wouff::pack_ghost_save_filter(filter));
                 ImGui::TextWrapped("Only matching attempts save when the run ends. Existing ghosts are not affected.");
-                bool cancel_on_assist=g_ghost_cancel_on_assist.load();
-                if(studio_toggle("Cancel on Fly / manual teleport",cancel_on_assist))
-                    g_ghost_cancel_on_assist.store(!cancel_on_assist);
-                ImGui::TextWrapped("Off: assisted runs are saved and labelled Assisted. Auto-pick excludes them.");
-            },[&]{
+        };
+        const auto play_controls=[&]{
                 if(studio_toggle("Play selected ghosts",auto_play)){auto_play=!auto_play;g_ghost_auto_play_enabled.store(auto_play);selection_changed=true;}
                 ImGui::Spacing();ImGui::SeparatorText("Playback settings");
                 if(active)ImGui::BeginDisabled();
@@ -4987,14 +4985,13 @@ static void snapshot_body()
                 ImGui::TextWrapped("Used only when none are selected. Your selections take priority.");
                 studio_status_row(g_ghost_limit_restage.pending()&&auto_play?"Playback selection will refresh after editing.":"Playback selection refreshes after editing.",{"Playback selection will refresh after editing."});
                 if(active)ImGui::EndDisabled();
-                ImGui::Spacing();ImGui::SeparatorText("My ghosts");
-                const auto visible=visible_count();
-                if(!wouff::ghost_library_inline(visible))open_library(visible);
-                else ImGui::TextWrapped("%zu ghost(s) shown. Manage them below.",visible);
-            });
+        };
+        static uint64_t discard_confirm_attempt=0;
+        static size_t remove_hidden_count=0;
+        bool request_discard_popup=false,request_remove_popup=false,request_trash_popup=false;
+        const auto runtime_controls=[&]{
             ImGui::TextWrapped("Changes during a run apply to the next attempt.");
             // Stop/save and destructive discard stay near the recording switches.
-            static uint64_t discard_confirm_attempt=0;
             if(state==S::running_record){
                 const bool command_pending=g_ghost_command.load()!=0;
                 if(command_pending)ImGui::BeginDisabled();
@@ -5002,37 +4999,19 @@ static void snapshot_body()
                 studio_next_button("Discard this recording");
                 if(ImGui::Button("Discard this recording")){
                     discard_confirm_attempt=snapshot.ghost_status.attempt;
-                    ImGui::OpenPopup("Discard this recording?");
+                    request_discard_popup=true;
                 }
                 if(command_pending)ImGui::EndDisabled();
             }else if(state==S::running_play){
                 if(ImGui::Button("Stop playback"))g_ghost_command.store(3);
             }
-            if(ImGui::BeginPopupModal("Discard this recording?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-                const bool same_recording=state==S::running_record&&discard_confirm_attempt!=0&&discard_confirm_attempt==snapshot.ghost_status.attempt;
-                ImGui::TextWrapped(same_recording?"Discard the current recording without saving? This cannot be undone.":"This recording has ended. Nothing will be discarded.");
-                if(!same_recording)ImGui::BeginDisabled();
-                if(ImGui::Button("Discard recording")&&same_recording){
-                    g_ghost_discard_attempt.store(discard_confirm_attempt);
-                    g_ghost_discard_result.store(1);
-                    g_ghost_command.store(4);
-                    discard_confirm_attempt=0;ImGui::CloseCurrentPopup();
-                }
-                if(!same_recording)ImGui::EndDisabled();
-                studio_next_button("Cancel");if(ImGui::Button("Cancel")){discard_confirm_attempt=0;ImGui::CloseCurrentPopup();}
-                ImGui::EndPopup();
-            }
             const auto discard_result=g_ghost_discard_result.load();
             if(discard_result!=0&&(discard_result==-1||snapshot.ghost_status.attempt==g_ghost_discard_attempt.load()))ImGui::TextWrapped("%s",discard_result==1?"Discard queued.":discard_result==2?"Recording discarded.":"Discard request expired. No recording discarded.");
             for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
-            if(wouff::ghost_library_inline(visible_count())){ImGui::Spacing();ImGui::SeparatorText("My ghosts");}
-        }
-
+        };
+        const auto library_controls=[&]{
         if(ghost_import_busy())ImGui::TextWrapped("%s",ghost_import_pending_text());
         else if(!g_ghost_import_status.empty())ImGui::TextWrapped("%s",g_ghost_import_status.c_str());
-        static size_t remove_hidden_count=0;
-        const auto initial_visible=visible_count();
-        if(library_only||wouff::ghost_library_inline(initial_visible)){
             if(active)ImGui::BeginDisabled();
             const bool import_pending=ghost_import_busy(),import_disabled=import_pending||ghost_export_busy();
             if(import_disabled)ImGui::BeginDisabled();
@@ -5067,37 +5046,10 @@ static void snapshot_body()
             const auto shown=visible_count();
             ImGui::TextWrapped("%zu shown | %zu indexed | %zu selected (%zu hidden) | max %zu playback",shown,g_ghost_candidates.size(),count,hidden_selected(),wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
             ImGui::TextWrapped("Index: 128 recent archives plus favorites; new imports are added immediately.");
-            if(count==0)ImGui::BeginDisabled();
-            const bool export_busy=ghost_export_busy()||ghost_import_busy();
-            if(export_busy)ImGui::BeginDisabled();
-            if(ImGui::Button("Open selected files in Explorer"))export_selected_ghosts();
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("Selects the original files in Explorer for sharing. No duplicate files are created.");
-            if(export_busy)ImGui::EndDisabled();
-            studio_next_button("Delete selected ghosts");
-            const bool edit_allowed=ghost_edit_idle();
-            if(!edit_allowed)ImGui::BeginDisabled();
-            if(ImGui::Button("Delete selected ghosts")&&edit_allowed){
-                g_ghost_remove_confirm.clear();
-                remove_hidden_count=hidden_selected();
-                for(const auto& item:g_ghost_candidates)if(item.selected)g_ghost_remove_confirm.push_back(item);
-                if(!g_ghost_remove_confirm.empty())ImGui::OpenPopup("Remove selected ghosts?");
-            }
-            if(!edit_allowed)ImGui::EndDisabled();
-            if(count==0)ImGui::EndDisabled();
-            if(!edit_allowed)ImGui::BeginDisabled();
-            if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
-            if(ImGui::Button("Empty Trash")&&edit_allowed)ImGui::OpenPopup("Empty Trash?");
-            if(!edit_allowed)ImGui::EndDisabled();
-            ImGui::TextWrapped("Trash keeps deleted ghosts for 24 hours.");
-            if(!g_ghost_trash_status.empty())ImGui::TextWrapped("%s",g_ghost_trash_status.c_str());
-            if(!edit_allowed)ImGui::TextDisabled("%s",ghost_import_busy()?"Wait for the import to finish before editing files.":"Return to the lobby to delete or restore ghosts.");
-            ImGui::TextWrapped("File actions include all selections, even hidden ones. Playback uses the first selections up to your limit.");
-            if(library_only&&!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
-            // Bulk actions stay above the long list. The Studio page owns the
-            // sole scroll region; there is no fixed-height child or auto-open.
-            if(library_only||wouff::ghost_library_inline(shown)){
+            const auto draw_list=[&]{
                 ImGui::SeparatorText("Ghosts");
                 if(!shown)ImGui::TextDisabled(g_ghost_candidates.empty()?"No saved ghosts yet.":"No ghosts match the current filters.");
+                size_t previewed=0;
                 for(size_t i=0;i<g_ghost_candidates.size();++i){
                     auto& candidate=g_ghost_candidates[i];
                     const auto id=wouff::ghost_identity(candidate.preview);
@@ -5105,6 +5057,8 @@ static void snapshot_body()
                     const bool matches=candidate.preview.build_key=="SDK_27499314";
                     const bool other_map=snapshot.ghost_eligible&&candidate.preview.map_key!=snapshot.ghost_map;
                     if(!wouff::ghost_archive_row_visible(g_ghost_favorites_only,favorite,g_ghost_compatible_only,matches,candidate.selected))continue;
+                    if(!library_only&&previewed>=layout.preview_rows)break;
+                    ++previewed;
                     ImGui::PushID(static_cast<int>(i));
                     if(ImGui::Checkbox("##select",&candidate.selected)){
                         if(candidate.selected)++count;else if(count)--count;
@@ -5126,12 +5080,89 @@ static void snapshot_body()
                     if(ImGui::IsItemHovered())ImGui::SetTooltip("%s (%zu samples)%s%s",candidate.preview.label.c_str(),candidate.preview.pose_count,matches?"":" / different SDK; export only",other_map?" / different map; no playback here":"");
                     ImGui::PopID();
                 }
+            };
+            if(!library_only){
+                if(shown>layout.preview_rows){
+                    ImGui::TextWrapped("Preview: first %zu of %zu matching ghosts.",layout.preview_rows,shown);
+                    if(active)ImGui::EndDisabled();
+                    open_library(shown);
+                    if(active)ImGui::BeginDisabled();
+                }
+                draw_list();
+                ImGui::Separator();
             }
+            if(count==0)ImGui::BeginDisabled();
+            const bool export_busy=ghost_export_busy()||ghost_import_busy();
+            if(export_busy)ImGui::BeginDisabled();
+            if(ImGui::Button("Open selected files in Explorer"))export_selected_ghosts();
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Selects the original files in Explorer for sharing. No duplicate files are created.");
+            if(export_busy)ImGui::EndDisabled();
+            studio_next_button("Delete selected ghosts");
+            const bool edit_allowed=ghost_edit_idle();
+            if(!edit_allowed)ImGui::BeginDisabled();
+            if(ImGui::Button("Delete selected ghosts")&&edit_allowed){
+                g_ghost_remove_confirm.clear();
+                remove_hidden_count=hidden_selected();
+                for(const auto& item:g_ghost_candidates)if(item.selected)g_ghost_remove_confirm.push_back(item);
+                if(!g_ghost_remove_confirm.empty())request_remove_popup=true;
+            }
+            if(!edit_allowed)ImGui::EndDisabled();
+            if(count==0)ImGui::EndDisabled();
+            if(!edit_allowed)ImGui::BeginDisabled();
+            if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
+            if(ImGui::Button("Empty Trash")&&edit_allowed)request_trash_popup=true;
+            if(!edit_allowed)ImGui::EndDisabled();
+            ImGui::TextWrapped("Trash keeps deleted ghosts for 24 hours.");
+            if(!g_ghost_trash_status.empty())ImGui::TextWrapped("%s",g_ghost_trash_status.c_str());
+            if(!edit_allowed)ImGui::TextDisabled("%s",ghost_import_busy()?"Wait for the import to finish before editing files.":"Return to the lobby to delete or restore ghosts.");
+            ImGui::TextWrapped("File actions include all selections, even hidden ones. Playback uses the first selections up to your limit.");
+            if(library_only&&!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
+            if(library_only)draw_list();
             if(active)ImGui::EndDisabled();
-            // Importing, refreshing or clearing a filter may increase the count
-            // during this frame. Offer navigation, but never open automatically.
-            if(!library_only&&!wouff::ghost_library_inline(shown))open_library(shown,false);
+        };
+        if(library_only)library_controls();
+        else{
+            const auto left=[&]{
+                studio_card("Record Ghost","Record Ghost",studio_feature_accent(auto_record),ImGui::GetContentRegionAvail().x,record_controls);
+                ImGui::Spacing();
+                studio_card("Play Ghost","Play Ghost",studio_feature_accent(auto_play),ImGui::GetContentRegionAvail().x,play_controls);
+                ImGui::Spacing();runtime_controls();
+            };
+            const auto right=[&]{
+                studio_card("Ghost Library","Ghost Library",ImVec4(.43f,.88f,.67f,1.f),ImGui::GetContentRegionAvail().x,library_controls);
+            };
+            if(layout.columns==2){
+                ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{7.f,0.f});
+                constexpr ImGuiTableFlags flags=ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoSavedSettings|ImGuiTableFlags_NoPadOuterX;
+                if(ImGui::BeginTable("##ghost_layout",2,flags,{ImGui::GetContentRegionAvail().x,0.f})){
+                    ImGui::TableSetupColumn("##record_play",ImGuiTableColumnFlags_WidthFixed,layout.left_width);
+                    ImGui::TableSetupColumn("##library",ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableNextRow();
+                    if(ImGui::TableSetColumnIndex(0))left();
+                    if(ImGui::TableSetColumnIndex(1))right();
+                    ImGui::EndTable();
+                }
+                ImGui::PopStyleVar();
+            }else{left();ImGui::Spacing();right();}
+        }
 
+        // Use the page's stable ID scope even when a resize changes columns.
+        if(request_discard_popup)ImGui::OpenPopup("Discard this recording?");
+        if(request_remove_popup)ImGui::OpenPopup("Remove selected ghosts?");
+        if(request_trash_popup)ImGui::OpenPopup("Empty Trash?");
+        if(ImGui::BeginPopupModal("Discard this recording?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            const bool same_recording=state==S::running_record&&discard_confirm_attempt!=0&&discard_confirm_attempt==snapshot.ghost_status.attempt;
+            ImGui::TextWrapped(same_recording?"Discard the current recording without saving? This cannot be undone.":"This recording has ended. Nothing will be discarded.");
+            if(!same_recording)ImGui::BeginDisabled();
+            if(ImGui::Button("Discard recording")&&same_recording){
+                g_ghost_discard_attempt.store(discard_confirm_attempt);
+                g_ghost_discard_result.store(1);
+                g_ghost_command.store(4);
+                discard_confirm_attempt=0;ImGui::CloseCurrentPopup();
+            }
+            if(!same_recording)ImGui::EndDisabled();
+            studio_next_button("Cancel");if(ImGui::Button("Cancel")){discard_confirm_attempt=0;ImGui::CloseCurrentPopup();}
+            ImGui::EndPopup();
         }
         // Render both existing confirmations even if the visible count changes
         // while one is open; they must never disappear with a list threshold.
@@ -5160,6 +5191,7 @@ static void snapshot_body()
             ImGui::SameLine();if(ImGui::Button("Cancel")){g_ghost_remove_confirm.clear();ImGui::CloseCurrentPopup();}
             ImGui::EndPopup();
         }
+
 
         if(!active&&selection_changed&&g_ghost_remove_request.empty()&&!g_ghost_undo_requested&&auto_play){
             g_ghost_limit_restage.clear(); // this refresh already uses the latest cap

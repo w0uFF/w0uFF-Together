@@ -19,6 +19,18 @@ struct studio_navigation {
     void back(){page=page==studio_page::ghost_library?studio_page::ghosts:studio_page::dashboard;}
 };
 inline constexpr bool ghost_library_inline(std::size_t visible_count) noexcept {return visible_count<=5;}
+// Keep the controls together on the left, while granting the list a
+// wider work rectangle. Preview count depends on the stable viewport,
+// not the parent's scroll position or the preceding frame's card height.
+struct ghost_page_layout {int columns;float left_width,right_width;std::size_t preview_rows;};
+inline constexpr ghost_page_layout make_ghost_page_layout(float width,float viewport_height,float line_height) noexcept {
+    width=std::max(1.f,width);line_height=std::max(1.f,line_height);
+    constexpr float gap=14.f;
+    const auto rows=static_cast<std::size_t>(std::clamp((viewport_height-330.f)/(2.f*line_height),1.f,5.f));
+    if(width<850.f)return {1,width,width,rows};
+    const float left=std::clamp((width-gap)*.38f,310.f,480.f);
+    return {2,left,width-gap-left,rows};
+}
 inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorite,bool sdk_only,bool sdk_matches,bool selected) noexcept {
     return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
 }

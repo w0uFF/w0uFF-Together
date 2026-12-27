@@ -109,6 +109,20 @@ int main(){
     const auto tiny_toggle=make_studio_toggle_row(40.f);
     assert(!tiny_toggle.inline_label&&tiny_toggle.button_width==40.f&&tiny_toggle.button_offset==0.f);
     assert(ghost_library_inline(0)&&ghost_library_inline(5)&&!ghost_library_inline(6)&&!ghost_library_inline(1000));
+    // Ghost controls occupy a smaller column; the bounded preview never
+    // creates a nested scroller and can open the dedicated library.
+    for(float width:{240.f,600.f,849.f,850.f,1000.f,1600.f}){
+        const auto layout=make_ghost_page_layout(width,600.f,18.f);
+        assert(layout.preview_rows>=1&&layout.preview_rows<=5);
+        if(width<850.f)assert(layout.columns==1&&layout.left_width==width&&layout.right_width==width);
+        else assert(layout.columns==2&&layout.left_width>=310.f&&layout.right_width>layout.left_width&&
+                    std::abs(layout.left_width+layout.right_width+14.f-width)<.01f);
+    }
+    assert(make_ghost_page_layout(1000.f,330.f,18.f).preview_rows==1);
+    assert(make_ghost_page_layout(1000.f,402.f,18.f).preview_rows==2);
+    assert(make_ghost_page_layout(1000.f,1000.f,18.f).preview_rows==5);
+    assert(make_ghost_page_layout(1000.f,450.f,28.f).preview_rows==2);
+
     assert(ghost_archive_row_visible(false,false,false,false,false));
     assert(!ghost_archive_row_visible(true,false,false,true,true));
     assert(ghost_archive_row_visible(true,true,true,true,false));
