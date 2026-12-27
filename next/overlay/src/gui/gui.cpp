@@ -3029,8 +3029,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             // unconfirmed explicit request. Failed/no-op requests are not assists.
             if(preserve_run||native_rescue_pending)return;
             // Never award a clean PB when a retained attempt loses its verified sample.
-            if(retaining&&native_running&&(!ctx.allowed||discontinuity)){
-                if(attempt_identity>=0)g_master_run_gate.skip_splits_attempt=attempt_identity;
+            if(retaining&&((!has_game||attempt_identity<0)||(native_running&&(!ctx.allowed||discontinuity)))){
+                g_master_run_gate.skip_splits_attempt=g_master_run_gate.retained_attempt;
                 pending_start=false;g_practice_timer.cancel();return;
             }
             if(started&&!discontinuity){g_practice_timer.reset();pending_start=true;}
@@ -3064,7 +3064,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 g_basic_timer.finish_at(*elapsed,real_elapsed);g_snap.basic_timer=g_basic_timer.view();
                 g_snap.timer_hud_run_finished=finished&&g_snap.basic_timer.completed;
             }
-        }catch(...){g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;}
+        }catch(...){
+            if(master_runtime_suspended()&&g_master_run_gate.retained_attempt>=0)
+                g_master_run_gate.skip_splits_attempt=g_master_run_gate.retained_attempt;
+            g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;
+        }
     }
 
     static wouff::session_master_flags capture_master_flags(){
