@@ -2989,26 +2989,31 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         native_full_reset::set_behavior(s.reset);g_discord_choice.store(s.discord);
         g_input_wheel_up_until.store(0);g_input_wheel_down_until.store(0);g_mouse_raw_x.store(0);g_mouse_raw_y.store(0);g_mouse_raw_last.store(0);
     }
+    static bool master_camera_active(SDK::APlayerController* pc) noexcept{
+        __try{
+            if(!pc)return false;
+            if(pc->IsA(SDK::ADebugCameraController::StaticClass()))return true;
+            auto* manager=pc->CheatManager;
+            // A cached debug controller can remain after exit. Only its active Player blocks.
+            return manager&&manager->DebugCameraControllerRef&&manager->DebugCameraControllerRef->Player!=nullptr;
+        }__except(EXCEPTION_EXECUTE_HANDLER){return true;} // uncertain: refuse, never disturb the run snapshot
+    }
     static void resolve_master_request(SDK::UWorld* world,SDK::AGS_Game_C* game,
             SDK::APlayerController* pc,SDK::ABP_Character_C* pawn) {
         using B=wouff::session_master_block;using G=wouff::ghost_state;
+        const int request=g_master_mode.load(std::memory_order_acquire);
+        if(request!=1&&request!=3&&!(g_gui&&g_gui->is_open()))return;
         wouff::session_master_context context;
         context.verified_lobby=world&&pc&&pc->IsLocalPlayerController()&&
             ((world->AuthorityGameMode&&world->AuthorityGameMode->IsA(SDK::AGM_MainMenu_C::StaticClass())&&pc->IsA(SDK::APC_MainMenu_C::StaticClass()))||
              (game&&!game->GameBegun&&!game->CharactersAreAttached&&!game->IsResetting));
-        const int request=g_master_mode.load(std::memory_order_acquire);
         context.active_run=g_ghost_native_live.load()||g_snap.split_native_running||
             (game&&(game->GameBegun||game->CharactersAreAttached))||
             g_snap.basic_timer.phase==wouff::basic_timer_phase::running;
         if(request==1||request==3||(g_speedrun_splits_enabled.load()&&g_gui&&g_gui->is_open()))
             context.active_run=context.active_run||g_practice_timer.view().state==wouff::split_state::running;
         context.fly=g_wouff_fly_mode_state.load()||(pawn&&pawn->FlyMode)||g_fly_runtime_status.load()==1||g_fly_runtime_status.load()==5;
-        context.camera=pc&&pc->IsA(SDK::ADebugCameraController::StaticClass());
-        if(pc&&pc->CheatManager&&pc->CheatManager->DebugCameraControllerRef){
-            // A cached debug controller may exist after camera exit; only its
-            // active Player (or the current debug controller) blocks suspension.
-            context.camera=context.camera||pc->CheatManager->DebugCameraControllerRef->Player!=nullptr;
-        }
+        context.camera=!context.active_run&&master_camera_active(pc);
         const auto ghost=g_snap.ghost_status.state;
         context.recording=ghost==G::running_record||ghost==G::running_play||
             g_character_telemetry.running()||g_character_capture_state.load()!=0;
