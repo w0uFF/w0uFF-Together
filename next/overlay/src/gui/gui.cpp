@@ -5291,10 +5291,10 @@ static void snapshot_body()
         bool cards=g_ghost_race_cards.load();
         if(ImGui::Checkbox("Show ghost height cards",&cards))g_ghost_race_cards.store(cards);
         ImGui::TextDisabled("Your delta: positive = above the ghost, negative = below.");
-        draw_hud_placement_controls("Customize ghost card placement",ghost_cards_placement);
+        if(cards)draw_hud_placement_controls("Customize ghost card placement",ghost_cards_placement);
         bool height_hud=g_ghost_height_hud.load();
         if(ImGui::Checkbox("Show ghost session status",&height_hud))g_ghost_height_hud.store(height_hud);
-        draw_hud_placement_controls("Customize ghost session status placement",ghost_hud_placement);
+        if(height_hud)draw_hud_placement_controls("Customize ghost session status placement",ghost_hud_placement);
         ImGui::TreePop();
         }
         if(active)ImGui::BeginDisabled();
@@ -6078,7 +6078,7 @@ static void snapshot_body()
                 ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict. Choose unused timer keys.");
             ImGui::TreePop();
         }
-        if(ImGui::TreeNode("Timer HUD and placement")){
+        if(g_speedrun_enabled.load()&&ImGui::TreeNode("Timer HUD and placement")){
             draw_hud_placement_controls("Customize timer HUD placement",timer_hud_placement);
             ImGui::TextWrapped("Game Time (IGT) follows the native clock. Subseconds use the game world clock and are estimated.");
             ImGui::TreePop();
@@ -7557,6 +7557,54 @@ static void snapshot_body()
             ImGui::TextWrapped("B-Hop profiles are local to each player.");
         });
     }
+    static void draw_enabled_hud_placement(){
+        static int selected=-1;
+        const auto enabled=wouff::hud_placement_groups(section_on(section_id::speedrun)&&g_speedrun_enabled.load(),
+            g_input_overlay_requested.load(),wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),
+            g_race_height_enabled.load(),section_on(section_id::ghosts)&&g_ghost_race_cards.load(),
+            section_on(section_id::ghosts)&&g_ghost_height_hud.load());
+        const char* labels[]={"Timer","Input overlay","Coordinates","Height minimap","Ghost height cards","Ghost status"};
+        wouff::hud_placement* placements[]={&timer_hud_placement,&input_hud_placement,&coordinates_hud_placement,&race_hud_placement,&ghost_cards_placement,&ghost_hud_placement};
+        selected=wouff::hud_placement_selection(enabled,selected);
+        ImGui::SeparatorText("HUD placement");
+        ImGui::PushItemWidth(std::min(300.f,std::max(1.f,ImGui::GetContentRegionAvail().x-95.f)));
+        const bool available=selected>=0;
+        if(!available)ImGui::BeginDisabled();
+        if(ImGui::BeginCombo("Overlay",available?labels[selected]:"No enabled HUDs")){
+            for(int n=0;n<6;++n)if(enabled[static_cast<std::size_t>(n)]){
+                if(ImGui::Selectable(labels[n],selected==n))selected=n;
+                if(selected==n)ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        if(!available)ImGui::EndDisabled();
+        ensure_hud_layout_loaded();
+        wouff::hud_placement empty{};
+        auto& placement=available?*placements[selected]:empty;
+        bool changed=false,save_now=false;
+        if(!available)ImGui::BeginDisabled();
+        if(studio_toggle("Custom placement",placement.custom)){placement.custom=!placement.custom;changed=true;save_now=true;}
+        if(!available)ImGui::EndDisabled();
+        // Keep one common editor in a fixed footprint. Custom OFF does not
+        // change its height or destroy the saved horizontal/vertical values.
+        const bool coordinates_enabled=available&&placement.custom;
+        ImGui::PushID(selected); // prevent an active drag carrying into another overlay
+        ImGui::BeginDisabled(!coordinates_enabled);
+        changed=ImGui::SliderInt("Horizontal",&placement.horizontal,0,100,"%d%%")||changed;
+        save_now=ImGui::IsItemDeactivatedAfterEdit()||save_now;
+        changed=ImGui::SliderInt("Vertical",&placement.vertical,0,100,"%d%%")||changed;
+        save_now=ImGui::IsItemDeactivatedAfterEdit()||save_now;
+        if(ImGui::Button("Reset default placement")){placement.custom=false;changed=true;save_now=true;}
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        ImGui::PopItemWidth();
+        if(available&&changed)mark_hud_layout_dirty();
+        if(available&&save_now&&g_hud_layout_dirty)flush_hud_layout(true);
+        // A single status row, independent of the selected widget.
+        const char* status=!available?"Enable a HUD to customize placement.":g_hud_layout_status.c_str();
+        studio_status_row(status,{"Enable a HUD to customize placement.","HUD positions saved locally.","Saved layout is invalid; defaults used. A changed layout will preserve the old file.","HUD save unavailable; current positions retained for this session."});
+        if(g_hud_layout_save_failed&&ImGui::Button("Save HUD layout now"))flush_hud_layout(true);
+    }
     static void draw_quick_hud(){
         const auto grid=wouff::make_studio_grid(ImGui::GetContentRegionAvail().x,14.f);
         int index=0;
@@ -8095,13 +8143,7 @@ static void snapshot_body()
                     }
                     else
                     {
-                        ImGui::SeparatorText("HUD placement");
-                        draw_hud_placement_controls("Customize timer HUD placement",timer_hud_placement);
-                        draw_hud_placement_controls("Customize input overlay placement",input_hud_placement);
-                        draw_hud_placement_controls("Customize coordinates placement",coordinates_hud_placement);
-                        draw_hud_placement_controls("Customize height minimap placement",race_hud_placement);
-                        draw_hud_placement_controls("Customize ghost card placement",ghost_cards_placement);
-                        draw_hud_placement_controls("Customize ghost session status placement",ghost_hud_placement);
+                        draw_enabled_hud_placement();
                         bool hitbox=wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug);
                         if(ImGui::Checkbox("Enable hitbox debug",&hitbox))wouff::feature_registry::set(wouff::feature_id::hitbox_debug,hitbox);
                     }
