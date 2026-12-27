@@ -4797,11 +4797,14 @@ static void snapshot_body()
         ImGui::GetWindowDrawList()->AddText(font,size,ImGui::GetCursorScreenPos(),ImGui::GetColorU32(color),current,nullptr,width);
         ImGui::Dummy({width,height});
     }
-    static bool studio_toggle(const char* label,bool value){
+    static bool studio_toggle(const char* label,bool value,float max_width=0.f){
         ImGui::PushID(label);
         const float height=std::max(28.f,ImGui::GetFrameHeight());
         const float left=ImGui::GetCursorPosX();
-        const auto row=wouff::make_studio_toggle_row(ImGui::GetContentRegionAvail().x);
+        const float available=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const float region=max_width>0.f?std::min(available,max_width):available;
+        auto row=wouff::make_studio_toggle_row(region);
+        if(max_width>0.f&&region<max_width){row.inline_label=false;row.label_width=region;row.button_offset=0.f;}
         if(row.inline_label){
             ImGui::AlignTextToFramePadding();
             ImGui::PushTextWrapPos(left+row.label_width);
@@ -5886,8 +5889,8 @@ static void snapshot_body()
         locked=active||file_busy||!plan_matches;
         };
         const auto autosave_settings=[&]{
-        ImGui::TextWrapped("HUD settings do not change saved plans. Stop or reset an active attempt before editing.");
-        if(studio_toggle("Auto-save split times",g_split_auto_save)){
+        const float compact_width=ImGui::CalcTextSize("Auto-save split times").x+78.f;
+        if(studio_toggle("Auto-save split times",g_split_auto_save,compact_width)){
             g_split_auto_save=!g_split_auto_save;
             g_practice_timer.set_auto_save(g_split_auto_save);
             if(!g_mod_profiles.builtin(g_mod_profile_applied)){
@@ -5922,6 +5925,7 @@ static void snapshot_body()
             if(!has_plan)import_split_lss(owner,map,matching,!map_detected);
             else {import_confirm_map=map;import_confirm_live=map_detected;ImGui::OpenPopup("Import and replace split draft?");}
         }
+        if(active&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Stop or reset the current attempt before editing.");
         if(ImGui::BeginPopupModal("Import and replace split draft?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::TextWrapped("Import replaces only this map's draft. With auto-save enabled, it saves the imported plan and keeps a backup of the previous plan.");
             if(ImGui::Button("Choose file")){ImGui::CloseCurrentPopup();if(import_confirm_map==map&&import_confirm_live==map_detected&&!locked)import_split_lss(owner,map,matching,!map_detected);else g_split_file_status="Map or timer changed; import cancelled."; }
