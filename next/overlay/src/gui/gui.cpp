@@ -6714,6 +6714,7 @@ static void snapshot_body()
                                 ImGui::Spacing();
                                 studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});
                             },[&]{
+                                // Feature state uses the same green ON / purple OFF accent as other cards.
                                 studio_card("Full map reload","Full map reload",studio_feature_accent(native_full_reset::behavior()!=0),ImGui::GetContentRegionAvail().x,[]{native_full_reset::draw_settings();});
                                 ImGui::Spacing();
                                 bool share=g_discord_choice.load()==1;
