@@ -110,7 +110,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Dependency check failed' }
           $steamBuild='27499314'
           if(Test-Path -LiteralPath 'w0uFF-Together/sdk-candidate-build.txt'){$steamBuild=(Get-Content -LiteralPath 'w0uFF-Together/sdk-candidate-build.txt' -Raw).Trim()}
-          if($steamBuild -notmatch '^[1-9][0-9]{0,14} -DWOUFF_USE_VENDORED_DEPS=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DLUA_USE_LUAJIT=OFF
+          if($steamBuild -notmatch '^[1-9][0-9]{0,14}$'){throw 'Invalid SDK build ID'}
+          cmake -S w0uFF-Together -B build -G Ninja "-DWOUFF_STEAM_BUILD_ID=$steamBuild" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFINAL=YES -DWOUFF_USE_VENDORED_DEPS=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DLUA_USE_LUAJIT=OFF
           if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
           cmake --build build --config RelWithDebInfo --target w0uFFTogether
           if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
@@ -136,35 +137,6 @@ jobs:
           Copy-Item $dll dist/d3d12.dll
           Copy-Item rebuilt-source.zip dist/rebuilt-source.zip
           if(Test-Path -LiteralPath 'w0uFF-Together/sdk-candidate-build.txt'){Copy-Item 'w0uFF-Together/sdk-candidate-build.txt' dist/sdk-candidate-build.txt}
-          Get-FileHash dist/d3d12.dll -Algorithm SHA256 | Format-List
-      - uses: actions/upload-artifact@v4
-        with:
-          name: current-sdk-windows-candidate
-          path: dist/
-          if-no-files-found: error
-){throw 'Invalid SDK build ID'}
-          cmake -S w0uFF-Together -B build -G Ninja "-DWOUFF_STEAM_BUILD_ID=$steamBuild" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFINAL=YES -DWOUFF_USE_VENDORED_DEPS=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DLUA_USE_LUAJIT=OFF
-          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
-          cmake --build build --config RelWithDebInfo --target w0uFFTogether
-          if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
-      - name: Verify PE and package candidate
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $dll='build/d3d12_.dll'
-          if (!(Test-Path $dll)) { throw 'Missing DLL' }
-          $exports=(& dumpbin /exports $dll | Out-String)
-          if ($LASTEXITCODE -ne 0 -or $exports -notmatch 'D3D12CreateDevice') { throw 'Invalid proxy' }
-          $gui = Get-Content -Raw -LiteralPath 'next/overlay/src/gui/gui.cpp'
-          $expected = [regex]::Match($gui, 'wouff_build_id\[\]="(DEV-[0-9]+-[0-9]+)"').Groups[1].Value
-          $display = [regex]::Match($gui, 'wouff_display_build\[\]="(Beta [0-9]+-[0-9]+|[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?)"').Groups[1].Value
-          if (!$expected -or !$display) { throw 'Expected build labels not found in source' }
-          $binaryText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll).Path))
-          if (!$binaryText.Contains($expected) -or !$binaryText.Contains($display)) { throw "Compiled DLL does not contain expected labels: $expected / $display" }
-          Write-Host "VERIFIED_NATIVE_VERSION $expected / $display"
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item $dll dist/d3d12.dll
-          Copy-Item rebuilt-source.zip dist/rebuilt-source.zip
           Get-FileHash dist/d3d12.dll -Algorithm SHA256 | Format-List
       - uses: actions/upload-artifact@v4
         with:
