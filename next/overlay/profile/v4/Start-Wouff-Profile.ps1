@@ -158,8 +158,7 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $introState=Read-StartupIntroPreference (Join-Path $Win64 'WouffSkipIntro.txt')
   $intro=[Windows.Forms.CheckBox]::new();$intro.Text='Skip game intro';$intro.Checked=$introState.value;Place $intro 288 138 206 30
   if($PrepareLaunch -and $DraftChoice -match '^[01] [012] 0 [01] ([01])$' -and $introState.valid){$intro.Checked=$Matches[1] -eq '1'}
-  $introHint=[Windows.Forms.Label]::new();$introHint.Font=[Drawing.Font]::new('Segoe UI',9);$introHint.ForeColor=[Drawing.Color]::LightGray;Place $introHint 288 168 206 19
-  $introTip=[Windows.Forms.ToolTip]::new();$introTip.SetToolTip($intro,'Startup logos only. Saved when you click Play; also available in Settings > Startup. Requires Wouff Together DLL.')
+  $introTip=[Windows.Forms.ToolTip]::new()
   $label=[Windows.Forms.Label]::new();$label.Text='B-Hop Profile';Place $label 24 190 470 25
   $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 218 470 32
   $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 264 470 30
@@ -179,7 +178,8 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $updateStatus={
     $select.Enabled=$true;$race.Enabled=$true
     $intro.Enabled=$mod.Checked -and $introState.valid
-    $introHint.Text=if(-not $introState.valid){'Preference unavailable'}elseif(-not $mod.Checked){'DLL off: original intro'}else{'Startup logos only'}
+    $introReason=if(-not $introState.valid){'Skip intro preference unavailable'}elseif(-not $mod.Checked){'DLL off: original intro'}else{''}
+    $introTip.SetToolTip($intro,$introReason);$introTip.SetToolTip($mod,$introReason)
     $dllText=if($mod.Checked){'ON'}else{'OFF'}
     $raceText=if($race.Checked){'ON'}else{'OFF'}
     $note.Text="DLL $dllText | Race $raceText | B-Hop $($select.SelectedItem)"
@@ -209,7 +209,7 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
     }
     if($result -ne [Windows.Forms.DialogResult]::OK){return $null}
     return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked;channel=$(if($channel.SelectedIndex -eq 1){'Dev'}else{'Public'});introChanged=($introState.valid -and $intro.Checked -ne $introState.value);introValue=[bool]$intro.Checked;introExpected=$introState.state}
-  }finally{$frontTimer.Stop();$frontTimer.Dispose();$introTip.Dispose();$introHint.Font.Dispose();$note.Font.Dispose();$versionLabel.Font.Dispose();$channelHint.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
+  }finally{$frontTimer.Stop();$frontTimer.Dispose();$introTip.Dispose();$note.Font.Dispose();$versionLabel.Font.Dispose();$channelHint.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
 }
 
 if(-not $GameRoot){$GameRoot=Find-GameRoot}
@@ -260,7 +260,7 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51','8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400','19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c')
+        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51','8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400','19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c','100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}

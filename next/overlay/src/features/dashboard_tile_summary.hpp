@@ -1,7 +1,18 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <string>
 namespace wouff {
+struct dashboard_hit_rect{float x,y,width,height;};
+// Partition the header around the independent toggle. Edges are half-open;
+// zero-size strips are skipped and never become input items.
+constexpr std::array<dashboard_hit_rect,4> dashboard_header_navigation(float width,float height,float switch_x,float switch_y,float switch_width,float switch_height) noexcept{
+    width=std::max(0.f,width);height=std::max(0.f,height);
+    const float x=std::clamp(switch_x,0.f,width),y=std::clamp(switch_y,0.f,height);
+    const float right=std::clamp(switch_x+std::max(0.f,switch_width),x,width),bottom=std::clamp(switch_y+std::max(0.f,switch_height),y,height);
+    return {{{0.f,0.f,width,y},{0.f,y,x,bottom-y},{right,y,width-right,bottom-y},{0.f,bottom,width,height-bottom}}};
+}
+constexpr bool dashboard_hit_contains(dashboard_hit_rect r,float x,float y) noexcept{return r.width>0.f&&r.height>0.f&&x>=r.x&&y>=r.y&&x<r.x+r.width&&y<r.y+r.height;}
 // Keep the summary region independent of text width, key choice and toggle state.
 inline constexpr float dashboard_tile_summary_height(float line,float gap) noexcept{
     return 3.f*std::max(1.f,line)+2.f*std::max(0.f,gap);

@@ -43,7 +43,7 @@ inline profile_json serialize_profile_json(const settings_profile& p){
     for(const auto& g:s.ghost_selection)ghosts.push_back({{"map",g.map},{"build",g.build},{"label",g.label}});
     return {
         {"schema_version",1},{"name",p.name},
-        {"splits_auto_save",s.splits_auto_save},{"splits_auto",s.splits_auto},{"splits_path",s.splits_source.path},{"splits_map",s.splits_source.map},{"splits_match_legacy",s.splits_source.match_legacy},{"splits_match_corporate",s.splits_source.match_corporate},
+        {"splits_auto_save",s.splits_auto_save},{"splits_auto",s.splits_auto},{"timing_rta",s.timing_rta},{"save_both_timing_methods",s.save_both_timing_methods},{"splits_path",s.splits_source.path},{"splits_map",s.splits_source.map},{"splits_match_legacy",s.splits_source.match_legacy},{"splits_match_corporate",s.splits_source.match_corporate},
         {"[FLY]",{{"fly_enabled",bit(0)},{"speed",s.fly_speed},{"scroll_adjustment",s.fly_scroll},{"camera_pitch",s.fly_pitch},{"hold_to_activate",s.fly_hold}}},
         {"[TRAINING]",{{"free_camera_enabled",bit(1)},{"teleport_enabled",bit(2)}}},
         {"[HUD]",{{"input_overlay",s.input},{"race_height_minimap",s.minimap},{"timer",s.timer},{"splits",s.splits},{"coordinates",bit(4)},
@@ -85,6 +85,8 @@ inline std::optional<settings_profile> deserialize_profile_json(const profile_js
            !profile_read_value(j,"name",p.name)||!valid_profile_name(p.name)||existing.builtin(p.name))return {};
         if(j.contains("splits_auto")&&!profile_read_value(j,"splits_auto",s.splits_auto))return {};
         if(j.contains("splits_auto_save")&&!profile_read_value(j,"splits_auto_save",s.splits_auto_save))return {};
+        if(j.contains("timing_rta")&&!profile_read_value(j,"timing_rta",s.timing_rta))return {};
+        if(j.contains("save_both_timing_methods")&&!profile_read_value(j,"save_both_timing_methods",s.save_both_timing_methods))return {};
         if(j.contains("splits_path")&&!profile_read_value(j,"splits_path",s.splits_source.path))return {};
         if(j.contains("splits_map")&&!profile_read_value(j,"splits_map",s.splits_source.map))return {};
         if(j.contains("splits_match_legacy")&&!profile_read_value(j,"splits_match_legacy",s.splits_source.match_legacy))return {};

@@ -7,6 +7,73 @@
 #include <sstream>
 using namespace wouff;
 int main(){
+    { // Selected display and saving policy are latched at actual attempt start.
+     native_practice_timer timer;native_run_wall_timer wall;
+     auto tick=[&](bool begun,bool finished,int native_s,double world,uint64_t now,bool requested_rta,bool both,int action=0){
+         const bool was_running=timer.view().phase==basic_timer_phase::running;
+         auto wall_sample=wall.observe(8,begun,finished,false,now);
+         const bool started=timer.observe(true,8,begun,finished,native_s,world,action);
+         timer.observe_timing_preferences(requested_rta,both,wall_sample,started,was_running);
+         if(finished&&was_running)timer.finish_at(timer.view().elapsed_ms,timer.view().rta_elapsed_ms);
+         return timer.view();
+     };
+     tick(false,false,0,0.,1000,true,true);
+     assert(tick(true,false,1,1.,2000,true,true).timing_rta);
+     auto v=tick(true,false,40,40.,52000,false,false);
+     assert(v.timing_rta&&v.save_both_timing_methods&&v.elapsed_ms==40000&&v.rta_elapsed_ms==50000);
+     assert(selected_timer_display(v,52000,52100).elapsed_ms==50100);
+     auto stale=selected_timer_display(v,52000,60000);assert(stale.stale&&stale.elapsed_ms==50000);
+     v=tick(true,false,40,40.5,72000,false,false); // Alt-Tab time counted, IGT still follows native
+     assert(v.rta_elapsed_ms==70000&&v.elapsed_ms==40500&&selected_timer_display(v,72000,72000).elapsed_ms==70000);
+     v=tick(true,true,42,42.,73000,false,false);
+     assert(v.completed&&v.timing_rta&&v.final_rta_ms==71000&&v.elapsed_ms==42000);
+     assert(selected_timer_display(v,73000,74000).elapsed_ms==71000);
+     v.timing_rta=false;assert(selected_timer_display(v,73000,74000).elapsed_ms==42000);
+     // A lost origin cannot switch to a new wall start mid-run.
+     native_practice_timer lost;lost.observe(true,9,false,false,0,0.);
+     auto started=lost.observe(true,9,true,false,1,1.);lost.observe_timing_preferences(true,true,1000,started,false);
+     lost.observe(true,9,true,false,2,2.);lost.observe_timing_preferences(true,true,{},false,true);
+     lost.observe(true,9,true,false,3,3.);lost.observe_timing_preferences(true,true,100,false,true);
+     assert(!selected_timer_display(lost.view(),5000,5100).elapsed_ms);
+     lost.observe(true,9,true,false,4,4.,4);lost.observe_timing_preferences(true,true,{},false,true);
+     assert(!lost.view().rta_elapsed_ms&&lost.view().elapsed_ms==4000);
+     // User Stop freezes RTA: later game ticks do not move the stopped view.
+     native_practice_timer stopped;stopped.observe(true,10,false,false,0,0.);
+     started=stopped.observe(true,10,true,false,1,1.);stopped.observe_timing_preferences(true,true,1000,started,false);
+     stopped.observe(true,10,true,false,2,2.,4);stopped.observe_timing_preferences(true,true,3000,false,true);
+     stopped.observe(true,10,true,false,10,10.);stopped.observe_timing_preferences(true,true,11000,false,false);
+     assert(stopped.view().rta_elapsed_ms==3000&&selected_timer_display(stopped.view(),10000,11000).elapsed_ms==3000);
+    }
+    { // Both clocks stay separate and the save policy cannot change mid-run.
+     split_plan p{"L_Game02",{{"First",split_gate::manual,{},500,30000,30000,40000,40000},{"Finish",split_gate::manual,{},500,60000,30000,80000,40000}},4,false,6};
+     practice_timer t;split_context ctx{1,1,0,0,"L_Game02",true,{}};
+     assert(t.replace_plan(p));t.set_timing_preferences(true,false);
+     assert(t.start_from_native(ctx,1,0,1000,0));
+     t.set_timing_preferences(false,true);assert(t.view().compare_rta); // active RTA remains
+     t.observe(ctx,10001,false,true,false,true,13000,12000);
+     t.observe(ctx,20001,false,true,false,true,26000,25000);
+     auto v=t.view();
+     assert(v.state==split_state::complete&&v.compare_rta&&v.plan.attempts==4&&v.plan.rta_attempts==7);
+     assert(v.plan.segments.back().pb_ms==60000&&v.plan.segments[0].best_ms==30000);
+     assert(v.plan.segments.back().rta_pb_ms==25000&&v.plan.segments[0].rta_best_ms==12000);
+     t.reset();t.set_timing_preferences(false,false);
+     assert(t.start_from_native(ctx,1,0,30000,0));
+     t.observe(ctx,5001,false,true,false,true,36000,6000);
+     t.observe(ctx,10001,false,true,false,true,43000,13000);
+     v=t.view();assert(v.plan.attempts==5&&v.plan.rta_attempts==7);
+     assert(v.plan.segments.back().pb_ms==10000&&v.plan.segments.back().rta_pb_ms==25000);
+     assert(v.plan.segments[0].rta_best_ms==12000);
+     t.reset();t.set_timing_preferences(true,true);
+     assert(t.start_from_native(ctx,1,0,50000,0));
+     t.observe(ctx,2001,false,true,false,true,53000,3000);
+     t.observe(ctx,4001,false,true,false,true,57000,7000);
+     v=t.view();assert(v.plan.attempts==6&&v.plan.rta_attempts==8&&v.plan.segments.back().pb_ms==4000&&v.plan.segments.back().rta_pb_ms==7000);
+     t.reset();t.set_timing_preferences(true,false);
+     assert(t.start_from_native(ctx,1,0,60000)); // no observed GO, no RTA record
+     t.observe(ctx,1001,false,true,false,true,61000,1000);t.observe(ctx,2001,false,true,false,true,62000,2000);
+     v=t.view();assert(v.plan.attempts==6&&v.plan.rta_attempts==8&&v.plan.segments.back().pb_ms==4000&&v.plan.segments.back().rta_pb_ms==7000);
+    }
+
     {
         // Section resumed after native GO: no automatic start or invented PB.
         native_practice_timer timer;
@@ -37,8 +104,8 @@ int main(){
         assert(timer.view().phase==basic_timer_phase::running&&timer.view().elapsed_ms>=251000);
         assert(wall.observe(epoch,true,false,false,252000)==250000);
         // Explicit click, authoritative native dispatch, delayed local event.
-        assert(rescue.begin_menu(epoch,pawn,mode,252000));rescue.dispatch(252000);rescue.end_menu();
-        assert(rescue.begin_teleport(epoch,pawn,mode,252010,{0,0,0},{100,100,100}));
+        assert(rescue.begin_menu(epoch,pawn,mode,252000));rescue.dispatch(252000);
+        assert(rescue.begin_teleport(epoch,pawn,mode,252010,{0,0,0},{100,100,100}));rescue.end_menu();
         assert(!rescue.confirm_arrival(epoch,pawn,mode,252011,{0,0,0}));assert(rescue.consume()==0);
         assert(rescue.confirm_arrival(epoch,pawn,mode,252100,{100,100,100}));assert(rescue.consume()==1);
         assert(!rescue.confirm_arrival(epoch,pawn,mode,252101,{100,100,100})&&rescue.consume()==0);
@@ -66,6 +133,83 @@ int main(){
         continuity.observe(epoch,mode,40,true,false);
         assert(continuity.observe(epoch,mode,1,true,false).clock_reset);
         assert(!continuity.observe(epoch+1,mode,251,false,false).hold);
+    }
+
+    {
+        native_rescue_assist TP;
+        const int epoch=17,pawn=39,mode=0;
+        const native_teleport_sample start{{0,0,0},false,false};
+        // Nearest safe location: outer button plus inner settings delegate
+        // are one request, even when nested BP nodes bypass ProcessEvent.
+        assert(TP.begin_menu(epoch,pawn,mode,100,start));
+        assert(TP.begin_menu(epoch,pawn,mode,101,start));
+        assert(!TP.observe_native(epoch,pawn,mode,102,{{10,0,0},false,false}));
+        TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,103,{{100,100,100},true,false}));
+        assert(TP.observe_native(epoch,pawn,mode,104,{{100,100,100},false,true}));
+        TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,105,{{100,100,100},false,true},true));
+        assert(TP.consume()==1&&TP.consume()==0);
+        // Highest unlocked point: native state starts inside exact button,
+        // arrival/replication may happen after its return (client or host).
+        assert(TP.begin_menu(epoch,pawn,mode,200,start));
+        assert(!TP.observe_native(epoch,pawn,mode,201,{{0,0,0},true,false}));
+        TP.end_menu();
+        assert(TP.pending(202));
+        assert(!TP.observe_native(epoch,pawn,mode,203,{{0,0,0},true,false}));
+        assert(TP.observe_native(epoch,pawn,mode,204,{{200,0,0},false,true},true));
+        assert(TP.consume()==1);
+        // Load checkpoint: exact local Rescue(Srv) target; unobserved
+        // incidental motion is not proof. Only native completion/edge at
+        // the verified target may count. No later unrelated target refine.
+        assert(TP.begin_menu(epoch,pawn,mode,300,start));TP.dispatch(301);
+        assert(TP.begin_teleport(epoch,pawn,mode,302,{0,0,0},{300,0,0},split_point{300,0,90}));
+        TP.end_menu();
+        assert(!TP.begin_teleport(epoch,pawn,mode,303,{0,0,0},{999,0,0},{},true));
+        assert(!TP.observe_native(epoch,pawn,mode,304,{{300,0,90},false,false}));
+        assert(TP.observe_native(epoch,pawn,mode,305,{{300,0,90},false,true},true));
+        assert(TP.consume()==1);
+        // Native RescueTransform changed to the exact arrived location
+        // within the verified click, even with no observable flag edge.
+        assert(TP.begin_menu(epoch,pawn,mode,400,native_teleport_sample{{0,0,0},false,false,split_point{10,0,0},{}}));
+        assert(TP.observe_native(epoch,pawn,mode,401,{{400,0,90},false,false,split_point{400,0,0},split_point{400,0,90}}));
+        TP.end_menu();assert(TP.consume()==1);
+        // Failed menu/cancel, unrelated pads, cuts, stale native flags, and
+        // automatic native TP after a dispatch-only failure are never counted.
+        assert(TP.begin_menu(epoch,pawn,mode,500,start));TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,501,{{1000,0,0},false,true},true));
+        assert(TP.consume()==0);
+        assert(TP.begin_menu(epoch,pawn,mode,600,start));TP.dispatch(601);TP.end_menu();
+        assert(!TP.begin_teleport(epoch,pawn,mode,602,{0,0,0},{999,0,0}));
+        assert(!TP.observe_native(epoch,pawn,mode,603,{{999,0,0},false,true},true));
+        assert(TP.consume()==0);
+        assert(TP.begin_menu(epoch,pawn,mode,700,start));
+        assert(!TP.observe_native(epoch,pawn,mode,701,{{0,0,0},true,false}));
+        TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,702,{{0,0,0},false,false},true));
+        assert(!TP.observe_native(epoch,pawn,mode,703,{{999,0,0},false,true},true));
+        assert(TP.consume()==0);
+        assert(TP.begin_menu(epoch,pawn,mode,800,native_teleport_sample{{0,0,0},false,true}));
+        assert(!TP.observe_native(epoch,pawn,mode,801,{{0,0,0},false,true}));
+        TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,802,{{100,0,0},false,true}));
+        assert(TP.consume()==0);
+        // A direct native setter returned false. Even a new flag/partial
+        // motion cannot stand in for its failed exact result.
+        assert(TP.begin_menu(epoch,pawn,mode,850,start));
+        assert(TP.begin_teleport(epoch,pawn,mode,851,{0,0,0},{100,0,0}));
+        TP.reject_target();
+        assert(!TP.observe_native(epoch,pawn,mode,852,{{50,0,0},false,true},true));
+        TP.end_menu();assert(TP.consume()==0);
+        assert(!TP.begin_menu(epoch,pawn,5,900,start));
+        assert(!TP.observe_native(epoch,pawn,5,901,{{1000,0,0},true,true},true)&&TP.consume()==0);
+        // Genuinely new world/pawn and expired clicks invalidate evidence.
+        assert(TP.begin_menu(epoch,pawn,mode,1000,start));
+        assert(!TP.observe_native(epoch+1,pawn,mode,1001,{{1000,0,0},true,true},true));
+        assert(TP.consume()==0);
+        assert(TP.begin_menu(epoch,pawn,mode,2000,start));TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,8000,{{1000,0,0},true,true},true));
+        assert(TP.consume()==0);
     }
 
     {native_igt_sampler sampler;
@@ -150,7 +294,7 @@ int main(){
      std::stringstream lss;assert(export_practice_lss(lss,old,true));
      assert(lss.str().find("<GameTime>")!=std::string::npos&&lss.str().find("<RealTime>")==std::string::npos);
     }
-    { // RTA fallback uses only the independently observed elapsed wall time.
+    { // Explicit RTA uses only the independently observed elapsed wall time.
      split_plan old{"L_Game02",{{"First",split_gate::manual,{},500,30000,30000},{"Finish",split_gate::manual,{},500,70000,40000}},17};
      auto rta=migrate_rta_route_to_igt(old);
      assert(valid_split_plan(rta)&&prefer_rta(rta)&&!has_igt_comparisons(rta)&&has_rta_comparisons(rta));
@@ -173,7 +317,8 @@ int main(){
      v=t.view();assert(v.state==split_state::complete&&v.compare_rta&&t.completed_elapsed()==42000);
      assert(v.plan.segments.back().pb_ms==42000&&v.plan.segments.back().rta_pb_ms==70000);
      assert(split_comparison_view(v).current.back()==71000&&!live_split_comparison(split_comparison_view(v),71000,false).personal_best);
-     t.reset();assert(!t.view().compare_rta); // New attempts prefer the newly recorded IGT PB.
+     t.reset();assert(t.view().compare_rta); // Default RTA stays selected even with IGT history.
+     t.set_timing_preferences(false,true);assert(!t.view().compare_rta);
      assert(t.start_from_native(ctx,1,0,80000,0));
      t.observe(ctx,10001,false,true,false,true,90000,10000);
      t.observe(ctx,20001,false,true,false,true,100000,20000);
@@ -357,12 +502,12 @@ int main(){
      a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | 910m (Peak 910m) | IGT 00:12"&&a.start==988&&a.end==0);
      run.height=842;run.seconds=13;run.unix_seconds=1001;
      a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | 842m (Peak 910m) | IGT 00:13"&&a.start==988);
-     run.flying=true;run.height=1000;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo \xC2\xB7 [FLYING] | 1000m (Peak 1000m) | IGT 00:13");
-     run.flying=false;run.height=900;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state.find("[FLYING]")==std::string::npos&&a.state.starts_with("Normal \xC2\xB7 Duo \xC2\xB7 [Training]"));
+     run.flying=true;run.height=1000;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="[FLYING] \xC2\xB7 Normal \xC2\xB7 Duo | 1000m (Peak 1000m) | IGT 00:13");
+     run.flying=false;run.height=900;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state.find("[FLYING]")==std::string::npos&&a.state.starts_with("[Training] \xC2\xB7 Normal \xC2\xB7 Duo"));
      run.resetting=true;run.live=false;a=tracker.observe(run);assert(a.state=="Normal \xC2\xB7 Duo | Resetting run"&&a.start==0);
      run.resetting=false;run.live=true;run.height=2;run.seconds=0;run.unix_seconds=1100;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | 2m (Peak 2m) | IGT 00:00"&&a.start==1100);
-     run.teleported=true;a=tracker.observe(run);assert(a.state.starts_with("Normal \xC2\xB7 Duo \xC2\xB7 [Training]"));
-     run.teleported=false;a=tracker.observe(run);assert(a.state.starts_with("Normal \xC2\xB7 Duo \xC2\xB7 [Training]"));
+     run.teleported=true;a=tracker.observe(run);assert(a.state.starts_with("[Training] \xC2\xB7 Normal \xC2\xB7 Duo"));
+     run.teleported=false;a=tracker.observe(run);assert(a.state.starts_with("[Training] \xC2\xB7 Normal \xC2\xB7 Duo"));
      run.world=2;run.mode=5;run.players=6;run.map="L_Game02";run.seconds=900;run.unix_seconds=1200;run.height=40;
      a=tracker.observe(run);assert(a.details=="Hell To Heaven"&&a.state=="Race \xC2\xB7 6 players | 40m (Peak 40m) | Time left 15:00"&&a.end==2100&&a.start==0);
      run.seconds=899;run.unix_seconds=1201;run.height=10;a=tracker.observe(run);assert(a.end==2100&&a.state=="Race \xC2\xB7 6 players | 10m (Peak 40m) | Time left 14:59");
@@ -383,7 +528,7 @@ int main(){
      waiting.mode=5;waiting.players=4;waiting.map="L_ReturnToHell_P";
      a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="Race \xC2\xB7 4 players | Waiting to start");
      waiting.players=-1;a=tracker.observe(waiting);assert(a.state=="Race | Waiting to start");
-     waiting.flying=true;a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="Race \xC2\xB7 [FLYING] | Waiting to start");
+     waiting.flying=true;a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="[FLYING] \xC2\xB7 Race | Waiting to start");
      waiting.world=4;waiting.map="Workshop";waiting.mode=4;waiting.players=16;waiting.flying=true;waiting.live=true;
      waiting.height=1000000.;waiting.seconds=86400;waiting.unix_seconds=100000;
      a=tracker.observe(waiting);assert(a.details=="Workshop map"&&a.state.size()<=128&&a.state.find('\n')==std::string::npos);

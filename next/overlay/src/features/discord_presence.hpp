@@ -19,6 +19,7 @@ struct discord_run_sample {
     bool live=false,resetting=false,finished=false,flying=false,teleported=false;
     std::optional<double> height;
     int64_t unix_seconds=0;
+    std::optional<bool> gameplay_wings; // locally controlled pawn's actual HasWings; absent if unavailable
 };
 struct discord_activity {
     std::string details,state;
@@ -55,10 +56,10 @@ inline std::string discord_clock_text(int seconds,bool race){
 class discord_run_tracker {
     int world_=-1,mode_=-1,previous_seconds_=-1;
     std::string map_;
-    bool running_=false,assisted_=false,have_peak_=false;
+    bool running_=false,assisted_=false,have_peak_=false,wings_=false;
     double peak_=0;
     int64_t timestamp_=0;
-    void reset_run(){running_=false;assisted_=false;have_peak_=false;peak_=0;timestamp_=0;previous_seconds_=-1;}
+    void reset_run(){running_=false;assisted_=false;have_peak_=false;wings_=false;peak_=0;timestamp_=0;previous_seconds_=-1;}
 public:
     void update(const discord_run_sample& x){
         if(x.world<0){world_=-1;mode_=-1;map_.clear();reset_run();return;}
@@ -81,22 +82,26 @@ public:
                 previous_seconds_=x.seconds;
             }
         }else running_=false;
+        if(x.gameplay_wings.has_value())wings_=*x.gameplay_wings;
     }
     discord_activity format(const discord_run_sample& x)const{
         if(x.world<0)return {"Main menu","",0,0};
         const bool race=x.mode==5,live=x.live&&!x.resetting&&!x.finished;
         // Discord exposes two text fields. Keep the map uncontaminated in
         // details so both official names fit the compact card. The state
-        // begins with mode/party; the complete run context remains available
+        // begins with any confirmed training/flying status, then mode/party;
+        // the complete run context remains available
         // in expanded activity views, with the native timer also supplied
         // as a separate timestamp. Never embed line breaks in either field.
-        discord_activity a{discord_map_name(x.map),discord_mode_name(x.mode),0,0};
+        discord_activity a{discord_map_name(x.map),{},0,0};
         // Explicit UTF-8 bytes keep this source safe under MSVC code pages.
-        const auto group=[&](std::string value){if(!value.empty())a.state+=" \xC2\xB7 "+value;};
+        const auto group=[&](std::string value){if(!value.empty()){if(!a.state.empty())a.state+=" \xC2\xB7 ";a.state+=value;}};
         const auto append=[&](std::string value){if(!value.empty())a.state+=" | "+value;};
-        group(discord_group_name(x.mode,x.players));
         if(x.flying)group("[FLYING]");
         else if(assisted_)group("[Training]");
+        if(wings_)group("[Wings]");
+        group(discord_mode_name(x.mode));
+        group(discord_group_name(x.mode,x.players));
         if(x.resetting){append("Resetting run");return a;}
         if(x.finished){append("Run finished");return a;}
         if(!live){

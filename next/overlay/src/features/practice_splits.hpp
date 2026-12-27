@@ -305,6 +305,35 @@ inline std::optional<split_plan> read_split_plan(std::istream& in){
     normalize_corporate_split_names(p);
     return p;
 }
+// The main clock keeps the original millisecond display. Rendering uses
+// the widest digit advance for every cell; punctuation has its own fixed
+// advance. Reserve two hour cells from the first frame, so the minute,
+// second and millisecond fields never shift when hours first appear.
+inline std::string split_main_timer_text(int64_t ms){
+    if(ms<0)return "-";
+    const auto h=ms/3600000,m=(ms/60000)%60,sec=(ms/1000)%60;
+    std::ostringstream out;out.imbue(std::locale::classic());out<<std::setfill('0');
+    if(h)out<<std::setw(2)<<h<<':';
+    out<<std::setw(2)<<m<<':'<<std::setw(2)<<sec<<'.'<<std::setw(3)<<ms%1000;
+    return out.str();
+}
+struct split_clock_cells {
+    float digit,colon,dot,scale,total_width,hidden_hours_width;
+    constexpr float advance(char c)const noexcept{return (c==':'?colon:c=='.'?dot:digit)*scale;}
+};
+constexpr split_clock_cells split_main_clock_cells(float available,float digit,float colon,float dot,std::size_t hours_digits=2) noexcept{
+    hours_digits=std::max<std::size_t>(2,hours_digits);
+    digit=std::max(1.f,digit);colon=std::max(1.f,colon);dot=std::max(1.f,dot);
+    const float full=(7.f+static_cast<float>(hours_digits))*digit+2.f*colon+dot;
+    const float scale=std::min(1.f,std::max(1.f,available)/full);
+    return {digit,colon,dot,scale,full*scale,(static_cast<float>(hours_digits)*digit+colon)*scale};
+}
+constexpr std::size_t split_main_clock_hours_digits(std::string_view text) noexcept{
+    return text.size()>10?text.size()-10:2;
+}
+constexpr float split_main_clock_start(const split_clock_cells& cells,float left,float available,bool align_right,bool has_hours) noexcept{
+    return left+(align_right?std::max(0.f,available-cells.total_width):0.f)+(has_hours?0.f:cells.hidden_hours_width);
+}
 inline std::string split_time_text(int64_t ms,bool xml=false){
     if(ms<0)return "-";
     const auto h=ms/3600000,m=(ms/60000)%60,sec=(ms/1000)%60,frac=ms%1000;
@@ -547,7 +576,7 @@ class practice_timer {
     int observed_igt_=-1;
     std::vector<int64_t> current_,comparison_pb_,comparison_best_,rta_current_,rta_comparison_pb_,rta_comparison_best_;
     std::optional<int64_t> rta_elapsed_;
-    bool compare_rta_=false;
+    bool compare_rta_=true,requested_rta_=true,requested_save_both_=true,save_both_attempt_=true;
     static bool valid(const split_context& c){return c.allowed&&c.world>=0&&c.pawn>=0&&c.mode>=0&&c.mode<=5&&valid_split_map(c.map)&&valid_split_point(c.position);}
     bool same(const split_context& c)const{return valid(c)&&c.world==identity_.world&&c.pawn==identity_.pawn&&c.mode==identity_.mode&&c.map==identity_.map;}
     bool active()const{return state_==split_state::armed||state_==split_state::running;}
@@ -558,19 +587,19 @@ class practice_timer {
         if(map_drafts_.size()>=64)return false;
         map_drafts_.push_back(plan_);return true;
     }
-    void clear_attempt(){current_.clear();comparison_pb_.clear();comparison_best_.clear();rta_current_.clear();rta_comparison_pb_.clear();rta_comparison_best_.clear();rta_elapsed_.reset();compare_rta_=false;elapsed_=0;}
+    void clear_attempt(){current_.clear();comparison_pb_.clear();comparison_best_.clear();rta_current_.clear();rta_comparison_pb_.clear();rta_comparison_best_.clear();rta_elapsed_.reset();compare_rta_=requested_rta_;save_both_attempt_=requested_save_both_;elapsed_=0;}
     void install_plan(split_plan plan){plan_=std::move(plan);state_=split_state::idle;clear_attempt();++revision_;}
     void clear_comparisons(){for(auto& s:plan_.segments){s.pb_ms=-1;s.best_ms=-1;s.rta_pb_ms=-1;s.rta_best_ms=-1;}plan_.attempts=0;plan_.rta_attempts=0;++revision_;}
-    void start_now(uint64_t now,const split_point& p,std::optional<uint64_t> rta={}){
+    void start_now(uint64_t now,const split_point& p,std::optional<uint64_t> rta={},std::optional<bool> active_rta={},std::optional<bool> save_both={}){
         state_=split_state::running;start_=last_=now;last_wall_=0;clear_attempt();
         previous_=p;previous_end_passed_=identity_.end_passed;previous_end_launched_=identity_.end_launched;
-        compare_rta_=prefer_rta(plan_);
-        if(rta&&*rta<=static_cast<uint64_t>(split_max_ms)){rta_elapsed_=static_cast<int64_t>(*rta);if(plan_.rta_attempts<10000000)++plan_.rta_attempts;}
+        compare_rta_=active_rta.value_or(requested_rta_);save_both_attempt_=save_both.value_or(requested_save_both_);
+        if(rta&&*rta<=static_cast<uint64_t>(split_max_ms)){rta_elapsed_=static_cast<int64_t>(*rta);if((save_both_attempt_||compare_rta_)&&plan_.rta_attempts<10000000)++plan_.rta_attempts;}
         for(const auto& segment:plan_.segments){
             comparison_pb_.push_back(segment.pb_ms);comparison_best_.push_back(segment.best_ms);
             rta_comparison_pb_.push_back(segment.rta_pb_ms);rta_comparison_best_.push_back(segment.rta_best_ms);
         }
-        if(plan_.attempts<10000000)++plan_.attempts;++revision_;publish_timing();
+        if((save_both_attempt_||!compare_rta_)&&plan_.attempts<10000000)++plan_.attempts;++revision_;publish_timing();
     }
     void invalidate_rta(){rta_elapsed_.reset();rta_current_.clear();}
     void sample_rta(std::optional<uint64_t> rta){
@@ -584,13 +613,13 @@ class practice_timer {
         if(state_!=split_state::running||current_.size()>=plan_.segments.size())return;
         auto& next=plan_.segments[current_.size()];
         const auto duration=elapsed_-(current_.empty()?0:current_.back());
-        if(next.best_ms<0||duration<next.best_ms)next.best_ms=duration;
+        if((save_both_attempt_||!compare_rta_)&&(next.best_ms<0||duration<next.best_ms))next.best_ms=duration;
         current_.push_back(elapsed_);if(rta_elapsed_)rta_current_.push_back(*rta_elapsed_);++revision_;
         if(current_.size()==plan_.segments.size()){
-            if(plan_.segments.back().pb_ms<0||elapsed_<plan_.segments.back().pb_ms)
+            if((save_both_attempt_||!compare_rta_)&&(plan_.segments.back().pb_ms<0||elapsed_<plan_.segments.back().pb_ms))
                 for(size_t i=0;i<current_.size();++i)plan_.segments[i].pb_ms=current_[i];
             // Commit RTA only when every clean gate was sampled in the same observed native run.
-            if(rta_elapsed_&&rta_current_.size()==current_.size()){
+            if((save_both_attempt_||compare_rta_)&&rta_elapsed_&&rta_current_.size()==current_.size()){
                 const bool new_pb=plan_.segments.back().rta_pb_ms<0||rta_current_.back()<plan_.segments.back().rta_pb_ms;
                 for(size_t i=0;i<rta_current_.size();++i){
                     auto& segment=plan_.segments[i];const auto duration=rta_current_[i]-(i?rta_current_[i-1]:0);
@@ -603,9 +632,12 @@ class practice_timer {
         publish_timing();
     }
 public:
+    // These are view/recording preferences, not clock origins. Changes are
+    // latched for the next attempt; the active attempt keeps its method(s).
+    void set_timing_preferences(bool rta,bool both){std::lock_guard lock(mutex_);requested_rta_=rta;requested_save_both_=both;}
     void set_auto_save(bool enabled){std::lock_guard lock(mutex_);auto_save_=enabled;if(!enabled)pending_timing_.clear();}
     std::vector<split_timing_update> take_timing_updates(){std::lock_guard lock(mutex_);std::vector<split_timing_update> result;result.swap(pending_timing_);return result;}
-    split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_,completion_revision_,comparison_pb_,comparison_best_,rta_current_,rta_comparison_pb_,rta_comparison_best_,rta_elapsed_,(state_==split_state::running||state_==split_state::complete||state_==split_state::cancelled)?compare_rta_:prefer_rta(plan_)};}
+    split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_,completion_revision_,comparison_pb_,comparison_best_,rta_current_,rta_comparison_pb_,rta_comparison_best_,rta_elapsed_,(state_==split_state::running||state_==split_state::complete||state_==split_state::cancelled)?compare_rta_:requested_rta_};}
     std::optional<uint64_t> completed_elapsed() const {std::lock_guard lock(mutex_);if(state_!=split_state::complete)return {};return static_cast<uint64_t>(elapsed_);}
     std::optional<std::pair<split_plan,uint64_t>> completed_plan() const {std::lock_guard lock(mutex_);if(!latest_completed_)return {};return std::pair{*latest_completed_,completion_revision_};}
     // Both the lobby editor and gameplay select from one synchronized draft
@@ -703,9 +735,9 @@ public:
     }
     // A native stopwatch start is authoritative even if the pawn appears one
     // snapshot later. Match its monotonic origin, without inventing passed gates.
-    bool start_from_native(const split_context& ctx,uint64_t now,uint64_t elapsed,std::optional<uint64_t> wall={},std::optional<uint64_t> rta={}){
+    bool start_from_native(const split_context& ctx,uint64_t now,uint64_t elapsed,std::optional<uint64_t> wall={},std::optional<uint64_t> rta={},std::optional<bool> active_rta={},std::optional<bool> save_both={}){
         std::lock_guard lock(mutex_);if(!valid(ctx)||!valid_split_plan(plan_)||plan_.map!=ctx.map||elapsed>now||elapsed>static_cast<uint64_t>(split_max_ms))return false;
-        identity_=ctx;start_now(now-elapsed,ctx.position,rta);last_=now;last_wall_=wall.value_or(0);elapsed_=static_cast<int64_t>(elapsed);return true;
+        identity_=ctx;start_now(now-elapsed,ctx.position,rta,active_rta,save_both);last_=now;last_wall_=wall.value_or(0);elapsed_=static_cast<int64_t>(elapsed);return true;
     }
     void reset(){std::lock_guard lock(mutex_);state_=split_state::idle;clear_attempt();}
     // A native finish edge may coincide with the game stopping its clock.
@@ -762,6 +794,8 @@ struct basic_timer_view {
     bool native_igt_locked=false;
     bool completed=false;
     std::optional<uint64_t> final_rta_ms;
+    std::optional<uint64_t> rta_elapsed_ms;
+    bool timing_rta=true,save_both_timing_methods=true;
 };
 // Only the visual RTA readout extrapolates briefly between confirmed monotonic
 // samples. Split times, native IGT/countdown and final elapsed are never altered.
@@ -774,6 +808,18 @@ inline basic_timer_display_view basic_timer_display(const basic_timer_view& view
     if(age>max_visual_age)return {view.elapsed_ms,true};
     // Native IGT never extrapolates from wall time while rendering.
     return {view.elapsed_ms+(view.native_igt_locked?0:age),false};
+}
+// The selected display clock is separate from the native IGT gate clock.
+// RTA is projected only briefly from an observed native GO sample; stale
+// data freezes visibly until the next real sample rather than drifting.
+struct selected_timer_display_view {std::optional<uint64_t> elapsed_ms;bool stale=false;};
+inline selected_timer_display_view selected_timer_display(const basic_timer_view& view,uint64_t sampled_at,uint64_t now) noexcept {
+    const auto igt=basic_timer_display(view,sampled_at,now);
+    if(!view.timing_rta)return {igt.elapsed_ms,igt.stale};
+    if(view.phase==basic_timer_phase::waiting)return {uint64_t{0},false};
+    if(!view.rta_elapsed_ms)return {{},igt.stale};
+    if(view.phase!=basic_timer_phase::running||igt.stale)return {view.rta_elapsed_ms,igt.stale};
+    return {std::min(*view.rta_elapsed_ms+(now-sampled_at),static_cast<uint64_t>(split_max_ms)),false};
 }
 // The native upward timer and Race countdown both start when characters
 // attach; GameBegun alone can be observed earlier. Race can begin independently
@@ -875,9 +921,16 @@ public:
 // Only an explicit local native menu action can authorize a rescue. A game
 // rescue dispatch inside that action may complete asynchronously; unrelated
 // teleports and completed/no-op duplicates cannot increment the counter.
+struct native_teleport_sample {
+    split_point location{};
+    bool teleporting=false,recently_teleported=false;
+    std::optional<split_point> rescue_target,alternate_target;
+};
 class native_rescue_assist {
     int epoch_=-1,pawn_=-1;uint64_t deadline_=0;unsigned confirmed_=0,scope_=0;
     bool dispatched_=false,awaiting_=false,confirmed_request_=false;
+    bool native_started_in_scope_=false,sample_valid_=false,failed_target_=false;
+    native_teleport_sample click_{},last_{};
     split_point before_{},target_{},alternate_{};
     bool alternate_valid_=false;
     static constexpr uint64_t window_ms=5000;
@@ -885,34 +938,89 @@ class native_rescue_assist {
         return valid_split_point(a)&&valid_split_point(b)&&std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<=tolerance;
     }
     void expire(uint64_t now)noexcept{
-        if(deadline_&&now>deadline_){scope_=0;dispatched_=false;awaiting_=false;confirmed_request_=false;deadline_=0;}
+        if(deadline_&&now>deadline_){scope_=0;dispatched_=false;awaiting_=false;confirmed_request_=false;
+            native_started_in_scope_=false;sample_valid_=false;failed_target_=false;deadline_=0;}
+    }
+    bool confirm_once()noexcept{
+        if(confirmed_request_)return false;
+        awaiting_=false;dispatched_=false;native_started_in_scope_=false;confirmed_request_=true;
+        if(confirmed_<999999)++confirmed_;return true;
     }
 public:
     void context(int epoch,int pawn,int mode,uint64_t now)noexcept{
         if(epoch<0||pawn<0||mode<0||mode==5||epoch!=epoch_||pawn!=pawn_){*this={};epoch_=epoch;pawn_=pawn;}
         expire(now);
     }
-    bool begin_menu(int epoch,int pawn,int mode,uint64_t now)noexcept{
+    bool begin_menu(int epoch,int pawn,int mode,uint64_t now,std::optional<native_teleport_sample> sample={})noexcept{
         context(epoch,pawn,mode,now);
         if(epoch<0||pawn<0||mode<0||mode==5)return false;
-        scope_=1;deadline_=now+window_ms;dispatched_=awaiting_=confirmed_request_=false;return true;
+        // A W_Button event may broadcast the settings delegate inside it.
+        // Both belong to one physical click, not two rescue requests.
+        if(scope_&&deadline_){if(scope_>=8)return false;++scope_;return true;}
+        scope_=1;deadline_=now+window_ms;dispatched_=awaiting_=confirmed_request_=native_started_in_scope_=failed_target_=false;
+        sample_valid_=sample&&valid_split_point(sample->location);
+        if(sample_valid_)click_=last_=*sample;
+        return true;
     }
-    void end_menu()noexcept{scope_=0;}
-    void dispatch(uint64_t now)noexcept{expire(now);if(scope_)dispatched_=true;}
-    bool begin_teleport(int epoch,int pawn,int mode,uint64_t now,split_point before,split_point target,std::optional<split_point> alternate={})noexcept{
+    void end_menu()noexcept{if(scope_)--scope_;}
+    bool in_menu()const noexcept{return scope_!=0&&!confirmed_request_;}
+    bool observing(uint64_t now)noexcept{expire(now);return deadline_&&!confirmed_request_;}
+    void dispatch(uint64_t now)noexcept{expire(now);if(scope_&&!confirmed_request_)dispatched_=true;}
+    bool begin_teleport(int epoch,int pawn,int mode,uint64_t now,split_point before,split_point target,std::optional<split_point> alternate={},bool refine=false)noexcept{
         context(epoch,pawn,mode,now);
-        if(mode==5||!deadline_||(!scope_&&!dispatched_)||awaiting_||confirmed_request_||
-            !valid_split_point(before)||!valid_split_point(target))return false;
-        before_=before;target_=target;alternate_valid_=alternate&&valid_split_point(*alternate);
+        if(mode==5||!deadline_||(!scope_&&!awaiting_&&!native_started_in_scope_)||
+            (awaiting_&&!refine)||confirmed_request_||!valid_split_point(before)||!valid_split_point(target))return false;
+        // The local PC's Rescue(Srv) destination can be refined by the
+        // subsequent exact pawn RescueTeleport location, without resetting
+        // the original location or permitting a second counted request.
+        if(awaiting_&&!scope_&&!within_rescue_distance(target,target_)&&(!alternate_valid_||!within_rescue_distance(target,alternate_)))return false;
+        if(!awaiting_)before_=before;
+        target_=target;alternate_valid_=alternate&&valid_split_point(*alternate);
         if(alternate_valid_)alternate_=*alternate;
-        awaiting_=true;dispatched_=false;return true;
+        awaiting_=true;dispatched_=false;failed_target_=false;return true;
     }
     bool confirm_arrival(int epoch,int pawn,int mode,uint64_t now,split_point here)noexcept{
         context(epoch,pawn,mode,now);
         if(!awaiting_||within_rescue_distance(here,before_,1.)||(!within_rescue_distance(here,target_)&&(!alternate_valid_||!within_rescue_distance(here,alternate_))))return false;
-        awaiting_=false;confirmed_request_=true;if(confirmed_<999999)++confirmed_;return true;
+        return confirm_once();
     }
-    bool pending(uint64_t now)noexcept{expire(now);return awaiting_||dispatched_;}
+    // A native BP can execute nested nodes entirely inside its outer
+    // ProcessEvent. Observe native teleport flags at that exact event boundary
+    // as well as native completion, rather than relying on nested ProcessEvent.
+    // Unknown destination requires causal native state inside the click.
+    // Delayed generic movement or a stale flag never qualifies.
+    bool observe_native(int epoch,int pawn,int mode,uint64_t now,native_teleport_sample sample,bool completion=false)noexcept{
+        context(epoch,pawn,mode,now);
+        if(!deadline_||confirmed_request_||!valid_split_point(sample.location))return false;
+        const bool teleport_edge=sample_valid_&&sample.teleporting&&!last_.teleporting;
+        const bool recent_edge=sample_valid_&&sample.recently_teleported&&!last_.recently_teleported;
+        const bool moved=sample_valid_&&!within_rescue_distance(sample.location,click_.location,1.);
+        if(scope_&&(teleport_edge||recent_edge||(completion&&moved)))native_started_in_scope_=true;
+        const bool ended_without_movement=sample_valid_&&last_.teleporting&&!sample.teleporting&&!sample.recently_teleported&&!moved;
+        if(sample_valid_)last_=sample;
+        // A newly assigned native RescueTransform inside the explicit click
+        // is exact destination evidence even if the Blueprint skipped flags
+        // between outer ProcessEvent entry/return. Never use a stale transform.
+        if(scope_&&!failed_target_&&moved&&sample.rescue_target&&click_.rescue_target&&
+            !within_rescue_distance(*sample.rescue_target,*click_.rescue_target,1.)&&
+            (within_rescue_distance(sample.location,*sample.rescue_target)||
+             (sample.alternate_target&&within_rescue_distance(sample.location,*sample.alternate_target))))return confirm_once();
+        // Known exact destination: asynchronous arrival still requires a
+        // native event/edge, not incidental movement into a checkpoint.
+        if(awaiting_&&(completion||teleport_edge||recent_edge||
+                (native_started_in_scope_&&sample.recently_teleported))){
+            if(confirm_arrival(epoch,pawn,mode,now,sample.location))return true;
+        }
+        // No destination observed: only a transition inside the explicit
+        // click can authorize, followed by moved native completion.
+        if(!awaiting_&&!failed_target_&&native_started_in_scope_&&moved&&
+            (recent_edge||completion))
+            return confirm_once();
+        if((ended_without_movement||(completion&&!moved))&&!awaiting_)native_started_in_scope_=false;
+        return false;
+    }
+    void reject_target()noexcept{awaiting_=false;alternate_valid_=false;native_started_in_scope_=false;failed_target_=true;}
+    bool pending(uint64_t now)noexcept{expire(now);return !confirmed_request_&&(awaiting_||dispatched_||native_started_in_scope_);}
     unsigned consume()noexcept{const auto n=confirmed_;confirmed_=0;return n;}
 };
 
@@ -989,15 +1097,30 @@ public:
 class native_practice_timer {
     basic_timer_view state_{};
     native_igt_sampler clock_;
-    bool enabled_=false,seen_wait_=false,previous_begun_=false;
+    bool enabled_=false,seen_wait_=false,previous_begun_=false,rta_origin_valid_=false;
     int world_=-1,race_base_=-1;
     void reset_clock()noexcept{clock_={};race_base_=-1;}
 public:
     basic_timer_view view()const noexcept{return state_;}
+    void observe_timing_preferences(bool requested_rta,bool requested_both,std::optional<uint64_t> wall,bool started,bool was_running)noexcept{
+        if(started||state_.phase==basic_timer_phase::waiting){state_.timing_rta=requested_rta;state_.save_both_timing_methods=requested_both;}
+        if(state_.phase==basic_timer_phase::waiting){state_.rta_elapsed_ms.reset();rta_origin_valid_=false;return;}
+        if(state_.completed){state_.rta_elapsed_ms=state_.final_rta_ms;return;}
+        if(wall&&*wall>static_cast<uint64_t>(split_max_ms))wall.reset();
+        if(started){rta_origin_valid_=wall.has_value();state_.rta_elapsed_ms=wall;return;}
+        if(state_.phase==basic_timer_phase::running||was_running){
+            // A lost or rebased wall origin cannot be recovered mid-attempt.
+            // Keep IGT intact while making RTA unavailable for this run.
+            if(!rta_origin_valid_||!wall||!state_.rta_elapsed_ms||*wall<*state_.rta_elapsed_ms){
+                rta_origin_valid_=false;state_.rta_elapsed_ms.reset();return;
+            }
+            state_.rta_elapsed_ms=wall;
+        }
+    }
     void finish_at(uint64_t elapsed,std::optional<uint64_t> rta={})noexcept{
         if(state_.phase!=basic_timer_phase::waiting&&!state_.completed){
             state_.elapsed_ms=elapsed;state_.phase=basic_timer_phase::stopped;
-            state_.completed=true;state_.final_rta_ms=rta;
+            state_.completed=true;state_.final_rta_ms=rta;state_.rta_elapsed_ms=rta;
         }
     }
     bool observe(bool enabled,int world,bool begun,bool finished,int native_s,

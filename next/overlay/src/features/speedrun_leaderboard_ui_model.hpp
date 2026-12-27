@@ -64,7 +64,8 @@ inline wr_summary summarize_wr(const cached_view& view,filter expected){
             const auto& r=view.data->records.front();
             for(size_t n=0;n<out.names.size()&&n<r.names.size();++n)out.names[n]=r.names[n];
             out.time=igt_text(r.igt_ms);
-            out.ties=view.data->records.size()>1?view.data->records.size()-1:0;break;
+            for(std::size_t n=1;n<view.data->records.size()&&view.data->records[n].rank==r.rank;++n)++out.ties;
+            break;
         }
         case ui_board_state::fresh_empty:out.names[0]="No verified run yet";break;
         case ui_board_state::stale_empty:out.names[0]="Cached: no verified runs";break;

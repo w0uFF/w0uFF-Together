@@ -8,6 +8,11 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GS_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CustomGI_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_Game_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_Game_parameters.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_RescuePoint_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BPI_Character_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BPI_PlayerController_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GS_Game_parameters.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PS_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/SteamCorePro_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_ConfirmQuit_classes.hpp"
@@ -26,6 +31,8 @@
 #include <cstring>
 #include <string>
 #include <algorithm>
+#include <mutex>
+#include <sstream>
 namespace big::native_full_reset {
 using namespace SDK;
 using wouff::full_reset_behavior;
@@ -37,7 +44,10 @@ static std::atomic<DWORD> g_game_thread{0};
 static std::atomic_bool g_hook_ready{false};
 static std::atomic<UFunction*> g_confirm{nullptr};
 static std::atomic<UFunction*> g_lava_click0{nullptr},g_lava_click1{nullptr};
-static UFunction* g_nearest_click=nullptr,*g_other_teleport_click=nullptr,*g_rescue_dispatch=nullptr,*g_rescue_event=nullptr,*g_rescue_teleport=nullptr,*g_teleport_done=nullptr;
+static UFunction* g_nearest_click=nullptr,*g_highest_click=nullptr,*g_checkpoint_click=nullptr,*g_other_teleport_click=nullptr,*g_native_button_click=nullptr;
+static UFunction* g_settings_rescue=nullptr,*g_rescue_dispatch=nullptr,*g_rescue_event=nullptr,*g_pc_rescue=nullptr,*g_pc_rescue_owner=nullptr;
+static UFunction* g_rescue_teleport=nullptr,*g_teleport_done=nullptr,*g_teleport_rep=nullptr,*g_set_actor_teleport=nullptr,*g_interface_rescue=nullptr,*g_interface_teleport=nullptr;
+static std::atomic_uint rescue_function_mask{0};
 static wouff::native_rescue_assist g_native_rescue;
 static UWorld* current_world=nullptr;
 static AGS_Game_C* current_game=nullptr;
@@ -207,44 +217,196 @@ static ABP_Character_C* rescue_local_pawn()noexcept{
     return raw&&raw->IsA(ABP_Character_C::StaticClass())&&raw->IsLocallyControlled()?static_cast<ABP_Character_C*>(raw):nullptr;
 }
 static wouff::split_point rescue_point(const FVector& p)noexcept{return {p.X,p.Y,p.Z};}
-static bool begin_rescue_menu(const UObject* self)noexcept{
+static wouff::native_teleport_sample rescue_sample(ABP_Character_C* pawn){
+    const auto target=pawn->RescueTransform.Translation;
+    return {rescue_point(pawn->Capsule->K2_GetComponentLocation()),pawn->IsTeleporting,pawn->IsRecentlyTeleported,
+        rescue_point(target),rescue_point(pawn->GetCapsuleLocationFromBase(target,0.))};
+}
+// Bounded, opt-in, local diagnostic. No coordinates, usernames, IDs, or
+// network traffic. Only native rescue events and boolean state are captured.
+struct rescue_trace_entry{uint64_t elapsed{};const char* event=nullptr;int mode=-1;unsigned flags=0;};
+static std::mutex rescue_trace_mutex;
+static std::array<rescue_trace_entry,96> rescue_trace_entries{};
+static std::atomic_uint64_t rescue_trace_deadline{0};
+static uint64_t rescue_trace_begin=0;static unsigned rescue_trace_count=0;
+void arm_native_rescue_trace()noexcept{
+    try{std::lock_guard lock(rescue_trace_mutex);rescue_trace_begin=::GetTickCount64();rescue_trace_count=0;
+        rescue_trace_deadline.store(rescue_trace_begin+45000);}catch(...){}
+}
+bool native_rescue_trace_running()noexcept{return ::GetTickCount64()<rescue_trace_deadline.load();}
+unsigned native_rescue_trace_size()noexcept{
+    try{std::lock_guard lock(rescue_trace_mutex);return rescue_trace_count;}catch(...){return 0;}
+}
+std::string native_rescue_trace_report(){
+    std::lock_guard lock(rescue_trace_mutex);
+    rescue_trace_deadline.store(0);std::ostringstream out;
+    out<<"Wouff native TP trace (local flags only)\n"
+       <<"hook ready="<<g_hook_ready.load()<<" function mask="<<rescue_function_mask.load()<<" (1 nearest,2 highest,4 load,8 other,16 outer button,32 PC rescue,64 pawn rescue,128 completion,256 rep)\n"
+       <<"flags: 1=GameBegun 2=attached 4=resetting 8=IsTeleporting 16=recentlyTeleported 32=scope 64=pending 128=positiveIGT\n";
+    for(unsigned i=0;i<rescue_trace_count;++i){const auto& r=rescue_trace_entries[i];
+        out<<r.elapsed<<"ms "<<r.event<<" mode="<<r.mode<<" flags="<<r.flags<<"\n";}
+    return out.str();
+}
+static unsigned rescue_trace_flags(int& mode)noexcept{
+    __try{
+        unsigned flags=0;
+        if(current_game){
+            mode=static_cast<int>(current_game->Selected_Game_Mode);
+            if(current_game->GameBegun)flags|=1;if(current_game->CharactersAreAttached)flags|=2;
+            if(current_game->IsResetting)flags|=4;if(current_game->Timer>0)flags|=128;
+        }
+        if(auto* p=rescue_local_pawn()){if(p->IsTeleporting)flags|=8;if(p->IsRecentlyTeleported)flags|=16;}
+        if(g_native_rescue.in_menu())flags|=32;if(g_native_rescue.pending(::GetTickCount64()))flags|=64;
+        return flags;
+    }__except(EXCEPTION_EXECUTE_HANDLER){return 0;}
+}
+static void rescue_trace(const char* event,bool state_only=false)noexcept{
+    const auto now=::GetTickCount64();if(now>=rescue_trace_deadline.load())return;
+    try{
+        int mode=-1;const auto flags=rescue_trace_flags(mode);
+        std::lock_guard lock(rescue_trace_mutex);
+        if(now<rescue_trace_begin||now>=rescue_trace_deadline.load()||rescue_trace_count>=rescue_trace_entries.size())return;
+        if(state_only&&rescue_trace_count&&rescue_trace_entries[rescue_trace_count-1].flags==flags&&rescue_trace_entries[rescue_trace_count-1].mode==mode)return;
+        rescue_trace_entries[rescue_trace_count++]={now-rescue_trace_begin,event,mode,flags};
+        if(rescue_trace_count==rescue_trace_entries.size())rescue_trace_deadline.store(0);
+    }catch(...){}
+}
+static bool manual_settings_event(const UFunction* callback)noexcept{
+    return callback&&(callback==g_nearest_click||callback==g_highest_click||callback==g_checkpoint_click||callback==g_other_teleport_click);
+}
+static bool valid_settings_button(UW_SettingsMain_C* owner,UW_Button_C* button,const UFunction* callback){
+    if(!owner||!button||!button->IsA(UW_Button_C::StaticClass())||!button->Button_0||!manual_settings_event(callback))return false;
+    if(button!=owner->NearestSafeLocation_Button&&button!=owner->HighestUnlockedPoint_Button&&
+       button!=owner->LoadCheckpointButton&&button!=owner->LoadCheckpointButton_1&&button!=owner->ToFlag_Button)return false;
+    const auto& callbacks=button->OnClicked.InvocationList;
+    if(callbacks.Num()<1||callbacks.Num()>8)return false;
+    for(int i=0;i<callbacks.Num();++i)if(callbacks[i].Object.Get()==owner&&callbacks[i].FunctionName==callback->Name)return true;
+    return false;
+}
+static bool begin_rescue_menu(const UObject* self,const UFunction* function)noexcept{
     __try{
         auto* pawn=rescue_local_pawn();
-        if(!pawn||!current_game->GameBegun||current_game->Timer<=0||!self->IsA(UW_SettingsMain_C::StaticClass()))return false;
-        auto* widget=static_cast<UW_SettingsMain_C*>(const_cast<UObject*>(self));
-        if(!widget->IsInViewport()||UGameplayStatics::GetGameState(widget)!=current_game)return false;
+        // Native pause/menu transitions can transiently unset GameBegun and
+        // attachment without ending the IGT attempt. Require positive IGT,
+        // same local world, and no reset/finish, not GameBegun alone.
+        if(!pawn||!pawn->Capsule||!current_game||current_game->Timer<=0||current_game->IsResetting||
+           current_game->bHasPassedEndCinematic||current_game->EndCinematicAlreadyLaunched||
+           current_world->GameState!=current_game||!current_pc->IsA(APC_Game_C::StaticClass())){rescue_trace("menu.no_active_local_attempt");return false;}
+        auto* active=static_cast<APC_Game_C*>(current_pc)->ActiveSettingsMenu;
+        if(!active||!active->IsA(UW_SettingsMain_C::StaticClass())){rescue_trace("menu.no_active_settings");return false;}
+        auto* widget=static_cast<UW_SettingsMain_C*>(active);
+        if(widget->IsInMainMenu||UGameplayStatics::GetGameState(widget)!=current_game){rescue_trace("menu.wrong_world");return false;}
         auto* owner=widget->GetOwningPlayer();
-        if(owner!=current_pc&&(owner||UGameplayStatics::GetPlayerController(widget,0)!=current_pc))return false;
-        return g_native_rescue.begin_menu(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64());
-    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+        if(owner!=current_pc&&(owner||UGameplayStatics::GetPlayerController(widget,0)!=current_pc)){rescue_trace("menu.wrong_owner");return false;}
+        UW_Button_C* clicked=nullptr;
+        if(self==widget&&manual_settings_event(function)){
+            UW_Button_C* buttons[]={widget->NearestSafeLocation_Button,widget->HighestUnlockedPoint_Button,widget->LoadCheckpointButton,widget->LoadCheckpointButton_1,widget->ToFlag_Button};
+            for(auto* candidate:buttons)if(valid_settings_button(widget,candidate,function)){clicked=candidate;break;}
+        }else if(function==g_native_button_click&&self->IsA(UW_Button_C::StaticClass())){
+            auto* candidate=static_cast<UW_Button_C*>(const_cast<UObject*>(self));
+            if(button_has_callback(candidate->Button_0,candidate,function)){
+                UFunction* callbacks[]={g_nearest_click,g_highest_click,g_checkpoint_click,g_other_teleport_click};
+                for(auto* callback:callbacks)if(valid_settings_button(widget,candidate,callback)){clicked=candidate;break;}
+            }
+        }
+        if(!clicked||!clicked->Button_0->GetIsEnabled()||!clicked->Button_0->IsVisible()){rescue_trace("menu.no_matching_click");return false;}
+        const bool begun=g_native_rescue.begin_menu(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),rescue_sample(pawn));
+        if(begun)rescue_trace("menu.accepted");
+        return begun;
+    }__except(EXCEPTION_EXECUTE_HANDLER){rescue_trace("menu.read_fault");return false;}
+}
+static bool begin_rescue_target(ABP_Character_C* pawn,const FVector& location,bool refine=false){
+    if(!pawn||!pawn->Capsule)return false;
+    const auto before=pawn->Capsule->K2_GetComponentLocation();
+    const auto alternate=pawn->GetCapsuleLocationFromBase(location,0.);
+    return g_native_rescue.begin_teleport(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),
+        rescue_point(before),rescue_point(location),rescue_point(alternate),refine);
 }
 static bool begin_rescue_teleport(const UObject* self,void* params)noexcept{
     __try{
-        auto* pawn=rescue_local_pawn();if(!pawn||self!=pawn||!params)return false;
+        auto* pawn=rescue_local_pawn();if(!pawn||self!=pawn||!params||!g_native_rescue.observing(::GetTickCount64()))return false;
         const auto* p=static_cast<const Params::BP_Character_C_RescueTeleport*>(params);
-        if(!pawn->Capsule)return false;
-        const auto location=pawn->Capsule->K2_GetComponentLocation();
-        const auto alternate=pawn->GetCapsuleLocationFromBase(p->Location,0.);
-        return g_native_rescue.begin_teleport(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),
-            rescue_point(location),rescue_point(p->Location),rescue_point(alternate));
+        return begin_rescue_target(pawn,p->Location,true);
+    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+static bool begin_pc_rescue(const UObject* self,void* params)noexcept{
+    __try{
+        auto* pawn=rescue_local_pawn();if(!pawn||self!=current_pc||!params||!g_native_rescue.in_menu())return false;
+        const auto* p=static_cast<const Params::PC_Game_C_Rescue_Srv_*>(params);
+        auto* component=p->RescueComponent;
+        if(p->ExitingCar||!component||!component->IsA(USphereComponent::StaticClass()))return false;
+        auto* actor=component->GetOwner();
+        if(!actor||!actor->IsA(ABP_RescuePoint_C::StaticClass()))return false;
+        g_native_rescue.dispatch(::GetTickCount64());rescue_trace("pc.rescue_rpc");
+        return begin_rescue_target(pawn,component->K2_GetComponentLocation());
+    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+static bool begin_direct_teleport(const UObject* self,void* params)noexcept{
+    __try{
+        // This same method is used by the mod's TP. Only the exact native
+        // button call stack may authorize it; never a pending menu token alone.
+        auto* pawn=rescue_local_pawn();if(!pawn||self!=pawn||!params||!g_native_rescue.in_menu())return false;
+        const auto* p=static_cast<const Params::BP_Character_C_SetActorLocationAndRotation_UpdateTarget_*>(params);
+        return p->bTeleport&&begin_rescue_target(pawn,p->NewLocation,true);
     }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 static void confirm_rescue_arrival(const UObject* self)noexcept{
     __try{
         auto* pawn=rescue_local_pawn();if(!pawn||self!=pawn||!pawn->Capsule)return;
-        g_native_rescue.confirm_arrival(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),rescue_point(pawn->Capsule->K2_GetComponentLocation()));
+        if(g_native_rescue.confirm_arrival(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),rescue_sample(pawn).location))
+            rescue_trace("confirmed.exact_target");
+    }__except(EXCEPTION_EXECUTE_HANDLER){}
+}
+static void confirm_local_rescue_target()noexcept{
+    __try{if(auto* pawn=rescue_local_pawn())confirm_rescue_arrival(pawn);}__except(EXCEPTION_EXECUTE_HANDLER){}
+}
+static void finish_direct_rescue(const UObject* self,void* params)noexcept{
+    __try{
+        if(params&&static_cast<const Params::BP_Character_C_SetActorLocationAndRotation_UpdateTarget_*>(params)->ReturnValue)confirm_rescue_arrival(self);
+        else g_native_rescue.reject_target();
+    }__except(EXCEPTION_EXECUTE_HANDLER){g_native_rescue.reject_target();}
+}
+static void observe_rescue_native(bool completion=false)noexcept{
+    __try{
+        if(!g_native_rescue.observing(::GetTickCount64()))return;
+        auto* pawn=rescue_local_pawn();if(!pawn||!pawn->Capsule)return;
+        if(g_native_rescue.observe_native(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),rescue_sample(pawn),completion))
+            rescue_trace("confirmed.native_state");
+        else rescue_trace("state",true);
+    }__except(EXCEPTION_EXECUTE_HANDLER){}
+}
+static bool local_rescue_completion(const UObject* self)noexcept{
+    __try{return self&&self==rescue_local_pawn();}__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+static void rescue_dispatch_event(const UObject* self,const UFunction* function,void* params)noexcept{
+    __try{
+        if(!g_native_rescue.in_menu())return;
+        if(function==g_settings_rescue&&current_pc&&current_pc->IsA(APC_Game_C::StaticClass())&&self==static_cast<APC_Game_C*>(current_pc)->ActiveSettingsMenu){
+            g_native_rescue.dispatch(::GetTickCount64());rescue_trace("settings.Rescue");
+        }else if(self==current_game&&function==g_rescue_dispatch&&params){
+            const auto* p=static_cast<const Params::GS_Game_C_Rescue*>(params);
+            if(!p->ExitingCar&&!p->Teleporter&&p->RescueActor){g_native_rescue.dispatch(::GetTickCount64());rescue_trace("GS.Rescue");}
+        }else if(self==current_game&&function==g_rescue_event&&params){
+            const auto* p=static_cast<const Params::GS_Game_C_RescueEvent*>(params);
+            if(!p->ExitingCar&&!p->UsingTeleporter&&p->RescuePoint){g_native_rescue.dispatch(::GetTickCount64());rescue_trace("GS.RescueEvent");}
+        }else if(self==current_pc&&function==g_pc_rescue_owner){
+            g_native_rescue.dispatch(::GetTickCount64());rescue_trace("PC.RescueOwner");
+        }
     }__except(EXCEPTION_EXECUTE_HANDLER){}
 }
 unsigned consume_native_rescue_teleports()noexcept{
     __try{
         auto* pawn=rescue_local_pawn();
         if(!current_game||current_epoch<0||static_cast<int>(current_game->Selected_Game_Mode)==5){g_native_rescue={};return 0;}
-        if(!pawn)return 0; // preserve an already confirmed result during temporary unpossession
+        if(!pawn)return 0; // preserve confirmed result through temporary unpossession
         g_native_rescue.context(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64());
-        return g_native_rescue.consume();
+        observe_rescue_native();
+        const auto result=g_native_rescue.consume();
+        if(result)rescue_trace("consumed");
+        return result;
     }__except(EXCEPTION_EXECUTE_HANDLER){return 0;}
 }
-void clear_native_rescue_observation()noexcept{g_native_rescue={};}
+void clear_native_rescue_observation()noexcept{if(g_native_rescue.observing(::GetTickCount64()))rescue_trace("attempt.cleared");g_native_rescue={};}
 bool native_rescue_pending()noexcept{return g_native_rescue.pending(::GetTickCount64());}
 static void hook_process_event(const UObject* self,UFunction* function,void* params){
     static auto original=big::g_hooking->get_original<hook_process_event>();
@@ -255,20 +417,32 @@ static void hook_process_event(const UObject* self,UFunction* function,void* par
         if((confirm||lava_retry)&&guarded_start(const_cast<UObject*>(self),function,
                 wouff::normalize_full_reset_behavior(behavior()),lava_retry))return;
     }
-    // Only game-thread events from the exact native menu/local pawn are
-    // observed. This shares the existing detour and does not change native behavior.
-    bool menu_scope=false,started_teleport=false,done=false;
+    bool menu_scope=false,started_teleport=false,pc_started=false,direct_started=false,completion=false,rep=false;
     if(g_hook_ready.load(std::memory_order_relaxed)&&self&&function&&
         ::GetCurrentThreadId()==g_game_thread.load(std::memory_order_relaxed)){
-        if(function==g_nearest_click||function==g_other_teleport_click)menu_scope=begin_rescue_menu(self);
-        if((function==g_rescue_dispatch||function==g_rescue_event)&&self==current_game)
-            g_native_rescue.dispatch(::GetTickCount64());
-        if(function==g_rescue_teleport)started_teleport=begin_rescue_teleport(self,params);
-        done=function==g_teleport_done;
+        if(manual_settings_event(function)||function==g_native_button_click){
+            rescue_trace(function==g_native_button_click?"click.outer":"click.settings");
+            menu_scope=begin_rescue_menu(self,function);
+        }
+        if(function==g_settings_rescue||function==g_rescue_dispatch||function==g_rescue_event||function==g_pc_rescue_owner)
+            rescue_dispatch_event(self,function,params);
+        if(function==g_pc_rescue||function==g_interface_rescue)pc_started=begin_pc_rescue(self,params);
+        if(function==g_rescue_teleport||function==g_interface_teleport){if(local_rescue_completion(self))rescue_trace("pawn.RescueTeleport");started_teleport=begin_rescue_teleport(self,params);}
+        if(function==g_set_actor_teleport)direct_started=begin_direct_teleport(self,params);
+        completion=function==g_teleport_done&&local_rescue_completion(self);
+        rep=function==g_teleport_rep&&local_rescue_completion(self);
+        if(completion)rescue_trace("pawn.TeleportationDone");if(rep)rescue_trace("pawn.OnRep_IsTeleporting");
     }
     original(self,function,params);
-    if(started_teleport||done)confirm_rescue_arrival(self);
-    if(menu_scope)g_native_rescue.end_menu();
+    if(started_teleport)confirm_rescue_arrival(self);
+    if(direct_started){
+        // Native exact setter return value confirms the action succeeded.
+        finish_direct_rescue(self,params);
+        rescue_trace("pawn.SetActorTeleport");
+    }
+    if(pc_started){confirm_local_rescue_target();observe_rescue_native();}
+    if(completion||rep||menu_scope||started_teleport||direct_started)observe_rescue_native(completion);
+    if(menu_scope){rescue_trace("click.return");g_native_rescue.end_menu();}
 }
 static void install_hook(UWorld* world){
     if(g_hook_ready.load()||!world||!world->VTable)return;
@@ -284,18 +458,33 @@ static void install_hook(UWorld* world){
     g_hook_ready.store(true);g_status.store(1);
 }
 static void resolve_functions(){
-    if(!g_nearest_click||!g_other_teleport_click)if(auto* cls=UW_SettingsMain_C::StaticClass()){
+    if(!g_nearest_click||!g_highest_click||!g_checkpoint_click||!g_other_teleport_click||!g_settings_rescue)if(auto* cls=UW_SettingsMain_C::StaticClass()){
         g_nearest_click=cls->GetFunction("W_SettingsMain_C","BndEvt__W_SettingsMain_NearestSafeLocation_Button_1_K2Node_ComponentBoundEvent_6_OnClicked__DelegateSignature");
+        g_highest_click=cls->GetFunction("W_SettingsMain_C","BndEvt__W_SettingsMain_HighestUnlockedPoint_Button_K2Node_ComponentBoundEvent_30_OnClicked__DelegateSignature");
+        g_checkpoint_click=cls->GetFunction("W_SettingsMain_C","BndEvt__W_SettingsMain_LoadCheckpointButton_K2Node_ComponentBoundEvent_13_OnClicked__DelegateSignature");
         g_other_teleport_click=cls->GetFunction("W_SettingsMain_C","BndEvt__W_SettingsMain_TeleportButton_K2Node_ComponentBoundEvent_12_OnClicked__DelegateSignature");
+        g_settings_rescue=cls->GetFunction("W_SettingsMain_C","Rescue");
     }
+    if(!g_native_button_click)if(auto* cls=UW_Button_C::StaticClass())
+        g_native_button_click=cls->GetFunction("W_Button_C","BndEvt__W_Buttons_Button_0_K2Node_ComponentBoundEvent_2_OnButtonClickedEvent__DelegateSignature");
     if(!g_rescue_dispatch||!g_rescue_event)if(auto* cls=AGS_Game_C::StaticClass()){
         g_rescue_dispatch=cls->GetFunction("GS_Game_C","Rescue");
         g_rescue_event=cls->GetFunction("GS_Game_C","RescueEvent");
     }
-    if(!g_rescue_teleport||!g_teleport_done)if(auto* cls=ABP_Character_C::StaticClass()){
+    if(!g_pc_rescue||!g_pc_rescue_owner)if(auto* cls=APC_Game_C::StaticClass()){
+        g_pc_rescue=cls->GetFunction("PC_Game_C","Rescue(Srv)");
+        g_pc_rescue_owner=cls->GetFunction("PC_Game_C","RescueOwner");
+    }
+    if(!g_rescue_teleport||!g_teleport_done||!g_teleport_rep||!g_set_actor_teleport)if(auto* cls=ABP_Character_C::StaticClass()){
         g_rescue_teleport=cls->GetFunction("BP_Character_C","RescueTeleport");
         g_teleport_done=cls->GetFunction("BP_Character_C","TeleportationDone");
+        g_teleport_rep=cls->GetFunction("BP_Character_C","OnRep_IsTeleporting");
+        g_set_actor_teleport=cls->GetFunction("BP_Character_C","SetActorLocationAndRotation(UpdateTarget)");
     }
+    if(!g_interface_rescue)if(auto* cls=IBPI_PlayerController_C::StaticClass())g_interface_rescue=cls->GetFunction("BPI_PlayerController_C","Rescue(Srv)");
+    if(!g_interface_teleport)if(auto* cls=IBPI_Character_C::StaticClass())g_interface_teleport=cls->GetFunction("BPI_Character_C","RescueTeleport");
+    rescue_function_mask.store((g_nearest_click?1u:0u)|(g_highest_click?2u:0u)|(g_checkpoint_click?4u:0u)|(g_other_teleport_click?8u:0u)|
+        (g_native_button_click?16u:0u)|(g_pc_rescue?32u:0u)|(g_rescue_teleport?64u:0u)|(g_teleport_done?128u:0u)|(g_teleport_rep?256u:0u));
     if(!g_confirm.load())if(auto* cls=UW_ConfirmQuit_C::StaticClass())
         g_confirm.store(cls->GetFunction("W_ConfirmQuit_C","BndEvt__W_ConfirmQuit_Button_K2Node_ComponentBoundEvent_1_OnButtonClickedEvent__DelegateSignature"));
     if(!g_lava_click0.load()||!g_lava_click1.load())if(auto* cls=ULavaEnd_W_C::StaticClass()){
@@ -494,7 +683,9 @@ static void safe_tick(UWorld* world,AGS_Game_C* game,APlayerController* pc,int e
     try{
         current_world=world;current_game=game;current_pc=pc;current_epoch=epoch;
         g_game_thread.store(::GetCurrentThreadId(),std::memory_order_relaxed);
-        if(world&&game&&pc&&is_host(world,game,pc))install_hook(world);
+        // Observation works for local clients too. Destructive reset still
+        // independently verifies host authority in start_reset().
+        if(world&&game&&pc&&world->GameState==game&&pc->IsLocalPlayerController())install_hook(world);
         if(g_hook_ready.load()){
             static int resolve_wait=0;
             if(--resolve_wait<=0){resolve_wait=30;resolve_functions();}

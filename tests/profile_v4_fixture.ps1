@@ -20,7 +20,9 @@ try {
     }
     $launcherText=Get-Content -Raw (Join-Path $source 'Start-Wouff-Profile.ps1')
     Check ($launcherText.Contains('Check for updates') -and $launcherText.Contains('Vanilla (all off)')) 'manual update and Vanilla controls present'
-    Check ($launcherText.Contains("`$intro.Text='Skip game intro'") -and $launcherText.Contains('DLL off: original intro')) 'compact startup intro chooser control and Vanilla caveat present'
+    Check ($launcherText.Contains("`$intro.Text='Skip game intro'") -and $launcherText.Contains('DLL off: original intro')) 'compact startup intro chooser control and Vanilla tooltip present'
+    Check (-not $launcherText.Contains('Startup logos only') -and -not $launcherText.Contains('$introHint') -and $launcherText.Contains('SetToolTip($mod,$introReason)')) 'intro label has no narration row; disabled reason is tooltip only'
+    Check ($launcherText.Contains('100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638')) 'beta26 launcher digest remains upgrade-safe'
     Check ($launcherText.Contains('Full (GPT B-Hop)') -and $launcherText.Contains('Full (Claude B-Hop)')) 'full preset buttons present'
     $presetTokens=$null;$presetErrors=$null
     $presetAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'Start-Wouff-Profile.ps1'),[ref]$presetTokens,[ref]$presetErrors)

@@ -28,6 +28,12 @@ int main(){
     settings_profile entry{"MyCfg1",s};
     auto j=serialize_profile_json(entry);assert(j["[FLY]"]["fly_enabled"].is_boolean()&&j["[FLY]"]["fly_enabled"]==true);
     auto roundtrip=deserialize_profile_json(profile_json::parse(j.dump(2)));assert(roundtrip&&*roundtrip==entry);
+    auto old_timing=j;old_timing.erase("timing_rta");old_timing.erase("save_both_timing_methods");assert(deserialize_profile_json(old_timing)==entry);
+    auto timing=entry;timing.settings.timing_rta=false;timing.settings.save_both_timing_methods=false;
+    auto timing_json=serialize_profile_json(timing);assert(timing_json["timing_rta"]==false&&timing_json["save_both_timing_methods"]==false&&deserialize_profile_json(timing_json)==timing);
+    auto invalid_timing=timing_json;invalid_timing["timing_rta"]="false";assert(!deserialize_profile_json(invalid_timing));
+    invalid_timing=timing_json;invalid_timing["save_both_timing_methods"]=1;assert(!deserialize_profile_json(invalid_timing));
+    {settings_profiles legacy_timing;assert(legacy_timing.upsert(timing.name,timing.settings,false));std::stringstream out;assert(write_settings_profiles(out,legacy_timing)&&out.str().starts_with("WOUFF_SETTINGS_V12"));auto round=read_settings_profiles(out);assert(round&&*round==legacy_timing);}
     auto old_autosplit=j;old_autosplit.erase("splits_auto");assert(deserialize_profile_json(old_autosplit)==entry);
     auto manual=entry;manual.settings.splits_auto=false;
     auto manual_json=serialize_profile_json(manual);assert(manual_json["splits_auto"]==false&&deserialize_profile_json(manual_json)==manual);

@@ -28,9 +28,27 @@ inline constexpr ghost_page_layout make_ghost_page_layout(float width,float view
     constexpr float gap=14.f;
     const auto rows=static_cast<std::size_t>(std::clamp((viewport_height-330.f)/(2.f*line_height),1.f,5.f));
     if(width<850.f)return {1,width,width,rows};
-    const float left=std::clamp((width-gap)*.38f,310.f,480.f);
+    const float left=std::max(310.f,(width-gap)*.44f);
     return {2,left,width-gap-left,rows};
 }
+// Top-three previews only when each team has a real work rectangle.
+// A map stays together; narrower windows stack maps before stacking teams.
+struct leaderboard_dashboard_layout {int map_columns,team_columns,rank_rows;float map_width,team_width;};
+inline constexpr leaderboard_dashboard_layout make_leaderboard_dashboard_layout(float width,float viewport_height,float line_height) noexcept {
+    width=std::max(1.f,width);line_height=std::max(1.f,line_height);
+    constexpr float gap=14.f,map_padding=30.f;
+    const float minimum_team=std::max(270.f,line_height*18.f);
+    const float minimum_map=2.f*minimum_team+gap+map_padding;
+    const int maps=width>=2.f*minimum_map+gap?2:1;
+    const float map_width=(width-gap*static_cast<float>(maps-1))/static_cast<float>(maps);
+    const float map_content=std::max(1.f,map_width-map_padding);
+    const int teams=map_content>=2.f*minimum_team+gap?2:1;
+    const float team_width=(map_content-gap*static_cast<float>(teams-1))/static_cast<float>(teams);
+    const float top_three_height=maps==2?std::max(380.f,line_height*19.f):std::max(640.f,line_height*31.f);
+    const int ranks=teams==2&&viewport_height>=top_three_height?3:1;
+    return {maps,teams,ranks,map_width,team_width};
+}
+inline constexpr bool leaderboard_dashboard_rank_in_range(unsigned rank,int rows) noexcept {return rank>0&&rank<=static_cast<unsigned>(std::max(1,rows));}
 inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorite,bool sdk_only,bool sdk_matches,bool selected) noexcept {
     return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
 }
