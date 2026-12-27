@@ -13,6 +13,7 @@ For installation, supported game versions, feature guides and approved Public do
 - Open Practice Studio captures mouse clicks, scrolling and raw mouse input; closing the menu restores normal game input. Actual game verification is required.
 - Training has a single Start/Stop Fly action, custom speed and slider, and mouse-wheel speed instructions. Race presets are 15, 30 (default), 60 and 120 minutes.
 - Settings contains Full map reload, profiles and Discord Rich Presence. Training no longer contains global reset behavior.
+- Skip game intro is ON by default. It adds a startup-video skip request on the next launch through the Wouff launcher; works independently of gameplay settings. Actual game startup behavior requires verification.
 - Ghost Trash expires after 24 hours; older entries get a fresh grace period. Empty Trash requires confirmation. Active archives and Exports are untouched.
 - Windows CI and in-game verification are required before Public promotion.
 
