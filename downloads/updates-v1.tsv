@@ -110,3 +110,6 @@ DEV-36-98	27499314	c525f4b7212eab40f73d74a3974fba2e97b18408a9c59af502e75410e0de6
 # WOUFF_PUBLIC_VERSION	DEV-36-101	0.9.2-beta.23
 # WOUFF_UPDATE_SUMMARY	DEV-36-101	Skip game intro now works through the launcher. | Centered menus, grouped controls and Steam Overlay help links.
 DEV-36-101	27499314	54fe1875f4f8dd0ea6534cc8fb1c6197673b3095ecd20d50297bc2cfdd83da7c	76d39fbb001f389f9c45fec4bec1a71ada45b3dad0f35f1bff361e960805b35e	2966265
+# WOUFF_PUBLIC_VERSION	DEV-36-102	0.9.2-beta.24
+# WOUFF_UPDATE_SUMMARY	DEV-36-102	Full-width menus and stable controls; quick profile save/load and rename. | Master and category toggles. | Native rescue teleport tracking and ghost continuity; compact Discord status and Speedrun.com link.
+DEV-36-102	27499314	ff1ce8cd3a7324fcbac62afb17ade1163a93039ee2d3d7a86347bd7c0861e8e5	10c6f081fed72836255695629076590b622e884a1cbf3476063df13abfeb1ed2	2994095
