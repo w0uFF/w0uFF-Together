@@ -1,0 +1,13 @@
+name: Intro video proof fixture
+on:
+  push:
+    branches:
+      - dev/skip-intro-video-proof
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run exact BAT entry point against isolated fixture
+        shell: cmd
+        run: call tools\intro-video-proof\Test-Skip-Intro-Videos.bat --selftest
