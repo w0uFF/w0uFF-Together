@@ -7,6 +7,55 @@
 #include <sstream>
 using namespace wouff;
 int main(){
+    {
+        native_run_continuity continuity;run_assist_counter assists;
+        native_practice_timer timer;native_run_wall_timer wall;
+        native_rescue_assist rescue;
+        const int epoch=17,pawn=39,mode=0;
+        assert(!continuity.observe(epoch,mode,0,false,false).hold);
+        timer.observe(true,epoch,false,false,0,0.);wall.observe(epoch,false,false,false,1000);
+        auto go=continuity.observe(epoch,mode,1,true,false);assert(!go.hold);
+        assert(timer.observe(true,epoch,true,false,1,1.));wall.observe(epoch,true,false,false,2000);
+        auto counts=assists.observe(epoch,true,true,0);assert(counts.fly==1&&counts.teleport==0);
+        counts=assists.observe(epoch,true,false,1);assert(counts.fly==1&&counts.teleport==1);
+        timer.observe(true,epoch,true,false,251,251.);
+        auto gap=continuity.observe(epoch,mode,251,false,false);assert(gap.hold&&!gap.clock_reset);
+        counts=assists.observe(epoch,gap.hold,false,0);assert(counts.fly==1&&counts.teleport==1);
+        assert(!timer.observe(true,epoch,gap.hold,false,251,251.1));
+        assert(timer.view().phase==basic_timer_phase::running&&timer.view().elapsed_ms>=251000);
+        assert(wall.observe(epoch,true,false,false,252000)==250000);
+        // Explicit click, authoritative native dispatch, delayed local event.
+        assert(rescue.begin_menu(epoch,pawn,mode,252000));rescue.dispatch(252000);rescue.end_menu();
+        assert(rescue.begin_teleport(epoch,pawn,mode,252010,{0,0,0},{100,100,100}));
+        assert(!rescue.confirm_arrival(epoch,pawn,mode,252011,{0,0,0}));assert(rescue.consume()==0);
+        assert(rescue.confirm_arrival(epoch,pawn,mode,252100,{100,100,100}));assert(rescue.consume()==1);
+        assert(!rescue.confirm_arrival(epoch,pawn,mode,252101,{100,100,100})&&rescue.consume()==0);
+        counts=assists.observe(epoch,true,false,1);
+        assert(counts.fly==1&&counts.teleport==2&&counts.assisted());
+        assert(!continuity.observe(epoch,mode,252,true,false).hold);
+        timer.observe(true,epoch,true,false,252,252.);assert(timer.view().elapsed_ms==252000);
+        // Unrelated movement, a failed request and a native Race teleport must not count.
+        assert(!rescue.begin_teleport(epoch,pawn,mode,253000,{1,2,3},{20,30,40}));
+        assert(rescue.begin_menu(epoch,pawn,mode,253000));rescue.end_menu();
+        assert(!rescue.begin_teleport(epoch,pawn,mode,253100,{1,2,3},{20,30,40}));
+        assert(rescue.begin_menu(epoch,pawn,mode,253200));
+        assert(rescue.begin_teleport(epoch,pawn,mode,253201,{1,2,3},{1,2,3}));
+        rescue.end_menu();assert(!rescue.confirm_arrival(epoch,pawn,mode,253202,{1,2,3}));
+        assert(!rescue.pending(259000)&&rescue.consume()==0);
+        assert(!rescue.begin_menu(epoch,pawn,5,259001));
+        assert(!rescue.begin_teleport(epoch,pawn,5,259002,{1,2,3},{20,30,40}));
+        assert(rescue.consume()==0);
+        // Actual game reset zeroes timer and starts a clean attempt.
+        assert(!continuity.observe(epoch,mode,0,false,false).hold);
+        counts=assists.observe(epoch,false,false,0);assert(!counts.assisted());
+        assert(!continuity.observe(epoch,mode,1,true,false).hold);
+        counts=assists.observe(epoch,true,false,0);assert(!counts.assisted());
+        // Direct clock rollback (without an observed zero), world and mode changes.
+        continuity.observe(epoch,mode,40,true,false);
+        assert(continuity.observe(epoch,mode,1,true,false).clock_reset);
+        assert(!continuity.observe(epoch+1,mode,251,false,false).hold);
+    }
+
     {native_igt_sampler sampler;
      assert(sampler.observe(40,40.)==40000);
      auto sub=sampler.observe(40,40.5);assert(sub&&*sub==40500);

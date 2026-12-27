@@ -1,5 +1,8 @@
 #include "gui/native_full_reset.hpp"
 #include "features/full_reset_policy.hpp"
+#include "features/practice_splits.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_Character_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_Character_parameters.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Engine_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/UMG_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GS_Game_classes.hpp"
@@ -34,6 +37,8 @@ static std::atomic<DWORD> g_game_thread{0};
 static std::atomic_bool g_hook_ready{false};
 static std::atomic<UFunction*> g_confirm{nullptr};
 static std::atomic<UFunction*> g_lava_click0{nullptr},g_lava_click1{nullptr};
+static UFunction* g_nearest_click=nullptr,*g_other_teleport_click=nullptr,*g_rescue_dispatch=nullptr,*g_rescue_event=nullptr,*g_rescue_teleport=nullptr,*g_teleport_done=nullptr;
+static wouff::native_rescue_assist g_native_rescue;
 static UWorld* current_world=nullptr;
 static AGS_Game_C* current_game=nullptr;
 static APlayerController* current_pc=nullptr;
@@ -195,6 +200,51 @@ static bool guarded_start(UObject* self,UFunction* function,full_reset_behavior 
     __try{return safe_start(self,function,action,lava_retry);}
     __except(EXCEPTION_EXECUTE_HANDLER){g_status.store(5);return g_phase.load()!=0;}
 }
+static ABP_Character_C* rescue_local_pawn()noexcept{
+    if(!current_pc||!current_game||!current_world||current_epoch<0||static_cast<int>(current_game->Selected_Game_Mode)==5)return nullptr;
+    auto* raw=current_pc->Pawn;
+    return raw&&raw->IsA(ABP_Character_C::StaticClass())&&raw->IsLocallyControlled()?static_cast<ABP_Character_C*>(raw):nullptr;
+}
+static wouff::split_point rescue_point(const FVector& p)noexcept{return {p.X,p.Y,p.Z};}
+static bool begin_rescue_menu(const UObject* self)noexcept{
+    __try{
+        auto* pawn=rescue_local_pawn();
+        if(!pawn||!current_game->GameBegun||current_game->Timer<=0||!self->IsA(UW_SettingsMain_C::StaticClass()))return false;
+        auto* widget=static_cast<UW_SettingsMain_C*>(const_cast<UObject*>(self));
+        if(!widget->IsInViewport()||UGameplayStatics::GetGameState(widget)!=current_game)return false;
+        auto* owner=widget->GetOwningPlayer();
+        if(owner!=current_pc&&(owner||UGameplayStatics::GetPlayerController(widget,0)!=current_pc))return false;
+        return g_native_rescue.begin_menu(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64());
+    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+static bool begin_rescue_teleport(const UObject* self,void* params)noexcept{
+    __try{
+        auto* pawn=rescue_local_pawn();if(!pawn||self!=pawn||!params)return false;
+        const auto* p=static_cast<const Params::BP_Character_C_RescueTeleport*>(params);
+        if(!pawn->Capsule)return false;
+        const auto location=pawn->Capsule->K2_GetComponentLocation();
+        const auto alternate=pawn->GetCapsuleLocationFromBase(p->Location,0.);
+        return g_native_rescue.begin_teleport(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),
+            rescue_point(location),rescue_point(p->Location),rescue_point(alternate));
+    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+static void confirm_rescue_arrival(const UObject* self)noexcept{
+    __try{
+        auto* pawn=rescue_local_pawn();if(!pawn||self!=pawn||!pawn->Capsule)return;
+        g_native_rescue.confirm_arrival(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),rescue_point(pawn->Capsule->K2_GetComponentLocation()));
+    }__except(EXCEPTION_EXECUTE_HANDLER){}
+}
+unsigned consume_native_rescue_teleports()noexcept{
+    __try{
+        auto* pawn=rescue_local_pawn();
+        if(!current_game||current_epoch<0||static_cast<int>(current_game->Selected_Game_Mode)==5){g_native_rescue={};return 0;}
+        if(!pawn)return 0; // preserve an already confirmed result during temporary unpossession
+        g_native_rescue.context(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64());
+        return g_native_rescue.consume();
+    }__except(EXCEPTION_EXECUTE_HANDLER){return 0;}
+}
+void clear_native_rescue_observation()noexcept{g_native_rescue={};}
+bool native_rescue_pending()noexcept{return g_native_rescue.pending(::GetTickCount64());}
 static void hook_process_event(const UObject* self,UFunction* function,void* params){
     static auto original=big::g_hooking->get_original<hook_process_event>();
     if(g_hook_ready.load(std::memory_order_relaxed)&&self&&function&&
@@ -204,7 +254,20 @@ static void hook_process_event(const UObject* self,UFunction* function,void* par
         if((confirm||lava_retry)&&guarded_start(const_cast<UObject*>(self),function,
                 wouff::normalize_full_reset_behavior(behavior()),lava_retry))return;
     }
+    // Only game-thread events from the exact native menu/local pawn are
+    // observed. This shares the existing detour and does not change native behavior.
+    bool menu_scope=false,started_teleport=false,done=false;
+    if(g_hook_ready.load(std::memory_order_relaxed)&&self&&function&&
+        ::GetCurrentThreadId()==g_game_thread.load(std::memory_order_relaxed)){
+        if(function==g_nearest_click||function==g_other_teleport_click)menu_scope=begin_rescue_menu(self);
+        if((function==g_rescue_dispatch||function==g_rescue_event)&&self==current_game)
+            g_native_rescue.dispatch(::GetTickCount64());
+        if(function==g_rescue_teleport)started_teleport=begin_rescue_teleport(self,params);
+        done=function==g_teleport_done;
+    }
     original(self,function,params);
+    if(started_teleport||done)confirm_rescue_arrival(self);
+    if(menu_scope)g_native_rescue.end_menu();
 }
 static void install_hook(UWorld* world){
     if(g_hook_ready.load()||!world||!world->VTable)return;
@@ -220,6 +283,18 @@ static void install_hook(UWorld* world){
     g_hook_ready.store(true);g_status.store(1);
 }
 static void resolve_functions(){
+    if(!g_nearest_click||!g_other_teleport_click)if(auto* cls=UW_SettingsMain_C::StaticClass()){
+        g_nearest_click=cls->GetFunction("W_SettingsMain_C","BndEvt__W_SettingsMain_NearestSafeLocation_Button_1_K2Node_ComponentBoundEvent_6_OnClicked__DelegateSignature");
+        g_other_teleport_click=cls->GetFunction("W_SettingsMain_C","BndEvt__W_SettingsMain_TeleportButton_K2Node_ComponentBoundEvent_12_OnClicked__DelegateSignature");
+    }
+    if(!g_rescue_dispatch||!g_rescue_event)if(auto* cls=AGS_Game_C::StaticClass()){
+        g_rescue_dispatch=cls->GetFunction("GS_Game_C","Rescue");
+        g_rescue_event=cls->GetFunction("GS_Game_C","RescueEvent");
+    }
+    if(!g_rescue_teleport||!g_teleport_done)if(auto* cls=ABP_Character_C::StaticClass()){
+        g_rescue_teleport=cls->GetFunction("BP_Character_C","RescueTeleport");
+        g_teleport_done=cls->GetFunction("BP_Character_C","TeleportationDone");
+    }
     if(!g_confirm.load())if(auto* cls=UW_ConfirmQuit_C::StaticClass())
         g_confirm.store(cls->GetFunction("W_ConfirmQuit_C","BndEvt__W_ConfirmQuit_Button_K2Node_ComponentBoundEvent_1_OnButtonClickedEvent__DelegateSignature"));
     if(!g_lava_click0.load()||!g_lava_click1.load())if(auto* cls=ULavaEnd_W_C::StaticClass()){

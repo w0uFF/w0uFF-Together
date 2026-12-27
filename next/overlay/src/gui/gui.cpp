@@ -296,6 +296,7 @@ namespace big
     static wouff::native_practice_timer g_basic_timer;
     static wouff::native_run_wall_timer g_real_timer;
     static wouff::run_assist_counter g_run_assist_counter;
+    static wouff::native_run_continuity g_native_run_continuity;
     static std::atomic_bool g_speedrun_splits_enabled{false};
     static std::atomic_bool g_speedrun_autosplit_enabled{true};
     static bool g_split_auto_save=true; // render-owned preference
@@ -325,6 +326,7 @@ namespace big
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_uint64_t g_checkpoint_scan_requested{0};
     static std::atomic_uint64_t g_rescue_preview_request{0}; // world index and actor index, not UE pointers
+    static bool g_tp_last_moved=false; // game-thread-only result of the most recent mod teleport
     static std::atomic_int g_rescue_preview_status{0}; // idle/queued/arrived/blocked/stale/no floor/no room/native failed
     struct discord_presence_snapshot {
         char details[129]{},state[129]{};
@@ -975,17 +977,21 @@ namespace big
 
 	static void SetPlayerPosition(SDK::ABP_Character_C* Pawn, SDK::FVector& new_position)
 	{
+        g_tp_last_moved=false;
         SDK::FHitResult sweep_hit{};
         if (!Pawn || !Pawn->Capsule || !Pawn->Sphere) { g_tp_runtime_status.store(3); return; }
         // The current Blueprint moves Capsule to NewLocation and Sphere to NewLocation - (0,0,65).
         // Its return flag is hard-coded false; confirm actual capsule position instead.
+        const auto before=Pawn->Capsule->K2_GetComponentLocation();
         const SDK::FRotator current_rotation = Pawn->Capsule->K2_GetComponentRotation();
         Pawn->SetCharacterVelocity(SDK::FVector{0,0,0},true,true);
         Pawn->SetActorLocationAndRotation_UpdateTarget_(new_position, current_rotation, false, true, &sweep_hit);
         Pawn->SetCharacterVelocity(SDK::FVector{0,0,0},true,true);
         const auto actual=Pawn->Capsule->K2_GetComponentLocation();
         const auto dx=actual.X-new_position.X,dy=actual.Y-new_position.Y,dz=actual.Z-new_position.Z;
-        g_tp_runtime_status.store(dx*dx+dy*dy+dz*dz<=100.0?1:4);
+        const bool reached=dx*dx+dy*dy+dz*dz<=100.0;
+        g_tp_last_moved=reached&&std::hypot(actual.X-before.X,actual.Y-before.Y,actual.Z-before.Z)>1.;
+        g_tp_runtime_status.store(reached?1:4);
 	}
 
 	static void SetPlayerPosition(SDK::ABP_Character_C* Pawn, SDK::FVector3f& new_position)
@@ -2006,7 +2012,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // Observe the actual native run, even if the Practice Timer and Coordinates
     // overlays are hidden. The Discord worker never dereferences game objects.
     static void snapshot_discord_presence(SDK::UWorld* world,SDK::AGS_Game_C* game,
-            SDK::ABP_Character_C* pawn,int attempt_identity,bool manual_teleport){
+            SDK::ABP_Character_C* pawn,int attempt_identity,bool manual_teleport,bool preserve_run=false){
         static wouff::discord_run_tracker tracker;
         static int map_epoch=-1;
         static std::string map;
@@ -2024,10 +2030,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             sample.players=g_snap.active_player_states>0?g_snap.active_player_states:
                 g_snap.gi_players_in_session>0?g_snap.gi_players_in_session:(g_snap.standalone_verified&&pawn?1:-1);
             sample.seconds=game->Timer;
-            sample.resetting=game->IsResetting;
+            sample.resetting=game->IsResetting&&!preserve_run;
             sample.finished=sample.mode==5?game->IsRaceScoreFinalised:(game->bHasPassedEndCinematic||game->EndCinematicAlreadyLaunched);
-            sample.live=!sample.resetting&&!sample.finished&&game->CharactersAreAttached&&
-                (sample.mode==5?sample.seconds>0:(game->GameBegun&&sample.seconds>=0));
+            sample.live=!sample.finished&&(preserve_run||(!sample.resetting&&game->CharactersAreAttached&&
+                (sample.mode==5?sample.seconds>0:(game->GameBegun&&sample.seconds>=0))));
             if(pawn&&pawn->IsLocallyControlled()){
                 sample.flying=pawn->FlyMode;sample.teleported=manual_teleport;
                 if(g_snap.player_height_valid)sample.height=g_snap.player_height_m;
@@ -2636,7 +2642,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // The game-thread snapshot owns all UObject reads and projection calls.
     static wouff::native_attempt_identity g_native_attempt_identity;
     static void snapshot_practice_ghosts(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* pawn,
-                                         SDK::APlayerController* controller,bool manual_teleport,int attempt_identity) {
+                                         SDK::APlayerController* controller,bool manual_teleport,int attempt_identity,bool preserve_run=false) {
         try {
             const int command=g_ghost_command.exchange(0);
             g_snap.ghost_eligible=false;
@@ -2647,7 +2653,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const auto prior=g_snap.ghost_status.state;
             const bool active=prior==G::armed_record||prior==G::armed_play||prior==G::running_record||prior==G::running_play;
             const bool finished=game&&static_cast<int>(game->Selected_Game_Mode)==5&&game->IsRaceScoreFinalised;
-            const bool live=world&&game&&wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished,game->IsResetting);
+            const bool live=world&&game&&(preserve_run||wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished,game->IsResetting));
             g_ghost_native_live.store(live);
             static bool automatic_pending=false;
             const bool profile_ready=!g_ghost_profile_restage.load();
@@ -2669,6 +2675,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
             if(!command&&!active&&!g_ghost_prearm.pending()&&!(g_gui&&g_gui->is_open()))return;
+            if(preserve_run&&!pawn){g_snap.ghost_status=g_ghost_session.status();return;}
             wouff::ghost_context ctx;
             wouff::ghost_pose pose;
             if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()){
@@ -2859,7 +2866,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // Speedrun observes the native game timer and world time; it never
     // writes the GameState clock, Race score, player data or input.
     static void snapshot_practice_timer(SDK::UWorld* world,SDK::AGS_Game_C* game,
-            SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity,int attempt_identity,unsigned manual_tp_count=0){
+            SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity,int attempt_identity,unsigned manual_tp_count=0,bool preserve_run=false,bool native_rescue_pending=false,bool clock_reset=false){
         try{
             const int action=g_speedrun_action.exchange(0);
             g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;
@@ -2874,30 +2881,32 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const bool race=mode==5;
             const int native_s=has_game&&!race?game->Timer:-1;
             const int countdown_s=has_game&&race?game->Timer:-1;
-            const bool resetting=has_game&&game->IsResetting;
+            const bool resetting=has_game&&game->IsResetting&&!preserve_run;
             const auto prior_timer=g_basic_timer.view();
             const bool finished=has_game&&!resetting&&(race?
                 (game->IsRaceScoreFinalised||(countdown_s==0&&game->CharactersAreAttached&&
                     (prior_timer.phase==wouff::basic_timer_phase::running||prior_timer.completed))):
                 (game->bHasPassedEndCinematic||game->EndCinematicAlreadyLaunched));
-            const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished,resetting);
+            const bool raw_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished,resetting);
+            const bool native_running=has_game&&(raw_running||preserve_run);
             g_snap.split_native_running=native_running&&!finished;
             g_snap.timer_hud_run_active=native_running&&!finished;
+            if(clock_reset)g_run_assist_counter={};
             g_snap.run_assists=g_run_assist_counter.observe(attempt_identity,g_snap.timer_hud_run_active,
                 pawn&&pawn->IsLocallyControlled()?std::optional<bool>{pawn->FlyMode}:std::nullopt,manual_tp_count,finished);
             const auto now=::GetTickCount64();
             // The normal native start is begun + attached, even while Timer is
             // still zero. Race starts when its positive countdown is live.
-            const bool real_begun=has_game&&!resetting&&game->CharactersAreAttached&&
-                (race?countdown_s>0:game->GameBegun);
-            const auto real_elapsed=g_real_timer.observe(has_game?attempt_identity:-1,real_begun,finished,resetting,now);
+            const bool real_begun=has_game&&(preserve_run||(!resetting&&game->CharactersAreAttached&&
+                (race?countdown_s>0:game->GameBegun)));
+            const auto real_elapsed=g_real_timer.observe(has_game?attempt_identity:-1,real_begun,finished,resetting||clock_reset,now);
             // 1 is the existing Page Up start/split (or stopwatch toggle),
             // 4 explicit Stop, 5 explicit Start, 6 explicit Split.
             const bool split_action=splits&&(action==6||(action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running));
             const double world_seconds=enabled&&has_game?SDK::UGameplayStatics::GetTimeSeconds(world):0.;
             const int race_initial=has_game&&race?game->InitialCountdown:-1;
             const bool started=g_basic_timer.observe(enabled,has_game?attempt_identity:-1,native_running,
-                finished,native_s,world_seconds,split_action?0:action,countdown_s,resetting,race_initial);
+                finished,native_s,world_seconds,split_action?0:action,countdown_s,resetting||clock_reset,race_initial);
             if(finished&&prior_timer.phase==wouff::basic_timer_phase::running&&
                 g_basic_timer.view().phase==wouff::basic_timer_phase::stopped&&action!=2&&action!=3&&action!=4)
                 g_basic_timer.finish_at(g_basic_timer.view().elapsed_ms,real_elapsed);
@@ -2927,7 +2936,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(ctx.allowed&&native_running)ensure_automatic_split_plan(ctx.map);
             if(action==3||action==2){pending_start=false;g_practice_timer.reset();return;}
             if(action==4){pending_start=false;g_practice_timer.cancel();return;}
-            if(g_snap.run_assists.assisted()){pending_start=false;g_practice_timer.cancel();return;}
+            if(g_snap.run_assists.assisted()||clock_reset){pending_start=false;g_practice_timer.cancel();return;}
+            // Do not advance gates across a temporary rescue detachment or
+            // unconfirmed explicit request. Failed/no-op requests are not assists.
+            if(preserve_run||native_rescue_pending)return;
             if(started&&!discontinuity){g_practice_timer.reset();pending_start=true;}
             if(discontinuity||!native_running||finished)pending_start=false;
             if(pending_start&&ctx.allowed){
@@ -3029,13 +3041,26 @@ static void snapshot_body()
                 reinterpret_cast<std::uintptr_t>(World),World->Index,
                 reinterpret_cast<std::uintptr_t>(active_game),active_game?active_game->Index:-1);
             native_full_reset::tick(World,active_game,playerController,attempt_identity);
+            const auto prior_timer=g_basic_timer.view();
+            const bool native_finished=active_game&&(active_mode==5?
+                (active_game->IsRaceScoreFinalised||(active_game->Timer==0&&active_game->CharactersAreAttached&&
+                    (prior_timer.phase==wouff::basic_timer_phase::running||prior_timer.completed))):
+                (active_game->bHasPassedEndCinematic||active_game->EndCinematicAlreadyLaunched));
+            const bool native_live=active_game&&wouff::practice_native_running(active_mode,active_game->GameBegun,
+                active_game->CharactersAreAttached,active_game->Timer,native_finished,active_game->IsResetting);
+            const auto continuity=g_native_run_continuity.observe(attempt_identity,active_mode,
+                active_game?active_game->Timer:-1,native_live,native_finished);
+            if(continuity.clock_reset||!active_game||active_game->Timer<=0)native_full_reset::clear_native_rescue_observation();
+            const unsigned native_rescues=native_full_reset::consume_native_rescue_teleports();
+            const bool rescue_pending=native_full_reset::native_rescue_pending();
+
             if(g_character_telemetry.running()&&g_character_capture_state.load()!=0&&active_game){
                 capture_world=attempt_identity;
                 capture_native_live=wouff::practice_native_running(active_mode,active_game->GameBegun,
                     active_game->CharactersAreAttached,active_game->Timer,active_mode==5&&active_game->IsRaceScoreFinalised,active_game->IsResetting);
             }
-            bool ghost_discontinuity=false,ghost_manual_teleport=false;
-            unsigned successful_manual_tp=0;
+            bool ghost_discontinuity=native_rescues>0,ghost_manual_teleport=native_rescues>0;
+            unsigned successful_manual_tp=native_rescues;
             snapshot_chain_probe(active_game,g_pawn);
             snapshot_race_height(World,active_game,g_pawn);
             const bool host_authority=active_game && active_game->HasAuthority();
@@ -3047,21 +3072,19 @@ static void snapshot_body()
                 playerController->IsLocalPlayerController() && playerController->HasAuthority() &&
                 g_pawn && g_pawn->HasAuthority();
             if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request){
-                ghost_discontinuity=true;
-                const int result=try_rescue_preview(World,g_pawn,rescue_request,authorized_practice);g_rescue_preview_status.store(result);ghost_manual_teleport=result==2||result==7;
-                if(result==2)++successful_manual_tp;
+                const int result=try_rescue_preview(World,g_pawn,rescue_request,authorized_practice);g_rescue_preview_status.store(result);
+                if(result==2&&g_tp_last_moved){++successful_manual_tp;ghost_discontinuity=ghost_manual_teleport=true;}
             }
             if (const auto pending = g_teleports.consume(); pending)
             {
-                ghost_discontinuity=true;
                 if (!authorized_practice || !wouff::feature_registry::enabled(wouff::feature_id::teleport))
                     g_tp_runtime_status.store(2);
                 else if (!g_pawn || !g_pawn->HasAuthority() || !g_pawn->Capsule || !g_pawn->Sphere)
                     g_tp_runtime_status.store(3);
                 else {
                     SDK::FVector target{pending->x,pending->y,pending->z};
-                    ghost_manual_teleport=true;SetPlayerPosition(g_pawn,target);
-                    if(g_tp_runtime_status.load()==1)++successful_manual_tp;
+                    SetPlayerPosition(g_pawn,target);
+                    if(g_tp_runtime_status.load()==1&&g_tp_last_moved){++successful_manual_tp;ghost_discontinuity=ghost_manual_teleport=true;}
                 }
             }
 
@@ -3164,10 +3187,10 @@ static void snapshot_body()
                 }
 			}
 
-            snapshot_discord_presence(World,active_game,g_pawn,attempt_identity,ghost_manual_teleport);
-            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity);
+            snapshot_discord_presence(World,active_game,g_pawn,attempt_identity,ghost_manual_teleport,continuity.hold);
+            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity,continuity.hold);
             guarded_native_ghost_visuals(World,g_pawn);
-            snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity,successful_manual_tp);
+            snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity,successful_manual_tp,continuity.hold,rescue_pending,continuity.clock_reset);
 
 			// ---- 快照：脚底投影 ----
 			g_snap.foot_on_screen = false;
@@ -3255,6 +3278,8 @@ static void snapshot_body()
 		{
 			// 主菜单/换关卡：清空快照有效位
             g_native_attempt_identity.observe(0,-1,0,-1);
+            g_native_run_continuity.observe(-1,-1,-1,false,false);
+            native_full_reset::clear_native_rescue_observation();
             native_full_reset::tick(nullptr,nullptr,nullptr,-1);
             snapshot_discord_presence(World,nullptr,nullptr,-1,false);
             snapshot_practice_ghosts(nullptr,nullptr,nullptr,nullptr,false,-1);
