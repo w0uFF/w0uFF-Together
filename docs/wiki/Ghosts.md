@@ -14,7 +14,7 @@ If a local player pose was missing at GO, recording cannot start for that attemp
 ## Play your recordings
 
 1. Enable **Play selected ghosts**.
-2. Select your recordings under **My ghosts** before GO. In Dev beta.20, use **Open Ghost Library** when the list is on a separate page.
+2. Select your recordings under **My ghosts** before GO. In Dev beta.26, the list appears beside Record/Play; use **View all ghosts** to open the full list.
 3. Start a new run. Recording and playback can both be enabled.
 
 **Max simultaneous ghosts** controls how many selected recordings play at once: 1–100, default 16. With more than the limit selected, only the first eligible selection up to the limit plays. Higher limits are experimental and may affect performance and memory.
@@ -29,20 +29,20 @@ Under **Ghosts → Advanced settings → Recording & appearance** (Public beta.1
 
 ## Library
 
-**Dev beta.20:** when more than five recordings are shown, **Open Ghost Library** opens a dedicated page with its own scroll. Use **< Ghosts** to return.
+**Dev beta.26:** Record Ghost and Play Ghost are stacked on the left. The wider library on the right previews up to five matching recordings, depending on available space. **View all ghosts** opens the full list without nested scrolling; **< Back** returns to Ghosts. Dev beta.20–25 used **Open Ghost Library**.
 
 - **Import Ghost**: open a shared `.wghost` file. In Dev beta.20, **Importing...** appears while the file picker and import run in the background.
-- **Export selected ghosts**: select the original files in Windows Explorer for sharing; it does not create duplicate files.
+- **Export selected ghosts** (Public beta.17) / **Open selected files in Explorer** (Dev beta.26): select the original files in Windows Explorer for sharing; it does not create duplicate files.
 - **Refresh archive list**: rescan the library when outside an active recording or playback session.
 - **Open archive folder**: find the files on your PC.
-- **Select all** / **Clear selection**: manage checked recordings.
+- **Select all shown** / **Clear all selections** (Dev beta.26): manage checked recordings across the current filters. Public beta.17 uses **Select all** / **Clear selection**.
 - **Delete selected ghosts**: move selected recordings into Trash after confirmation. **Undo last deletion** is available for that operation.
 - Star a recording to protect it from automatic cleanup. **Show favorites only** filters the list; it does not change the protected status.
-- **Current SDK only** filters recordings from incompatible game versions.
+- **Current SDK only** (Public beta.17) / **Current game version only** (Dev beta.26) filters recordings from incompatible game versions.
 
-**Dev beta.24:** a confirmed rescue teleport is intended to keep the current recording continuous when assisted recording is allowed. Live game verification is pending.
+**Dev beta.24 onward:** a confirmed rescue teleport is intended to keep the current recording continuous when assisted recording is allowed. Live game verification is pending. In Dev beta.26, pausing Ghosts stops recording and keeps the partial run only if your save filter permits it; partial recordings are excluded from automatic best selection.
 
-The library displays the run's player, map, peak height, time and RACE/WINGS tags when applicable. Assisted recordings are kept by default and labelled Assisted. They are excluded from automatic best selection. Enable **Cancel recording on Fly / manual teleport** (Public beta.17) or **Cancel on Fly / manual teleport** in Record Ghost (Dev beta.23) if you prefer not to record assisted runs.
+The library displays the run's player, map, peak height, time and RACE/WINGS tags when applicable. Assisted recordings are kept by default and labelled Assisted. They are excluded from automatic best selection. Enable **Cancel recording on Fly / manual teleport** (Public beta.17) or **Cancel on Fly / manual teleport** at the top of Record Ghost (Dev beta.26) if you prefer not to record assisted runs.
 
 ## Save only useful recordings
 

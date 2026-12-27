@@ -2,20 +2,23 @@
 
 [← Home](Home.md)
 
-## Session controls (Dev beta.24)
+## Session controls (Dev beta.26)
 
-- **Session mods: ON/OFF** on the dashboard pauses or resumes runtime mod features for the current session. It preserves your saved settings.
-- Each dashboard category (Training, Race, Ghosts, Speedrun, HUD) has its own switch. Use **Resume section** on a paused category to restore its previous settings.
-- Pause/resume gameplay features outside an active run, with Fly, Free Camera and active recording/playback stopped. Wait for any pending action or map reload. HUD can be hidden during a run without stopping timing or recording.
-- Loaded Race/B-Hop PAKs and native menu changes may remain active until restart. Turn off Race/B-Hop in the launcher and restart to remove them. Skip game intro is a separate startup preference.
-- Restarting reloads the configured profile. Resume session mods before saving or loading a profile.
+**Session mods: ON/OFF** pauses or resumes runtime features without changing your saved settings, even during a local run. **Details** shows active features and any real blocker.
+
+- Pausing keeps an active timer running invisibly, stops Ghost playback, saves partial recordings according to your filter, and stops telemetry. It waits for pending actions or map reloads and safely stops mod Fly. Exit Free Camera if requested.
+- Resuming restores previous settings. New automatic Ghost recordings or split attempts wait for the next run when the current start was missed.
+- Each category has its own switch. HUD hides overlays without stopping timing or recording. Ghosts stops playback or saves a partial recording. Training requires Fly, Free Camera and telemetry to stop first. Stop the active timer or finish the attempt before pausing Speedrun.
+- The current Race countdown is not changed by pausing. Loaded Race/B-Hop PAKs and native menu changes may remain active until restart. Turn off Race/B-Hop in the launcher and restart to remove them.
+
+Restarting reloads the configured profile. Resume session mods before saving or loading a profile.
 
 ## HUD
 
 Open **HUD** from the dashboard. Enable the overlays you need:
 
 - **Timer**: game time and split information.
-- **Input overlay**: current local inputs.
+- **Input overlay**: current local inputs. Dev beta.26 reads your active native keyboard/controller bindings, including both Jump keys, Sprint, Use and Pull. Changes update during play; unknown mappings are labelled Unknown instead of assuming WASD.
 - **Coordinates**: position and height in meters.
 - **Height minimap**: player height during Race.
 - **Ghost height cards**: current height comparison with playback ghosts.
@@ -56,7 +59,7 @@ The default configuration records ghosts; ghost playback and gameplay-assist mod
 
 ## Startup
 
-**Dev beta.23:** **Settings → Startup → Skip game intro** is ON by default. On Steam build **27499314**, the full Wouff launcher temporarily substitutes the two verified startup logo videos. It restores the original files after exit, or on the next launch if interrupted. OFF and **Vanilla (all off)** use the originals. The standalone method was validated; the integrated game launch still needs live verification.
+**Dev beta.26:** **Skip game intro** in the launcher and **Settings → Startup → Skip game intro** share the same preference, ON by default. Changes apply on the next launch. On Steam build **27499314**, the full Wouff launcher temporarily substitutes the two verified startup logo videos. It restores the original files after exit, or on the next launch if interrupted. OFF and **Vanilla (all off)** use the originals. The standalone method was validated; the integrated game launch still needs live verification.
 
 ## Discord Rich Presence
 

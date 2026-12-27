@@ -27,6 +27,8 @@ Both final times freeze at completion. RTA is unavailable if the native start wa
 
 **Dev beta.20:** IGT and RTA values are tracked separately in the new timing archive. A complete IGT PB takes priority; otherwise a complete RTA PB or RTA-only history can be used. A live RTA delta requires the native start (GO) to have been observed. IGT and RTA values are never mixed. Previous IGT and RTA archive files remain untouched.
 
+**Dev beta.26:** pausing all session mods hides an already running timer without stopping its timing. The Speedrun category switch itself requires the current timer to stop or the attempt to finish first.
+
 ## Split plans
 
 1. In **Splits & history** (Public beta.17) or **Split map & auto-save** (Dev beta.23), choose **Hell To Heaven** or **The Corporate Ladder** in the lobby.
@@ -47,9 +49,9 @@ Manage individual gates under **Advanced settings → Edit split route**. Use th
 
 The HUD includes previous segment, sum of best segments and best possible time when comparison data exists.
 
-**Fly used** and **Teleport used** count mod assistance during the run. Native Race teleports are excluded. Assisted runs do not set new clean split records.
+**Fly used** and **Teleport used** count actual Fly activations and successful teleports during the run, not enabled hotkeys. Native Race teleports are excluded. Assisted runs do not set new clean split records.
 
-**Dev beta.24:** successful native rescue teleports are also counted. The timer and recording are intended to continue across a rescue, without a new attempt; live game verification is pending.
+**Dev beta.24 onward:** successful native rescue teleports are also counted. The timer and recording are intended to continue across a rescue, without a new attempt; live game verification is pending.
 
 ## Import and export LiveSplit files
 
