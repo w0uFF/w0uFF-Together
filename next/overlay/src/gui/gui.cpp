@@ -2,6 +2,7 @@
 #include "gui/native_full_reset.hpp"
 #include "features/feature_registry.hpp"
 #include "features/session_master_policy.hpp"
+#include "features/session_section_policy.hpp"
 #include "features/studio_interface.hpp"
 #include "features/chain_probe.hpp"
 #include "features/practice_checkpoints.hpp"
@@ -334,6 +335,10 @@ namespace big
         bool main_menu=false;
     };
     static wouff::discord_presence_client g_discord_presence;
+    using section_id=wouff::session_section;
+    static bool section_on(section_id section) noexcept{return wouff::session_sections::enabled(section);}
+    static std::atomic_int g_section_request{0}; // +/- (section + 1), game-thread approved except HUD
+    static std::atomic_int g_section_rejected{0};
     static std::atomic_int g_master_mode{0}; // 0 active, 1 suspend requested, 2 suspended, 3 resume requested
     static std::atomic_int g_master_block{static_cast<int>(wouff::session_master_block::unavailable)};
     static wouff::session_master_flags g_master_saved; // game thread only; no profile or config writes
@@ -571,7 +576,7 @@ namespace big
     static wouff::mod_settings capture_mod_settings(){
         static_assert(wouff::features.size()==6,"Profile feature schema must be versioned");
         wouff::mod_settings s;
-        for(const auto& f:wouff::features)if(wouff::feature_registry::enabled(f.id))
+        for(const auto& f:wouff::features)if(wouff::feature_registry::configured(f.id))
             s.feature_mask|=1u<<static_cast<unsigned>(f.id);
         s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
         s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();s.splits_auto=g_speedrun_autosplit_enabled.load();s.splits_source=g_split_source;s.splits_auto_save=g_split_auto_save;
@@ -1930,7 +1935,7 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
             g_race_training_local.store(access.training_solo);
             const auto update=countdown.observe(world->Index,game->Index,g_snap.race_countdown_game_authority,
                 static_cast<int>(game->Selected_Game_Mode)==5,access.permitted,game->CharactersAreAttached,
-                game->IsRaceScoreFinalised,game->InitialCountdown,game->Timer,g_requested_race_seconds.load(),access.training_solo,game->GameBegun);
+                game->IsRaceScoreFinalised,game->InitialCountdown,game->Timer,section_on(section_id::race)?g_requested_race_seconds.load():0,access.training_solo,game->GameBegun);
             if(update.set_initial)game->InitialCountdown=update.initial;
             if(update.set_remaining){game->SetTimer(update.remaining);g_race_remaining_seconds.store(game->Timer);}
             if(update.set_initial||update.set_remaining)g_current_race_seconds.store(update.initial);
@@ -2441,7 +2446,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;g_native_ghost_material=nullptr;g_native_ghost_asset=nullptr;g_mantle_tracks.fill({});
         }
         if(!world)return;
-        const bool requested=g_ghost_native_mesh.load();
+        const bool requested=section_on(section_id::ghosts)&&g_ghost_native_mesh.load();
         // SoloPlay may use a local authority world without setting either
         // Steam host metadata or SpawnWithoutLobby. This is purely visual;
         // never change the independent Race/teleport authority gates.
@@ -2656,7 +2661,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_ghost_native_live.store(live);
             static bool automatic_pending=false;
             const bool profile_ready=!g_ghost_profile_restage.load();
-            const bool automatic_record=profile_ready&&g_ghost_auto_record_enabled.load(),automatic_play=profile_ready&&g_ghost_auto_play_enabled.load();
+            const bool automatic_record=section_on(section_id::ghosts)&&profile_ready&&g_ghost_auto_record_enabled.load(),automatic_play=section_on(section_id::ghosts)&&profile_ready&&g_ghost_auto_play_enabled.load();
             const int automatic_command=wouff::automatic_ghost_command(automatic_record,automatic_play);
             const bool automatic_enabled=automatic_command!=0;
             if(automatic_pending&&!live&&automatic_enabled&&g_ghost_prearm.pending()!=automatic_command)
@@ -2868,8 +2873,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         try{
             const int action=g_speedrun_action.exchange(0);
             g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;
-            const bool enabled=g_speedrun_enabled.load();
-            const bool splits=g_speedrun_splits_enabled.load();
+            const bool enabled=section_on(section_id::speedrun)&&g_speedrun_enabled.load();
+            const bool splits=section_on(section_id::speedrun)&&g_speedrun_splits_enabled.load();
             const bool autosplit=g_speedrun_autosplit_enabled.load();
             const bool menu_open=g_gui&&g_gui->is_open();
             // GameState exists before a pawn is possessed; observe the waiting
@@ -2969,7 +2974,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
 
     static wouff::session_master_flags capture_master_flags(){
         wouff::session_master_flags s{};
-        for(const auto& f:wouff::features)if(wouff::feature_registry::enabled(f.id))s.features|=1u<<static_cast<unsigned>(f.id);
+        for(const auto& f:wouff::features)if(wouff::feature_registry::configured(f.id))s.features|=1u<<static_cast<unsigned>(f.id);
         s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
         s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();
         s.record=g_ghost_auto_record_enabled.load();s.play=g_ghost_auto_play_enabled.load();
@@ -3002,7 +3007,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             SDK::APlayerController* pc,SDK::ABP_Character_C* pawn) {
         using B=wouff::session_master_block;using G=wouff::ghost_state;
         const int request=g_master_mode.load(std::memory_order_acquire);
-        if(request!=1&&request!=3&&!(g_gui&&g_gui->is_open()))return;
+        const int section_request=g_section_request.load(std::memory_order_acquire);
+        if(request!=1&&request!=3&&!section_request&&!(g_gui&&g_gui->is_open()))return;
         wouff::session_master_context context;
         context.verified_lobby=world&&pc&&pc->IsLocalPlayerController()&&
             ((world->AuthorityGameMode&&world->AuthorityGameMode->IsA(SDK::AGM_MainMenu_C::StaticClass())&&pc->IsA(SDK::APC_MainMenu_C::StaticClass()))||
@@ -3025,6 +3031,19 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         context.race_countdown=game&&static_cast<int>(game->Selected_Game_Mode)==5&&g_current_race_seconds.load()!=1800;
         const auto reason=wouff::session_master_permission(context);
         g_master_block.store(static_cast<int>(reason),std::memory_order_release);
+        if(section_request){
+            if(request!=0||reason!=B::none){g_section_rejected.store(static_cast<int>(reason!=B::none?reason:B::pending_action));}
+            else{
+                const auto section=static_cast<section_id>(std::abs(section_request)-1);
+                const bool on=section_request>0;
+                wouff::session_sections::set_enabled(section,on);
+                if(!on&&section==section_id::ghosts&&(ghost==G::armed_record||ghost==G::armed_play||g_ghost_pending.load()!=0))g_ghost_command.store(3);
+                if(!on&&section==section_id::training){g_wouff_fly_mode_state.store(false);g_freecam_request.store(false);g_repeat_checkpoint_request.store(false);g_rescue_preview_request.store(0);(void)g_teleports.consume();}
+                if(!on&&section==section_id::speedrun)g_speedrun_action.store(0);
+                g_section_rejected.store(0);
+            }
+            g_section_request.store(0,std::memory_order_release);
+        }
         if(request!=1&&request!=3)return;
         if(reason!=B::none){g_master_mode.store(request==1?0:2,std::memory_order_release);return;}
         if(request==1){
@@ -3073,9 +3092,9 @@ static void snapshot_body()
         g_snap.pawn_valid = false;
         g_snap.player_height_valid=false;
         g_snap.chain={};
-        if(!master_runtime_suspended())update_native_main_menu(World);
+        if(!master_runtime_suspended()&&section_on(section_id::race))update_native_main_menu(World);
         snapshot_session_state(World);
-        if(!master_runtime_suspended())scan_checkpoint_previews(World);
+        if(!master_runtime_suspended()&&section_on(section_id::training))scan_checkpoint_previews(World);
 
         // Race lobby capacity is independent of the local B-Hop profile selection.
         g_snap.race_lobby_widget_found = false;
@@ -3129,7 +3148,7 @@ static void snapshot_body()
             const bool authorized_practice = playerController &&
                 playerController->IsLocalPlayerController() && playerController->HasAuthority() &&
                 g_pawn && g_pawn->HasAuthority();
-            if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request&&!master_runtime_suspended()){
+            if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request&&!master_runtime_suspended()&&section_on(section_id::training)){
                 ghost_discontinuity=true;
                 const int result=try_rescue_preview(World,g_pawn,rescue_request,authorized_practice);g_rescue_preview_status.store(result);ghost_manual_teleport=result==2||result==7;
                 if(result==2)++successful_manual_tp;
@@ -3384,6 +3403,7 @@ static void snapshot_body()
             g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
             g_master_block.store(static_cast<int>(wouff::session_master_block::unavailable));
             const int master_request=g_master_mode.load();if(master_request==1||master_request==3)g_master_mode.store(master_request==1?0:2);
+            if(g_section_request.exchange(0))g_section_rejected.store(static_cast<int>(wouff::session_master_block::unavailable));
             g_snap.discord={};
             g_snap.race_height_mode=false;g_snap.race_height_visible=false;g_snap.input_overlay_valid=false;
             g_snap.ghost_eligible=false;g_snap.ghost_projection_count=0;
@@ -5053,7 +5073,7 @@ static void snapshot_body()
         }
         // Separate comparison HUD, not the native player roster. The world
         // markers stay visible when the comparison panel is switched off.
-        if(!g_ghost_height_hud.load()||(snapshot.ghost_status.state!=wouff::ghost_state::running_record&&!(g_gui&&g_gui->is_open()&&g_ghost_pending.load()!=0)))return;
+        if(!section_on(section_id::hud)||!g_ghost_height_hud.load()||(snapshot.ghost_status.state!=wouff::ghost_state::running_record&&!(g_gui&&g_gui->is_open()&&g_ghost_pending.load()!=0)))return;
         const float h=49.f;
         const ImVec2 origin=draggable_hud("##ghost_hud_drag",display,298.f,h,{display.x-318.f,display.y-h-30.f},ghost_hud_placement,&draw);
         if(!draw)return;
@@ -5814,7 +5834,7 @@ static void snapshot_body()
     }
 
     static void draw_speedrun_hud(const game_snapshot_t& snapshot,bool snapshot_valid,bool menu_open){
-        if(!wouff::timer_hud_visible(g_speedrun_enabled.load(),menu_open,snapshot_valid,(snapshot.timer_hud_run_active||snapshot.timer_hud_run_finished),snapshot.pawn_valid))return;
+        if(!wouff::timer_hud_visible(section_on(section_id::speedrun)&&g_speedrun_enabled.load(),menu_open,snapshot_valid,(snapshot.timer_hud_run_active||snapshot.timer_hud_run_finished),snapshot.pawn_valid))return;
         const bool splits_enabled=g_speedrun_splits_enabled.load();
         const auto view=splits_enabled?g_practice_timer.view():wouff::split_view{};
         const auto comparison=wouff::split_comparison_view(view);
@@ -6266,10 +6286,19 @@ static void snapshot_body()
             default:break;
         }
     }
+    struct dashboard_section_switch{bool present=false,on=false,available=false,pending=false,clicked=false;const char* reason="";};
     static bool draw_studio_tile(wouff::studio_page page,const char* status,const char* description,
-        const std::string& value,const char* action,float width,ImVec4 accent,bool primary=false){
+        const std::string& value,const char* action,float width,ImVec4 accent,bool primary=false,dashboard_section_switch* toggle=nullptr){
         width=std::max(1.f,width);
-        const auto horizontal=wouff::studio_tile_horizontal(width);
+        auto horizontal=wouff::studio_tile_horizontal(width);
+        const bool has_switch=toggle&&toggle->present;
+        constexpr float switch_width=52.f,switch_height=26.f,switch_gap=8.f;
+        if(has_switch&&horizontal.badge_y<40.f){
+            if(horizontal.badge_available-switch_width-switch_gap>=60.f)horizontal.badge_available-=switch_width+switch_gap;
+            else{horizontal.badge_y=56.f;horizontal.badge_x=horizontal.padding;horizontal.badge_available=horizontal.content_width;}
+            horizontal.badge_padding=std::min(6.f,horizontal.badge_available*.20f);
+            horizontal.badge_wrap=std::max(1.f,horizontal.badge_available-2.f*horizontal.badge_padding);
+        }
         auto* font=ImGui::GetFont();
         const float font_size=ImGui::GetFontSize();
         const auto measure=[&](const char* text,float size,float wrap){
@@ -6283,7 +6312,10 @@ static void snapshot_body()
         const auto value_size=measure(value.c_str(),font_size,horizontal.content_width);
         const auto action_size=measure(action,font_size,horizontal.footer_wrap);
         const auto vertical=wouff::studio_tile_vertical(horizontal,badge_size.y,title_size.y,description_size.y,value_size.y,action_size.y);
-        const ImVec4 normal(.098f,.110f,.155f,1.f),hover(.15f,.16f,.23f,1.f),held(.19f,.17f,.29f,1.f);
+        const bool dimmed=has_switch&&!toggle->on;
+        const ImVec4 normal=dimmed?ImVec4(.075f,.080f,.102f,1.f):ImVec4(.098f,.110f,.155f,1.f);
+        const ImVec4 hover=dimmed?ImVec4(.12f,.13f,.16f,1.f):ImVec4(.15f,.16f,.23f,1.f);
+        const ImVec4 held=dimmed?ImVec4(.16f,.17f,.20f,1.f):ImVec4(.19f,.17f,.29f,1.f);
         ImGui::PushID(static_cast<int>(page));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,7.f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,1.f);
@@ -6291,36 +6323,56 @@ static void snapshot_body()
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,hover);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,held);
         ImGui::PushStyleColor(ImGuiCol_Border,ImVec4(.23f,.25f,.31f,1.f));
-        // A single real button owns the whole tile, including the visual footer.
-        // Paint text from the same measured wrap widths used to size the tile.
-        const bool clicked=ImGui::Button("##dashboard_tile",{width,vertical.height});
+        // Non-overlapping items: the header switch owns only its small
+        // rectangle; the title, details and footer are one navigation button.
+        ImGui::BeginGroup();
+        const auto p=ImGui::GetCursorScreenPos();
+        const ImVec2 q{p.x+width,p.y+vertical.height};
+        auto* card_draw=ImGui::GetWindowDrawList();
+        const float header=has_switch?vertical.title_y-5.f:0.f;
+        if(has_switch){
+            card_draw->AddRectFilled(p,q,ImGui::ColorConvertFloat4ToU32(normal),7.f);
+            ImGui::Dummy({width,header}); // layout only, no hit target
+            ImGui::SetCursorScreenPos({q.x-horizontal.padding-switch_width,p.y+14.f});
+            const ImVec4 switch_color=toggle->on?ImVec4(.20f,.47f,.31f,1.f):ImVec4(.25f,.28f,.33f,1.f);
+            ImGui::PushStyleColor(ImGuiCol_Button,switch_color);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,toggle->on?ImVec4(.27f,.57f,.38f,1.f):ImVec4(.34f,.38f,.44f,1.f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,switch_color);
+            ImGui::BeginDisabled(!toggle->available||toggle->pending);
+            toggle->clicked=ImGui::Button(toggle->pending?"...###section_toggle":toggle->on?"ON###section_toggle":"OFF###section_toggle",{switch_width,switch_height});
+            ImGui::EndDisabled();
+            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",toggle->reason);
+            ImGui::PopStyleColor(3);
+            ImGui::SetCursorScreenPos({p.x,p.y+header});
+        }
+        const bool clicked=ImGui::Button("##dashboard_tile",{width,vertical.height-header});
         const bool hovered=ImGui::IsItemHovered();
         const bool active=ImGui::IsItemActive();
         const bool focused=ImGui::IsItemFocused();
-        const auto p=ImGui::GetItemRectMin();
-        const auto q=ImGui::GetItemRectMax();
+        ImGui::EndGroup();
         ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);
         if(hovered)ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         auto* draw=ImGui::GetWindowDrawList();
         const auto col=ImGui::ColorConvertFloat4ToU32(accent);
         const auto background=ImGui::ColorConvertFloat4ToU32(active&&hovered?held:hovered?hover:normal);
         draw->PushClipRect(p,q,true);
-        if(hovered||focused)draw->AddRect({p.x+1,p.y+1},{q.x-1,q.y-1},col,7.f,0,1.8f);
+        draw->AddRect({p.x+1,p.y+1},{q.x-1,q.y-1},hovered||focused?col:IM_COL32(59,64,79,255),7.f,0,hovered||focused?1.8f:1.f);
         draw->AddRectFilled({p.x+1,p.y+8},{p.x+4.f,q.y-8},col,2.f);
         draw_studio_icon(draw,page,{p.x+horizontal.padding,p.y+14},col,background);
         const float badge_width=std::min(horizontal.badge_available,badge_size.x+2.f*horizontal.badge_padding);
         const ImVec2 badge_min{p.x+horizontal.badge_x,p.y+horizontal.badge_y};
         const ImVec2 badge_max{badge_min.x+badge_width,badge_min.y+vertical.badge_height};
         draw->AddRectFilled(badge_min,badge_max,IM_COL32(42,46,62,255),5.f);
-        draw->AddText(font,font_size,{badge_min.x+horizontal.badge_padding,badge_min.y+5.f},col,status,nullptr,horizontal.badge_wrap);
+        const auto badge_color=std::string_view(status)=="Restart required"?IM_COL32(245,191,99,255):col;
+        draw->AddText(font,font_size,{badge_min.x+horizontal.badge_padding,badge_min.y+5.f},badge_color,status,nullptr,horizontal.badge_wrap);
         draw->AddText(font,21.f,{p.x+horizontal.padding,p.y+vertical.title_y},IM_COL32(230,235,245,255),title.c_str(),nullptr,horizontal.content_width);
         draw->AddText(font,font_size,{p.x+horizontal.padding,p.y+vertical.description_y},
             ImGui::GetColorU32(ImGuiCol_TextDisabled),description,nullptr,horizontal.content_width);
         draw->AddText(font,font_size,{p.x+horizontal.padding,p.y+vertical.value_y},
             ImGui::GetColorU32(ImGuiCol_Text),value.c_str(),nullptr,horizontal.content_width);
         const ImVec2 footer_min{p.x+horizontal.padding,p.y+vertical.footer_y},footer_max{q.x-horizontal.padding,q.y-13.f};
-        const auto footer=ImGui::ColorConvertFloat4ToU32(hovered?ImVec4(.48f,.37f,.76f,1.f):
-            primary?ImVec4(.40f,.31f,.66f,1.f):ImVec4(.28f,.19f,.45f,1.f));
+        const auto footer=ImGui::ColorConvertFloat4ToU32(dimmed?(hovered?ImVec4(.34f,.37f,.43f,1.f):ImVec4(.23f,.25f,.30f,1.f)):
+            hovered?ImVec4(.48f,.37f,.76f,1.f):primary?ImVec4(.40f,.31f,.66f,1.f):ImVec4(.28f,.19f,.45f,1.f));
         draw->AddRectFilled(footer_min,footer_max,footer,6.f);
         draw->AddText(font,font_size,{footer_min.x+std::max(0.f,(footer_max.x-footer_min.x-action_size.x)*.5f),
             footer_min.y+(footer_max.y-footer_min.y-action_size.y)*.5f},ImGui::GetColorU32(ImGuiCol_Text),action,nullptr,horizontal.footer_wrap);
@@ -6354,11 +6406,29 @@ static void snapshot_body()
             default:return "";
         }
     }
+    static std::optional<section_id> dashboard_section(wouff::studio_page p) noexcept{
+        using P=wouff::studio_page;
+        switch(p){case P::training:return section_id::training;case P::race:return section_id::race;
+            case P::ghosts:case P::ghost_library:return section_id::ghosts;case P::speedrun:return section_id::speedrun;
+            case P::hud:return section_id::hud;default:return {};}
+    }
+    static bool dashboard_section_configured(section_id section){
+        using F=wouff::feature_id;
+        switch(section){
+            case section_id::training:return wouff::feature_registry::configured(F::fly_mode)||wouff::feature_registry::configured(F::teleport)||wouff::feature_registry::configured(F::free_camera);
+            case section_id::race:return true; // native Race menu support, independently of PAKs
+            case section_id::ghosts:return g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load();
+            case section_id::speedrun:return g_speedrun_enabled.load();
+            case section_id::hud:return g_speedrun_enabled.load()||g_input_overlay_requested.load()||wouff::feature_registry::configured(F::coordinates_hud)||g_race_height_enabled.load()||g_ghost_race_cards.load()||g_ghost_height_hud.load();
+            default:return false;
+        }
+    }
     static void draw_studio_dashboard(wouff::studio_navigation& nav,const game_snapshot_t& snapshot,bool valid,bool checkpoint_browser_open){
         using P=wouff::studio_page;
         using B=wouff::session_master_block;
         const int mode=g_master_mode.load(std::memory_order_acquire);
         const bool suspended=mode>=2,pending=mode==1||mode==3,locked=mode!=0;
+        const int section_pending=g_section_request.load(std::memory_order_acquire);
         const auto block=static_cast<B>(g_master_block.load(std::memory_order_acquire));
         const bool work_pending=checkpoint_browser_open||!g_mod_profiles_loaded||ghost_import_busy()||ghost_export_busy()||
             split_import_busy()||split_export_busy()||g_ghost_limit_restage.pending()||
@@ -6376,7 +6446,7 @@ static void snapshot_body()
         ImGui::PushStyleColor(ImGuiCol_Button,suspended?off_color:active_color);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,suspended?ImVec4(.57f,.30f,.34f,1.f):ImVec4(.27f,.57f,.38f,1.f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,suspended?off_color:active_color);
-        ImGui::BeginDisabled(pending||work_pending||block!=B::none);
+        ImGui::BeginDisabled(pending||section_pending||work_pending||block!=B::none);
         if(ImGui::Button(master_label,{master_width,30.f})){
             int expected=suspended?2:0;g_master_mode.compare_exchange_strong(expected,suspended?3:1);
         }
@@ -6385,8 +6455,9 @@ static void snapshot_body()
             if(block!=B::none)ImGui::TextDisabled("%s",master_block_text(block));
             else if(work_pending)ImGui::TextDisabled("Wait for the current action to finish.");
         }
+        if(const int rejected=g_section_rejected.load();rejected)ImGui::TextWrapped("Section unchanged: %s",master_block_text(static_cast<B>(rejected)));
         ImGui::TextWrapped("Active profile: %s",g_mod_profile_applied.c_str());
-        ImGui::BeginDisabled(locked);
+        ImGui::BeginDisabled(locked||section_pending);
         if(ImGui::SmallButton("Switch profile"))nav.open(P::profiles);
         ImGui::EndDisabled();
         std::string enabled;
@@ -6398,14 +6469,14 @@ static void snapshot_body()
         const auto& installed=installed_profile_info();
         add(installed.race_pak||wouff::feature_registry::enabled(F::native_race_unlock),"Race Unlock");
         add(installed.known==1,"GPT Strict Revert B-Hop");add(installed.known==2,"JnkProd B-Hop");
-        add(g_ghost_auto_record_enabled.load(),"Record Ghost");
-        add(g_ghost_auto_play_enabled.load(),"Play Ghost");
-        const bool timer=g_speedrun_enabled.load(),splits=timer&&g_speedrun_splits_enabled.load();
+        add(section_on(section_id::ghosts)&&g_ghost_auto_record_enabled.load(),"Record Ghost");
+        add(section_on(section_id::ghosts)&&g_ghost_auto_play_enabled.load(),"Play Ghost");
+        const bool timer=section_on(section_id::speedrun)&&g_speedrun_enabled.load(),splits=timer&&g_speedrun_splits_enabled.load();
         add(timer,"Timer");add(splits,"Splits");add(splits&&g_speedrun_autosplit_enabled.load(),"AutoSplit");
-        add(g_race_height_enabled.load(),"Height minimap");
-        add(g_input_overlay_requested.load(),"Input overlay");
-        add(wouff::feature_registry::enabled(F::coordinates_hud),"Coordinates");
-        add(g_ghost_race_cards.load(),"Ghost height cards");add(g_ghost_height_hud.load(),"Ghost status");
+        add(section_on(section_id::hud)&&g_race_height_enabled.load(),"Height minimap");
+        add(section_on(section_id::hud)&&g_input_overlay_requested.load(),"Input overlay");
+        add(section_on(section_id::hud)&&wouff::feature_registry::enabled(F::coordinates_hud),"Coordinates");
+        add(section_on(section_id::hud)&&section_on(section_id::ghosts)&&g_ghost_race_cards.load(),"Ghost height cards");add(section_on(section_id::hud)&&section_on(section_id::ghosts)&&g_ghost_height_hud.load(),"Ghost status");
         add(native_full_reset::behavior()!=0,"Full map reload");
         add(startup_intro_state().enabled.value_or(false),"Skip game intro");
         add(g_discord_choice.load()==1,"Discord Rich Presence");
@@ -6443,31 +6514,54 @@ static void snapshot_body()
         if(summary_font)ImGui::PopFont();
         ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{14.f,14.f});
-        ImGui::BeginDisabled(locked);
+        ImGui::BeginDisabled(locked||section_pending);
         const float width=ImGui::GetContentRegionAvail().x;
         const auto grid=wouff::make_studio_grid(width,14.f);
         int index=0;
         const auto tile=[&](P page,const char* state,const char* info,std::string value,const char* action,ImVec4 accent,bool primary=false){
             if(index%grid.columns)ImGui::SameLine();
-            if(draw_studio_tile(page,state,info,value,action,grid.card_width,accent,primary))nav.open(page);
+            dashboard_section_switch control;
+            const auto section=dashboard_section(page);
+            if(section){
+                const bool enabled=section_on(*section),configured=dashboard_section_configured(*section);
+                control.present=true;control.on=enabled&&configured&&!locked;
+                control.pending=std::abs(section_pending)==static_cast<int>(*section)+1;
+                const bool hud=*section==section_id::hud;
+                control.available=!locked&&!section_pending&&wouff::section_can_resume(configured,!enabled)&&(hud||(!work_pending&&block==B::none));
+                control.reason=locked?"Resume session mods first.":!configured&&enabled?"Choose a feature in this category first.":!hud&&block!=B::none?master_block_text(block):
+                    !hud&&work_pending?"Wait for the current action to finish.":enabled?"Pause this section for this session.":"Resume your previously selected settings.";
+                if(!control.on)accent=ImVec4(.58f,.60f,.66f,1.f);
+            }
+            if(draw_studio_tile(page,state,info,value,action,grid.card_width,accent,primary,section?&control:nullptr)&&!section_pending)nav.open(page);
+            if(section&&control.clicked){
+                const bool on=!section_on(*section);
+                g_section_rejected.store(0);
+                if(*section==section_id::hud)wouff::session_sections::set_enabled(*section,on);
+                else{int expected=0;const int command=(static_cast<int>(*section)+1)*(on?1:-1);g_section_request.compare_exchange_strong(expected,command);}
+            }
             ++index;
         };
         const ImVec4 purple(.72f,.55f,1.f,1.f),amber(.96f,.75f,.39f,1.f),green(.43f,.88f,.67f,1.f),cyan(.47f,.79f,.95f,1.f);
         const bool fly=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
         const bool tp=wouff::feature_registry::enabled(wouff::feature_id::teleport);
         const bool free_camera=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
-        tile(P::training,fly||tp||free_camera?"Enabled":"Off","Fly, teleport, checkpoints",
+        const int training_count=static_cast<int>(fly)+static_cast<int>(tp)+static_cast<int>(free_camera);
+        const auto training_status=std::to_string(training_count)+"/3 enabled";
+        tile(P::training,!section_on(section_id::training)?"Paused":training_status.c_str(),"Fly, teleport, checkpoints",
             "Fly speed: "+std::to_string(static_cast<int>(g_fly_speed.load()))+" cm/s","Configure",purple,true);
-        tile(P::race,valid&&snapshot.race_countdown_editable?"Host controls":"Host only","Race duration and height map",studio_race_duration(),"Race settings",amber);
-        const bool record=g_ghost_auto_record_enabled.load(),play=g_ghost_auto_play_enabled.load();
-        tile(P::ghosts,record?(play?"Record & Play":"Record"):play?"Play":"Off","Record, play and manage runs","Current playback limit: "+std::to_string(g_ghost_playback_limit.load()),"My ghosts",green,true);
-        tile(P::speedrun,g_speedrun_enabled.load()?"Enabled":"Off","Timer, splits and personal best",
-            !g_speedrun_enabled.load()?"Timer OFF":g_speedrun_splits_enabled.load()?(g_speedrun_autosplit_enabled.load()?"AutoSplit ON":"AutoSplit OFF"):"Splits OFF","Configure",cyan);
-        const auto hud_status=std::to_string(studio_hud_count())+" enabled";
+        const bool race_on=section_on(section_id::race);
+        const bool race_restart=wouff::section_restart_remaining(installed.race_pak,installed.known!=0,native_race_residual);
+        tile(P::race,!race_on?(race_restart?"Restart required":"Paused"):(valid&&snapshot.race_countdown_editable?"Host controls":"Host only"),"Race duration and native unlock",
+            !race_on&&race_restart?"Runtime paused; loaded PAK/menu changes remain until restart.":studio_race_duration(),"Race settings",amber);
+        const bool record=section_on(section_id::ghosts)&&g_ghost_auto_record_enabled.load(),play=section_on(section_id::ghosts)&&g_ghost_auto_play_enabled.load();
+        tile(P::ghosts,!section_on(section_id::ghosts)?"Paused":record?(play?"Record & Play":"Record"):play?"Play":"Off","Record, play and manage runs","Current playback limit: "+std::to_string(g_ghost_playback_limit.load()),"My ghosts",green,true);
+        tile(P::speedrun,!section_on(section_id::speedrun)?"Paused":timer?"Enabled":"Off","Timer, splits and personal best",
+            !timer?"Timer OFF":g_speedrun_splits_enabled.load()?(g_speedrun_autosplit_enabled.load()?"AutoSplit ON":"AutoSplit OFF"):"Splits OFF","Configure",cyan);
+        const auto hud_status=section_on(section_id::hud)?std::to_string(studio_hud_count())+" configured":std::string{"Hidden"};
         std::string hud_detail;
         const auto add_hud=[&](bool enabled,const char* name){if(enabled){if(!hud_detail.empty())hud_detail+=" / ";hud_detail+=name;}};
         add_hud(g_speedrun_enabled.load(),"Timer");add_hud(g_input_overlay_requested.load(),"Input");add_hud(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),"Coordinates");add_hud(g_race_height_enabled.load(),"Height");add_hud(g_ghost_race_cards.load(),"Ghost cards");add_hud(g_ghost_height_hud.load(),"Ghost status");
-        tile(P::hud,hud_status.c_str(),"Choose on-screen tools",hud_detail.empty()?"No overlays":"Adjust overlay placement","Customize HUD",purple);
+        tile(P::hud,hud_status.c_str(),"Choose on-screen tools",!section_on(section_id::hud)?"HUD hidden; timing and recording continue.":hud_detail.empty()?"No overlays":"Adjust overlay placement","Customize HUD",purple);
         tile(P::profiles,"Settings","Game options, profiles and Discord","Save or switch profiles","Open settings",amber);
         ImGui::EndDisabled();ImGui::PopStyleVar();
         ImGui::Separator();ImGui::TextDisabled(locked?"Resume session mods to configure your settings.":"Choose a category to configure your next run.");
@@ -6746,12 +6840,11 @@ static void snapshot_body()
             if(!master_runtime_suspended()){
                 restore_ghost_profile_choices(s_snap);
                 process_ghost_library_edits(s_snap);
-                process_ghost_trash(s_snap);
-                process_ghost_auto_cleanup(s_snap);
+                if(section_on(section_id::ghosts)){process_ghost_trash(s_snap);process_ghost_auto_cleanup(s_snap);}
             }
             static uint64_t restaged_completion=0;
             const auto completion=s_snap.ghost_status.completion;
-            if(completion&&restaged_completion!=completion&&g_ghost_auto_play_enabled.load()&&!g_ghost_native_live.load()&&
+            if(section_on(section_id::ghosts)&&completion&&restaged_completion!=completion&&g_ghost_auto_play_enabled.load()&&!g_ghost_native_live.load()&&
                 (s_snap.ghost_status.state==wouff::ghost_state::saved||s_snap.ghost_status.state==wouff::ghost_state::saved_prefix||s_snap.ghost_status.state==wouff::ghost_state::stopped)){
                 restaged_completion=completion;
                 // Manual mode pins the chosen file(s); automatic mode re-ranks after saving.
@@ -6859,6 +6952,10 @@ static void snapshot_body()
                     if(ImGui::BeginChild("##studio_content",ImVec2(centered.width,0),false)){
                     if(studio.page==P::dashboard){
                         draw_studio_dashboard(studio,s_snap,s_snap_valid,checkpoint_browser_open);
+                    }else if(const auto section=dashboard_section(studio.page);section&&!section_on(*section)){
+                        studio_heading(studio_page_name(studio.page));
+                        ImGui::TextWrapped("This section is paused for this session. Resume it from the Dashboard to edit its settings.");
+                        if(*section==section_id::race)ImGui::TextWrapped("To disable loaded Race/B-Hop PAKs, turn them off in the launcher and restart. Keep the Wouff Together DLL on to use this menu.");
                     }else{
                     studio_heading(studio_page_name(studio.page));
                     switch(studio.page){
@@ -7633,7 +7730,7 @@ static void snapshot_body()
         // Archive reads and validation are expensive. Do not repeat them on
         // every slider movement. A pending edit survives tab/menu closure
         // and waits until native gameplay and interaction have both ended.
-        if(master_runtime_suspended()){} // keep the selected ghost bank and its deferred configuration
+        if(master_runtime_suspended()||!section_on(section_id::ghosts)){} // retain selected ghost configuration
         else if(!g_ghost_auto_play_enabled.load())g_ghost_limit_restage.clear();
         else if(s_snap_valid&&g_ghost_limit_restage.pending()&&
             g_ghost_limit_restage.take(ImGui::IsAnyItemActive()||ImGui::IsMouseDown(ImGuiMouseButton_Left),
@@ -7643,10 +7740,10 @@ static void snapshot_body()
         // HUD windows are submitted after the studio menu so placement
         // previews are available as independent, focusable windows.
         g_frame_hud_layout.clear();
-        draw_race_height_hud(s_snap);draw_local_input_overlay();
-        if(s_snap_valid&&!master_runtime_suspended()){draw_practice_ghosts(s_snap);draw_race_ghost_cards(s_snap);}
-        draw_speedrun_hud(s_snap,s_snap_valid,m_is_open);
-        if(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)&&((s_snap_valid&&s_snap.pawn_valid)||m_is_open)){
+        const bool hud_visible=section_on(section_id::hud)&&!master_runtime_suspended();
+        if(hud_visible){draw_race_height_hud(s_snap);draw_local_input_overlay();draw_speedrun_hud(s_snap,s_snap_valid,m_is_open);}
+        if(s_snap_valid&&!master_runtime_suspended()&&section_on(section_id::ghosts)){draw_practice_ghosts(s_snap);if(hud_visible)draw_race_ghost_cards(s_snap);}
+        if(hud_visible&&wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)&&((s_snap_valid&&s_snap.pawn_valid)||m_is_open)){
             const auto display=ImGui::GetIO().DisplaySize;
             ImDrawList* draw=nullptr;
             const auto origin=draggable_hud("##coordinates_hud_drag",display,330.f,56.f,{16.f,48.f},coordinates_hud_placement,&draw);
@@ -7717,7 +7814,7 @@ static void snapshot_body()
 			LOG(DEBUG) << "w0uFF menu toggled: " << (m_is_open ? "visible" : "hidden");
 		}
 
-        if(msg==WM_KEYUP&&!m_is_open&&g_speedrun_enabled.load()&&!split_key_conflicts(static_cast<unsigned>(wparam),g_gui_toggle.get_vk_value())){
+        if(msg==WM_KEYUP&&!m_is_open&&section_on(section_id::speedrun)&&g_speedrun_enabled.load()&&!split_key_conflicts(static_cast<unsigned>(wparam),g_gui_toggle.get_vk_value())){
             if(wparam==g_split_action_hotkey.get_vk_value())g_speedrun_action.store(1);
             if(wparam==g_split_reset_hotkey.get_vk_value())g_speedrun_action.store(3);
         }
