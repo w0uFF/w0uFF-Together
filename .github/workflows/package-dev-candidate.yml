@@ -8,7 +8,7 @@ permissions:
   actions: read
   contents: write
 concurrency:
-  group: wouff-dev-package
+  group: wouff-release-maintenance
   cancel-in-progress: false
 jobs:
   package:
@@ -18,7 +18,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      CANDIDATE_SHA: 0392eab3e58abeab094bb70a14ed97a18453acfd
+      CANDIDATE_SHA: 7c7c11efe5d3b85bad842d7db9b8979e10e6120e
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +39,7 @@ jobs:
               return subprocess.check_output(["gh",*args],text=True)
           
           expected = os.environ["CANDIDATE_SHA"]
-          ids = {"native":"52175080111","profile":"52175080038","installer":"52175080025","livesplit":"52175080028"}
+          ids = {"native":"52179773607","profile":"52179773647","installer":"52179773603","livesplit":"52179773610"}
           deadline=time.monotonic()+1200
           while True:
               waiting=[]
@@ -56,7 +56,7 @@ jobs:
           def run(*args): subprocess.run(args,check=True)
           run("gh","run","download",ids["native"],"--name","current-sdk-windows-candidate","--dir","candidate")
           run("gh","run","download",ids["installer"],"--name","wouff-installer-stub-v4","--dir","installer")
-          run("gh","release","download","dev-36-102","--pattern","*.pak","--dir","paks")
+          run("gh","release","download","dev-36-103","--pattern","*.pak","--dir","paks")
           
           def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
           prior={
@@ -73,7 +73,7 @@ jobs:
               shutil.copyfile(path,release/name)
           dll=pathlib.Path("candidate/d3d12.dll")
           data=dll.read_bytes()
-          if not data.startswith(b"MZ") or b"DEV-36-103" not in data or b"0.9.2-beta.25" not in data:
+          if not data.startswith(b"MZ") or b"DEV-36-104" not in data or b"0.9.2-beta.26" not in data:
               raise SystemExit("Candidate DLL build identity mismatch")
           shutil.copyfile(dll,kit/"d3d12.dll");shutil.copyfile(dll,release/"d3d12.dll")
           (kit/"DLLSHA256.txt").write_text(digest(dll)+"\n",encoding="ascii")
@@ -85,9 +85,9 @@ jobs:
           for name in ["Start-Wouff-Profile.ps1","Apply-Wouff-Profile.ps1","Start-Wouff-Profile.bat","SteamProfileLauncher.cs"]:
               shutil.copyfile(root/"profile/v4"/name,kit/name)
           shutil.copyfile(root/"installer/v4/Install-Wouff-Together.ps1",kit/"Install-Wouff-Together.ps1")
-          exe=release/"WouffTogether-Setup-0.9.2-beta.25.exe"
+          exe=release/"WouffTogether-Setup-0.9.2-beta.26.exe"
           run(sys.executable,str(root/"installer/v4/build_wouff_setup.py"),"--stub","installer/WouffSetupStub.exe","--kit",str(kit),"--out",str(exe))
-          legacy=release/"WouffTogether-Setup-DEV-36-103.exe"
+          legacy=release/"WouffTogether-Setup-DEV-36-104.exe"
           shutil.copyfile(exe,legacy)
           assert digest(exe)==digest(legacy)
           (release/"SHA256SUMS.txt").write_text("".join(f"{digest(p)}  {p.name}\n" for p in sorted(release.iterdir())),encoding="ascii")
@@ -97,7 +97,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $exe=(Resolve-Path 'release/WouffTogether-Setup-0.9.2-beta.25.exe').Path
+          $exe=(Resolve-Path 'release/WouffTogether-Setup-0.9.2-beta.26.exe').Path
           $p=Start-Process -FilePath $exe -ArgumentList ('--test-payload "'+$exe+'"') -Wait -PassThru
           if($p.ExitCode -ne 0){throw 'Installer payload test failed'}
       - name: Publish and verify the Dev release
@@ -108,23 +108,17 @@ jobs:
           import hashlib,json,os,pathlib,subprocess
           repo=os.environ["GITHUB_REPOSITORY"]
           sha=os.environ["CANDIDATE_SHA"]
-          tag="dev-36-103"
+          tag="dev-36-104"
           root=pathlib.Path("release")
-          notes="""## Official Speedrun.com Leaderboards
-
-          - World record holders for Solo and Duo on both official maps.
-          - Browse verified times and runners by category, map and player count.
-          - Automatic background refresh; loading, stale data and empty rankings are clearly indicated.
-          - Source: Speedrun.com (CC BY-NC 4.0).
-
-          ## Practice Studio (beta.24 improvements)
-
-          - Full-width menus, aligned cards and stable toggle layouts.
-          - Save settings and Load profile in the header. Rename custom profiles with the pencil.
-          - Individual dashboard switches and a session-wide switch preserve previous settings. HUD can be hidden without stopping timing or recording. Race/B-Hop PAKs require a restart.
-          - Native rescue teleport tracking preserves Fly/Teleport counts and ghost continuity in the same run. Automatic Race teleports remain excluded.
-          - Compact Discord activity, with grouped current and peak height.
-          - Speedrun.com opens in Steam Overlay when available, otherwise in your browser.
+          notes="""## Practice Studio
+          
+          - Compact Back button, icon switches, live tile summaries and stable feedback without layout jumps.
+          - Readable profile dialogs and reorganized Settings, Speedrun and Ghosts pages.
+          - Record and Play controls beside the Ghost library, with View all for longer lists.
+          - Session mods can be paused or resumed during a run. Remaining PAKs require a restart.
+          - Input HUD follows the player's real bindings, including both Jump keys and Pull.
+          - Skip game intro is available in both launcher and Settings.
+          - Speedrun.com Leaderboards included.
           - Automated Windows tests passed; in-game verification required.
           - Dev channel only. Public promotion requires approval.
           """
@@ -133,7 +127,7 @@ jobs:
           if len(files)!=8: raise SystemExit(f"Unexpected asset count: {len(files)}")
           if subprocess.run(["gh","release","view",tag,"--repo",repo],capture_output=True).returncode==0:
               raise SystemExit("Release already exists; refusing to overwrite")
-          subprocess.run(["gh","release","create",tag,"--repo",repo,"--target",sha,"--prerelease","--title","Wouff Together 0.9.2-beta.25 (Dev)","--notes-file","release-notes.md",*[str(p) for p in files]],check=True)
+          subprocess.run(["gh","release","create",tag,"--repo",repo,"--target",sha,"--prerelease","--title","Wouff Together 0.9.2-beta.26 (Dev)","--notes-file","release-notes.md",*[str(p) for p in files]],check=True)
           r=json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/releases/tags/{tag}"],text=True))
           assets={a["name"]:a for a in r["assets"]}
           assert r["prerelease"] and not r["draft"] and r["target_commitish"]==sha and set(assets)=={p.name for p in files}
