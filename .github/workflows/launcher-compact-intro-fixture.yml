@@ -16,6 +16,16 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Add-Type -Path @('next/overlay/installer/v4/Setup.cs','next/overlay/installer/v4/SteamVdf.cs') -OutputAssembly (Join-Path (Get-Location) 'dist/WouffSetupStub.exe') -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll'
           & 'tests/profile_v4_fixture.ps1'
+      - name: Verify Race and HUD control ownership
+        shell: powershell
+        run: |
+          $gui=Get-Content -Raw 'next/overlay/src/gui/gui.cpp'
+          $raceStart=$gui.IndexOf('static void draw_quick_race(');$hudStart=$gui.IndexOf('static void draw_quick_hud(',$raceStart)
+          $race=$gui.Substring($raceStart,$hudStart-$raceStart)
+          if($race.Contains('race_hud_placement') -or $race.Contains('g_race_height_enabled') -or $race.Contains('studio_pair(')){throw 'Race still contains HUD controls or redundant paired panel'}
+          if(-not $race.Contains('draw_race_custom_minutes()') -or -not $race.Contains('studio_race_presets') -or -not $race.Contains('Race rules: private host')){throw 'Race duration or rules lost'}
+          if([regex]::Matches($gui,'draw_hud_placement_controls\("Customize height minimap placement",race_hud_placement\)').Count -ne 1){throw 'HUD minimap placement is not unique'}
+          if(-not $gui.Contains('tile("Height minimap","Show Race height",g_race_height_enabled.load()') -or -not $gui.Contains('if(studio.page!=P::race&&studio.page!=P::ghosts')){throw 'HUD toggle missing or Race advanced dropdown not excluded'}
       - name: Verify unchanged summary layout and violet profile styling
         shell: powershell
         run: |
