@@ -77,3 +77,6 @@ DEV-36-85	27499314	d33ffeb86031fc48381f1bead7d09160ef908b7b84f9542a1734262018199
 # WOUFF_PUBLIC_VERSION	DEV-36-89	0.9.2-beta.11
 # WOUFF_UPDATE_SUMMARY	DEV-36-89	New Public/Dev launcher selector with saved choice. | Smoother Ghost sliders and one playback limit. | Lava Retry full reset; independent Enable AutoSplit.
 DEV-36-89	27499314	117f425e16618d9b29171b403b647ffe368784fe819a4eed0f2414483302f5f4	8a8d557ba01650c811dbd8cb904123617c98dcc1a08c60a51045b9e1e70d94cf	2887754
+# WOUFF_PUBLIC_VERSION	DEV-36-94	0.9.2-beta.16
+# WOUFF_UPDATE_SUMMARY	DEV-36-94	Fully clickable dashboard tiles and category-specific Advanced settings. | Compact LiveSplit HUD, Game Time sync, Fly/Teleport counters and custom Race duration.
+DEV-36-94	27499314	12d74b0c0b78bb70f26e6667810cf5718b6d32bd07d8e7154abc5c7fd1a106d4	a1478af986c2a54c8ab71a887d45635d775c4c871feb1a758b4ee3c7cac875a5	2914945
