@@ -6420,9 +6420,10 @@ static void snapshot_body()
             const auto ghost_state=snapshot.ghost_status.state;
             const bool stopping=g_ghost_command.load()!=0||g_ghost_pending.load()!=0||
                 ghost_state==wouff::ghost_state::armed_record||ghost_state==wouff::ghost_state::armed_play;
-            const bool all_off=wouff::session_master_fully_off(true,pak_remaining,startup_remaining,native_race_residual,pending||stopping);
+            const bool discord_pending=g_discord_presence.status()!=0;
+            const bool all_off=wouff::session_master_fully_off(true,pak_remaining,startup_remaining,native_race_residual,pending||stopping||discord_pending);
             ImGui::PushStyleColor(ImGuiCol_Text,all_off?disabled_text:warning_text);
-            ImGui::TextWrapped("%s",stopping?"Stopping armed ghost":all_off?"Mods off":"Runtime mods suspended");
+            ImGui::TextWrapped("%s",stopping?"Stopping armed ghost":discord_pending?"Disconnecting Discord":all_off?"Mods off":"Runtime mods suspended");
             ImGui::PopStyleColor();
             if(pak_remaining){
                 std::string active;
