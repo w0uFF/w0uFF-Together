@@ -87,16 +87,18 @@ public:
         const bool race=x.mode==5,live=x.live&&!x.resetting&&!x.finished;
         // Discord exposes two text fields. Keep the map uncontaminated in
         // details so both official names fit the compact card. The state
-        // begins with mode/party; the complete run context remains available
+        // begins with any confirmed training/flying status, then mode/party;
+        // the complete run context remains available
         // in expanded activity views, with the native timer also supplied
         // as a separate timestamp. Never embed line breaks in either field.
-        discord_activity a{discord_map_name(x.map),discord_mode_name(x.mode),0,0};
+        discord_activity a{discord_map_name(x.map),{},0,0};
         // Explicit UTF-8 bytes keep this source safe under MSVC code pages.
-        const auto group=[&](std::string value){if(!value.empty())a.state+=" \xC2\xB7 "+value;};
+        const auto group=[&](std::string value){if(!value.empty()){if(!a.state.empty())a.state+=" \xC2\xB7 ";a.state+=value;}};
         const auto append=[&](std::string value){if(!value.empty())a.state+=" | "+value;};
-        group(discord_group_name(x.mode,x.players));
         if(x.flying)group("[FLYING]");
         else if(assisted_)group("[Training]");
+        group(discord_mode_name(x.mode));
+        group(discord_group_name(x.mode,x.players));
         if(x.resetting){append("Resetting run");return a;}
         if(x.finished){append("Run finished");return a;}
         if(!live){
