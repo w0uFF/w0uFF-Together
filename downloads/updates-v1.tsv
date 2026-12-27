@@ -104,3 +104,6 @@ DEV-36-96	27499314	72c573af57cd235d105cd576cbfe7d80dd3665be69a2c68e7708d0d4fed9d
 # WOUFF_PUBLIC_VERSION	DEV-36-97	0.9.2-beta.19
 # WOUFF_UPDATE_SUMMARY	DEV-36-97	Menu captures mouse clicks and scroll. | Single main page scroll, clearer Advanced settings, responsive timer controls and profile feedback.
 DEV-36-97	27499314	c6f3d96b0a0fd7d72f1063c27ad4999c021198b17c786999846f4f503fc1eba3	a08ad8ddaf4f749018c36ae0d1786e76816ca492639a208f55345652188fe12e	2928364
+# WOUFF_PUBLIC_VERSION	DEV-36-98	0.9.2-beta.20
+# WOUFF_UPDATE_SUMMARY	DEV-36-98	Complete menu UX audit, one scroll and consistent aligned toggles. | RTA-only LiveSplit support, async Ghost import, direct guide links, map name in Discord, startup-video skip request.
+DEV-36-98	27499314	c525f4b7212eab40f73d74a3974fba2e97b18408a9c59af502e75410e0de62ac	025c2a8de547b92993dcbe285027adc23cd5db716c58d0ea55b8928400d569e9	2959271
