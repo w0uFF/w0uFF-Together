@@ -17,13 +17,21 @@ public:
 };
 struct section_tile_header_layout{float badge_x,badge_y,badge_available,switch_x,switch_y,switch_width;};
 constexpr section_tile_header_layout section_tile_header(float width,float padding,float content,float badge_x,float badge_y,float badge_available) noexcept{
-    const float button=std::min(52.f,std::max(1.f,content)),right=width-padding-button;
+    const float button=std::min(38.f,std::max(1.f,content)),right=width-padding-button;
     if(content<96.f)return {padding,86.f,content,right,52.f,button}; // icon, switch, badge on separate rows
     if(badge_y<40.f){
         if(badge_available-button-8.f>=60.f)badge_available-=button+8.f;
         else{badge_x=padding;badge_y=56.f;badge_available=content;}
     }
     return {badge_x,badge_y,badge_available,right,14.f,button};
+}
+// Glyphs are drawn from the actual button bounds, independent of font
+// metrics or frame padding. Both check and cross use symmetric bounds.
+struct section_switch_glyph_layout {float center_x,center_y,radius,stroke;};
+constexpr section_switch_glyph_layout section_switch_glyph(float left,float top,float width,float height) noexcept{
+    width=std::max(0.f,width);height=std::max(0.f,height);
+    const float radius=std::min(width,height)*.27f;
+    return {left+width*.5f,top+height*.5f,radius,std::min(2.4f,radius*.45f)};
 }
 constexpr bool section_can_resume(bool configured,bool paused) noexcept{return configured||paused;}
 constexpr bool section_effective(bool configured,bool section_enabled,bool master_enabled) noexcept{return configured&&section_enabled&&master_enabled;}

@@ -6589,10 +6589,30 @@ static void snapshot_body()
             ImGui::PushStyleColor(ImGuiCol_Button,switch_color);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,toggle->on?ImVec4(.27f,.57f,.38f,1.f):ImVec4(.34f,.38f,.44f,1.f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive,switch_color);
-            ImGui::BeginDisabled(!toggle->available||toggle->pending);
-            toggle->clicked=ImGui::Button(toggle->pending?"...###section_toggle":toggle->on?"ON###section_toggle":"OFF###section_toggle",{header_layout.switch_width,switch_height});
+            const bool disabled=!toggle->available||toggle->pending;
+            ImGui::BeginDisabled(disabled);
+            // Keep a genuine independent ImGui button for input, focus and
+            // hit-testing. Paint the status glyph from its actual rectangle.
+            toggle->clicked=ImGui::Button("###section_toggle",{header_layout.switch_width,switch_height});
+            const auto switch_min=ImGui::GetItemRectMin(),switch_max=ImGui::GetItemRectMax();
+            const auto glyph=wouff::section_switch_glyph(switch_min.x,switch_min.y,switch_max.x-switch_min.x,switch_max.y-switch_min.y);
+            const auto at=[&](float x,float y){return ImVec2(glyph.center_x+x*glyph.radius,glyph.center_y+y*glyph.radius);};
+            const ImU32 glyph_color=ImGui::GetColorU32(toggle->on?ImVec4(.78f,1.f,.85f,1.f):ImVec4(.79f,.82f,.86f,1.f));
+            auto* glyph_draw=ImGui::GetWindowDrawList();
+            if(toggle->pending){
+                for(int n=-1;n<=1;++n)glyph_draw->AddCircleFilled(at(n*.7f,0.f),glyph.radius*.19f,glyph_color,12);
+            }else if(toggle->on){
+                glyph_draw->AddLine(at(-1.f,-.08f),at(-.32f,.62f),glyph_color,glyph.stroke);
+                glyph_draw->AddLine(at(-.32f,.62f),at(1.f,-.62f),glyph_color,glyph.stroke);
+            }else{
+                glyph_draw->AddLine(at(-.72f,-.72f),at(.72f,.72f),glyph_color,glyph.stroke);
+                glyph_draw->AddLine(at(-.72f,.72f),at(.72f,-.72f),glyph_color,glyph.stroke);
+            }
             ImGui::EndDisabled();
-            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",toggle->reason);
+            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
+                if(!disabled)ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("%s %s\n%s",toggle->pending?"Switching":toggle->on?"Disable":"Enable",studio_page_name(page),toggle->reason);
+            }
             ImGui::PopStyleColor(3);
             ImGui::SetCursorScreenPos({p.x,p.y+header});
         }

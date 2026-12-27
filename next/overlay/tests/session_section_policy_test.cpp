@@ -26,10 +26,18 @@ int main(){
     assert(section_restart_remaining(true,false,false)&&section_restart_remaining(false,true,false)&&section_restart_remaining(false,false,true));
     assert(!section_restart_remaining(false,false,false));
     const auto wide=section_tile_header(300,15,270,55,14,230);
+    assert(wide.switch_width==38.f);
     assert(wide.badge_y==wide.switch_y&&wide.badge_x+wide.badge_available+8<=wide.switch_x);
     const auto medium=section_tile_header(160,12,136,52,14,96);
     assert(medium.badge_y>=medium.switch_y+26);
     const auto narrow=section_tile_header(90,7,76,7,56,76);
     assert(narrow.switch_y>=14+36&&narrow.badge_y>=narrow.switch_y+26);
     assert(narrow.switch_x+narrow.switch_width<=90-7);
+    for(float width:{1.f,12.f,26.f,38.f,52.f}){
+        const auto glyph=section_switch_glyph(123.f,456.f,width,26.f);
+        assert(glyph.center_x==123.f+width*.5f&&glyph.center_y==469.f);
+        assert(glyph.radius>0.f&&glyph.stroke>0.f);
+        assert(glyph.radius+glyph.stroke*.5f<=width*.5f);
+        assert(glyph.radius+glyph.stroke*.5f<=13.f);
+    }
 }
