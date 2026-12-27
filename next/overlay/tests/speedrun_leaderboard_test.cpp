@@ -134,11 +134,25 @@ int main(int argc,char** argv){
         filter q;q.mode=static_cast<category>(mode);q.players=team;q.top=50;
         if(bounded.view(q).state==view_state::busy)++busy;
     }
-    assert(busy==16);
+    assert(busy==0&&bounded.cached_entries()==20); // old queued filters evicted, newest never waits for space
     const auto entered_deadline=std::chrono::steady_clock::now()+1s;
     while(!entered.load()&&std::chrono::steady_clock::now()<entered_deadline)std::this_thread::sleep_for(2ms);
     assert(entered.load());
     const auto shutdown_start=std::chrono::steady_clock::now();bounded.shutdown();
     assert(std::chrono::steady_clock::now()-shutdown_start<250ms);
+    std::mutex path_mutex;std::vector<std::string> requested_paths;std::atomic_bool unblock{false};
+    cache_client priority([&](const std::string& p,const std::atomic_bool& stop){
+        bool first=false;{std::lock_guard lock(path_mutex);first=requested_paths.empty();requested_paths.push_back(p);}
+        if(first)while(!unblock.load()&&!stop.load())std::this_thread::sleep_for(2ms);
+        return response{failure::offline,{}};
+    },timing);
+    filter a=f;a.top=50;filter b=a;b.map=map_id::corporate;filter newest=b;newest.players=3;
+    priority.view(a);
+    const auto first_deadline=std::chrono::steady_clock::now()+1s;
+    for(;;){bool started;{std::lock_guard lock(path_mutex);started=!requested_paths.empty();}if(started)break;assert(std::chrono::steady_clock::now()<first_deadline);std::this_thread::sleep_for(2ms);}
+    priority.view(b);priority.view(newest);unblock.store(true);
+    const auto priority_deadline=std::chrono::steady_clock::now()+1s;
+    for(;;){bool second;{std::lock_guard lock(path_mutex);second=requested_paths.size()>=2;if(second)assert(requested_paths[1]==request_path(newest));}if(second)break;assert(std::chrono::steady_clock::now()<priority_deadline);std::this_thread::sleep_for(2ms);}
+    priority.shutdown();
     std::cout<<"CACHE_FIXTURE_PASS\n";
 }
