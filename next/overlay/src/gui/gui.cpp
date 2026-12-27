@@ -349,6 +349,8 @@ namespace big
     static std::atomic_int g_master_mode{0}; // 0 active, 1 suspend requested, 2 suspended, 3 resume requested
     static std::atomic_int g_master_block{static_cast<int>(wouff::session_master_block::unavailable)};
     static wouff::session_master_flags g_master_saved; // game thread only; no profile or config writes
+    static wouff::session_master_run_gate g_master_run_gate;
+    static std::atomic_bool g_master_retaining_timer{false};
     static bool master_runtime_suspended() noexcept{return g_master_mode.load(std::memory_order_acquire)>=2;}
     static std::atomic_int g_discord_choice{1}; // enabled by default; explicit Off is retained
 	struct game_snapshot_t
@@ -462,7 +464,7 @@ namespace big
 
     static void request_teleport(const SDK::FVector& pos)
     {
-        if (!wouff::feature_registry::enabled(wouff::feature_id::teleport)) return;
+        if (g_master_mode.load()!=0||!wouff::feature_registry::enabled(wouff::feature_id::teleport)) return;
         g_teleports.submit({pos.X, pos.Y, pos.Z});
     }
 
@@ -2721,7 +2723,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                                          SDK::APlayerController* controller,bool manual_teleport,int attempt_identity,bool preserve_run=false,bool native_rescue_pending=false) {
         try {
             const int queued=g_ghost_command.exchange(0);
-            const int command=!section_on(section_id::ghosts)&&(queued==1||queued==2)?0:queued;
+            const int command=(master_runtime_suspended()||!section_on(section_id::ghosts))&&(queued==1||queued==2)?0:queued;
             g_snap.ghost_eligible=false;
             g_snap.ghost_map[0]='\0';
             g_snap.ghost_floor_valid=false;g_snap.ghost_race=game&&static_cast<int>(game->Selected_Game_Mode)==5;
@@ -2953,8 +2955,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         try{
             const int action=g_speedrun_action.exchange(0);
             g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;
-            const bool enabled=section_on(section_id::speedrun)&&g_speedrun_enabled.load();
-            const bool splits=section_on(section_id::speedrun)&&g_speedrun_splits_enabled.load();
+            g_master_run_gate.observe(attempt_identity,clock_reset);
+            const bool retaining=master_runtime_suspended()&&g_master_run_gate.retain(attempt_identity);
+            g_master_retaining_timer.store(retaining);
+            const bool enabled=section_on(section_id::speedrun)&&(g_speedrun_enabled.load()||(retaining&&g_master_saved.timer));
+            const bool splits=section_on(section_id::speedrun)&&g_master_run_gate.allow_splits(attempt_identity)&&(g_speedrun_splits_enabled.load()||(retaining&&g_master_saved.splits));
             const bool autosplit=g_speedrun_autosplit_enabled.load();
             const bool menu_open=g_gui&&g_gui->is_open();
             // GameState exists before a pawn is possessed; observe the waiting
@@ -3023,6 +3028,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             // Do not advance gates across a temporary rescue detachment or
             // unconfirmed explicit request. Failed/no-op requests are not assists.
             if(preserve_run||native_rescue_pending)return;
+            // Never award a clean PB when a retained attempt loses its verified sample.
+            if(retaining&&native_running&&(!ctx.allowed||discontinuity)){
+                if(attempt_identity>=0)g_master_run_gate.skip_splits_attempt=attempt_identity;
+                pending_start=false;g_practice_timer.cancel();return;
+            }
             if(started&&!discontinuity){g_practice_timer.reset();pending_start=true;}
             if(discontinuity||!native_running||finished)pending_start=false;
             if(pending_start&&ctx.allowed){
@@ -3079,6 +3089,9 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         native_full_reset::set_behavior(s.reset);g_discord_choice.store(s.discord);
         g_input_wheel_up_until.store(0);g_input_wheel_down_until.store(0);g_mouse_raw_x.store(0);g_mouse_raw_y.store(0);g_mouse_raw_last.store(0);
     }
+    static bool g_mod_camera_owned=false;
+    static SDK::UWorld* g_mod_camera_world=nullptr;
+    static int g_mod_camera_exit_retry=0;
     static bool master_camera_active(SDK::APlayerController* pc) noexcept{
         __try{
             if(!pc)return false;
@@ -3088,8 +3101,21 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             return manager&&manager->DebugCameraControllerRef&&manager->DebugCameraControllerRef->Player!=nullptr;
         }__except(EXCEPTION_EXECUTE_HANDLER){return true;} // uncertain: refuse, never disturb the run snapshot
     }
+    static bool exit_master_camera(SDK::APlayerController* pc) noexcept{
+        __try{
+            if(!pc)return false;
+            if(pc->IsA(SDK::ADebugCameraController::StaticClass())){
+                auto* debug=static_cast<SDK::ADebugCameraController*>(pc);
+                pc=debug->OriginalControllerRef;
+                if(!pc||!pc->CheatManager||pc->CheatManager->DebugCameraControllerRef!=debug)return false;
+            }
+            auto* manager=pc->CheatManager;
+            if(!manager||!manager->DebugCameraControllerRef||!manager->DebugCameraControllerRef->Player)return false;
+            manager->DisableDebugCamera();return true;
+        }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+    }
     static void resolve_master_request(SDK::UWorld* world,SDK::AGS_Game_C* game,
-            SDK::APlayerController* pc,SDK::ABP_Character_C* pawn) {
+            SDK::APlayerController* pc,SDK::ABP_Character_C* pawn,int attempt_identity) {
         using B=wouff::session_master_block;using G=wouff::ghost_state;
         const int request=g_master_mode.load(std::memory_order_acquire);
         const int section_request=g_section_request.load(std::memory_order_acquire);
@@ -3104,7 +3130,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         if(request==1||request==3||(g_speedrun_splits_enabled.load()&&g_gui&&g_gui->is_open()))
             context.active_run=context.active_run||g_practice_timer.view().state==wouff::split_state::running;
         context.fly=g_wouff_fly_mode_state.load()||(pawn&&pawn->FlyMode)||g_fly_runtime_status.load()==1||g_fly_runtime_status.load()==5;
-        context.camera=!context.active_run&&master_camera_active(pc);
+        context.camera=master_camera_active(pc);
+        if(world!=g_mod_camera_world||!context.camera){g_mod_camera_owned=false;g_mod_camera_exit_retry=0;}
+        if(request==1&&context.camera&&g_mod_camera_owned&&world==g_mod_camera_world){
+            if(g_mod_camera_exit_retry<=0){(void)exit_master_camera(pc);g_mod_camera_exit_retry=15;}else --g_mod_camera_exit_retry;
+        }
         const auto ghost=g_snap.ghost_status.state;
         context.recording=ghost==G::running_record||ghost==G::running_play||
             g_character_telemetry.running()||g_character_capture_state.load()!=0;
@@ -3115,7 +3145,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         // fully disabled before the original value is verified; return to main menu.
         context.race_countdown=game&&static_cast<int>(game->Selected_Game_Mode)==5&&g_current_race_seconds.load()!=1800;
         const auto reason=wouff::session_master_permission(context);
-        g_master_block.store(static_cast<int>(reason),std::memory_order_release);
+        const bool owned_fly=g_wouff_fly_mode_state.load()||g_fly_runtime_status.load()==1||g_fly_runtime_status.load()==5;
+        if(request==1)g_wouff_fly_mode_state.store(false);
+        const auto master_reason=wouff::session_master_transition_permission(world&&pc&&pc->IsLocalPlayerController(),request==3,context.resetting,context.pending,owned_fly,context.camera);
+        g_master_block.store(static_cast<int>(master_reason),std::memory_order_release);
         if(section_request){
             if(request!=0||reason!=B::none){g_section_rejected.store(static_cast<int>(reason!=B::none?reason:B::pending_action));}
             else{
@@ -3130,9 +3163,14 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_section_request.store(0,std::memory_order_release);
         }
         if(request!=1&&request!=3)return;
-        if(reason!=B::none){g_master_mode.store(request==1?0:2,std::memory_order_release);return;}
+        if(master_reason!=B::none)return; // accepted request waits for the genuine blocker
         if(request==1){
             g_master_saved=capture_master_flags();
+            g_master_run_gate.suspend(attempt_identity,g_master_saved.timer&&section_on(section_id::speedrun)&&g_snap.basic_timer.phase==wouff::basic_timer_phase::running);
+            g_master_retaining_timer.store(g_master_run_gate.retain(attempt_identity));
+            g_ghost_prearm.cancel();g_ghost_pending.store(0);g_ghost_auto.suppress();
+            g_ghost_session.stop_partial();g_snap.ghost_status=g_ghost_session.status();g_snap.ghost_projection_count=0;
+            g_character_telemetry.stop();g_character_capture_state.store(0);
             apply_master_flags({});
             g_freecam_request.store(false);g_repeat_checkpoint_request.store(false);
             g_rescue_preview_request.store(0);g_speedrun_action.store(0);
@@ -3141,9 +3179,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             (void)g_teleports.consume();
             // An armed attempt contains no running samples; disarm through the
             // usual stop path, never discard an active or completed recording.
-            if(ghost==G::armed_record||ghost==G::armed_play||g_ghost_pending.load()!=0)g_ghost_command.store(3);
+            g_ghost_command.store(0);
             g_master_mode.store(2,std::memory_order_release);
         }else{
+            g_master_run_gate.resume(attempt_identity,context.active_run,g_master_saved.splits&&section_on(section_id::speedrun));
+            g_master_retaining_timer.store(false);
             apply_master_flags(g_master_saved);
             g_master_mode.store(0,std::memory_order_release);
         }
@@ -3265,21 +3305,22 @@ static void snapshot_body()
 
 			// ---- 写请求：自由视角 ----
 			if (g_freecam_request.exchange(false))
-			{
-                // Fail closed until the native command is actually invoked.
+            {
                 g_freecam_request_status.store(-1);
-				if (g_player_controller && wouff::feature_registry::enabled(wouff::feature_id::free_camera))
-				{
-					if (!g_player_controller->CheatManager)
-					{
-						g_player_controller->CheatManager = (SDK::UCheatManager*)(SDK::UGameplayStatics::SpawnObject(SDK::UCheatManager::StaticClass(), g_player_controller));
-					}
-                    if(g_player_controller->CheatManager){
-                        g_player_controller->CheatManager->ToggleDebugCamera();
-                        g_freecam_request_status.store(2);
+                if (g_player_controller&&wouff::feature_registry::enabled(wouff::feature_id::free_camera)){
+                    if(master_camera_active(g_player_controller)){
+                        if(exit_master_camera(g_player_controller)){g_freecam_request_status.store(2);g_mod_camera_owned=false;}
+                    }else if(g_master_mode.load()==0){
+                        if(!g_player_controller->CheatManager)
+                            g_player_controller->CheatManager=(SDK::UCheatManager*)(SDK::UGameplayStatics::SpawnObject(SDK::UCheatManager::StaticClass(),g_player_controller));
+                        if(g_player_controller->CheatManager){
+                            g_player_controller->CheatManager->ToggleDebugCamera();
+                            g_mod_camera_owned=true;g_mod_camera_world=World;g_mod_camera_exit_retry=0;
+                            g_freecam_request_status.store(2);
+                        }
                     }
-				}
-			}
+                }
+            }
 
             // BP_Character::SetFlyMode is authority-only and replicates the FlyMode flag.
             // Only the host-owned local pawn is changed for individual practice.
@@ -3367,7 +3408,7 @@ static void snapshot_body()
             snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity,continuity.hold,rescue_pending);
             guarded_native_ghost_visuals(World,g_pawn);
             snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity,successful_manual_tp,continuity.hold,rescue_pending,continuity.clock_reset);
-            resolve_master_request(World,active_game,playerController,g_pawn);
+            resolve_master_request(World,active_game,playerController,g_pawn,attempt_identity);
 
 			// ---- 快照：脚底投影 ----
 			g_snap.foot_on_screen = false;
@@ -3463,7 +3504,7 @@ static void snapshot_body()
             snapshot_practice_ghosts(nullptr,nullptr,nullptr,nullptr,false,-1);
             guarded_native_ghost_visuals(nullptr,nullptr);
             snapshot_practice_timer(nullptr,nullptr,nullptr,nullptr,false,-1);
-            resolve_master_request(nullptr,nullptr,nullptr,nullptr);
+            resolve_master_request(nullptr,nullptr,nullptr,nullptr,-1);
 			g_snap.pawn_valid              = false;
 			g_snap.player_controller_valid = false;
             g_snap.controller_source = 0;
@@ -3500,7 +3541,7 @@ static void snapshot_body()
 		{
             g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
             g_master_block.store(static_cast<int>(wouff::session_master_block::unavailable));
-            const int master_request=g_master_mode.load();if(master_request==1||master_request==3)g_master_mode.store(master_request==1?0:2);
+            // Preserve accepted pending request across transient snapshot faults.
             if(g_section_request.exchange(0))g_section_rejected.store(static_cast<int>(wouff::session_master_block::unavailable));
             g_snap.discord={};
             g_snap.race_height_mode=false;g_snap.race_height_visible=false;g_snap.input_overlay_valid=false;
@@ -4008,7 +4049,7 @@ static void snapshot_body()
                     return item.map_key==run->map_key&&item.build_key==run->build_key&&item.label==run->label;});
                 if(duplicate){if(manual){g_ghost_archive_status="Selected archive identifiers are duplicated.";return false;}continue;}
                 if(!manual){
-                    if(run->scripted_tas||wouff::imported_ghost_label(run->label)||wouff::assisted_ghost_label(run->label))continue; // automatic personal ghosts are your own attempts
+                    if(run->scripted_tas||wouff::imported_ghost_label(run->label)||wouff::assisted_ghost_label(run->label)||wouff::partial_ghost_label(run->label))continue; // automatic personal ghosts are your own attempts
                     const auto score=wouff::rank_ghost(*run);
                     if(map_counts[run->map_key]>=per_map){
                         auto worst=selected.end();
@@ -4530,6 +4571,7 @@ static void snapshot_body()
         std::string name=c.preview.summary&&!c.preview.summary->player.empty()?c.preview.summary->player:
             (wouff::imported_ghost_label(c.preview.label)?"Imported ghost":"Personal ghost");
         if(wouff::assisted_ghost_label(c.preview.label))name+=" [Assisted]";
+        if(wouff::partial_ghost_label(c.preview.label))name+=" [Partial]";
         if(!c.preview.summary)return name+" | "+wouff::ghost_map_display(c.preview.map_key)+(wouff::race_ghost_label(c.preview.label)?" | RACE":"")+(wouff::wings_ghost_label(c.preview.label)?" | WINGS":"")+(c.legacy_invalid?" | Invalid archive":" | Reading run details...");
         const auto& details=*c.preview.summary;
         auto floor=details.floor_cm;
@@ -6935,13 +6977,13 @@ static void snapshot_body()
         ImGui::PushStyleColor(ImGuiCol_Button,suspended?off_color:active_color);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,suspended?ImVec4(.38f,.38f,.42f,1.f):ImVec4(.27f,.57f,.38f,1.f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,suspended?off_color:active_color);
-        ImGui::BeginDisabled(pending||section_pending||work_pending||block!=B::none);
+        ImGui::BeginDisabled(pending||section_pending||work_pending);
         if(ImGui::Button(master_label,{master_geometry.button_width,30.f})){
             int expected=suspended?2:0;g_master_mode.compare_exchange_strong(expected,suspended?3:1);
         }
         ImGui::EndDisabled();ImGui::PopStyleColor(3);
         const int rejected=g_section_rejected.load();
-        const std::string block_reason=block!=B::none?master_block_text(block):work_pending?"Wait for the current action to finish.":"";
+        const std::string block_reason=pending&&block==B::active_fly?"Stopping Fly...":pending&&block==B::active_camera?"Exit Free Camera with its hotkey.":pending&&block==B::unavailable?"Waiting for game state...":pending&&block!=B::none?master_block_text(block):work_pending?"Wait for the current action to finish.":"";
         const std::string rejected_reason=rejected?std::string("Section unchanged: ")+master_block_text(static_cast<B>(rejected)):"";
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
             ImGui::SetTooltip("%s",!block_reason.empty()?block_reason.c_str():!rejected_reason.empty()?rejected_reason.c_str():"Session only. Pausing preserves your selected settings.");
@@ -6972,12 +7014,14 @@ static void snapshot_body()
         const bool pak_remaining=installed.race_pak||installed.known!=0;
         const auto startup=startup_intro_state().enabled;
         const bool startup_remaining=!startup.has_value()||*startup;
-        const bool native_race_residual=g_solo_race_option_count.load()!=0||g_native_menu_flag_repairs.load()!=0||snapshot.play_button_forced_frames!=0;
+        const bool active_race_countdown=snapshot.race_mode_active&&g_current_race_seconds.load()!=1800;
+        const bool retained_timing=g_master_retaining_timer.load();
+        const bool native_race_residual=g_solo_race_option_count.load()!=0||g_native_menu_flag_repairs.load()!=0||snapshot.play_button_forced_frames!=0||active_race_countdown;
         const auto ghost_state=snapshot.ghost_status.state;
         const bool stopping=suspended&&(g_ghost_command.load()!=0||g_ghost_pending.load()!=0||
             ghost_state==wouff::ghost_state::armed_record||ghost_state==wouff::ghost_state::armed_play);
         const bool discord_pending=suspended&&g_discord_presence.status()!=0;
-        const bool all_off=wouff::session_master_fully_off(suspended,pak_remaining,startup_remaining,native_race_residual,pending||stopping||discord_pending);
+        const bool all_off=wouff::session_master_fully_off(suspended,pak_remaining,startup_remaining,native_race_residual,pending||stopping||discord_pending||retained_timing);
         std::string active_paks;
         if(installed.race_pak)active_paks="Race Unlock";
         if(installed.known!=0){if(!active_paks.empty())active_paks+=" | ";active_paks+=installed.known==1?"GPT B-Hop":installed.known==2?"JnkProd B-Hop":"Unverified PAKs";}
@@ -6998,9 +7042,10 @@ static void snapshot_body()
         }else if(suspended&&startup_remaining){
             context=startup.has_value()?"Skip game intro: ON next launch":"Skip game intro: preference unverified";
             compact_context=startup.has_value()?"Skip intro ON next launch":"Skip intro unverified";context_color=warning_text;
+        }else if(retained_timing){context="Current run timing retained (hidden)";compact_context="Timing retained";context_color=warning_text;
         }else if(section_pending){context="Switching section...";compact_context="Switching...";}
         else if(!rejected_reason.empty()){context=rejected_reason;compact_context="Section unchanged";context_color=warning_text;}
-        else if(!block_reason.empty()){context=block_reason;compact_context="Available in lobby";}
+        else if(!block_reason.empty()){context=block_reason;compact_context="Waiting for action";}
         else{context="Session only. Settings preserved.";compact_context="Session only";}
         const auto& summary_style=ImGui::GetStyle();
         const float summary_width=std::max(1.f,ImGui::GetContentRegionAvail().x);
@@ -7029,6 +7074,8 @@ static void snapshot_body()
             }
             if(startup_remaining)ImGui::TextWrapped("%s",startup.has_value()?"Skip game intro remains ON for the next launch.":"Skip game intro preference could not be verified.");
             if(native_race_residual)ImGui::TextWrapped("Native menu changes may remain until restart.");
+            ImGui::TextWrapped("Current run timing continues invisibly if already running. New split attempts are not started while paused. Partial recordings use your save filter and are not automatic best ghosts.");
+            if(active_race_countdown)ImGui::TextWrapped("Current Race countdown is unchanged.");
             ImGui::TextWrapped("Session only. Resume restores your previous settings; restarting reloads your configured profile.");
             ImGui::PopTextWrapPos();ImGui::EndPopup();
         }
@@ -8349,7 +8396,7 @@ static void snapshot_body()
 			LOG(DEBUG) << "w0uFF menu toggled: " << (m_is_open ? "visible" : "hidden");
 		}
 
-        if(msg==WM_KEYUP&&!m_is_open&&section_on(section_id::speedrun)&&g_speedrun_enabled.load()&&!split_key_conflicts(static_cast<unsigned>(wparam),g_gui_toggle.get_vk_value())){
+        if(g_master_mode.load()==0&&msg==WM_KEYUP&&!m_is_open&&section_on(section_id::speedrun)&&g_speedrun_enabled.load()&&!split_key_conflicts(static_cast<unsigned>(wparam),g_gui_toggle.get_vk_value())){
             if(wparam==g_split_action_hotkey.get_vk_value())g_speedrun_action.store(1);
             if(wparam==g_split_reset_hotkey.get_vk_value())g_speedrun_action.store(3);
         }
@@ -8366,7 +8413,7 @@ static void snapshot_body()
 
         // F8: repeat the selected, already calibrated cut without reopening the menu.
         // The UI thread resolves the selected position, avoiding cross-thread reads.
-        if (msg == WM_KEYUP && wparam != 0 &&
+        if (g_master_mode.load()==0&&msg == WM_KEYUP && wparam != 0 &&
             wparam == g_repeat_checkpoint_hotkey.get_vk_value() &&
             wouff::feature_registry::enabled(wouff::feature_id::teleport))
             g_repeat_checkpoint_request.store(true);
@@ -8414,7 +8461,7 @@ static void snapshot_body()
         }
         // An armed module is required; opening the menu to rebind cannot start Fly.
         if(g_fly_hold_mode.load() && msg==WM_KILLFOCUS)g_wouff_fly_mode_state.store(false);
-        if(wparam==g_wouff_fly_mode.get_vk_value() && wouff::feature_registry::enabled(wouff::feature_id::fly_mode)){
+        if(g_master_mode.load()==0&&wparam==g_wouff_fly_mode.get_vk_value() && wouff::feature_registry::enabled(wouff::feature_id::fly_mode)){
             if(g_fly_hold_mode.load()){
                 if(msg==WM_KEYDOWN && !m_is_open)g_wouff_fly_mode_state.store(true);
                 if(msg==WM_KEYUP)g_wouff_fly_mode_state.store(false);
