@@ -1,0 +1,29 @@
+name: Session section guard fixture
+on:
+  push:
+    branches:
+      - dev/dashboard-section-switches
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile exact session section test with MSVC
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force master-fixture | Out-Null
+          @'
+          cmake_minimum_required(VERSION 3.24)
+          project(session_section_fixture LANGUAGES CXX)
+          enable_testing()
+          add_executable(session_section_policy_test ../next/overlay/tests/session_section_policy_test.cpp)
+          target_include_directories(session_section_policy_test PRIVATE ../next/overlay/src)
+          target_compile_features(session_section_policy_test PRIVATE cxx_std_20)
+          add_test(NAME session_section_policy_test COMMAND session_section_policy_test)
+          '@ | Set-Content -LiteralPath master-fixture/CMakeLists.txt -Encoding Ascii
+          cmake -S master-fixture -B master-test
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build master-test --config Debug --target session_section_policy_test
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          ctest --test-dir master-test -C Debug --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture failed' }
