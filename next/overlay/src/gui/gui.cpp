@@ -16,6 +16,7 @@
 #include "features/hud_placement.hpp"
 #include "features/settings_profiles_store.hpp"
 #include "features/startup_intro_preference.hpp"
+#include "features/ghost_import_job.hpp"
 #include "features/ghost_library_policy.hpp"
 #include "features/ghost_trash_policy.hpp"
 #include <chrono>
@@ -67,6 +68,7 @@
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
+#include "gui/ghost_import_windows.hpp"
 #include <future>
 #include <cstdio>
 #include <cwchar>
@@ -288,6 +290,7 @@ namespace big
     static std::atomic<int> g_mouse_raw_x{0},g_mouse_raw_y{0};
     static wouff::ghost_session g_ghost_session;
     static void save_completed_ghost(uint64_t completion,bool retry);
+    static void stop_ghost_import() noexcept;
     static wouff::practice_timer g_practice_timer;
     static wouff::native_practice_timer g_basic_timer;
     static wouff::native_run_wall_timer g_real_timer;
@@ -849,6 +852,7 @@ namespace big
 	{
         g_discord_presence.stop();
         g_character_telemetry.stop_and_wait();
+        stop_ghost_import();
         // Best effort on orderly unloading; forced process termination cannot be guaranteed.
         try {
             if(g_ghost_command.exchange(0)!=4||!g_ghost_session.cancel_recording(g_ghost_discard_attempt.load()))
@@ -3906,69 +3910,79 @@ static void snapshot_body()
             g_ghost_archive_status="Saved "+final.filename().string()+" ("+std::to_string(run->poses.size())+" samples).";
         }catch(...){g_ghost_archive_status="Could not save local ghost; run retained in memory.";}
     }
-    // File dialogs follow the existing LiveSplit workflow. The only imported
-    // content is validated pose data; no arbitrary code or game resources load.
-    static std::optional<std::filesystem::path> choose_ghost_file(HWND owner,bool save,const std::wstring& suggested={}){
-        std::vector<wchar_t> filename(32768,L'\0');
-        if(save&&suggested.size()<filename.size())std::copy(suggested.begin(),suggested.end(),filename.begin());
-        OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=owner;
-        dialog.lpstrFilter=L"Wouff Together ghost (*.wghost)\0*.wghost\0\0";
-        dialog.lpstrFile=filename.data();dialog.nMaxFile=static_cast<DWORD>(filename.size());dialog.lpstrDefExt=L"wghost";
-        dialog.lpstrTitle=save?L"Export a ghost to share":L"Import a ghost file";
-        dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY|OFN_DONTADDTORECENT;
-        if(!save)dialog.Flags|=OFN_FILEMUSTEXIST;
-        const BOOL accepted=save ? ::GetSaveFileNameW(&dialog) : ::GetOpenFileNameW(&dialog);
-        if(!accepted){if(::CommDlgExtendedError()!=0)g_ghost_archive_status="Could not open the ghost file picker.";return {};}
-        auto path=std::filesystem::path(filename.data());
-        if(_wcsicmp(path.extension().c_str(),L".wghost")!=0){g_ghost_archive_status="Choose a .wghost file.";return {};}
-        return path;
+    // The Windows picker and all import file reads, parsing, serialization
+    // and publication run on a single STA worker. Only the render owner
+    // touches the archive list, filters, selected ghosts or playback bank.
+    static wouff::ghost_import_job<wouff::ghost_import_result,wouff::ghost_import_context> g_ghost_import_job;
+    static std::string g_ghost_import_status;
+    static bool ghost_import_busy(){return g_ghost_import_job.busy();}
+    static const char* ghost_import_pending_text(){
+        const auto* context=g_ghost_import_job.context();
+        const int phase=context?context->phase.load():0;
+        return phase==1?"Validating ghost file...":phase==2?"Saving imported ghost...":"Choose a .wghost file in the Windows picker...";
     }
-    static std::optional<std::string> read_ghost_transfer_bytes(const std::filesystem::path& path){
-        if(!ghost_file_plain(path))return {};
-        std::ifstream in(path,std::ios::binary|std::ios::ate);if(!in)return {};
-        const std::streamoff n=in.tellg();if(n<=0||n>static_cast<std::streamoff>(wouff::ghost_transfer_max_bytes))return {};
-        std::string bytes(static_cast<size_t>(n),'\0');in.seekg(0);
-        if(!in.read(bytes.data(),static_cast<std::streamsize>(n))||in.peek()!=std::char_traits<char>::eof())return {};
-        return bytes;
-    }
-    static bool create_new_ghost_file(const std::filesystem::path& path,std::string_view bytes){
-        // Exclusive creation: never overwrite an existing archive or unrelated user file.
-        if(bytes.empty()||bytes.size()>wouff::ghost_transfer_max_bytes)return false;
-        if(::GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
-        auto temporary=path;temporary+=L".tmp-"+std::to_wstring(::GetCurrentProcessId())+L"-"+std::to_wstring(::GetTickCount64());
-        const auto file=::CreateFileW(temporary.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-        if(file==INVALID_HANDLE_VALUE)return false;
-        DWORD written=0;bool ok=::WriteFile(file,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)&&
-            written==bytes.size()&&::FlushFileBuffers(file);
-        ::CloseHandle(file);
-        if(ok)ok=::MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
-        if(!ok){::DeleteFileW(temporary.c_str());return false;}
-        return true;
-    }
+    static bool ghost_export_busy();
+    static bool ghost_edit_idle();
+    static void stop_ghost_import()noexcept{g_ghost_import_job.shutdown();}
+
     static void import_shared_ghost(HWND owner){
+        if(ghost_import_busy()||ghost_export_busy())return;
         try{
-            auto path=choose_ghost_file(owner,false);if(!path)return;
-            const auto bytes=read_ghost_transfer_bytes(*path);if(!bytes){g_ghost_archive_status="Ghost file is unreadable or larger than 32 MiB.";return;}
-            auto run=wouff::parse_ghost_transfer(*bytes,"SDK_27499314");
-            if(!run){g_ghost_archive_status="Invalid ghost data or different SDK. No file imported.";return;}
-            const auto directory=ghost_directory();std::filesystem::create_directories(directory);
-            const auto attr=::GetFileAttributesW(directory.c_str());
-            if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT)){
-                g_ghost_archive_status="Invalid local ghost folder.";return;
-            }
+            const auto directory=ghost_directory();
+            const auto profile=g_mod_profile_applied;
+            static uint64_t serial=0;
             const auto when=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-            static unsigned serial=0;
-            const auto label=wouff::make_imported_ghost_label(run->label,std::to_string(when)+"_"+std::to_string(++serial));
-            if(!label){g_ghost_archive_status="Invalid imported ghost label.";return;}run->label=*label;
-            std::ostringstream out;if(!wouff::write_ghost_archive(out,*run)){g_ghost_archive_status="Could not serialize imported ghost.";return;}
-            const auto dest=directory/(wouff::ghost_file_basename(*run)+".wghost");
-            if(!create_new_ghost_file(dest,out.str())){g_ghost_archive_status="Could not save imported ghost. Existing files are unchanged.";return;}
-            const bool scanned=scan_ghost_candidates(false);
+            const auto token=std::to_string(when)+"_"+std::to_string(++serial);
+            auto context=std::make_shared<wouff::ghost_import_context>();
+            if(!g_ghost_import_job.start(std::move(context),[owner,directory,profile,token](wouff::ghost_import_context& control){
+                return wouff::run_ghost_import(owner,directory,profile,token,control);
+            }))return;
+            g_ghost_import_status="Ghost import in progress.";
+        }catch(...){g_ghost_import_status="Could not start the Ghost importer.";}
+    }
+
+    static void poll_ghost_import(){
+        try{
+            auto result=g_ghost_import_job.poll();if(!result)return;
+            g_ghost_import_status=result->status;
+            if(result->destination.empty())return;
+            if(!result->candidate){
+                g_ghost_loaded=false;return; // verified save, refresh headers next visit
+            }
+            auto& preview=*result->candidate;
+            ghost_candidate_t imported{preview.path,std::move(preview.preview),false,preview.modified,false};
+            std::error_code ec;
+            if(!ghost_file_plain(imported.path)||std::filesystem::last_write_time(imported.path,ec)!=imported.modified||ec){
+                g_ghost_import_status="Imported archive changed after saving. Refresh the library.";return;
+            }
+            // Insert this one verified preview, not a rescan of the entire
+            // archive. Existing checked rows and list filters remain intact.
+            const auto older=[](const ghost_candidate_t& a,const ghost_candidate_t& b){
+                if(a.modified!=b.modified)return a.modified>b.modified;
+                return a.path>b.path;
+            };
+            auto existing=std::find_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
+                [&](const auto& c){return c.path==imported.path&&c.modified==imported.modified;});
+            if(existing==g_ghost_candidates.end()){
+                const auto position=std::lower_bound(g_ghost_candidates.begin(),g_ghost_candidates.end(),imported,older);
+                existing=g_ghost_candidates.insert(position,std::move(imported));
+            }
             const auto count=std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& c){return c.selected;});
-            bool selected=false;
-            if(scanned&&count<static_cast<std::ptrdiff_t>(wouff::ghost_playback_limit(g_ghost_playback_limit.load())))for(auto& c:g_ghost_candidates)if(c.path==dest){c.selected=true;selected=true;break;}
-            g_ghost_archive_status="Imported "+run->label+(selected?". Selected for next run; map and start checked at GO.":". Saved; choose it in the archive list when a playback slot is available.");
-        }catch(...){g_ghost_archive_status="Import failed. Existing archives are unchanged.";}
+            // Never change a live playback bank or silently check a result
+            // hidden by the favorites filter. A changed profile wins.
+            if(!existing->selected&&ghost_edit_idle()&&!g_ghost_profile_restage.load()&&
+               result->profile==g_mod_profile_applied&&!g_ghost_favorites_only&&
+               count<static_cast<std::ptrdiff_t>(wouff::ghost_playback_limit(g_ghost_playback_limit.load()))){
+                existing->selected=true;
+                g_ghost_import_status="Imported "+result->label+". Selected for next run; map and start checked at GO.";
+                if(g_ghost_auto_play_enabled.load())g_ghost_limit_restage.edited();
+            }else if(g_ghost_favorites_only){
+                g_ghost_import_status+=" Clear the favorites filter to see the imported ghost.";
+            }
+        }catch(...){
+            g_ghost_loaded=false;
+            g_ghost_import_status="Could not update the ghost library. Refresh to see saved files.";
+        }
     }
     // Export presents the original files in Explorer, with no archive copies.
     // COM shell work runs on a worker rather than the render callback.
@@ -3988,7 +4002,7 @@ static void snapshot_body()
         catch(...){g_ghost_archive_status="Ghost export failed. Original archives unchanged.";}
     }
     static void open_ghost_archive_folder(){
-        if(ghost_export_busy())return;
+        if(ghost_export_busy()||ghost_import_busy())return;
         try{
             auto directory=ghost_directory();
             g_ghost_export_future=std::async(std::launch::async,[directory]{
@@ -4001,7 +4015,7 @@ static void snapshot_body()
         }catch(...){g_ghost_archive_status="Could not open ghost archive folder.";}
     }
     static void export_selected_ghosts(){
-        if(ghost_export_busy())return;
+        if(ghost_export_busy()||ghost_import_busy())return;
         std::vector<std::filesystem::path> selected;
         for(const auto& item:g_ghost_candidates)if(item.selected)selected.push_back(item.path);
         if(selected.empty())return;
@@ -4049,7 +4063,7 @@ static void snapshot_body()
     static bool g_ghost_empty_trash_requested=false;
     static std::string g_ghost_trash_status;
     static bool ghost_edit_idle(){
-        return wouff::ghost_library_edit_allowed(g_ghost_session.status().state,g_ghost_native_live.load());
+        return !ghost_import_busy()&&wouff::ghost_library_edit_allowed(g_ghost_session.status().state,g_ghost_native_live.load());
     }
     static bool ghost_directory_plain(const std::filesystem::path& path){
         const auto attr=::GetFileAttributesW(path.c_str());
@@ -4632,6 +4646,8 @@ static void snapshot_body()
             ImGui::SeparatorText("My ghosts");
         }
 
+        if(ghost_import_busy())ImGui::TextWrapped("%s",ghost_import_pending_text());
+        else if(!g_ghost_import_status.empty())ImGui::TextWrapped("%s",g_ghost_import_status.c_str());
         // Count exactly the rows that the shared filters show (selected SDK
         // mismatches remain visible). Never switch pages due to a count change.
         const auto visible_candidate=[](const auto& candidate){
@@ -4654,7 +4670,10 @@ static void snapshot_body()
             open_library(initial_visible);
         }else{
             if(active)ImGui::BeginDisabled();
-            if(ImGui::Button("Import Ghost")){import_shared_ghost(g_renderer->m_window_handle);selection_changed=true;}
+            const bool import_pending=ghost_import_busy(),import_disabled=import_pending||ghost_export_busy();
+            if(import_disabled)ImGui::BeginDisabled();
+            if(ImGui::Button(import_pending?"Importing...###ghost_import":"Import Ghost###ghost_import"))import_shared_ghost(g_renderer->m_window_handle);
+            if(import_disabled)ImGui::EndDisabled();
             studio_next_button("Refresh archive list");if(ImGui::Button("Refresh archive list")){scan_ghost_candidates();selection_changed=true;}
             ImGui::SeparatorText("Ghost list filters");
             ImGui::Checkbox("Show favorites only",&g_ghost_favorites_only);
@@ -4662,7 +4681,7 @@ static void snapshot_body()
             studio_next_checkbox("Current game version only");
             ImGui::Checkbox("Current game version only",&g_ghost_compatible_only);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Show current-build ghosts. Selected incompatible files remain visible for sharing.");
-            studio_next_button("Open archive folder");const bool folder_busy=ghost_export_busy();
+            studio_next_button("Open archive folder");const bool folder_busy=ghost_export_busy()||ghost_import_busy();
             if(folder_busy)ImGui::BeginDisabled();
             if(ImGui::Button("Open archive folder"))open_ghost_archive_folder();
             if(folder_busy)ImGui::EndDisabled();
@@ -4683,9 +4702,9 @@ static void snapshot_body()
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Select all indexed ghosts matching the current filters. Playback uses the first selections up to your simultaneous limit.");
             const auto shown=visible_count();
             ImGui::TextWrapped("%zu shown | %zu indexed | %zu selected (%zu hidden) | max %zu playback",shown,g_ghost_candidates.size(),count,hidden_selected(),wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
-            ImGui::TextDisabled("Index: 128 recent archives plus favorites.");
+            ImGui::TextWrapped("Index: 128 recent archives plus favorites; new imports are added immediately.");
             if(count==0)ImGui::BeginDisabled();
-            const bool export_busy=ghost_export_busy();
+            const bool export_busy=ghost_export_busy()||ghost_import_busy();
             if(export_busy)ImGui::BeginDisabled();
             if(ImGui::Button("Open selected files in Explorer"))export_selected_ghosts();
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Selects the original files in Explorer for sharing. No duplicate files are created.");
@@ -4707,7 +4726,7 @@ static void snapshot_body()
             if(!edit_allowed)ImGui::EndDisabled();
             ImGui::TextWrapped("Trash keeps deleted ghosts for 24 hours.");
             if(!g_ghost_trash_status.empty())ImGui::TextWrapped("%s",g_ghost_trash_status.c_str());
-            if(!edit_allowed)ImGui::TextDisabled("Return to the lobby to delete or restore ghosts.");
+            if(!edit_allowed)ImGui::TextDisabled("%s",ghost_import_busy()?"Wait for the import to finish before editing files.":"Return to the lobby to delete or restore ghosts.");
             ImGui::TextWrapped("File actions include all selections, even hidden ones. Playback uses the first selections up to your limit.");
             if(library_only&&!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
             // Bulk actions stay above the long list. The Studio page owns the
@@ -6402,7 +6421,7 @@ static void snapshot_body()
             normalize_timer_modifier_keys();hotkey::save_hotkeys();
             m_table.insert_or_assign("timer_hotkeys_paged_v2",true);save_pref();g_timer_keys_migration_pending=false;
         }
-        ensure_mod_profiles_loaded();flush_hud_layout();poll_ghost_export();process_split_autosave();poll_split_export();poll_split_import(s_snap_valid?&s_snap:nullptr);
+        ensure_mod_profiles_loaded();flush_hud_layout();poll_ghost_export();poll_ghost_import();process_split_autosave();poll_split_export();poll_split_import(s_snap_valid?&s_snap:nullptr);
         if(g_mod_profile_applied=="Default"&&(
             m_table["wouff_splits_path"].value_or(std::string{})!=g_split_source.path||
             m_table["wouff_splits_map"].value_or(std::string{"L_Game02"})!=g_split_source.map||
