@@ -35,7 +35,7 @@ struct ghost_marker { ghost_pose pose{}; int slot=0; bool scripted=false,body_ya
 struct ghost_frame {
     ghost_state state=ghost_state::idle;
     std::size_t archived=0,recorded=0,selected=0,visible=0;
-    std::uint64_t elapsed_ms=0,completion=0;
+    std::uint64_t elapsed_ms=0,completion=0,attempt=0;
     std::array<ghost_marker,ghost_max_active> ghosts{};
 };
 // A queued request survives the lobby; it cannot start halfway through an
@@ -98,7 +98,7 @@ class ghost_session {
     std::optional<ghost_run> current_;
     ghost_context identity_;
     ghost_state state_=ghost_state::idle;
-    std::uint64_t start_ms_=0,completion_=0,last_elapsed_=0;
+    std::uint64_t start_ms_=0,completion_=0,last_elapsed_=0,attempt_=0;
     std::string label_;
     bool play_enabled_=true,bank_pinned_=false,pending_cut_=false,pending_fly_=false,rig_cut_=false,rig_disabled_=false;
     static bool valid(const ghost_context& c) {
@@ -165,7 +165,7 @@ class ghost_session {
     }
     ghost_frame frame() const {
         ghost_frame f;f.state=state_;f.archived=bank_.size();f.recorded=current_?current_->poses.size():0;
-        f.selected=playing_.size();f.elapsed_ms=last_elapsed_;f.completion=completion_;
+        f.selected=playing_.size();f.elapsed_ms=last_elapsed_;f.completion=completion_;f.attempt=attempt_;
         if(state_==ghost_state::running_play||state_==ghost_state::running_record){
             for(std::size_t i=0;i<playing_.size();++i){
                 auto p=ghost_sample(*playing_[i],last_elapsed_);
@@ -201,11 +201,19 @@ public:
         std::lock_guard lock(mutex_);
         if(active(state_)||!valid(identity)||!valid_ghost_token(label)||(!record&&!play))return false;
         identity_=identity;label_=std::move(label);play_enabled_=play;
+        if(++attempt_==0)++attempt_;
         clear_active(record?ghost_state::armed_record:ghost_state::armed_play);return true;
     }
     void cancel(){
         std::lock_guard lock(mutex_);
         if(active(state_))clear_active(ghost_state::cancelled);
+    }
+    // A destructive UI confirmation belongs to one exact recording, never
+    // an attempt that started while the confirmation was open.
+    bool cancel_recording(std::uint64_t attempt){
+        std::lock_guard lock(mutex_);
+        if(!attempt||attempt!=attempt_||state_!=ghost_state::running_record)return false;
+        clear_active(ghost_state::cancelled);return true;
     }
     void stop(){
         std::lock_guard lock(mutex_);

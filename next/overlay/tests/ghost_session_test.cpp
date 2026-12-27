@@ -35,6 +35,23 @@ int main(){
     assert(waiting.observe(true,false,700)==0);
     assert(waiting.observe(true,false,751)==0&&waiting.missed()&&waiting.pending()==0);
     waiting.request(1,false);waiting.cancel();assert(waiting.observe(true,true,800)==0);
+    // A delayed destructive confirmation may never cancel a different run.
+    {
+        ghost_session guarded;
+        ghost_context ctx{1,1,0,"Map","Build",true};
+        ghost_pose pose{0,0,0,100,0};
+        assert(guarded.arm(ctx,true,"First"));
+        const auto first=guarded.status().attempt;
+        assert(first&&!guarded.cancel_recording(first)); // armed is not a recording
+        guarded.step(ctx,pose,1000,true);
+        assert(guarded.status().state==ghost_state::running_record);
+        assert(!guarded.cancel_recording(0)&&guarded.cancel_recording(first));
+        assert(guarded.status().state==ghost_state::cancelled);
+        assert(guarded.arm(ctx,true,"Second"));guarded.step(ctx,pose,2000,true);
+        const auto second=guarded.status().attempt;
+        assert(second!=first&&!guarded.cancel_recording(first));
+        assert(guarded.status().state==ghost_state::running_record&&guarded.cancel_recording(second));
+    }
     ghost_session exact;
     ghost_context ec{1,1,0,"Map","Build",true};ec.body_yaw=true;ec.body_pitch=true;
     ghost_pose ep{0,0,0,100,0};
