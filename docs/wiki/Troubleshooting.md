@@ -29,6 +29,8 @@ Open a [GitHub issue](https://github.com/w0uFF/w0uFF-Together/issues) with:
 - Steps to reproduce, expected result and actual result.
 - Relevant screenshots or logs (do not include private information).
 
+Or contact w0uff on Discord.
+
 The mod is in active development. Automated build and installer tests do not guarantee in-game compatibility on every system.
 
 [Release notes](https://github.com/w0uFF/w0uFF-Together/releases) · [Main project](https://github.com/w0uFF/w0uFF-Together)
