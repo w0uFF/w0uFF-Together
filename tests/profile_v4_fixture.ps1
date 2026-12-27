@@ -106,6 +106,8 @@ try {
     Check (Test-Path $wrapper -PathType Leaf) 'Steam wrapper compiles'
     $protocol=Start-Process -FilePath $wrapper -ArgumentList '--test-update-protocol' -Wait -PassThru
     Check ($protocol.ExitCode -eq 0) 'update protocol rejects incompatible patches, unknown installs and malformed metadata'
+    $videoProtocol=Start-Process -FilePath $wrapper -ArgumentList '--test-intro-video' -Wait -PassThru
+    Check ($videoProtocol.ExitCode -eq 0) 'intro journal restores exact files, partial interruption and Steam collision safe'
 
     $movies=Join-Path $game 'ChainedTogether/Content/Movies'
     New-Item -ItemType Directory -Force $movies|Out-Null
@@ -191,9 +193,14 @@ public static class FakeShipping {
     Remove-Item $argvMarker,(Join-Path $game 'fixture-chooser.txt')
     $cancelled=$actualScript.Replace($signature,($signature+"`n"+'  [IO.File]::WriteAllText((Join-Path $GameRoot "fixture-chooser.txt"),$Initial)'+"`n"+'  return $null'+"`n"))
     [IO.File]::WriteAllText($registered,$cancelled,[Text.UTF8Encoding]::new($false))
+    $pending=Join-Path $game 'ChainedTogether/Content/WouffIntroVideoSession-v1'
+    New-Item -ItemType Directory $pending|Out-Null
+    [IO.File]::WriteAllLines((Join-Path $pending 'state.txt'),@('WOUFF_INTRO_VIDEO_SESSION_V1',$hash1,$hash2))
+    [IO.File]::Move($movie1,(Join-Path $pending ([IO.Path]::GetFileName($movie1))))
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
     Check ($p.ExitCode -eq 0 -and (Test-Path (Join-Path $game 'fixture-chooser.txt'))) 'every next launch opens chooser'
     Check (-not(Test-Path (Join-Path $game 'fixture-argv.txt'))) 'cancelled chooser never launches game'
+    Check ((Hash $movie1)-eq$hash1 -and (Hash $movie2)-eq$hash2 -and -not(Test-Path $pending)) 'previous interrupted intro restored before cancelled chooser'
     # Simulated real Check for updates button: preserve transient choices, never start game.
     $beforeCheck=Hash $prefPath
     $checkBody=@'
@@ -344,6 +351,15 @@ public static class FakeShipping {
     & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
     Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'beta.19 launcher upgrades to startup intro preference'
     Check ((Get-Content -Raw $setupIntroPreference) -ceq '0') 'installer preserves explicit OFF preference'
+    $beta20Source='5329854b0c1ed982355f7ae749b3c2efa384918d83410c3a6833379ae83e79a1'
+    [IO.File]::WriteAllText($sourceMarker,$beta20Source)
+    [IO.File]::WriteAllText($binaryMarker,('0'*64))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -ne 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq $beta20Source) 'modified beta.20 launcher refused'
+    [IO.File]::WriteAllText($binaryMarker,(Hash $installedWrapper))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'beta.20 launcher upgrades and preserves explicit OFF'
+    Check ((Get-Content -Raw $setupIntroPreference) -ceq '0') 'beta.20 OFF retained'
     $accountTest=Start-Process -FilePath (Resolve-Path 'dist/WouffSetupStub.exe') -ArgumentList '--test-account-selection' -Wait -PassThru
     Check ($accountTest.ExitCode -eq 0) 'unique previous registration reused; ambiguous and foreign records refused'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
