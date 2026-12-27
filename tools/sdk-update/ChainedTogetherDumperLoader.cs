@@ -8,6 +8,7 @@ using System.Text;
 public static class ChainedTogetherDumperLoader {
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int id);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool QueryFullProcessImageName(IntPtr process,uint flags,StringBuilder name,ref int length);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr GetModuleHandle(string name);
     [DllImport("kernel32.dll", CharSet=CharSet.Ansi, ExactSpelling=true, SetLastError=true)] static extern IntPtr GetProcAddress(IntPtr m, string name);
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr VirtualAllocEx(IntPtr h, IntPtr addr, UIntPtr size, uint type, uint protect);
@@ -54,8 +55,10 @@ public static class ChainedTogetherDumperLoader {
             if (h==IntPtr.Zero) throw Error("Open Chained Together");
             IntPtr remote=IntPtr.Zero,thread=IntPtr.Zero;bool safeToFree=true;
             try {
-                if (game.HasExited || !SamePath(game.MainModule.FileName,expectedExe))
-                    throw new InvalidOperationException("Game changed before loading.");
+                var openedImage=new StringBuilder(32768);int imageLength=openedImage.Capacity;
+                if(game.HasExited||!QueryFullProcessImageName(h,0,openedImage,ref imageLength)||
+                    !SamePath(openedImage.ToString(),expectedExe)||!SamePath(game.MainModule.FileName,expectedExe))
+                    throw new InvalidOperationException("Opened process no longer matches the Steam game.");
                 byte[] path=Encoding.Unicode.GetBytes(Path.GetFullPath(localDumper)+"\0");
                 UIntPtr bytes=new UIntPtr((uint)path.Length),written;
                 remote=VirtualAllocEx(h,IntPtr.Zero,bytes,0x3000,0x04);

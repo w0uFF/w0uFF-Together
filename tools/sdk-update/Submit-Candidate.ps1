@@ -28,6 +28,11 @@ $dest=Join-Path $checkout 'next\sdk-incoming'
 New-Item -ItemType Directory -Force -Path $dest|Out-Null
 Copy-Item -LiteralPath $zip -Destination (Join-Path $dest 'CppSDK.zip') -Force
 Copy-Item -LiteralPath $manifest -Destination (Join-Path $dest 'candidate.json') -Force
+# Re-verify the copied bundle after confirmation, before staging or pushing.
+if($py){& $py.Source -3 (Join-Path $PSScriptRoot 'sdk_update.py') verify --bundle $dest}
+else{& python.exe (Join-Path $PSScriptRoot 'sdk_update.py') verify --bundle $dest}
+if($LASTEXITCODE -ne 0){throw 'Copied candidate verification failed; nothing uploaded.'}
+if((Get-Content -LiteralPath (Join-Path $dest 'candidate.json') -Raw|ConvertFrom-Json).steam_build -ne $build){throw 'Candidate changed during submission.'}
 Run-Git @('-C',$checkout,'add','--','next/sdk-incoming/CppSDK.zip','next/sdk-incoming/candidate.json')
 & $git -C $checkout diff --cached --quiet
 if($LASTEXITCODE -eq 0){Write-Host 'Candidate already submitted.';return}

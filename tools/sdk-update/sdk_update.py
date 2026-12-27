@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Chained Together SDK preparation only. Never installs binaries or publishes."""
 from __future__ import annotations
-import argparse, hashlib, json, os, re, shutil, struct, tempfile, zipfile
+import argparse, hashlib, json, os, re, shutil, stat, struct, tempfile, zipfile
 from pathlib import Path, PurePosixPath
 
 APP_ID = 2567870
@@ -46,18 +46,30 @@ def safe_name(name: str) -> str:
         raise Blocked(f"Unexpected SDK file: {name}")
     return name
 
+def reject_link(path: Path):
+    info=path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info,"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0x400):
+        raise Blocked(f"SDK contains a link or reparse point: {path.name}")
+    return info
+
 def sdk_tree(root: Path) -> dict[str, bytes]:
-    if not root.is_dir() or root.is_symlink(): raise Blocked("Expected a regular CppSDK directory")
-    result = {}; total = 0
-    for p in sorted(root.rglob("*")):
-        if p.is_symlink() or getattr(p, "is_junction", lambda: False)():
-            raise Blocked(f"SDK contains a link: {p.name}")
-        if p.is_dir(): continue
-        if not p.is_file(): raise Blocked("Non-regular SDK entry")
-        name = safe_name(p.relative_to(root).as_posix())
-        total += p.stat().st_size
-        if total > MAX_BYTES or len(result) >= MAX_FILES: raise Blocked("SDK exceeds limits")
-        result[name] = p.read_bytes()
+    if not stat.S_ISDIR(reject_link(root).st_mode): raise Blocked("Expected a regular CppSDK directory")
+    real_root=root.resolve(strict=True)
+    result={};total=0;pending=[root]
+    while pending:
+        parent=pending.pop()
+        for p in sorted(parent.iterdir()):
+            info=reject_link(p)
+            if not p.resolve(strict=True).is_relative_to(real_root):raise Blocked("SDK path escapes root")
+            if stat.S_ISDIR(info.st_mode):
+                pending.append(p);continue
+            if not stat.S_ISREG(info.st_mode):raise Blocked("Non-regular SDK entry")
+            name=safe_name(p.relative_to(root).as_posix())
+            total+=info.st_size
+            if total>MAX_BYTES or len(result)>=MAX_FILES:raise Blocked("SDK exceeds limits")
+            data=p.read_bytes()
+            if len(data)!=info.st_size:raise Blocked("SDK file changed while reading")
+            result[name]=data
     validate_tree(result)
     return result
 

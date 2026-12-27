@@ -1,4 +1,5 @@
-import json, struct, tempfile, unittest, zipfile
+import json, os, struct, tempfile, unittest, zipfile
+from unittest.mock import patch
 from pathlib import Path
 import sdk_update as u
 
@@ -65,6 +66,18 @@ class SDKTest(unittest.TestCase):
             u.make_bundle(b,b,exe,"30000000",root/"bundle")
             archive=root/"bundle/CppSDK.zip";archive.write_bytes(archive.read_bytes()+b"tamper")
             with self.assertRaises(u.Blocked):u.read_bundle(root/"bundle")
+    def test_reparse_points(self):
+        class FakeStat:
+            st_mode=0o040755
+            st_file_attributes=0x400
+        with patch.object(Path,"lstat",return_value=FakeStat()):
+            with self.assertRaises(u.Blocked):u.sdk_tree(Path("fake-junction"))
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"root";root.mkdir()
+            outside=Path(d)/"other";outside.mkdir()
+            try:(root/"link").symlink_to(outside,target_is_directory=True)
+            except OSError:self.skipTest("symlink permissions unavailable")
+            with self.assertRaises(u.Blocked):u.sdk_tree(root)
     def test_game_identity(self):
         b=fixture();b["SDK.hpp"]=b"// AnotherGame"
         with self.assertRaises(u.Blocked):u.validate_tree(b)

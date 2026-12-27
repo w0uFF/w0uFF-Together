@@ -122,10 +122,7 @@ DumpKey=0
 ShouldAutoUnload=1
 ExecuteSDKTestScript=0
 "@|Set-Content -LiteralPath $ini -Encoding ASCII
-# Per-game configuration has priority in upstream Dumper-7; do not overwrite it.
-foreach($path in @((Join-Path $install.Root 'Dumper-7.ini'),(Join-Path (Split-Path -Parent $install.Exe) 'Dumper-7.ini'))){
-    if(Test-Path -LiteralPath $path){throw 'An existing per-game Dumper-7.ini takes priority. Move it out of the game folder before capturing.'}
-}
+# The dedicated Dumper reads only the sidecar in this session directory.
 if(!(Find-GameProcess $install.Exe)){Start-Process 'steam://run/2567870'}
 Write-Host 'Select Vanilla in the Wouff launcher. Stay at the main menu; do not join an online session.'
 $confirm=Read-Host 'Type DUMP when the game is ready'
@@ -153,9 +150,22 @@ if(!$after -or $after.Build -ne $install.Build -or (Get-FileHash -LiteralPath $i
     throw 'Steam build changed during capture; retry after update completes.'
 }
 $baseline=Get-Baseline
+function Assert-CaptureIdentity {
+    $observed=Read-Install $install.Root
+    if(!$observed -or $observed.Build -ne $install.Build -or
+       (Get-FileHash -LiteralPath $install.Exe -Algorithm SHA256).Hash -ne $beforeHash){
+        throw 'Steam build changed after the SDK capture. Do not submit; retry after Steam finishes.'
+    }
+}
+Assert-CaptureIdentity
 $output=Join-Path $session 'candidate'
 & $python @pythonArgs (Join-Path $PSScriptRoot 'sdk_update.py') prepare --old-sdk $baseline --new-sdk $sdks[0].FullName --game-exe $install.Exe --build-id $install.Build --output $output
 if($LASTEXITCODE -ne 0){throw 'SDK candidate blocked; no release changed.'}
+Assert-CaptureIdentity
+$report=Get-Content -LiteralPath (Join-Path $output 'candidate.json') -Raw|ConvertFrom-Json
+if($report.game_exe_sha256 -ne $beforeHash -or $report.steam_build -ne $install.Build){
+    throw 'Candidate provenance does not match the captured game. Do not submit.'
+}
 Write-Host "Candidate prepared: $output"
 Write-Host 'No game executable, original PAK or Steam credentials are included.'
 Write-Host 'Use the candidate bundle for the SDK candidate CI. A new game build also requires separate PAK checks.'
