@@ -11,14 +11,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Compile policy and archive entrypoints
-        shell: cmd
+        shell: powershell
         run: |
           cl /EHsc /std:c++20 /W4 /I next\overlay\src next\overlay\tests\session_master_policy_test.cpp /Fe:master_test.exe
-          if errorlevel 1 exit /b 1
-          master_test.exe
-          if errorlevel 1 exit /b 1
-          cl /EHsc /std:c++20 /W4 /I next\overlay\src next\overlay\tests\ghost_session_test.cpp /Fe:ghost_test.exe
-          if errorlevel 1 exit /b 1
-          ghost_test.exe
-          if errorlevel 1 exit /b 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\master_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cl /EHsc /std:c++20 /W4 /I next\overlay\src next\overlay\tests\ghost_session_test.cpp /Fe:ghost_test.exe /link /STACK:33554432
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\ghost_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           echo ACTIVE_SESSION_SUSPENSION_PASS
