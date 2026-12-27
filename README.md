@@ -49,7 +49,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ## Features
 
-**Dev beta: [0.9.2-beta.24](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-102).** Full-width menus with stable layouts, quick profile controls, section and master toggles, native rescue teleport tracking, a compact Discord status and a Speedrun.com link. Automated checks passed; in-game verification is still required. Public remains beta.17.
+**Dev beta: [0.9.2-beta.25](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-103).** Browse verified Speedrun.com rankings and world records for both official maps, with automatic updates. Includes beta.24 menus, profile shortcuts, section and master toggles, and native rescue tracking. Automated checks passed; in-game verification is still required. Public remains beta.17.
 
 Click any dashboard tile to open its settings. Each category shows its main controls first, with **Advanced settings** for more options. The Windows build and installer passed automated tests; in-game verification of the new timer and dashboard is pending.
 
