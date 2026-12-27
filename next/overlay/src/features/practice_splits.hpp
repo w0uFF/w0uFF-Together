@@ -305,16 +305,34 @@ inline std::optional<split_plan> read_split_plan(std::istream& in){
     normalize_corporate_split_names(p);
     return p;
 }
-// Presentation only: show milliseconds below one hour and whole seconds
-// from one hour onward. Split, PB, delta and serialized times stay precise.
+// The main clock keeps the original millisecond display. Rendering uses
+// the widest digit advance for every cell; punctuation has its own fixed
+// advance. Reserve two hour cells from the first frame, so the minute,
+// second and millisecond fields never shift when hours first appear.
 inline std::string split_main_timer_text(int64_t ms){
     if(ms<0)return "-";
     const auto h=ms/3600000,m=(ms/60000)%60,sec=(ms/1000)%60;
     std::ostringstream out;out.imbue(std::locale::classic());out<<std::setfill('0');
     if(h)out<<std::setw(2)<<h<<':';
-    out<<std::setw(2)<<m<<':'<<std::setw(2)<<sec;
-    if(!h)out<<'.'<<std::setw(3)<<ms%1000;
+    out<<std::setw(2)<<m<<':'<<std::setw(2)<<sec<<'.'<<std::setw(3)<<ms%1000;
     return out.str();
+}
+struct split_clock_cells {
+    float digit,colon,dot,scale,total_width,hidden_hours_width;
+    constexpr float advance(char c)const noexcept{return (c==':'?colon:c=='.'?dot:digit)*scale;}
+};
+constexpr split_clock_cells split_main_clock_cells(float available,float digit,float colon,float dot,std::size_t hours_digits=2) noexcept{
+    hours_digits=std::max<std::size_t>(2,hours_digits);
+    digit=std::max(1.f,digit);colon=std::max(1.f,colon);dot=std::max(1.f,dot);
+    const float full=(7.f+static_cast<float>(hours_digits))*digit+2.f*colon+dot;
+    const float scale=std::min(1.f,std::max(1.f,available)/full);
+    return {digit,colon,dot,scale,full*scale,(static_cast<float>(hours_digits)*digit+colon)*scale};
+}
+constexpr std::size_t split_main_clock_hours_digits(std::string_view text) noexcept{
+    return text.size()>10?text.size()-10:2;
+}
+constexpr float split_main_clock_start(const split_clock_cells& cells,float left,float available,bool align_right,bool has_hours) noexcept{
+    return left+(align_right?std::max(0.f,available-cells.total_width):0.f)+(has_hours?0.f:cells.hidden_hours_width);
 }
 inline std::string split_time_text(int64_t ms,bool xml=false){
     if(ms<0)return "-";
