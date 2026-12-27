@@ -84,9 +84,9 @@ Playback is limited to the matching map, game version and starting position. Off
 
 | Game mode | Button | Behavior |
 | :--- | :--- | :--- |
-| Solo / Online | **Reset Game** | Full Reset |
-| Race | **Restart Race** | Full Reset; keeps the custom race duration. |
-| Lava | **Retry** (Game Over) | Full Reset; replaces the original Retry behavior. |
+| Solo / Online | **Reset Game** | Full map reload |
+| Race | **Restart Race** | Full map reload; keeps the custom race duration. |
+| Lava | **Retry** (Game Over) | Full map reload; replaces the original Retry behavior. |
 | Local Co-op | **Reset Game** | Original game reset; unchanged. |
 
 The host starts Full Reset. The mod restores mode, character, cosmetics, teams and player identities where possible. Ghosts save according to your filter; the timer and recording start with the next run.
