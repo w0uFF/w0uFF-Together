@@ -49,6 +49,8 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ## Features
 
+**Dev beta: [0.9.2-beta.12](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-90).** New Speedrun HUD: splits above the timer, color-coded pace, Previous Segment, Sum of Best Segments and Best Possible Time. Choose Dev in the launcher to test it. Public remains beta.11.
+
 The following describes **0.9.2-beta.11**. The Ghost library now supports an optional minimum height or duration for saved recordings, favorites and automatic cleanup. Named profiles use individual JSON files. The DirectX 12 GUI uses the game's backbuffer format and caps fully opaque GUI colors at alpha 254 for AMD compatibility; AMD in-game verification is pending. See the release notes for verified checks.
 
 | Area | Features |
