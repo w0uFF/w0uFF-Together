@@ -22,7 +22,7 @@ struct cache_timing {
     std::chrono::milliseconds manual_cooldown=std::chrono::minutes(1);
     std::chrono::milliseconds spacing=std::chrono::seconds(2);
     std::chrono::milliseconds rate_pause=std::chrono::minutes(1);
-    std::chrono::milliseconds active_lifetime=std::chrono::minutes(2);
+    std::chrono::milliseconds active_lifetime=std::chrono::seconds(10);
     std::chrono::milliseconds wake=std::chrono::seconds(1);
 };
 class cache_client {
@@ -64,12 +64,21 @@ private:
             while(!stop_.load(std::memory_order_acquire)){
                 const auto now=clock::now();
                 for(auto& [key,e]:entries_){
-                    if((e.pinned||now-e.access<timing_.active_lifetime)&&outdated(e,now))queue(e,now);
+                    if(!e.pinned&&now-e.access>=timing_.active_lifetime){if(!e.running)e.queued=false;continue;}
+                    if(outdated(e,now))queue(e,now);
                 }
                 auto selected=entries_.end();
                 if(now>=global_next_){
-                    for(auto it=entries_.begin();it!=entries_.end();++it)
-                        if(it->second.queued&&(selected==entries_.end()||it->second.sequence<selected->second.sequence))selected=it;
+                    for(auto it=entries_.begin();it!=entries_.end();++it){
+                        const auto& candidate=it->second;if(!candidate.queued)continue;
+                        if(selected==entries_.end()){selected=it;continue;}
+                        const auto& current=selected->second;
+                        // The latest selected detailed filter takes precedence over
+                        // obsolete requests. Pinned WR rows use stable FIFO order.
+                        if((!candidate.pinned&&current.pinned)||
+                           (!candidate.pinned&&!current.pinned&&(candidate.access>current.access||(candidate.access==current.access&&candidate.sequence>current.sequence)))||
+                           (candidate.pinned&&current.pinned&&candidate.sequence<current.sequence))selected=it;
+                    }
                 }
                 if(selected==entries_.end()){
                     cv_.wait_for(lock,timing_.wake);continue;
@@ -128,7 +137,7 @@ public:
             if(entries_.size()>=cache_limit){
                 auto victim=entries_.end();
                 for(auto i=entries_.begin();i!=entries_.end();++i)
-                    if(!i->second.pinned&&!i->second.running&&!i->second.queued&&
+                    if(!i->second.pinned&&!i->second.running&&
                        (victim==entries_.end()||i->second.access<victim->second.access))victim=i;
                 if(victim==entries_.end())return {view_state::busy,{},failure::none};
                 entries_.erase(victim);
@@ -150,6 +159,7 @@ public:
         return out;
         }catch(...){return {view_state::unavailable,{},failure::offline};}
     }
+    std::size_t cached_entries()const noexcept{try{std::lock_guard lock(mutex_);return entries_.size();}catch(...){return 0;}}
     void shutdown() noexcept{
         stop_.store(true,std::memory_order_release);cv_.notify_all();
         if(worker_.joinable())worker_.join();
