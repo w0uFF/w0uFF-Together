@@ -366,8 +366,19 @@ if($exeFull){
   # Reuse the installed native launcher for prepared launches, including intro recovery.
   $native=Join-Path $Win64 'WouffProfileLauncher/v3/WouffSteamLauncher.exe'
   if(-not(Test-Path -LiteralPath $native -PathType Leaf)){throw 'Install the Wouff Together launcher before direct launch.'}
-  & $native '--launch-prepared' $exeFull @SteamWrappedArguments
-  if($LASTEXITCODE -ne 0){throw 'Prepared launch did not complete successfully.'}
+  function Quote-NativeArgument([string]$value){
+    $b=[Text.StringBuilder]::new();[void]$b.Append('"');$slashes=0
+    foreach($ch in $value.ToCharArray()){
+      if($ch -eq '\'){$slashes++;continue}
+      if($ch -eq '"'){[void]$b.Append('\',($slashes*2+1));[void]$b.Append('"');$slashes=0;continue}
+      [void]$b.Append('\',$slashes);$slashes=0;[void]$b.Append($ch)
+    }
+    [void]$b.Append('\',($slashes*2));[void]$b.Append('"');return $b.ToString()
+  }
+  $nativeArgs=@('--launch-prepared',(Quote-NativeArgument $exeFull))
+  foreach($arg in $SteamWrappedArguments){$nativeArgs+=Quote-NativeArgument $arg}
+  $process=Start-Process -FilePath $native -ArgumentList ($nativeArgs -join ' ') -Wait -PassThru
+  if($process.ExitCode -ne 0){throw 'Prepared launch did not complete successfully.'}
 }else{
   # Direct launcher shortcut uses the official Steam game entry.
   Start-Process 'steam://run/2567870//-dx12'
