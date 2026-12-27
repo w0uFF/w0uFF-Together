@@ -1,0 +1,133 @@
+name: Package verified Wouff Dev candidate
+on:
+  push:
+    branches: ['release/dev']
+    paths: ['.github/workflows/package-dev-candidate.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: wouff-dev-package
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.ref == 'refs/heads/release/dev'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_SHA: 9534fbcfa0f209fb5c0bcfb50f13233c29c67336
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require CI success and assemble matching installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, pathlib, shutil, subprocess, sys, time, zipfile
+          
+          def gh(*args):
+              return subprocess.check_output(["gh",*args],text=True)
+          
+          expected = os.environ["CANDIDATE_SHA"]
+          ids = {"native":"52074220530","profile":"52074220471","installer":"52074220288","livesplit":"52074220301"}
+          deadline=time.monotonic()+1200
+          while True:
+              waiting=[]
+              for name,run in ids.items():
+                  info=json.loads(gh("run","view",run,"--json","status,conclusion,headSha"))
+                  if info["headSha"]!=expected: raise SystemExit(f"{name}: wrong source commit")
+                  if info["status"]!="completed": waiting.append(name)
+                  elif info["conclusion"]!="success": raise SystemExit(f"{name}: CI failed ({info['conclusion']})")
+              if not waiting: break
+              if time.monotonic()>=deadline: raise SystemExit("CI timed out")
+              print("Waiting for:",", ".join(waiting),flush=True)
+              time.sleep(20)
+          
+          def run(*args): subprocess.run(args,check=True)
+          run("gh","run","download",ids["native"],"--name","current-sdk-windows-candidate","--dir","candidate")
+          run("gh","run","download",ids["installer"],"--name","wouff-installer-stub-v4","--dir","installer")
+          run("gh","release","download","dev-36-89","--pattern","*.pak","--dir","paks")
+          
+          def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
+          prior={
+          "ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak":"519db5c0eae456cf19394952fdce19d7b55a28163bcb8dfa8c9073a283428cd8",
+          "ChainedTogether-Race-1to4-GPT_P.pak":"db6d7a2294ecd401c8eae050cb82ef7773ff2db93d7b014a6397e93aa2776aee",
+          "JnkProd-BHop_P.pak":"159ab82369962dbcb379bc5e7e2d83b407d473d1efbf32102ecc9bd4bc04767a"}
+          kit=pathlib.Path("kit"); release=pathlib.Path("release")
+          (kit/"PakProfiles").mkdir(parents=True)
+          release.mkdir()
+          for name,hash_value in prior.items():
+              path=pathlib.Path("paks")/name
+              if digest(path)!=hash_value: raise SystemExit(f"PAK digest mismatch: {name}")
+              shutil.copyfile(path,kit/"PakProfiles"/name)
+              shutil.copyfile(path,release/name)
+          dll=pathlib.Path("candidate/d3d12.dll")
+          data=dll.read_bytes()
+          if not data.startswith(b"MZ") or b"DEV-36-90" not in data or b"0.9.2-beta.12" not in data:
+              raise SystemExit("Candidate DLL build identity mismatch")
+          shutil.copyfile(dll,kit/"d3d12.dll");shutil.copyfile(dll,release/"d3d12.dll")
+          (kit/"DLLSHA256.txt").write_text(digest(dll)+"\n",encoding="ascii")
+          source=pathlib.Path("candidate/rebuilt-source.zip")
+          with zipfile.ZipFile(source) as archive:
+              if archive.testzip() is not None: raise SystemExit("Source ZIP corrupt")
+          shutil.copyfile(source,release/source.name)
+          root=pathlib.Path("source/next/overlay")
+          for name in ["Start-Wouff-Profile.ps1","Apply-Wouff-Profile.ps1","Start-Wouff-Profile.bat","SteamProfileLauncher.cs"]:
+              shutil.copyfile(root/"profile/v4"/name,kit/name)
+          shutil.copyfile(root/"installer/v4/Install-Wouff-Together.ps1",kit/"Install-Wouff-Together.ps1")
+          exe=release/"WouffTogether-Setup-0.9.2-beta.12.exe"
+          run(sys.executable,str(root/"installer/v4/build_wouff_setup.py"),"--stub","installer/WouffSetupStub.exe","--kit",str(kit),"--out",str(exe))
+          legacy=release/"WouffTogether-Setup-DEV-36-90.exe"
+          shutil.copyfile(exe,legacy)
+          assert digest(exe)==digest(legacy)
+          (release/"SHA256SUMS.txt").write_text("".join(f"{digest(p)}  {p.name}\n" for p in sorted(release.iterdir())),encoding="ascii")
+          print("Packaged 8 assets; identical setup aliases and older PAK checksums verified.")
+          PY
+      - name: Test the actual installer payload
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe=(Resolve-Path 'release/WouffTogether-Setup-0.9.2-beta.12.exe').Path
+          $p=Start-Process -FilePath $exe -ArgumentList ('--test-payload "'+$exe+'"') -Wait -PassThru
+          if($p.ExitCode -ne 0){throw 'Installer payload test failed'}
+      - name: Publish and verify the Dev release
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,pathlib,subprocess
+          repo=os.environ["GITHUB_REPOSITORY"]
+          sha=os.environ["CANDIDATE_SHA"]
+          tag="dev-36-90"
+          root=pathlib.Path("release")
+          notes="""## Speedrun HUD
+          
+          - Split list above a larger timer; active split highlighted, with Delta and Time columns.
+          - Timer: green when ahead or no PB exists, red when behind, neutral when tied or no comparison is available yet.
+          - Previous Segment, Sum of Best Segments and Best Possible Time under the timer.
+          - Tested via portable and Windows CI; in-game layout verification required.
+          - Dev channel only. Public stays on beta.11 until approval.
+          """
+          pathlib.Path("release-notes.md").write_text(notes,encoding="utf-8")
+          files=sorted(root.iterdir())
+          if len(files)!=8: raise SystemExit(f"Unexpected asset count: {len(files)}")
+          if subprocess.run(["gh","release","view",tag,"--repo",repo],capture_output=True).returncode==0:
+              raise SystemExit("Release already exists; refusing to overwrite")
+          subprocess.run(["gh","release","create",tag,"--repo",repo,"--target",sha,"--prerelease","--title","Wouff Together 0.9.2-beta.12 (Dev)","--notes-file","release-notes.md",*[str(p) for p in files]],check=True)
+          r=json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/releases/tags/{tag}"],text=True))
+          assets={a["name"]:a for a in r["assets"]}
+          assert r["prerelease"] and not r["draft"] and r["target_commitish"]==sha and set(assets)=={p.name for p in files}
+          for p in files:
+              assert assets[p.name]["size"]==p.stat().st_size
+              assert assets[p.name]["digest"]=="sha256:"+hashlib.sha256(p.read_bytes()).hexdigest(),p.name
+          print("Dev prerelease verified, 8 exact assets; Public not modified.")
+          PY
