@@ -1,0 +1,28 @@
+#include "features/session_section_policy.hpp"
+#include "features/feature_registry.hpp"
+#include <cassert>
+using namespace wouff;
+int main(){
+    using S=session_section;using F=feature_id;
+    for(unsigned i=0;i<static_cast<unsigned>(S::count);++i)assert(session_sections::enabled(static_cast<S>(i)));
+    feature_registry::set(F::fly_mode,true);feature_registry::set(F::teleport,false);feature_registry::set(F::native_race_unlock,true);
+    session_sections::set_enabled(S::training,false);
+    assert(!feature_registry::enabled(F::fly_mode)&&feature_registry::configured(F::fly_mode));
+    assert(!feature_registry::configured(F::teleport));
+    assert(feature_registry::enabled(F::native_race_unlock));
+    session_sections::set_enabled(S::training,true);
+    assert(feature_registry::enabled(F::fly_mode)&&!feature_registry::enabled(F::teleport));
+    session_sections::set_enabled(S::race,false);
+    assert(!feature_registry::enabled(F::native_race_unlock)&&feature_registry::configured(F::native_race_unlock));
+    assert(feature_registry::enabled(F::fly_mode));
+    session_sections::set_enabled(S::hud,false);
+    assert(session_sections::enabled(S::speedrun)&&session_sections::enabled(S::ghosts));
+    assert(!section_effective(true,true,false)); // global master off
+    assert(!section_effective(true,false,true));
+    assert(!section_effective(false,true,true));
+    assert(section_effective(true,true,true));
+    assert(!section_can_resume(false,false)); // no blind enabling of assists
+    assert(section_can_resume(false,true)&&section_can_resume(true,false));
+    assert(section_restart_remaining(true,false,false)&&section_restart_remaining(false,true,false)&&section_restart_remaining(false,false,true));
+    assert(!section_restart_remaining(false,false,false));
+}
