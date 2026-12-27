@@ -61,6 +61,7 @@ struct reset_job {
 };
 static reset_job job;
 int behavior() noexcept{return g_behavior.load(std::memory_order_relaxed);}
+bool busy() noexcept{return g_phase.load(std::memory_order_acquire)!=0;}
 void set_behavior(int n) noexcept{if(wouff::valid_full_reset_behavior(n))g_behavior.store(static_cast<int>(wouff::normalize_full_reset_behavior(n)));}
 static bool is_host(UWorld* world,AGS_Game_C* game,APlayerController* pc){
     return world&&game&&pc&&world->GameState==game&&world->AuthorityGameMode&&
