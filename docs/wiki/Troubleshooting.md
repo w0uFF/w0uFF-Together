@@ -14,7 +14,7 @@
 | Timer differs from real-world time | IGT follows the game clock. The final RTA includes time spent Alt-Tabbed, if the native start was observed. |
 | LiveSplit PBs are blank after import | RTA-only data is not used as IGT history. Use a Game Time `.lss` file or set a fresh IGT comparison. |
 | AutoSplit misses a checkpoint or the finish | Choose the correct map and match automatic gates on import. Split manually if a gate is unmapped or the experimental finish trigger fails. |
-| Reset behavior is unexpected | Check **Training → Full map reload**. Remove an old standalone Full Reset PAK, and keep Race/B-Hop components independent. Local Co-op uses the original game reset. |
+| Reset behavior is unexpected | Check [Full map reload](HUD-Profiles-and-Discord.md#full-map-reload) under **Settings** (Dev beta.18 onward) or **Training** (Public beta.17). Remove an old standalone Full Reset PAK, and keep Race/B-Hop components independent. Local Co-op uses the original game reset. |
 | HUD missing from OBS | Enable **Capture third-party overlays (such as Steam)** in Game Capture. |
 | Need to play unmodified | Select **Vanilla (all off)** in the launcher. Settings and saved recordings are preserved. |
 

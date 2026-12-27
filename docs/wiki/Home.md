@@ -18,11 +18,11 @@ This guide covers **Public 0.9.2-beta.17**. The Dev channel can contain experime
 | Guide | What it covers |
 | --- | --- |
 | [Installation and Updates](Installation-and-Updates.md) | Setup, launcher, components, Public and Dev channels |
-| [Training and Flight](Training-and-Flight.md) | Checkpoints, Fly, Free Camera and full map reload |
+| [Training and Flight](Training-and-Flight.md) | Checkpoints, Fly and Free Camera |
 | [Race and B-Hop](Race-and-B-Hop.md) | Race modes, countdown, height map and movement profiles |
 | [Ghosts](Ghosts.md) | Record, play, share and manage your runs |
 | [Speedrun and LiveSplit](Speedrun-and-LiveSplit.md) | IGT, RTA, splits, PBs, import and export |
-| [HUD, Profiles and Discord](HUD-Profiles-and-Discord.md) | Overlays, saved settings and Rich Presence |
+| [HUD and Settings](HUD-Profiles-and-Discord.md) | Overlays, full map reload, profiles and Discord |
 | [Troubleshooting](Troubleshooting.md) | Fix common issues and report bugs |
 
 > Use modified gameplay in solo or consensual private practice. Check the rules of your speedrun category before submitting a leaderboard run.

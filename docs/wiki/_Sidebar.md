@@ -6,7 +6,7 @@
 - [Race and B-Hop](Race-and-B-Hop.md)
 - [Ghosts](Ghosts.md)
 - [Speedrun and LiveSplit](Speedrun-and-LiveSplit.md)
-- [HUD, Profiles and Discord](HUD-Profiles-and-Discord.md)
+- [HUD and Settings](HUD-Profiles-and-Discord.md)
 - [Troubleshooting](Troubleshooting.md)
 
 **Project**

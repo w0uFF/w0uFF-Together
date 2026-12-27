@@ -1,4 +1,4 @@
-# HUD, Profiles and Discord
+# HUD and Settings
 
 [← Home](Home.md)
 
@@ -17,9 +17,22 @@ Open the mod menu and drag a visible overlay to reposition it. Positions are sav
 
 For OBS, open **Game Capture** properties and enable **Capture third-party overlays (such as Steam)** if the HUD is missing from your recording.
 
+## Full map reload
+
+Open **Settings → Full map reload** (Dev beta.18 onward) or **Training → Full map reload** (Public beta.17). Choose full map reload or the original game reset. The host can reload either official map, resetting obstacles and returning players to character selection. Press **Play** again to begin a fresh run.
+
+| Mode | Button | Result with full map reload |
+| --- | --- | --- |
+| Solo / Online | Reset Game | Full map reload |
+| Race | Restart Race | Full map reload; keeps custom duration |
+| Lava | Retry (Game Over) | Full map reload |
+| Local Co-op | Reset Game | Original game reset, unchanged |
+
+Mode, characters, cosmetics, teams and player identities are restored where possible. Ghosts save according to their recording filter, and the timer starts with the next run. Do not mix the native reset implementation with the old standalone Full Reset PAK.
+
 ## Named profiles
 
-Open **Profiles** to create, load or save a named configuration. Profiles store custom hotkeys, overlay positions, Ghost preferences and selections, and Detailed Physics capture preferences.
+Open **Settings** (Dev beta.18 onward) or **Profiles** (Public beta.17) to create, load or save a named configuration. Profiles store custom hotkeys, overlay positions, Ghost preferences and selections, and Detailed Physics capture preferences.
 
 **Open profiles folder** opens the local folder containing readable JSON configuration files:
 
@@ -33,10 +46,8 @@ The default configuration records ghosts; ghost playback and gameplay-assist mod
 
 ## Discord Rich Presence
 
-Enabled by default. Turn it off under **Profiles → Discord Rich Presence → Share live run activity on Discord**. It shows the map, game mode, player count, current height, peak height, run time and FLYING status through the local Discord client. Previously disabled settings stay off.
+Enabled by default. To turn it off, open **Settings → Discord Rich Presence → Enable Rich Presence** (Dev beta.18 onward) or **Profiles → Discord Rich Presence → Share live run activity on Discord** (Public beta.17). It shows the map, game mode, player count, current height, peak height, run time and FLYING status through the local Discord client. Previously disabled settings stay off.
 
 No extra account login is required. Player names are not included.
-
-**Dev beta.18:** the **Profiles** tile has become **Settings**, with profiles, Discord Rich Presence and full map reload in one place. Public beta.17 uses **Profiles** and places full map reload under Training.
 
 [Next: Troubleshooting →](Troubleshooting.md)

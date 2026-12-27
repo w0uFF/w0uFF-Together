@@ -57,4 +57,4 @@ Import `.lss` files through **Import LiveSplit (.lss)**. Only Game Time values a
 
 **Clear timing history** offers Hell To Heaven, The Corporate Ladder or both. It requires confirmation and backs up the old plan. Routes, checkpoints and linked `.lss` files stay intact.
 
-[Next: HUD, Profiles and Discord →](HUD-Profiles-and-Discord.md)
+[Next: HUD and Settings →](HUD-Profiles-and-Discord.md)

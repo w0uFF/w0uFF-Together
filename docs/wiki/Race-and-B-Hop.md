@@ -13,7 +13,7 @@ Select Race in the game's **Host a Game** or **Training mode (solo)** screen.
 3. Set the duration before the race starts. Changes in a running race apply to the next lobby.
 4. Enable **Height minimap** under **Race HUD** to compare each player's current height during the race.
 
-Only the eligible local/private host can change the countdown. The custom duration is preserved by **Restart Race** when full map reload is enabled. See [Training and Flight](Training-and-Flight.md#full-map-reload).
+Only the eligible local/private host can change the countdown. The custom duration is preserved by **Restart Race** when full map reload is enabled. See [Full map reload](HUD-Profiles-and-Discord.md#full-map-reload).
 
 ## B-Hop profiles
 
