@@ -23,6 +23,13 @@ inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorit
     return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
 }
 struct studio_grid {int columns=1;float card_width=1.f;};
+struct studio_content_region {float width,offset;};
+inline constexpr studio_content_region make_studio_content_region(float available) noexcept {
+    available=std::max(1.f,available);
+    constexpr float max_readable_width=1280.f;
+    const float width=std::min(max_readable_width,available);
+    return {width,(available-width)*.5f};
+}
 inline studio_grid make_studio_grid(float width,float gap=14.f){
     width=std::max(1.f,width);gap=std::max(0.f,gap);
     constexpr float min_card=245.f;
