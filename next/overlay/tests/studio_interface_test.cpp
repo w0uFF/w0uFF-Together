@@ -28,6 +28,22 @@ int main(){
         assert(toggle.inline_label==(width>=183.f));
         if(toggle.inline_label)assert(toggle.label_width+12.f==toggle.button_offset);
     }
+    for(const float width:{90.f,140.f,160.f,245.f,320.f,480.f}){
+        const auto horizontal=studio_tile_horizontal(width);
+        assert(horizontal.content_width+2.f*horizontal.padding<=width+.01f);
+        assert(horizontal.badge_x+horizontal.badge_available+horizontal.padding<=width+.01f);
+        assert(horizontal.badge_wrap+2.f*horizontal.badge_padding<=horizontal.badge_available+.01f);
+        assert(horizontal.footer_wrap<=horizontal.content_width);
+        assert((horizontal.badge_y==14.f)==(horizontal.content_width>=130.f));
+        const auto normal=studio_tile_vertical(horizontal,18.f,21.f,36.f,36.f,18.f);
+        const auto wrapped=studio_tile_vertical(horizontal,54.f,42.f,90.f,72.f,36.f);
+        assert(normal.height>=240.f&&wrapped.height>normal.height);
+        assert(wrapped.title_y>=horizontal.badge_y+wrapped.badge_height);
+        assert(wrapped.description_y>=wrapped.title_y+42.f);
+        assert(wrapped.value_y>=wrapped.description_y+90.f);
+        assert(wrapped.footer_y>=wrapped.value_y+72.f);
+        assert(wrapped.height>=wrapped.footer_y+36.f+12.f+13.f);
+    }
     const auto tiny_toggle=make_studio_toggle_row(40.f);
     assert(!tiny_toggle.inline_label&&tiny_toggle.button_width==40.f&&tiny_toggle.button_offset==0.f);
     assert(ghost_library_inline(0)&&ghost_library_inline(5)&&!ghost_library_inline(6)&&!ghost_library_inline(1000));

@@ -19,6 +19,7 @@
 #include "features/ghost_library_policy.hpp"
 #include "features/ghost_trash_policy.hpp"
 #include <chrono>
+#include <limits>
 #include "features/frame_metrics.hpp"
 #include "features/input_overlay_sample.hpp"
 #include "features/hud_snapshot_mailbox.hpp"
@@ -442,6 +443,7 @@ namespace big
     }
 
     static std::atomic_bool g_freecam_request{false};
+    static std::atomic_int g_freecam_request_status{0}; // idle, queued, native toggle sent, unavailable (-1)
     static std::atomic_uint64_t g_tick_calls{0};
     static std::atomic_uint64_t g_snapshot_faults{0};
     static std::atomic_uint64_t g_resolver_faults{0};
@@ -3037,19 +3039,21 @@ static void snapshot_body()
             }
 
 			// ---- 写请求：自由视角 ----
-			static bool s_freecam_on = false;
 			if (g_freecam_request.exchange(false))
 			{
+                // Fail closed until the native command is actually invoked.
+                g_freecam_request_status.store(-1);
 				if (g_player_controller && wouff::feature_registry::enabled(wouff::feature_id::free_camera))
 				{
 					if (!g_player_controller->CheatManager)
 					{
 						g_player_controller->CheatManager = (SDK::UCheatManager*)(SDK::UGameplayStatics::SpawnObject(SDK::UCheatManager::StaticClass(), g_player_controller));
 					}
-					g_player_controller->CheatManager->ToggleDebugCamera();
-				    s_freecam_on = !s_freecam_on;
+                    if(g_player_controller->CheatManager){
+                        g_player_controller->CheatManager->ToggleDebugCamera();
+                        g_freecam_request_status.store(2);
+                    }
 				}
-
 			}
 
             // BP_Character::SetFlyMode is authority-only and replicates the FlyMode flag.
@@ -4378,8 +4382,11 @@ static void snapshot_body()
         ImGui::PopStyleVar();
     }
     static void studio_heading(const char* title){
-        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),25.f,ImGui::GetCursorScreenPos(),IM_COL32(232,236,248,255),title);
-        ImGui::Dummy({1.f,30.f});
+        auto* font=ImGui::GetFont();
+        const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const auto measured=font->CalcTextSizeA(25.f,std::numeric_limits<float>::max(),width,title,nullptr);
+        ImGui::GetWindowDrawList()->AddText(font,25.f,ImGui::GetCursorScreenPos(),IM_COL32(232,236,248,255),title,nullptr,width);
+        ImGui::Dummy({std::min(width,measured.x),std::max(30.f,measured.y+5.f)});
     }
     // Compact status control. The stable ID does not change with the ON/OFF label.
     static bool studio_toggle(const char* label,bool value){
@@ -6018,7 +6025,21 @@ static void snapshot_body()
     }
     static bool draw_studio_tile(wouff::studio_page page,const char* status,const char* description,
         const std::string& value,const char* action,float width,ImVec4 accent,bool primary=false){
-        constexpr float height=240.f;
+        width=std::max(1.f,width);
+        const auto horizontal=wouff::studio_tile_horizontal(width);
+        auto* font=ImGui::GetFont();
+        const float font_size=ImGui::GetFontSize();
+        const auto measure=[&](const char* text,float size,float wrap){
+            return font->CalcTextSizeA(size,std::numeric_limits<float>::max(),wrap,text,nullptr);
+        };
+        std::string title=studio_page_name(page);
+        for(char& c:title)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
+        const auto badge_size=measure(status,font_size,horizontal.badge_wrap);
+        const auto title_size=measure(title.c_str(),21.f,horizontal.content_width);
+        const auto description_size=measure(description,font_size,horizontal.content_width);
+        const auto value_size=measure(value.c_str(),font_size,horizontal.content_width);
+        const auto action_size=measure(action,font_size,horizontal.footer_wrap);
+        const auto vertical=wouff::studio_tile_vertical(horizontal,badge_size.y,title_size.y,description_size.y,value_size.y,action_size.y);
         const ImVec4 normal(.098f,.110f,.155f,1.f),hover(.15f,.16f,.23f,1.f),held(.19f,.17f,.29f,1.f);
         ImGui::PushID(static_cast<int>(page));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,7.f);
@@ -6028,8 +6049,8 @@ static void snapshot_body()
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,held);
         ImGui::PushStyleColor(ImGuiCol_Border,ImVec4(.23f,.25f,.31f,1.f));
         // A single real button owns the whole tile, including the visual footer.
-        // The text and icons below are paint only: no overlapping hit targets.
-        const bool clicked=ImGui::Button("##dashboard_tile",{width,height});
+        // Paint text from the same measured wrap widths used to size the tile.
+        const bool clicked=ImGui::Button("##dashboard_tile",{width,vertical.height});
         const bool hovered=ImGui::IsItemHovered();
         const bool active=ImGui::IsItemActive();
         const bool focused=ImGui::IsItemFocused();
@@ -6043,31 +6064,23 @@ static void snapshot_body()
         draw->PushClipRect(p,q,true);
         if(hovered||focused)draw->AddRect({p.x+1,p.y+1},{q.x-1,q.y-1},col,7.f,0,1.8f);
         draw->AddRectFilled({p.x+1,p.y+8},{p.x+4.f,q.y-8},col,2.f);
-        draw_studio_icon(draw,page,{p.x+15,p.y+14},col,background);
-        const float badge_width=std::min(width-67.f,ImGui::CalcTextSize(status).x+14.f);
-        if(badge_width>0){
-            draw->AddRectFilled({p.x+55,p.y+14},{p.x+55+badge_width,p.y+39},IM_COL32(42,46,62,255),5.f);
-            draw->PushClipRect({p.x+61,p.y+14},{p.x+55+badge_width-3.f,p.y+39},true);
-            draw->AddText({p.x+61,p.y+19},col,status);
-            draw->PopClipRect();
-        }
-        std::string title=studio_page_name(page);
-        for(char& c:title)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
-        draw->AddText(ImGui::GetFont(),21.f,{p.x+15,p.y+57},IM_COL32(230,235,245,255),title.c_str());
-        const float wrap=std::max(1.f,width-30.f);
-        draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),{p.x+15,p.y+84},
-            ImGui::GetColorU32(ImGuiCol_TextDisabled),description,nullptr,wrap);
-        draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),{p.x+15,p.y+135},
-            ImGui::GetColorU32(ImGuiCol_Text),value.c_str(),nullptr,wrap);
-        const ImVec2 a{p.x+15,q.y-43.f},b{q.x-15,q.y-13.f};
+        draw_studio_icon(draw,page,{p.x+horizontal.padding,p.y+14},col,background);
+        const float badge_width=std::min(horizontal.badge_available,badge_size.x+2.f*horizontal.badge_padding);
+        const ImVec2 badge_min{p.x+horizontal.badge_x,p.y+horizontal.badge_y};
+        const ImVec2 badge_max{badge_min.x+badge_width,badge_min.y+vertical.badge_height};
+        draw->AddRectFilled(badge_min,badge_max,IM_COL32(42,46,62,255),5.f);
+        draw->AddText(font,font_size,{badge_min.x+horizontal.badge_padding,badge_min.y+5.f},col,status,nullptr,horizontal.badge_wrap);
+        draw->AddText(font,21.f,{p.x+horizontal.padding,p.y+vertical.title_y},IM_COL32(230,235,245,255),title.c_str(),nullptr,horizontal.content_width);
+        draw->AddText(font,font_size,{p.x+horizontal.padding,p.y+vertical.description_y},
+            ImGui::GetColorU32(ImGuiCol_TextDisabled),description,nullptr,horizontal.content_width);
+        draw->AddText(font,font_size,{p.x+horizontal.padding,p.y+vertical.value_y},
+            ImGui::GetColorU32(ImGuiCol_Text),value.c_str(),nullptr,horizontal.content_width);
+        const ImVec2 footer_min{p.x+horizontal.padding,p.y+vertical.footer_y},footer_max{q.x-horizontal.padding,q.y-13.f};
         const auto footer=ImGui::ColorConvertFloat4ToU32(hovered?ImVec4(.48f,.37f,.76f,1.f):
             primary?ImVec4(.40f,.31f,.66f,1.f):ImVec4(.28f,.19f,.45f,1.f));
-        draw->AddRectFilled(a,b,footer,6.f);
-        const auto label_size=ImGui::CalcTextSize(action);
-        draw->PushClipRect(a,b,true);
-        draw->AddText({a.x+std::max(0.f,(b.x-a.x-label_size.x)*.5f),
-            a.y+(b.y-a.y-label_size.y)*.5f},ImGui::GetColorU32(ImGuiCol_Text),action);
-        draw->PopClipRect();
+        draw->AddRectFilled(footer_min,footer_max,footer,6.f);
+        draw->AddText(font,font_size,{footer_min.x+std::max(0.f,(footer_max.x-footer_min.x-action_size.x)*.5f),
+            footer_min.y+(footer_max.y-footer_min.y-action_size.y)*.5f},ImGui::GetColorU32(ImGuiCol_Text),action,nullptr,horizontal.footer_wrap);
         draw->PopClipRect();
         ImGui::PopID();
         return clicked;
@@ -6129,13 +6142,15 @@ static void snapshot_body()
         const ImVec4 purple(.72f,.55f,1.f,1.f),amber(.96f,.75f,.39f,1.f),green(.43f,.88f,.67f,1.f),cyan(.47f,.79f,.95f,1.f);
         const bool fly=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
         const bool tp=wouff::feature_registry::enabled(wouff::feature_id::teleport);
-        tile(P::training,fly||tp?"Enabled":"Off","Fly, teleport, checkpoints",
+        const bool free_camera=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
+        tile(P::training,fly||tp||free_camera?"Enabled":"Off","Fly, teleport, checkpoints",
             "Fly speed: "+std::to_string(static_cast<int>(g_fly_speed.load()))+" cm/s","Configure",purple,true);
         tile(P::race,valid&&snapshot.race_countdown_editable?"Host controls":"Host only","Race duration and height map",studio_race_duration(),"Race settings",amber);
-        tile(P::ghosts,g_ghost_auto_record_enabled.load()?"Record ON":"Record OFF","Record, play and manage runs","Current playback limit: "+std::to_string(g_ghost_playback_limit.load()),"My ghosts",green,true);
+        const bool record=g_ghost_auto_record_enabled.load(),play=g_ghost_auto_play_enabled.load();
+        tile(P::ghosts,record?(play?"Record & Play":"Record"):play?"Play":"Off","Record, play and manage runs","Current playback limit: "+std::to_string(g_ghost_playback_limit.load()),"My ghosts",green,true);
         tile(P::speedrun,g_speedrun_enabled.load()?"Enabled":"Off","Timer, splits and personal best",
             !g_speedrun_enabled.load()?"Timer OFF":g_speedrun_splits_enabled.load()?(g_speedrun_autosplit_enabled.load()?"AutoSplit ON":"AutoSplit OFF"):"Splits OFF","Configure",cyan);
-        const auto hud_status=std::to_string(studio_hud_count())+" active";
+        const auto hud_status=std::to_string(studio_hud_count())+" enabled";
         std::string hud_detail;
         const auto add_hud=[&](bool enabled,const char* name){if(enabled){if(!hud_detail.empty())hud_detail+=" / ";hud_detail+=name;}};
         add_hud(g_speedrun_enabled.load(),"Timer");add_hud(g_input_overlay_requested.load(),"Input");add_hud(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),"Coordinates");add_hud(g_race_height_enabled.load(),"Height");add_hud(g_ghost_race_cards.load(),"Ghost cards");add_hud(g_ghost_height_hud.load(),"Ghost status");
@@ -6422,8 +6437,12 @@ static void snapshot_body()
             if (true)
             {
                 const auto display=ImGui::GetIO().DisplaySize;
-                ImGui::SetNextWindowSize(ImVec2(std::min(1180.f,std::max(480.f,display.x-40.f)),
-                    std::min(760.f,std::max(380.f,display.y-40.f))), ImGuiCond_FirstUseEver);
+                // Respect the actual viewport even on a small display; the
+                // minimum never exceeds it, and layout wraps instead of clipping.
+                const ImVec2 available{std::max(1.f,display.x-20.f),std::max(1.f,display.y-20.f)};
+                ImGui::SetNextWindowSizeConstraints({std::min(340.f,available.x),std::min(240.f,available.y)},available);
+                ImGui::SetNextWindowSize(ImVec2(std::min(1180.f,std::max(1.f,display.x-40.f)),
+                    std::min(760.f,std::max(1.f,display.y-40.f))), ImGuiCond_FirstUseEver);
                 if (ImGui::Begin("w0uFF Together  |  Practice Studio##wouff_main", nullptr, ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse))
                 {
                     static wouff::studio_navigation studio;
@@ -6615,41 +6634,26 @@ static void snapshot_body()
                         ImGui::TextWrapped("Enabled by default. Shares map, mode, player count, height, run peak, time and training status through the local Discord client. Turn off here if you hide the game in Discord. No names, account IDs or lobby details.");
                         ImGui::SeparatorText("Startup launcher");
                         draw_show_launcher_setting();
-                        ImGui::SeparatorText("Modules");
-                        for (const auto& feature : wouff::features)
-                        {
-                            // Dedicated tabs own their module activation; do not duplicate controls here.
-                            if(feature.id==wouff::feature_id::fly_mode ||
-                               feature.id==wouff::feature_id::free_camera ||
-                               feature.id==wouff::feature_id::teleport ||
-                               feature.id==wouff::feature_id::hitbox_debug ||
-                               feature.id==wouff::feature_id::coordinates_hud ||
-                               feature.id==wouff::feature_id::native_race_unlock) continue;
-                            ImGui::PushID(feature.key);
-                            bool active = wouff::feature_registry::enabled(feature.id);
-                            if (ImGui::Checkbox(feature.title, &active))
-                            {
-                                wouff::feature_registry::set(feature.id, active);
-                                if (!active && feature.id == wouff::feature_id::fly_mode)
-                                    g_wouff_fly_mode_state.store(false);
-                                save_feature_pref(feature.key, active);
-                            }
-                            ImGui::TextDisabled("%s", feature.description);
-                            ImGui::PopID();
-                        }
+                        // Wrap diagnostic readouts and acknowledge clipboard commands.
+                        const auto disabled_wrap=[](const char* format,auto... args){
+                            ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                            ImGui::TextWrapped(format,args...);
+                            ImGui::PopStyleColor();
+                        };
+                        static int diagnostic_copied=0;
                         ImGui::SeparatorText("Frame pacing diagnostics");
-                        const auto perf_row=[](const char* title,const wouff::perf_metrics& m){
-                            if(!m.count.load()){ImGui::TextDisabled("%s: collecting...",title);return;}
-                            ImGui::Text("%s: mean %.2f ms | p95 %.2f | p99 %.2f | peak %.2f",
+                        const auto perf_row=[&](const char* title,const wouff::perf_metrics& m){
+                            if(!m.count.load()){disabled_wrap("%s: collecting...",title);return;}
+                            ImGui::TextWrapped("%s: mean %.2f ms | p95 %.2f | p99 %.2f | peak %.2f",
                                 title,m.mean_us.load()/1000.,m.p95_us.load()/1000.,m.p99_us.load()/1000.,m.max_us.load()/1000.);
                         };
                         perf_row("Present interval",wouff::present_perf);perf_row("HUD CPU",wouff::overlay_perf);perf_row("Game snapshot CPU",wouff::snapshot_perf);
-                        ImGui::TextDisabled("Skipped stale reads: %llu | GPU busy: %llu | Empty HUD: %llu | Nested Present: %llu",
+                        disabled_wrap("Skipped stale reads: %llu | GPU busy: %llu | Empty HUD: %llu | Nested Present: %llu",
                             static_cast<unsigned long long>(wouff::stale_snapshot_reads.load()),
                             static_cast<unsigned long long>(wouff::busy_overlay_frames.load()),
                             static_cast<unsigned long long>(wouff::empty_overlay_frames.load()),
                             static_cast<unsigned long long>(wouff::nested_present_calls.load()));
-                        ImGui::TextDisabled("Input sample age: %llu ms | stale frames: %llu | mailbox misses: %llu",
+                        disabled_wrap("Input sample age: %llu ms | stale frames: %llu | mailbox misses: %llu",
                             static_cast<unsigned long long>(g_input_sample_age.load()),
                             static_cast<unsigned long long>(g_input_stale_frames.load()),
                             static_cast<unsigned long long>(g_input_mailbox_misses.load()));
@@ -6663,9 +6667,10 @@ static void snapshot_body()
                                 static_cast<unsigned long long>(wouff::empty_overlay_frames.load()),static_cast<unsigned long long>(wouff::nested_present_calls.load()),
                                 static_cast<unsigned long long>(g_input_sample_age.load()),static_cast<unsigned long long>(g_input_stale_frames.load()),
                                 static_cast<unsigned long long>(g_input_mailbox_misses.load()));
-                            ImGui::SetClipboardText(report);
+                            ImGui::SetClipboardText(report);diagnostic_copied=1;
                         }
-                        ImGui::TextDisabled("Last 144 samples. CPU timings exclude GPU execution.");
+                        if(diagnostic_copied==1)disabled_wrap("Frame pacing copy requested.");
+                        disabled_wrap("Last 144 samples. CPU timings exclude GPU execution.");
                         ImGui::SeparatorText("Runtime diagnostics");
                         DWORD console_pids[2]{};
                         const HWND diagnostic_console=::GetConsoleWindow();
@@ -6675,87 +6680,87 @@ static void snapshot_body()
                         }
                         if(ImGui::Button("Copy log file path")){
                             const auto path=g_file_manager.get_project_file("./LogOutput.log").get_path().string();
-                            ImGui::SetClipboardText(path.c_str());
+                            ImGui::SetClipboardText(path.c_str());diagnostic_copied=2;
                         }
 
-                        static bool copied_build_report=false;
+                        if(diagnostic_copied==2)disabled_wrap("Log path copy requested.");
                         if(ImGui::Button("Copy loaded build diagnostics")){
                             const auto report=build_support_report(s_snap,s_snap_valid);
-                            ImGui::SetClipboardText(report.c_str());copied_build_report=true;
+                            ImGui::SetClipboardText(report.c_str());diagnostic_copied=3;
                         }
-                        if(copied_build_report)ImGui::TextDisabled("Copied local DLL path/hash and diagnostic counts.");
-                        ImGui::TextDisabled("Copy only when you want to share these local details.");
+                        if(diagnostic_copied==3)disabled_wrap("Build diagnostics copy requested.");
+                        disabled_wrap("Copy only when you want to share these local details.");
                         if(ImGui::TreeNode("Local chain state (read-only)")){
                             const auto& chain=s_snap.chain;
-                            if(!s_snap_valid||!chain.available)ImGui::TextDisabled("No local gameplay chain snapshot.");
+                            if(!s_snap_valid||!chain.available)disabled_wrap("No local gameplay chain snapshot.");
                             else{
-                                ImGui::Text("Authority (local / game): %s / %s",chain.local_authority?"yes":"no",chain.game_authority?"yes":"no");
-                                ImGui::Text("Flags: game attached %s | pawn Chained %s",chain.game_attached_flag?"yes":"no",chain.pawn_chained_flag?"yes":"no");
-                                auto row=[](const char* name,const wouff::chain_reference_counts& counts){
-                                    if(counts.valid)ImGui::Text("%s: %d refs | %d null | %d repeated | %d self",name,counts.count,counts.nulls,counts.duplicates,counts.self_refs);
-                                    else ImGui::TextDisabled("%s: unavailable / out of bounds",name);
+                                ImGui::TextWrapped("Authority (local / game): %s / %s",chain.local_authority?"yes":"no",chain.game_authority?"yes":"no");
+                                ImGui::TextWrapped("Flags: game attached %s | pawn Chained %s",chain.game_attached_flag?"yes":"no",chain.pawn_chained_flag?"yes":"no");
+                                auto row=[&](const char* name,const wouff::chain_reference_counts& counts){
+                                    if(counts.valid)ImGui::TextWrapped("%s: %d refs | %d null | %d repeated | %d self",name,counts.count,counts.nulls,counts.duplicates,counts.self_refs);
+                                    else disabled_wrap("%s: unavailable / out of bounds",name);
                                 };
                                 row("Initial attached",chain.initial);row("Replicated attached",chain.replicated);
                                 row("Connected chain",chain.connected);
-                                ImGui::Text("Chain locations: %d",chain.replicated_locations);
-                                ImGui::TextDisabled("Reference counts and flags are not physical constraint validation.");
+                                ImGui::TextWrapped("Chain locations: %d",chain.replicated_locations);
+                                disabled_wrap("Reference counts and flags are not physical constraint validation.");
                             }
                             ImGui::TreePop();
                         }
 
-                        ImGui::Text("Unreal tick callbacks: %llu", static_cast<unsigned long long>(tick_calls));
-                        ImGui::Text("Snapshot read failures: %llu", static_cast<unsigned long long>(g_snapshot_faults.load(std::memory_order_relaxed)));
-                        ImGui::Text("Local resolver exceptions: %llu", static_cast<unsigned long long>(g_resolver_faults.load(std::memory_order_relaxed)));
+                        ImGui::TextWrapped("Unreal tick callbacks: %llu", static_cast<unsigned long long>(tick_calls));
+                        ImGui::TextWrapped("Snapshot read failures: %llu", static_cast<unsigned long long>(g_snapshot_faults.load(std::memory_order_relaxed)));
+                        ImGui::TextWrapped("Local resolver exceptions: %llu", static_cast<unsigned long long>(g_resolver_faults.load(std::memory_order_relaxed)));
                         // All counters are read on the render thread through atomics.
-                        ImGui::TextDisabled("Controller route failures (total / last SEH code)");
+                        disabled_wrap("Controller route failures (total / last SEH code)");
                         static const char* controller_names[] = {"LocalPlayers", "GameplayStatics", "LocalActor"};
                         for (int route = 0; route < 3; ++route)
-                            ImGui::Text("C%d %s: %llu / 0x%08lX",
+                            ImGui::TextWrapped("C%d %s: %llu / 0x%08lX",
                                 route + 1, controller_names[route],
                                 static_cast<unsigned long long>(g_controller_route_faults[route].load(std::memory_order_relaxed)),
                                 g_controller_route_codes[route].load(std::memory_order_relaxed));
-                        ImGui::TextDisabled("Pawn route failures (total / last SEH code)");
+                        disabled_wrap("Pawn route failures (total / last SEH code)");
                         static const char* pawn_names[] = {"Pawn", "K2_GetPawn", "GetPlayerPawn", "GetPlayerCharacter", "LocalActor"};
                         for (int route = 0; route < 5; ++route)
-                            ImGui::Text("P%d %s: %llu / 0x%08lX",
+                            ImGui::TextWrapped("P%d %s: %llu / 0x%08lX",
                                 route + 1, pawn_names[route],
                                 static_cast<unsigned long long>(g_pawn_route_faults[route].load(std::memory_order_relaxed)),
                                 g_pawn_route_codes[route].load(std::memory_order_relaxed));
 
-                        ImGui::TextDisabled("Native Solo Race options added: %u | Settings flags repaired: %u | faults: %u",
+                        disabled_wrap("Native Solo Race options added: %u | Settings flags repaired: %u | faults: %u",
                             g_solo_race_option_count.load(),g_native_menu_flag_repairs.load(),g_native_menu_faults.load());
-                        ImGui::Text("World / persistent level: %s / %s", s_snap.world_valid ? "FOUND" : "NOT FOUND", s_snap.level_valid ? "FOUND" : "NOT FOUND");
-                        ImGui::Text("World source: %s", g_world_acquisition_path.load(std::memory_order_relaxed) == 1
+                        ImGui::TextWrapped("World / persistent level: %s / %s", s_snap.world_valid ? "FOUND" : "NOT FOUND", s_snap.level_valid ? "FOUND" : "NOT FOUND");
+                        ImGui::TextWrapped("World source: %s", g_world_acquisition_path.load(std::memory_order_relaxed) == 1
                             ? "Current SDK GWorld" : "no validated world");
 
-                        ImGui::Text("Current GObjects count: %d", g_reference_object_count.load(std::memory_order_relaxed));
-                        ImGui::Text("Reference GObjects probe exceptions: %llu",
+                        ImGui::TextWrapped("Current GObjects count: %d", g_reference_object_count.load(std::memory_order_relaxed));
+                        ImGui::TextWrapped("Reference GObjects probe exceptions: %llu",
                             static_cast<unsigned long long>(g_reference_object_probe_faults.load(std::memory_order_relaxed)));
-                        ImGui::Text("Session GI / hosting online session: %s / %s",
+                        ImGui::TextWrapped("Session GI / hosting online session: %s / %s",
                             s_snap.session_gi_valid ? "YES" : "NO",
                             s_snap.hosting_online_session ? "YES" : "NO");
-                        ImGui::Text("Players in session (GI): %d, GameState PlayerStates: %d, active: %d",
+                        ImGui::TextWrapped("Players in session (GI): %d, GameState PlayerStates: %d, active: %d",
                             s_snap.gi_players_in_session, s_snap.gamestate_player_states, s_snap.active_player_states);
-                        ImGui::Text("Race lobby widget: %s | race mode active: %s | Start forced frames: %lu",
+                        ImGui::TextWrapped("Race lobby widget: %s | race mode active: %s | Start forced frames: %lu",
                             s_snap.race_lobby_widget_found ? "FOUND" : "not found",
                             s_snap.race_mode_active ? "YES" : "no",
                             (unsigned long)s_snap.play_button_forced_frames);
-                        ImGui::Text("Race unlock internals: last walk scanned %d objects | UW_Lobby_C class resolved: %s",
+                        ImGui::TextWrapped("Race unlock internals: last walk scanned %d objects | UW_Lobby_C class resolved: %s",
                             g_race_scan_objects.load(std::memory_order_relaxed),
                             s_race_lobby_class_tried ? (s_race_lobby_class ? "YES" : "NO") : "not tried");
-                        ImGui::Text("Session GI read exceptions: %llu | race widget scan/apply faults: %llu / %llu",
+                        ImGui::TextWrapped("Session GI read exceptions: %llu | race widget scan/apply faults: %llu / %llu",
                             static_cast<unsigned long long>(g_session_gi_read_faults.load(std::memory_order_relaxed)),
                             static_cast<unsigned long long>(g_race_widget_scan_faults.load(std::memory_order_relaxed)),
                             static_cast<unsigned long long>(g_race_apply_faults.load(std::memory_order_relaxed)));
-                        ImGui::Text("GWorld read exceptions: %llu",
+                        ImGui::TextWrapped("GWorld read exceptions: %llu",
                             static_cast<unsigned long long>(g_reference_world_faults.load(std::memory_order_relaxed)));
 
-                        ImGui::Text("Controller resolution path: %d", s_snap.controller_source);
-                        ImGui::Text("Pawn resolution path: %d", s_snap.pawn_source);
-                        ImGui::TextDisabled("Controller: 1=LocalPlayers 2=GameplayStatics 3=LocalActor");
-                        ImGui::TextDisabled("Pawn: 1=Pawn 2=K2 3=GetPlayerPawn 4=Character 5=Actor");
-                        ImGui::Text("Local player controller: %s", (s_snap_valid && s_snap.player_controller_valid) ? "FOUND" : "NOT FOUND");
-                        ImGui::Text("Local pawn: %s", (s_snap_valid && s_snap.pawn_valid) ? "FOUND" : "NOT FOUND");
+                        ImGui::TextWrapped("Controller resolution path: %d", s_snap.controller_source);
+                        ImGui::TextWrapped("Pawn resolution path: %d", s_snap.pawn_source);
+                        disabled_wrap("Controller: 1=LocalPlayers 2=GameplayStatics 3=LocalActor");
+                        disabled_wrap("Pawn: 1=Pawn 2=K2 3=GetPlayerPawn 4=Character 5=Actor");
+                        ImGui::TextWrapped("Local player controller: %s", (s_snap_valid && s_snap.player_controller_valid) ? "FOUND" : "NOT FOUND");
+                        ImGui::TextWrapped("Local pawn: %s", (s_snap_valid && s_snap.pawn_valid) ? "FOUND" : "NOT FOUND");
                         if (!tick_calls)
                             ImGui::TextColored(ImVec4(1.f,.52f,.44f,1.f), "Legacy UE game-tick hook inactive; gameplay actions cannot run.");
                         else if (!s_snap_valid || !s_snap.pawn_valid)
@@ -6765,7 +6770,7 @@ static void snapshot_body()
                         ImGui::SeparatorText("Interface");
                         if (ImGui::Checkbox("Open menu at startup", &m_is_open_at_startup->ref<bool>())) save_pref();
                         if (ImGui::Hotkey("Menu shortcut", g_gui_toggle)) g_editing_gui_keybind = true;
-                        ImGui::TextDisabled("Code provenance & license: see NOTICE.md / LICENSE in sources.");
+                        disabled_wrap("Code provenance & license: see NOTICE.md / LICENSE in sources.");
                     }
                     else if (selected_tab==1)
                     {
@@ -6774,7 +6779,6 @@ static void snapshot_body()
                         ImGui::Text("Game mode: %d | Host authority: %s",g_fly_observed_mode.load(),g_fly_host_authority.load()?"Yes":"No");
                         if(g_fly_runtime_status.load()==1)
                             ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"FLY ACTIVE — PRACTICE ONLY");
-                        draw_fly_activation_controls(s_snap_valid&&s_snap.pawn_valid);
                         bool hold=g_fly_hold_mode.load();
                         const char* fly_mode_labels[]={"Toggle","Hold"};
                         int activation=hold?1:0;
@@ -6783,10 +6787,9 @@ static void snapshot_body()
                             g_wouff_fly_mode_state.store(false);
                         }
                         ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
-                        draw_fly_speed_controls();
                         bool use_pitch=g_fly_camera_pitch.load();
                         if(ImGui::Checkbox("Follow camera pitch when flying forward",&use_pitch))g_fly_camera_pitch.store(use_pitch);
-                        ImGui::TextDisabled("W/A/S/D = camera-relative | Space/Ctrl = altitude | Shift = 1.5x boost | N = Fly");
+                        ImGui::TextWrapped("Default flight controls: W/A/S/D move, Space/Ctrl change altitude, Shift boosts speed.");
                         ImGui::SeparatorText("FREE CAMERA");
                         ImGui::TextDisabled("Camera only; does not move your character. F7 by default.");
                         bool freecam_enabled=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
@@ -6794,7 +6797,17 @@ static void snapshot_body()
                             wouff::feature_registry::set(wouff::feature_id::free_camera,freecam_enabled);
                         ImGui::Hotkey("Free Camera hotkey",g_wouff_freecam_hotkey);
                         if(freecam_enabled){
-                            if(ImGui::Button("Toggle Free Camera"))g_freecam_request.store(true);
+                            const bool pending=g_freecam_request.load();
+                            if(pending)ImGui::BeginDisabled();
+                            if(ImGui::Button("Toggle Free Camera")){
+                                g_freecam_request_status.store(1);
+                                g_freecam_request.store(true);
+                            }
+                            if(pending)ImGui::EndDisabled();
+                            const int camera_status=g_freecam_request_status.load();
+                            if(g_freecam_request.load()||camera_status==1)ImGui::TextWrapped("Camera request queued.");
+                            else if(camera_status==2)ImGui::TextWrapped("Native camera toggle requested.");
+                            else if(camera_status<0)ImGui::TextWrapped("Camera unavailable. Enter a game and retry.");
                             if(g_wouff_freecam_hotkey.get_vk_value()==g_wouff_fly_mode.get_vk_value())
                                 ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict: choose a different Free Camera key.");
                         }
@@ -6803,25 +6816,15 @@ static void snapshot_body()
                     else if (selected_tab==0)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CUT PRACTICE / CHECKPOINTS");
-                        if(ImGui::Button("Open Checkpoint Browser")){
-                            checkpoint_browser_open=true;
-                            g_checkpoint_scan_requested.store(true);
-                        }
-                        ImGui::TextWrapped("20 practice slots. Capture a safe start point, then use F8 to repeat it.");
+                        ImGui::TextWrapped("20 practice slots. Capture a safe start point, then repeat it using your shortcut.");
                         ImGui::TextWrapped("Co-op worked in the previous working DLL. This build still needs a multiplayer test; checkpoints target your character.");
-                        bool tp_enabled=wouff::feature_registry::enabled(wouff::feature_id::teleport);
-                        if(ImGui::Checkbox("Enable checkpoint hotkeys",&tp_enabled))
-                            wouff::feature_registry::set(wouff::feature_id::teleport,tp_enabled);
+                        const bool tp_enabled=wouff::feature_registry::enabled(wouff::feature_id::teleport);
                         const char* tp_states[]={"Idle","Arrived at capsule target","Blocked: local host authority or checkpoint hotkeys disabled","Player physics components not ready","Native teleport did not reach target"};
                         int tp_status=g_tp_runtime_status.load();
                         ImGui::Text("Teleport status: %s",tp_states[tp_status>=0&&tp_status<=4?tp_status:3]);
-                        if (!tp_enabled)
-                            ImGui::TextWrapped("Enable hotkeys and saved slots if desired. The checkpoint browser works independently.");
-                        else
-                        {
-                            ImGui::Hotkey("Save current position", g_wouff_save_current_position);
-                            ImGui::Hotkey("Recall last position", g_wouff_tp_to_latest_saved_position);
-                        }
+                        if(!tp_enabled)ImGui::TextWrapped("Enable Checkpoint shortcuts above to use these bindings.");
+                        ImGui::Hotkey("Save current position", g_wouff_save_current_position);
+                        ImGui::Hotkey("Recall last position", g_wouff_tp_to_latest_saved_position);
                     }
                     else
                     {

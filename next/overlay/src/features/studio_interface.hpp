@@ -45,6 +45,33 @@ inline constexpr float studio_input_action_width(float width,float action,float 
     const auto remaining=width-std::max(0.f,action)-std::max(0.f,gap)-2.f;
     return remaining>=160.f?remaining:width;
 }
+// Measure painted dashboard text at the same wrapped width used for drawing.
+// Below the inline badge threshold, the badge moves under the icon.
+struct studio_tile_horizontal_layout {
+    float padding,content_width,badge_x,badge_y,badge_available,badge_padding,badge_wrap,footer_wrap;
+};
+inline constexpr studio_tile_horizontal_layout studio_tile_horizontal(float width) noexcept {
+    width=std::max(1.f,width);
+    const float padding=std::min(15.f,width*.08f);
+    const float content=std::max(1.f,width-2.f*padding);
+    const bool inline_badge=content>=130.f;
+    const float badge_x=padding+(inline_badge?40.f:0.f),badge_y=inline_badge?14.f:56.f;
+    const float badge_available=std::max(1.f,width-padding-badge_x);
+    const float badge_padding=std::min(6.f,badge_available*.20f);
+    return {padding,content,badge_x,badge_y,badge_available,badge_padding,
+        std::max(1.f,badge_available-2.f*badge_padding),std::max(1.f,content-12.f)};
+}
+struct studio_tile_vertical_layout {float badge_height,title_y,description_y,value_y,footer_y,height;};
+inline constexpr studio_tile_vertical_layout studio_tile_vertical(const studio_tile_horizontal_layout& horizontal,
+    float badge_text,float title,float description,float value,float action) noexcept {
+    const float badge_height=std::max(25.f,badge_text+10.f);
+    const float title_y=std::max(48.f,horizontal.badge_y+badge_height)+11.f;
+    const float description_y=title_y+std::max(1.f,title)+6.f;
+    const float value_y=std::max(135.f,description_y+std::max(1.f,description)+12.f);
+    const float footer_y=std::max(197.f,value_y+std::max(1.f,value)+12.f);
+    const float height=std::max(240.f,footer_y+std::max(30.f,action+12.f)+13.f);
+    return {badge_height,title_y,description_y,value_y,footer_y,height};
+}
 struct studio_toggle_row {float label_width=1.f,button_width=1.f,button_offset=0.f;bool inline_label=false;};
 inline constexpr studio_toggle_row make_studio_toggle_row(float width) noexcept {
     width=std::max(1.f,width);
