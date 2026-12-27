@@ -117,6 +117,14 @@ inline constexpr studio_grid make_studio_preset_grid(float width,float gap,float
     const int columns=width>=4.f*min_button+3.f*gap?4:width>=2.f*min_button+gap?2:1;
     return {columns,std::min(std::max(min_button,100.f),std::max(1.f,(width-gap*(columns-1))/columns))};
 }
+// Center only the coherent Race controls, preserving the full-width card.
+struct studio_race_control_layout{float width,offset;};
+inline constexpr studio_race_control_layout make_studio_race_controls(float available,float preset_width,float custom_width,float text_width) noexcept{
+    available=std::max(1.f,available);
+    const float natural=std::max({1.f,preset_width,custom_width,text_width});
+    const float width=std::min(natural,available);
+    return {width,(available-width)*.5f};
+}
 inline constexpr bool studio_item_fits(float previous_right,float region_right,float item_width,float gap) noexcept {
     return previous_right+std::max(0.f,gap)+std::max(0.f,item_width)<=region_right;
 }
