@@ -5,6 +5,14 @@
 #include <limits>
 int main(){
     using wouff::hud_placement;
+    auto enabled=wouff::hud_placement_groups(false,true,false,true,false,false);
+    assert(wouff::hud_placement_selection(enabled,-1)==1);
+    assert(wouff::hud_placement_selection(enabled,3)==3);
+    const hud_placement retained{true,25,75};
+    enabled[3]=false;assert(wouff::hud_placement_selection(enabled,3)==1);
+    enabled[1]=false;assert(wouff::hud_placement_selection(enabled,1)==-1);
+    enabled[3]=true;assert(wouff::hud_placement_selection(enabled,-1)==3);
+    assert(retained.custom&&retained.horizontal==25&&retained.vertical==75);
     auto d=hud_placement::locate(2560,1440,300,194,{20,1226},{});
     assert(d.x==20&&d.y==1226);
     auto a=hud_placement::locate(800,600,300,194,{900,-40},{});
