@@ -83,3 +83,6 @@ DEV-36-89	27499314	117f425e16618d9b29171b403b647ffe368784fe819a4eed0f2414483302f
 # WOUFF_PUBLIC_VERSION	DEV-36-90	0.9.2-beta.12
 # WOUFF_UPDATE_SUMMARY	DEV-36-90	LiveSplit-style HUD: split list, pace-colored timer, segment and best-time statistics.
 DEV-36-90	27499314	53c2d150cc08fa5f756e9ffbe7b7d18a04ceb9004010c3848b14fd6c7cd556b9	b4607235ba6ee6866e59269a2fb04434e2c46d89c9aa0b22838ca8b7cef54d16	2890563
+# WOUFF_PUBLIC_VERSION	DEV-36-91	0.9.2-beta.13
+# WOUFF_UPDATE_SUMMARY	DEV-36-91	Easy Mode dashboard with six quick-control tiles. | Advanced Mode retains all tools. | Interface mode is saved; settings are shared.
+DEV-36-91	27499314	7b874880562a68af5f194cc0e69a2903cdbd4ce5a66c436ab8914a72ed1c41c9	6d4312bb02e7f883be265cc6dbfc50ff786de23cd9634c83a8ebcc11f6cdb737	2901506
