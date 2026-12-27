@@ -4,6 +4,7 @@ on:
     branches: ['dev/current-sdk-race-controls','dev/installer-v4','dev/full-reset-lifecycle']
     paths:
       - 'next/overlay/installer/v4/**'
+      - 'next/overlay/src/gui/gui.cpp'
       - 'next/overlay/profile/v4/**'
       - 'tests/profile_v4_fixture.ps1'
       - '.github/workflows/installer-v4-fixture.yml'
