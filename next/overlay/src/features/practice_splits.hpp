@@ -369,6 +369,29 @@ inline split_hud_window make_split_hud_window(size_t count,size_t done,size_t ca
     const auto first=std::min(active>previous?active-previous:0,count-shown);
     return {first,first+shown};
 }
+// Presentation only: keep timer/recording lifecycle independent of HUD visibility.
+inline bool timer_hud_visible(bool enabled,bool menu_open,bool snapshot_valid,bool native_run,bool pawn_valid)noexcept{
+    return enabled&&(menu_open||(snapshot_valid&&native_run&&pawn_valid));
+}
+struct split_hud_rows{
+    split_hud_window window{};
+    static constexpr float row_height=23.f,final_gap=40.f;
+    bool separate_finish=false;
+    float offset(size_t i)const noexcept{
+        return row_height*static_cast<float>(i-window.first)+(separate_finish&&i+1==window.last?final_gap:0.f);
+    }
+    float height()const noexcept{
+        return row_height*static_cast<float>(window.last-window.first)+(separate_finish?final_gap:0.f);
+    }
+};
+inline split_hud_rows make_split_hud_rows(size_t count,size_t done,float available){
+    auto capacity=static_cast<size_t>(std::max(1.f,std::floor(available/split_hud_rows::row_height)));
+    auto window=make_split_hud_window(count,done,capacity);
+    const auto separate=[&]{return window.last==count&&window.last-window.first>1;};
+    while(separate()&&split_hud_rows::row_height*(window.last-window.first)+split_hud_rows::final_gap>available&&capacity>1)
+        window=make_split_hud_window(count,done,--capacity);
+    return {window,separate()};
+}
 struct split_hud_summary{
     std::optional<int64_t> previous_segment_delta_ms,sum_best_ms,best_possible_ms;
     bool previous_segment_gold=false;
@@ -403,6 +426,24 @@ inline std::string split_delta_text(int64_t ms){
     out<<(ms<0?'-':'+');const auto magnitude=ms<0?-ms:ms;
     if(magnitude>=60000)out<<split_time_text(magnitude);
     else out<<std::fixed<<std::setprecision(2)<<magnitude/1000.;
+    return out.str();
+}
+// Compact HUD display follows the familiar LiveSplit convention. The full
+// millisecond values remain in the comparison data, export and main timer.
+inline std::string split_hud_time_text(int64_t ms){
+    if(ms<0)return "-";
+    const auto seconds=ms/1000;
+    std::ostringstream out;out.imbue(std::locale::classic());
+    if(seconds>=3600)out<<seconds/3600<<':'<<std::setfill('0')<<std::setw(2)<<(seconds/60)%60;
+    else out<<seconds/60;
+    out<<':'<<std::setfill('0')<<std::setw(2)<<seconds%60;
+    return out.str();
+}
+inline std::string split_hud_delta_text(int64_t ms){
+    const auto magnitude=ms<0?-ms:ms;
+    std::ostringstream out;out.imbue(std::locale::classic());out<<(ms<0?'-':'+');
+    if(magnitude>=60000)out<<split_hud_time_text(magnitude);
+    else out<<std::fixed<<std::setprecision(1)<<magnitude/1000.;
     return out.str();
 }
 inline std::string xml_escape_split(std::string_view s){

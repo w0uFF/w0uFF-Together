@@ -4,9 +4,9 @@ For installation, supported game versions, feature guides and approved Public do
 
 ## Current candidate
 
-- **Easy Mode:** default dashboard with Training, Race, Ghosts, Speedrun, HUD and Profiles.
-- **Advanced Mode:** all existing settings, tools and diagnostics.
-- The interface mode is saved independently from gameplay profiles. Changing mode does not change settings or start gameplay.
-- This candidate requires Windows CI and in-game verification before Public promotion.
+- One dashboard with six categories. Quick controls appear first; each category has its own Advanced settings.
+- Speedrun HUD: more space between sections, gold time comparisons and visibility only during a run or while the mod menu is open.
+- Race duration: presets and custom minutes. Values are capped to the supported range.
+- Windows CI and in-game verification are required before Public promotion.
 
 Source and licensing: see [LICENSE](LICENSE) and [NOTICE](NOTICE.md).

@@ -4,6 +4,9 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <string_view>
+#include <limits>
 namespace wouff {
 enum class bhop_variant { vanilla, gpt_strict, jnkprod };
 enum class peer_support { unknown, incompatible, wouff, standalone_pak };
@@ -57,6 +60,26 @@ inline race_countdown_access resolve_race_countdown_access(bool game_authority,
 inline bool race_countdown_lobby_editable(bool standalone,bool valid_gi,
     bool spawn_without_lobby,bool hosting_online) noexcept {
     return standalone||(valid_gi&&(spawn_without_lobby||hosting_online));
+}
+inline constexpr int race_duration_max_seconds=std::numeric_limits<int>::max();
+inline std::optional<int> race_minutes_to_seconds(std::string_view value)noexcept{
+    if(value.empty())return {};
+    const bool negative=value.front()=='-';
+    const size_t start=(negative||value.front()=='+')?1:0;
+    if(start==value.size())return {};
+    constexpr int max_minutes=race_duration_max_seconds/60;
+    int minutes=0;bool saturated=false;
+    for(size_t i=start;i<value.size();++i){
+        const auto digit=value[i];
+        if(digit<'0'||digit>'9')return {};
+        const int d=digit-'0';
+        if(!saturated){
+            if(minutes>(max_minutes-d)/10)saturated=true;
+            else minutes=minutes*10+d;
+        }
+    }
+    if(negative||(minutes==0&&!saturated))return 60;
+    return saturated?race_duration_max_seconds:minutes*60;
 }
 struct race_countdown_update { int initial=0, remaining=0; bool set_initial=false,set_remaining=false; int status=0; };
 class race_countdown_session {

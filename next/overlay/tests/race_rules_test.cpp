@@ -2,6 +2,15 @@
 #include <cassert>
 using namespace wouff;
 int main(){
+ assert(race_minutes_to_seconds("-900")==60);
+ assert(race_minutes_to_seconds("0")==60);
+ assert(race_minutes_to_seconds("+15")==900);
+ assert(race_minutes_to_seconds("35791394")==2147483640);
+ assert(race_minutes_to_seconds("35791395")==race_duration_max_seconds);
+ assert(race_minutes_to_seconds("9999999999999999999999999")==race_duration_max_seconds);
+ assert(race_minutes_to_seconds("-9999999999999999999999999")==60);
+ assert(!race_minutes_to_seconds("-")&&!race_minutes_to_seconds("12.5")&&!race_minutes_to_seconds("1x"));
+
  std::vector<roster_member> r{{1,"Host"},{2,"Guest"}};std::vector<player_capability> p;
  auto check=[&](bhop_variant v, bool private_lobby=true, bool host=true){return evaluate_race_start(host,private_lobby,99,10,r,v,"sha256",p,10000,true,2);};
  assert(check(bhop_variant::vanilla).allowed);

@@ -241,6 +241,19 @@ int main(){
      auto middle=make_split_hud_window(64,30,8);assert(middle.first<=30&&middle.last>30&&middle.last-middle.first==8);
      auto end=make_split_hud_window(64,64,8);assert(end.first==56&&end.last==64);
      assert(make_split_hud_window(64,30,0).last==0);
+     const auto rows=make_split_hud_rows(14,0,500);assert(rows.separate_finish&&rows.window.last==14);
+     assert(rows.offset(13)-rows.offset(12)==63.f&&rows.height()==362.f);
+     const auto short_rows=make_split_hud_rows(64,0,184);assert(!short_rows.separate_finish&&short_rows.height()<=184.f);
+     const auto finish_rows=make_split_hud_rows(64,63,184);assert(finish_rows.separate_finish&&finish_rows.window.last==64&&finish_rows.height()<=184.f);
+     const auto one=make_split_hud_rows(1,0,23);assert(!one.separate_finish&&one.height()==23.f);
+     assert(split_hud_delta_text(-53700)=="-53.7"&&split_hud_delta_text(-69000)=="-1:09");
+     assert(split_hud_time_text(2486000)=="41:26"&&split_hud_time_text(3661000)=="1:01:01"&&split_hud_time_text(-1)=="-");
+     assert(!timer_hud_visible(false,true,true,true,true));
+     assert(timer_hud_visible(true,true,false,false,false));
+     assert(!timer_hud_visible(true,false,true,false,true));
+     assert(!timer_hud_visible(true,false,true,true,false));
+     assert(!timer_hud_visible(true,false,false,true,true));
+     assert(timer_hud_visible(true,false,true,true,true));
     }
     wouff::basic_timer_view timer{wouff::basic_timer_phase::running,1000,true,1,-1};
     assert(wouff::basic_timer_display(timer,10000,10040).elapsed_ms==1040);
