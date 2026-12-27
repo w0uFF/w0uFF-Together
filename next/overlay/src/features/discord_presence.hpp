@@ -50,7 +50,7 @@ inline std::string discord_clock_text(int seconds,bool race){
     const int hours=seconds/3600;
     std::string value=hours?std::to_string(hours)+":"+two((seconds/60)%60):two(seconds/60);
     value+=":"+two(seconds%60);
-    return std::string(race?"Time left: ":"Time: ")+value;
+    return std::string(race?"Time left: ":"IGT: ")+value;
 }
 class discord_run_tracker {
     int world_=-1,mode_=-1,previous_seconds_=-1;
@@ -85,21 +85,27 @@ public:
     discord_activity format(const discord_run_sample& x)const{
         if(x.world<0)return {"Main menu","",0,0};
         const bool race=x.mode==5,live=x.live&&!x.resetting&&!x.finished;
-        std::string details;
-        if(x.flying)details="[FLYING] ";
-        else if(assisted_)details="[Training] ";
-        details+=discord_map_name(x.map)+" | "+discord_mode_name(x.mode);
-        const auto group=discord_group_name(x.mode,x.players);
-        if(!group.empty())details+=" | "+group;
-        discord_activity a{details,"Waiting to start",0,0};
-        if(x.resetting){a.state="Resetting run";return a;}
-        if(x.finished){a.state="Run finished";return a;}
-        if(!live){if(x.flying)a.state="Training";return a;}
+        // Discord exposes two text fields. Keep the map uncontaminated in
+        // details so both official names fit the compact card. The state
+        // begins with mode/party; the complete run context remains available
+        // in expanded activity views, with the native timer also supplied
+        // as a separate timestamp. Never embed line breaks in either field.
+        discord_activity a{discord_map_name(x.map),discord_mode_name(x.mode),0,0};
+        const auto append=[&](std::string value){if(!value.empty())a.state+=" | "+value;};
+        append(discord_group_name(x.mode,x.players));
+        if(x.flying)append("[FLYING]");
+        else if(assisted_)append("[Training]");
+        if(x.resetting){append("Resetting run");return a;}
+        if(x.finished){append("Run finished");return a;}
+        if(!live){
+            if(!x.flying)append("Waiting to start");
+            return a;
+        }
         if(x.height&&std::isfinite(*x.height)&&std::abs(*x.height)<=1000000.&&have_peak_){
-            a.state=std::to_string(std::llround(*x.height))+" m | Run peak: "+std::to_string(std::llround(peak_))+" m";
-        }else a.state="Height unavailable";
-        const auto clock=discord_clock_text(x.seconds,race);
-        if(!clock.empty())a.state+=" | "+clock;
+            append(std::to_string(std::llround(*x.height))+" m");
+            append("Run peak: "+std::to_string(std::llround(peak_))+" m");
+        }else append("Height unavailable");
+        append(discord_clock_text(x.seconds,race));
         if(race)a.end=timestamp_;else a.start=timestamp_;
         return a;
     }
