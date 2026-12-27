@@ -3107,7 +3107,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_character_telemetry.running()||g_character_capture_state.load()!=0;
         context.resetting=native_full_reset::busy()||(game&&game->IsResetting);
         context.pending=g_freecam_request.load()||g_speedrun_action.load()!=0||g_ghost_command.load()!=0||
-            g_rescue_preview_request.load()!=0||g_repeat_checkpoint_request.load()||g_ghost_profile_restage.load();
+            g_rescue_preview_request.load()!=0||g_repeat_checkpoint_request.load()||g_ghost_profile_restage.load()||native_full_reset::native_rescue_pending();
         // A custom countdown already written into this lobby cannot be called
         // fully disabled before the original value is verified; return to main menu.
         context.race_countdown=game&&static_cast<int>(game->Selected_Game_Mode)==5&&g_current_race_seconds.load()!=1800;

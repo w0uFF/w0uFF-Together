@@ -881,7 +881,7 @@ class native_rescue_assist {
     split_point before_{},target_{},alternate_{};
     bool alternate_valid_=false;
     static constexpr uint64_t window_ms=5000;
-    static bool near(split_point a,split_point b,double tolerance=8.)noexcept{
+    static bool within_rescue_distance(split_point a,split_point b,double tolerance=8.)noexcept{
         return valid_split_point(a)&&valid_split_point(b)&&std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<=tolerance;
     }
     void expire(uint64_t now)noexcept{
@@ -909,7 +909,7 @@ public:
     }
     bool confirm_arrival(int epoch,int pawn,int mode,uint64_t now,split_point here)noexcept{
         context(epoch,pawn,mode,now);
-        if(!awaiting_||near(here,before_,1.)||(!near(here,target_)&&(!alternate_valid_||!near(here,alternate_))))return false;
+        if(!awaiting_||within_rescue_distance(here,before_,1.)||(!within_rescue_distance(here,target_)&&(!alternate_valid_||!within_rescue_distance(here,alternate_))))return false;
         awaiting_=false;confirmed_request_=true;if(confirmed_<999999)++confirmed_;return true;
     }
     bool pending(uint64_t now)noexcept{expire(now);return awaiting_||dispatched_;}
