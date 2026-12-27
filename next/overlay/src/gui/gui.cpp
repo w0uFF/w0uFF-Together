@@ -99,8 +99,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-36-99";
-    static constexpr char wouff_display_build[]="0.9.2-beta.21";
+    static constexpr char wouff_build_id[]="DEV-36-100";
+    static constexpr char wouff_display_build[]="0.9.2-beta.22";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
