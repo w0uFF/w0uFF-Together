@@ -28,7 +28,7 @@ inline constexpr ghost_page_layout make_ghost_page_layout(float width,float view
     constexpr float gap=14.f;
     const auto rows=static_cast<std::size_t>(std::clamp((viewport_height-330.f)/(2.f*line_height),1.f,5.f));
     if(width<850.f)return {1,width,width,rows};
-    const float left=std::clamp((width-gap)*.38f,310.f,480.f);
+    const float left=std::max(310.f,(width-gap)*.44f);
     return {2,left,width-gap-left,rows};
 }
 inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorite,bool sdk_only,bool sdk_matches,bool selected) noexcept {

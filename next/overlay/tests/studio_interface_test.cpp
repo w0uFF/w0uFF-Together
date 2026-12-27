@@ -118,6 +118,8 @@ int main(){
         else assert(layout.columns==2&&layout.left_width>=310.f&&layout.right_width>layout.left_width&&
                     std::abs(layout.left_width+layout.right_width+14.f-width)<.01f);
     }
+    const auto desktop_ghosts=make_ghost_page_layout(1540.f,760.f,18.f);
+    assert(desktop_ghosts.columns==2&&desktop_ghosts.left_width>640.f&&desktop_ghosts.left_width<720.f&&desktop_ghosts.right_width>desktop_ghosts.left_width);
     assert(make_ghost_page_layout(1000.f,330.f,18.f).preview_rows==1);
     assert(make_ghost_page_layout(1000.f,402.f,18.f).preview_rows==2);
     assert(make_ghost_page_layout(1000.f,1000.f,18.f).preview_rows==5);

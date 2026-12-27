@@ -4980,9 +4980,9 @@ static void snapshot_body()
             if(ImGui::Button(label.c_str()))navigation.open(wouff::studio_page::ghost_library);
         };
         if(!library_only){
-            ImGui::TextWrapped("Ghosts work across modes and play only on their exact map or Workshop item.");
             if(snapshot.ghost_eligible&&snapshot.ghost_map[0])ImGui::Text("Current map: %s",wouff::ghost_map_display(snapshot.ghost_map).c_str());
-            else ImGui::TextDisabled("Map identity is checked at GO; unknown Workshop maps cannot play ghosts.");
+            else ImGui::TextDisabled("Map checked at GO");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Playback requires matching map, game version and start position. Unknown Workshop maps cannot play ghosts. PAK physics may differ.");
             const int request=g_ghost_command.load()?g_ghost_command.load():g_ghost_pending.load();
             const bool armed_record=request==1||g_ghost_auto_record_enabled.load();
             const bool armed_play=request==2||g_ghost_auto_play_enabled.load();
@@ -4990,67 +4990,16 @@ static void snapshot_body()
             const char* ghost_status=g_ghost_missed_start.load()?"Recording missed GO. Retry on the next run.":pending?armed_text:!active&&(auto_record||auto_play)?"Waiting for the next run.":ghost_state_name(state);
             studio_status_row(ghost_status,{"Recording missed GO. Retry on the next run.","Armed: record + play chosen ghosts","Armed: record only","Armed: play ghosts only","Waiting for the next run.","Cancelled: explicit cancel or strict recording option","Attempt interrupted: valid recorded part retained","No compatible archive within 2 m of this start","Idle"},g_ghost_missed_start.load()?ImVec4(1.f,.62f,.36f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_Text));
         }
-        const auto record_controls=[&]{
-                if(studio_toggle("Record each run",auto_record)){auto_record=!auto_record;g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;}
-                bool cancel_on_assist=g_ghost_cancel_on_assist.load();
-                if(studio_toggle("Cancel on Fly / manual teleport",cancel_on_assist))
-                    g_ghost_cancel_on_assist.store(!cancel_on_assist);
-                ImGui::TextWrapped("Recordings save when you leave or restart.");
-                ImGui::TextWrapped("Cancel OFF: keep assisted runs (labelled Assisted). Auto-pick excludes them.");
-                ImGui::Spacing();
-                ImGui::SeparatorText("Ghost save filter");
-                int save_mode=static_cast<int>(filter.mode);
-                ImGui::TextWrapped("Save recordings only if");
-                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-                bool filter_changed=ImGui::Combo("##ghost_save_filter",&save_mode,
-                    "Save every run (default)\0Minimum height reached\0Minimum duration played\0Either height or duration reached\0Both height and duration reached\0");
-                filter.mode=static_cast<wouff::ghost_save_mode>(save_mode);
-                const bool height_filter=filter.mode==wouff::ghost_save_mode::height||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both;
-                const bool duration_filter=filter.mode==wouff::ghost_save_mode::duration||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both;
-                const auto height_input=[&]{
-                    ImGui::TextWrapped("Minimum peak height (m)");
-                    if(!height_filter)ImGui::BeginDisabled();
-                    ImGui::SetNextItemWidth(std::min(185.f,ImGui::GetContentRegionAvail().x));
-                    if(ImGui::InputInt("##minimum_peak_height",&filter.height_m,10,100)){filter.height_m=std::clamp(filter.height_m,1,100000);filter_changed=true;}
-                    if(!height_filter)ImGui::EndDisabled();
-                    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Height above map floor, or height gained from your start if the floor is unavailable.");
-                };
-                const auto duration_input=[&]{
-                    ImGui::TextWrapped("Minimum run duration (min)");
-                    if(!duration_filter)ImGui::BeginDisabled();
-                    ImGui::SetNextItemWidth(std::min(185.f,ImGui::GetContentRegionAvail().x));
-                    if(ImGui::InputInt("##minimum_run_duration",&filter.minutes,1,5)){filter.minutes=std::clamp(filter.minutes,1,120);filter_changed=true;}
-                    if(!duration_filter)ImGui::EndDisabled();
-                };
-                if(ImGui::GetContentRegionAvail().x>=360.f&&ImGui::BeginTable("##ghost_filter_values",2,ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings)){
-                    ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);height_input();
-                    ImGui::TableSetColumnIndex(1);duration_input();ImGui::EndTable();
-                }else{height_input();duration_input();}
-                if(filter_changed)g_ghost_save_minimum.store(wouff::pack_ghost_save_filter(filter));
-                ImGui::TextWrapped("Only matching attempts save when the run ends. Existing ghosts are not affected.");
-        };
-        const auto play_controls=[&]{
-                if(studio_toggle("Play selected ghosts",auto_play)){auto_play=!auto_play;g_ghost_auto_play_enabled.store(auto_play);selection_changed=true;}
-                ImGui::Spacing();ImGui::SeparatorText("Playback settings");
-                if(active)ImGui::BeginDisabled();
-                int playback_limit=g_ghost_playback_limit.load();
-                ImGui::TextWrapped("Max simultaneous ghosts");
-                ImGui::SetNextItemWidth(std::min(330.f,ImGui::GetContentRegionAvail().x));
-                if(ImGui::SliderInt("##ghost_playback_limit",&playback_limit,1,static_cast<int>(wouff::ghost_max_active))){
-                    g_ghost_playback_limit.store(playback_limit);g_ghost_limit_restage.edited();
-                }
-                ImGui::TextWrapped("Default: 16. Higher limits may affect performance.");
-                if(studio_toggle("Auto-pick best ghosts",g_ghost_auto_best)){g_ghost_auto_best=!g_ghost_auto_best;selection_changed=true;}
-                ImGui::TextWrapped("Used only when none are selected. Your selections take priority.");
-                studio_status_row(g_ghost_limit_restage.pending()&&auto_play?"Playback selection will refresh after editing.":"Playback selection refreshes after editing.",{"Playback selection will refresh after editing."});
-                if(active)ImGui::EndDisabled();
-        };
         static uint64_t discard_confirm_attempt=0;
         static size_t remove_hidden_count=0;
         bool request_discard_popup=false,request_remove_popup=false,request_trash_popup=false;
-        const auto runtime_controls=[&]{
-            ImGui::TextWrapped("Changes during a run apply to the next attempt.");
-            // Stop/save and destructive discard stay near the recording switches.
+        const auto record_controls=[&]{
+            if(studio_toggle("Record each run",auto_record)){auto_record=!auto_record;g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;}
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Records the next run. Saves on leave/restart according to your save filter.");
+            bool cancel_on_assist=g_ghost_cancel_on_assist.load();
+            if(studio_toggle("Cancel on Fly / manual teleport",cancel_on_assist))
+                g_ghost_cancel_on_assist.store(!cancel_on_assist);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("OFF: keep assisted runs. They are labelled Assisted and excluded from auto-pick.");
             if(state==S::running_record){
                 const bool command_pending=g_ghost_command.load()!=0;
                 if(command_pending)ImGui::BeginDisabled();
@@ -5061,53 +5010,128 @@ static void snapshot_body()
                     request_discard_popup=true;
                 }
                 if(command_pending)ImGui::EndDisabled();
-            }else if(state==S::running_play){
-                if(ImGui::Button("Stop playback"))g_ghost_command.store(3);
             }
             const auto discard_result=g_ghost_discard_result.load();
             if(discard_result!=0&&(discard_result==-1||snapshot.ghost_status.attempt==g_ghost_discard_attempt.load()))ImGui::TextWrapped("%s",discard_result==1?"Discard queued.":discard_result==2?"Recording discarded.":"Discard request expired. No recording discarded.");
-            for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
+            ImGui::Spacing();ImGui::Separator();
+            int save_mode=static_cast<int>(filter.mode);
+            ImGui::AlignTextToFramePadding();ImGui::TextWrapped("Save recordings only if");
+            studio_next_item(270.f);
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            bool filter_changed=ImGui::Combo("##ghost_save_filter",&save_mode,
+                "Save every run (default)\0Minimum height reached\0Minimum duration played\0Either height or duration reached\0Both height and duration reached\0");
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Only matching attempts save when the run ends. Existing ghosts are not affected.");
+            filter.mode=static_cast<wouff::ghost_save_mode>(save_mode);
+            const bool height_filter=filter.mode==wouff::ghost_save_mode::height||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both;
+            const bool duration_filter=filter.mode==wouff::ghost_save_mode::duration||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both;
+            // Keep both fields in the same fixed row slots regardless of
+            // filter mode. Disabled thresholds never affect a save.
+            const bool paired_thresholds=ImGui::GetContentRegionAvail().x>=360.f;
+            const auto height_input=[&]{
+                if(paired_thresholds)studio_status_row("Minimum peak height (m)",{"Minimum run duration (min)"});
+                else{ImGui::AlignTextToFramePadding();ImGui::TextWrapped("Minimum peak height (m)");studio_next_item(130.f);}
+                if(!height_filter)ImGui::BeginDisabled();
+                ImGui::SetNextItemWidth(std::min(160.f,ImGui::GetContentRegionAvail().x));
+                if(ImGui::InputInt("##minimum_peak_height",&filter.height_m,10,100)){filter.height_m=std::clamp(filter.height_m,1,100000);filter_changed=true;}
+                if(!height_filter)ImGui::EndDisabled();
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Active for height filters. Height above map floor, or height gained from start.");
+            };
+            const auto duration_input=[&]{
+                if(paired_thresholds)studio_status_row("Minimum run duration (min)",{"Minimum peak height (m)"});
+                else{ImGui::AlignTextToFramePadding();ImGui::TextWrapped("Minimum run duration (min)");studio_next_item(130.f);}
+                if(!duration_filter)ImGui::BeginDisabled();
+                ImGui::SetNextItemWidth(std::min(160.f,ImGui::GetContentRegionAvail().x));
+                if(ImGui::InputInt("##minimum_run_duration",&filter.minutes,1,5)){filter.minutes=std::clamp(filter.minutes,1,120);filter_changed=true;}
+                if(!duration_filter)ImGui::EndDisabled();
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Active for duration filters.");
+            };
+            if(paired_thresholds&&ImGui::BeginTable("##ghost_filter_values",2,ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings)){
+                ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);height_input();
+                ImGui::TableSetColumnIndex(1);duration_input();ImGui::EndTable();
+            }else{height_input();duration_input();}
+            if(filter_changed)g_ghost_save_minimum.store(wouff::pack_ghost_save_filter(filter));
+        };
+        const auto play_controls=[&]{
+            if(studio_toggle("Play selected ghosts",auto_play)){auto_play=!auto_play;g_ghost_auto_play_enabled.store(auto_play);selection_changed=true;}
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Playback starts on the next run, matching the map, game version and starting position.");
+            if(state==S::running_play&&ImGui::Button("Stop playback"))g_ghost_command.store(3);
+            if(active)ImGui::BeginDisabled();
+            if(studio_toggle("Auto-pick best ghosts",g_ghost_auto_best)){g_ghost_auto_best=!g_ghost_auto_best;selection_changed=true;}
+            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Only used when none are selected. Your selections take priority.");
+            int playback_limit=g_ghost_playback_limit.load();
+            ImGui::AlignTextToFramePadding();ImGui::TextWrapped("Max simultaneous ghosts");
+            studio_next_item(145.f);
+            ImGui::SetNextItemWidth(std::min(330.f,ImGui::GetContentRegionAvail().x));
+            const bool updating=g_ghost_limit_restage.pending()&&auto_play;
+            if(ImGui::SliderInt("##ghost_playback_limit",&playback_limit,1,static_cast<int>(wouff::ghost_max_active),updating?"%d (updating)":"%d")){
+                g_ghost_playback_limit.store(playback_limit);g_ghost_limit_restage.edited();
+            }
+            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Default: 16. Higher limits may affect performance. Changes apply to the next attempt.");
+            if(active)ImGui::EndDisabled();
         };
         const auto library_controls=[&]{
-        if(ghost_import_busy())ImGui::TextWrapped("%s",ghost_import_pending_text());
-        else if(!g_ghost_import_status.empty())ImGui::TextWrapped("%s",g_ghost_import_status.c_str());
+            if(ghost_import_busy())ImGui::TextWrapped("%s",ghost_import_pending_text());
+            else if(!g_ghost_import_status.empty())ImGui::TextWrapped("%s",g_ghost_import_status.c_str());
+            if(!g_ghost_archive_status.empty()&&g_ghost_archive_status!="No saved ghosts yet."){
+                const bool indexed=g_ghost_archive_status.starts_with("Indexed ");
+                ImGui::TextWrapped("%s",indexed?"Ghost list refreshed.":g_ghost_archive_status.c_str());
+                if(indexed&&ImGui::IsItemHovered())ImGui::SetTooltip("%s",g_ghost_archive_status.c_str());
+            }
             if(active)ImGui::BeginDisabled();
             const bool import_pending=ghost_import_busy(),import_disabled=import_pending||ghost_export_busy();
             if(import_disabled)ImGui::BeginDisabled();
             if(ImGui::Button(import_pending?"Importing...###ghost_import":"Import Ghost###ghost_import"))import_shared_ghost(g_renderer->m_window_handle);
             if(import_disabled)ImGui::EndDisabled();
-            studio_next_button("Refresh archive list");if(ImGui::Button("Refresh archive list")){scan_ghost_candidates();selection_changed=true;}
-            ImGui::SeparatorText("Ghost list filters");
+            studio_next_button("Refresh archive list");
+            if(ImGui::Button("Refresh archive list")){scan_ghost_candidates();selection_changed=true;}
+            studio_next_button("Open archive folder");
+            if(import_disabled)ImGui::BeginDisabled();
+            if(ImGui::Button("Open archive folder"))open_ghost_archive_folder();
+            if(import_disabled)ImGui::EndDisabled();
             ImGui::Checkbox("Show favorites only",&g_ghost_favorites_only);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Only filter the displayed list; favorites are always protected from cleanup.");
             studio_next_checkbox("Current game version only");
             ImGui::Checkbox("Current game version only",&g_ghost_compatible_only);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Show current-build ghosts. Selected incompatible files remain visible for sharing.");
-            studio_next_button("Open archive folder");const bool folder_busy=ghost_export_busy()||ghost_import_busy();
-            if(folder_busy)ImGui::BeginDisabled();
-            if(ImGui::Button("Open archive folder"))open_ghost_archive_folder();
-            if(folder_busy)ImGui::EndDisabled();
-            if(ImGui::Button("Clear all selections")){for(auto& candidate:g_ghost_candidates)candidate.selected=false;selection_changed=true;}
-            if(hidden_selected()){
-                studio_next_button("Clear hidden selections");
-                if(ImGui::Button("Clear hidden selections")){
-                    for(auto& candidate:g_ghost_candidates)if(candidate.selected&&!visible_candidate(candidate)){candidate.selected=false;selection_changed=true;}
-                }
-            }
             size_t count=0;for(const auto& candidate:g_ghost_candidates)if(candidate.selected)++count;
-            studio_next_button("Select all shown");
-            if(ImGui::Button("Select all shown")){
-                for(auto& candidate:g_ghost_candidates){
-                    if(!candidate.selected&&wouff::ghost_archive_row_visible(g_ghost_favorites_only,g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)),g_ghost_compatible_only,candidate.preview.build_key=="SDK_27499314",false)){candidate.selected=true;++count;selection_changed=true;}
+            const bool list_actions=visible_count()!=0||count!=0;
+            if(list_actions){
+                const bool can_select=visible_count()!=0;
+                if(!can_select)ImGui::BeginDisabled();
+                if(ImGui::Button("Select all shown")){
+                    for(auto& candidate:g_ghost_candidates){
+                        if(!candidate.selected&&wouff::ghost_archive_row_visible(g_ghost_favorites_only,g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)),g_ghost_compatible_only,candidate.preview.build_key=="SDK_27499314",false)){candidate.selected=true;++count;selection_changed=true;}
+                    }
                 }
+                if(!can_select)ImGui::EndDisabled();
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Select all indexed ghosts matching the current filters, not only the preview.");
+                studio_next_button("Clear all selections");
+                const bool clear_disabled=count==0;
+                if(clear_disabled)ImGui::BeginDisabled();
+                if(ImGui::Button("Clear all selections")){for(auto& candidate:g_ghost_candidates)candidate.selected=false;count=0;selection_changed=true;}
+                if(clear_disabled)ImGui::EndDisabled();
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Clears every selection, including those hidden by filters.");
+                studio_next_button("Clear hidden selections");
+                const bool hidden_disabled=hidden_selected()==0;
+                if(hidden_disabled)ImGui::BeginDisabled();
+                if(ImGui::Button("Clear hidden selections")){
+                    for(auto& candidate:g_ghost_candidates)if(candidate.selected&&!visible_candidate(candidate)){candidate.selected=false;--count;selection_changed=true;}
+                }
+                if(hidden_disabled)ImGui::EndDisabled();
             }
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("Select all indexed ghosts matching the current filters. Playback uses the first selections up to your simultaneous limit.");
             const auto shown=visible_count();
-            ImGui::TextWrapped("%zu shown | %zu indexed | %zu selected (%zu hidden) | max %zu playback",shown,g_ghost_candidates.size(),count,hidden_selected(),wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
-            ImGui::TextWrapped("Index: 128 recent archives plus favorites; new imports are added immediately.");
+            if(list_actions){
+                ImGui::TextWrapped("%zu matching | %zu selected (%zu hidden)",shown,count,hidden_selected());
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("%zu indexed. Index: 128 recent archives plus favorites; new imports are added immediately. Max %zu playback.",g_ghost_candidates.size(),wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
+            }
+            if(!library_only&&shown>layout.preview_rows){
+                if(active)ImGui::EndDisabled();
+                open_library(shown);
+                if(active)ImGui::BeginDisabled();
+            }
             const auto draw_list=[&]{
-                ImGui::SeparatorText("Ghosts");
-                if(!shown)ImGui::TextDisabled(g_ghost_candidates.empty()?"No saved ghosts yet.":"No ghosts match the current filters.");
+                ImGui::Separator();
+                if(!shown){ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));ImGui::TextWrapped("%s",g_ghost_candidates.empty()?"No saved ghosts yet. Record a run or import a ghost.":"No ghosts match the current filters.");ImGui::PopStyleColor();}
                 size_t previewed=0;
                 for(size_t i=0;i<g_ghost_candidates.size();++i){
                     auto& candidate=g_ghost_candidates[i];
@@ -5140,42 +5164,38 @@ static void snapshot_body()
                     ImGui::PopID();
                 }
             };
-            if(!library_only){
-                if(shown>layout.preview_rows){
-                    ImGui::TextWrapped("Preview: first %zu of %zu matching ghosts.",layout.preview_rows,shown);
-                    if(active)ImGui::EndDisabled();
-                    open_library(shown);
-                    if(active)ImGui::BeginDisabled();
-                }
-                draw_list();
-                ImGui::Separator();
-            }
-            if(count==0)ImGui::BeginDisabled();
-            const bool export_busy=ghost_export_busy()||ghost_import_busy();
-            if(export_busy)ImGui::BeginDisabled();
-            if(ImGui::Button("Open selected files in Explorer"))export_selected_ghosts();
-            if(ImGui::IsItemHovered())ImGui::SetTooltip("Selects the original files in Explorer for sharing. No duplicate files are created.");
-            if(export_busy)ImGui::EndDisabled();
-            studio_next_button("Delete selected ghosts");
+            if(!library_only)draw_list();
             const bool edit_allowed=ghost_edit_idle();
+            if(list_actions){
+                ImGui::Separator();
+                const bool no_selection=count==0;
+                if(no_selection)ImGui::BeginDisabled();
+                const bool export_busy=ghost_export_busy()||ghost_import_busy();
+                if(export_busy)ImGui::BeginDisabled();
+                if(ImGui::Button("Open selected files in Explorer"))export_selected_ghosts();
+                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Open the original selected files for sharing, including hidden selections. No duplicate files are created.");
+                if(export_busy)ImGui::EndDisabled();
+                studio_next_button("Delete selected ghosts");
+                if(!edit_allowed)ImGui::BeginDisabled();
+                if(ImGui::Button("Delete selected ghosts")&&edit_allowed){
+                    g_ghost_remove_confirm.clear();
+                    remove_hidden_count=hidden_selected();
+                    for(const auto& item:g_ghost_candidates)if(item.selected)g_ghost_remove_confirm.push_back(item);
+                    if(!g_ghost_remove_confirm.empty())request_remove_popup=true;
+                }
+                if(!edit_allowed)ImGui::EndDisabled();
+                if(no_selection)ImGui::EndDisabled();
+            }
             if(!edit_allowed)ImGui::BeginDisabled();
-            if(ImGui::Button("Delete selected ghosts")&&edit_allowed){
-                g_ghost_remove_confirm.clear();
-                remove_hidden_count=hidden_selected();
-                for(const auto& item:g_ghost_candidates)if(item.selected)g_ghost_remove_confirm.push_back(item);
-                if(!g_ghost_remove_confirm.empty())request_remove_popup=true;
+            if(ImGui::Button("Empty Trash")&&edit_allowed)request_trash_popup=true;
+            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Trash keeps deleted ghosts for 24 hours. Permanently delete them now.");
+            if(!g_ghost_last_removed.empty()){
+                studio_next_button("Undo last deletion");
+                if(ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
             }
             if(!edit_allowed)ImGui::EndDisabled();
-            if(count==0)ImGui::EndDisabled();
-            if(!edit_allowed)ImGui::BeginDisabled();
-            if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
-            if(ImGui::Button("Empty Trash")&&edit_allowed)request_trash_popup=true;
-            if(!edit_allowed)ImGui::EndDisabled();
-            ImGui::TextWrapped("Trash keeps deleted ghosts for 24 hours.");
             if(!g_ghost_trash_status.empty())ImGui::TextWrapped("%s",g_ghost_trash_status.c_str());
-            if(!edit_allowed)ImGui::TextDisabled("%s",ghost_import_busy()?"Wait for the import to finish before editing files.":"Return to the lobby to delete or restore ghosts.");
-            ImGui::TextWrapped("File actions include all selections, even hidden ones. Playback uses the first selections up to your limit.");
-            if(library_only&&!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
+            if(!edit_allowed&&!active){ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));ImGui::TextWrapped("%s",ghost_import_busy()?"Wait for the import to finish.":"Return to the lobby to delete or restore ghosts.");ImGui::PopStyleColor();}
             if(library_only)draw_list();
             if(active)ImGui::EndDisabled();
         };
@@ -5185,7 +5205,7 @@ static void snapshot_body()
                 studio_card("Record Ghost","Record Ghost",studio_feature_accent(auto_record),ImGui::GetContentRegionAvail().x,record_controls);
                 ImGui::Spacing();
                 studio_card("Play Ghost","Play Ghost",studio_feature_accent(auto_play),ImGui::GetContentRegionAvail().x,play_controls);
-                ImGui::Spacing();runtime_controls();
+
             };
             const auto right=[&]{
                 studio_card("Ghost Library","Ghost Library",ImVec4(.43f,.88f,.67f,1.f),ImGui::GetContentRegionAvail().x,library_controls);
@@ -5260,8 +5280,7 @@ static void snapshot_body()
             }
         }
         if(library_only)return;
-        ImGui::TextWrapped("Playback requires matching map, game version and starting position. PAK physics may differ.");
-        if(!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
+        for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
         if(!active&&snapshot.ghost_status.completion>0){
             if(g_ghost_save_failed&&ImGui::Button("Retry save last run"))save_completed_ghost(snapshot.ghost_status.completion,true);
             if(g_ghost_save_skipped){
