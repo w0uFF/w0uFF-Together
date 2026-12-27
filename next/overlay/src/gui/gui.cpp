@@ -6319,7 +6319,10 @@ static void snapshot_body()
         if(status_for!=current)status.clear();
         if(!editing)text=std::to_string(current>0?current/60:30);
         ImGui::TextUnformatted("Custom duration (minutes)");
-        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x,260.f));
+        const float region=ImGui::GetContentRegionAvail().x;
+        const float action=ImGui::CalcTextSize("Maximum duration").x+2.f*ImGui::GetStyle().FramePadding.x;
+        const float field=wouff::studio_input_action_width(region,action,ImGui::GetStyle().ItemSpacing.x);
+        ImGui::SetNextItemWidth(std::min(field,260.f));
         const bool submitted=ImGui::InputText("##custom_race_minutes",&text,ImGuiInputTextFlags_CharsDecimal|ImGuiInputTextFlags_EnterReturnsTrue);
         const bool committed=submitted||ImGui::IsItemDeactivatedAfterEdit();
         editing=ImGui::IsItemActive();
@@ -6333,8 +6336,9 @@ static void snapshot_body()
             text=std::to_string(accepted>0?accepted/60:30);
             editing=false;
         }
+        studio_next_button("Maximum duration");
         if(ImGui::Button("Maximum duration")){g_requested_race_seconds.store(wouff::race_duration_max_seconds);status_for=wouff::race_duration_max_seconds;status="Maximum duration selected.";}
-        ImGui::TextWrapped("Enter a whole number of minutes. Values are capped to the allowed range.");
+        ImGui::TextWrapped("Whole minutes; out-of-range values are adjusted automatically.");
         if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
     }
     static void draw_quick_race(const game_snapshot_t& snapshot,bool valid){
@@ -6344,14 +6348,18 @@ static void snapshot_body()
         studio_pair("Race duration","Race HUD",ImVec4(.96f,.75f,.39f,1.f),studio_feature_accent(height),[&]{
             ImGui::TextWrapped("Configured duration: %s",studio_race_duration().c_str());
             if(!edit)ImGui::BeginDisabled();
-            const float w=std::min(170.f,std::max(1.f,(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)/2.f));
+            float min_button=0.f;
+            for(const auto& preset:wouff::studio_race_presets)
+                min_button=std::max(min_button,ImGui::CalcTextSize(preset.label).x+2.f*ImGui::GetStyle().FramePadding.x+2.f);
+            const auto presets=wouff::make_studio_preset_grid(ImGui::GetContentRegionAvail().x,ImGui::GetStyle().ItemSpacing.x,min_button);
             int index=0;
             for(const auto& preset:wouff::studio_race_presets){
-                if(index++%2)ImGui::SameLine();
+                if(index++%presets.columns)ImGui::SameLine();
                 const bool selected=g_requested_race_seconds.load()==preset.seconds||
                     (preset.seconds==0&&g_requested_race_seconds.load()==1800);
                 if(selected)ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.40f,.31f,.66f,1.f));
-                if(ImGui::Button(preset.label,{w,34.f}))g_requested_race_seconds.store(preset.seconds);
+                if(ImGui::Button(preset.label,{presets.card_width,34.f}))g_requested_race_seconds.store(preset.seconds);
+                if(preset.seconds==0&&ImGui::IsItemHovered())ImGui::SetTooltip("Game default");
                 if(selected)ImGui::PopStyleColor();
             }
             draw_race_custom_minutes();
@@ -6375,6 +6383,9 @@ static void snapshot_body()
                     if(remaining>=0)ImGui::Text("Remaining: %d:%02d",remaining/60,remaining%60);
                 }
             }else ImGui::TextDisabled("No native Race active.");
+            ImGui::Spacing();ImGui::SeparatorText("Minimap placement");
+            draw_hud_placement_controls("Customize placement",race_hud_placement);
+            ImGui::TextWrapped("Drag the minimap while the mod menu is open.");
         });
     }
     static void draw_quick_hud(){
@@ -6695,7 +6706,6 @@ static void snapshot_body()
                         if(height_hud&&!s_snap.race_height_mode)ImGui::TextDisabled("Only visible during Race gameplay.");
                         else if(height_hud&&!s_snap.race_height_visible)ImGui::TextDisabled("Waiting for a local character.");
                         ImGui::TextDisabled("Shows the local character and available racer positions.");
-                        draw_hud_placement_controls("Customize minimap placement",race_hud_placement);
                         if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
                             else ImGui::TextDisabled("Active player count unavailable.");
                             ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);

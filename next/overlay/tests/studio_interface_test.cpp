@@ -22,6 +22,12 @@ int main(){
     assert(studio_input_action_width(388.f,130.f,8.f)==248.f);
     assert(studio_input_action_width(240.f,100.f,8.f)==240.f);
     assert(studio_input_action_width(0.f,50.f,8.f)==1.f);
+    for(const float width:{40.f,180.f,210.f,320.f,344.f,388.f,730.f,1542.f}){
+        const auto presets=make_studio_preset_grid(width,8.f,80.f);
+        assert(presets.columns==((width>=344.f)?4:width>=168.f?2:1));
+        assert(presets.card_width>0.f&&presets.columns*presets.card_width+(presets.columns-1)*8.f<=width+.01f);
+        if(width>=80.f)assert(presets.card_width>=80.f);
+    }
     for(const float width:{40.f,180.f,210.f,320.f,339.f,340.f,388.f,730.f,1542.f}){
         const auto row=make_studio_speed_row(width,8.f);
         assert(row.slider_width>0.f&&row.value_width>0.f);
