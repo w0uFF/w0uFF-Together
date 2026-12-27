@@ -20,12 +20,28 @@ try {
     }
     $launcherText=Get-Content -Raw (Join-Path $source 'Start-Wouff-Profile.ps1')
     Check ($launcherText.Contains('Check for updates') -and $launcherText.Contains('Vanilla (all off)')) 'manual update and Vanilla controls present'
+    Check ($launcherText.Contains("`$intro.Text='Skip game intro'") -and $launcherText.Contains('DLL off: original intro')) 'compact startup intro chooser control and Vanilla caveat present'
     Check ($launcherText.Contains('Full (GPT B-Hop)') -and $launcherText.Contains('Full (Claude B-Hop)')) 'full preset buttons present'
     $presetTokens=$null;$presetErrors=$null
     $presetAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $source 'Start-Wouff-Profile.ps1'),[ref]$presetTokens,[ref]$presetErrors)
     $presetDef=$presetAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-QuickPreset'},$true)
     Check ($null -ne $presetDef -and $presetErrors.Count -eq 0) 'preset function parses'
     . ([scriptblock]::Create($presetDef.Extent.Text))
+    foreach($name in @('Read-StartupIntroPreference','Save-StartupIntroPreference')){
+      $def=$presetAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+      Check ($null -ne $def) "launcher intro helper $name parses"
+      . ([scriptblock]::Create($def.Extent.Text))
+    }
+    $probe=Join-Path $root 'intro-choice-probe.txt';$initial=Read-StartupIntroPreference $probe
+    Check ($initial.valid -and $initial.value -and $initial.state -eq 'missing') 'launcher missing preference defaults ON without writing'
+    Save-StartupIntroPreference $probe $false 'missing'
+    Check ((Get-Content -Raw $probe) -ceq '0' -and (Read-StartupIntroPreference $probe).state -eq 'off') 'launcher writes exact menu-compatible OFF byte'
+    Save-StartupIntroPreference $probe $true 'off'
+    Check ((Get-Content -Raw $probe) -ceq '1') 'launcher writes exact menu-compatible ON byte atomically'
+    [IO.File]::WriteAllText($probe,'0');$failed=$false;try{Save-StartupIntroPreference $probe $true 'on'}catch{$failed=$true}
+    Check ($failed -and (Get-Content -Raw $probe) -ceq '0') 'concurrent preference change refused without overwrite'
+    [IO.File]::WriteAllText($probe,'invalid');$failed=$false;try{Save-StartupIntroPreference $probe $true 'invalid'}catch{$failed=$true}
+    Check ($failed -and -not(Read-StartupIntroPreference $probe).valid -and (Get-Content -Raw $probe) -ceq 'invalid') 'malformed preference preserved and fails closed'
     $presetVanilla=Get-QuickPreset 'Vanilla';$presetGpt=Get-QuickPreset 'FullGPT';$presetClaude=Get-QuickPreset 'FullClaude'
     Check (-not $presetVanilla.enabled -and $presetVanilla.request -eq '0 0 0') 'Vanilla preset selects all off'
     Check ($presetGpt.enabled -and $presetGpt.request -eq '1 1 0') 'Full GPT selects DLL plus Race plus GPT'
@@ -168,13 +184,23 @@ public static class FakeShipping {
     Check ((Get-Content -Raw (Join-Path $game 'fixture-shipping-movies.txt')) -ceq '00') 'movies remain absent until real Shipping child exits after bootstrapper'
     Check ((Hash $movie1)-eq$hash1 -and (Hash $movie2)-eq$hash2) 'wrapper restored exact movies on game exit'
     Check (-not(Test-Path $introPreference)) 'default ON does not create or mutate an unrelated preference'
-    [IO.File]::WriteAllText($introPreference,'0')
+    $chooseOff=$actualScript.Replace($signature,($signature+"`n"+'  return @{request=$Initial;remember=$false;enabled=$ModEnabled;channel=$UpdateChannel;introChanged=$true;introValue=$false;introExpected="missing"}'+"`n"))
+    [IO.File]::WriteAllText($registered,$chooseOff,[Text.UTF8Encoding]::new($false))
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 "argument with spaces"') -Wait -PassThru
     Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12|argument with spaces' -and (Get-Content -Raw $movieMarker) -ceq '11') 'explicit OFF preserves native game arguments'
-    Check ((Get-Content -Raw $introPreference) -ceq '0') 'OFF persists across chooser and profile staging'
-    [IO.File]::WriteAllText($introPreference,'1')
+    Check ((Get-Content -Raw $introPreference) -ceq '0') 'launcher explicit OFF saved to shared menu preference'
+    $chooseOn=$actualScript.Replace($signature,($signature+"`n"+'  if((Read-StartupIntroPreference (Join-Path $Win64 "WouffSkipIntro.txt")).state -ne "off"){throw "intro read failed"};return @{request=$Initial;remember=$false;enabled=$ModEnabled;channel=$UpdateChannel;introChanged=$true;introValue=$true;introExpected="off"}'+"`n"))
+    [IO.File]::WriteAllText($registered,$chooseOn,[Text.UTF8Encoding]::new($false))
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 -nostartupmovies') -Wait -PassThru
     Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12|-nostartupmovies') 'ON preserves user supplied args unchanged'
+    Check ((Get-Content -Raw $introPreference) -ceq '1' -and (Get-Content -Raw $movieMarker) -ceq '00') 'launcher ON reads previous OFF, writes shared preference and skips logos'
+    $chooseVanilla=$actualScript.Replace($signature,($signature+"`n"+'  return @{request="0 0 0";remember=$false;enabled=$false;channel=$UpdateChannel;introChanged=$true;introValue=$false;introExpected="on"}'+"`n"))
+    [IO.File]::WriteAllText($registered,$chooseVanilla,[Text.UTF8Encoding]::new($false))
+    $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
+    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $introPreference) -ceq '1' -and (Get-Content -Raw $movieMarker) -ceq '11') 'Vanilla chooser retains shared ON preference but plays original intro'
+    [IO.File]::WriteAllText($registered,$actualScript,[Text.UTF8Encoding]::new($false))
+    & $registered -GameRoot $game -PrepareLaunch -Selection '1 1 0'
+    [IO.File]::WriteAllText($registered,$simulated,[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($introPreference,'invalid')
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
     Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12') 'malformed preference fails closed without blocking launch'
@@ -200,6 +226,7 @@ public static class FakeShipping {
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
     Check ($p.ExitCode -eq 0 -and (Test-Path (Join-Path $game 'fixture-chooser.txt'))) 'every next launch opens chooser'
     Check (-not(Test-Path (Join-Path $game 'fixture-argv.txt'))) 'cancelled chooser never launches game'
+    Check ((Get-Content -Raw $introPreference) -ceq '0') 'cancel keeps shared OFF preference'
     Check ((Hash $movie1)-eq$hash1 -and (Hash $movie2)-eq$hash2 -and -not(Test-Path $pending)) 'previous interrupted intro restored before cancelled chooser'
     # The update protocol fixture intentionally uses an unavailable build.
     Remove-Item -LiteralPath $manifest
@@ -209,9 +236,9 @@ public static class FakeShipping {
   $flag=Join-Path $GameRoot "fixture-update-check.txt"
   if(-not(Test-Path $flag)){
     [IO.File]::WriteAllText($flag,"clicked")
-    return @{request="1 2 0";remember=$false;enabled=$false;update=$true;channel="Dev"}
+    return @{request="1 2 0";remember=$false;enabled=$false;update=$true;channel="Dev";introChanged=$true;introValue=$true;introExpected="off"}
   }
-  [IO.File]::WriteAllText($flag,("$Initial|$ModEnabled|$UpdateChannel|$UpdateStatus"))
+  [IO.File]::WriteAllText($flag,("$Initial|$ModEnabled|$UpdateChannel|$UpdateStatus|$DraftChoice"))
   return $null
 '@
     $checked=$actualScript.Replace($signature,($signature+" `n"+$checkBody+"`n"))
@@ -221,6 +248,7 @@ public static class FakeShipping {
     $checkResult=Get-Content -Raw (Join-Path $game 'fixture-update-check.txt')
     Check ($checkResult -like '1 2 0|False|Dev|Could not read the installed Steam game build*') 'manual check preserves draft choices and gives explicit unavailable-build status'
     Check ((Hash $prefPath) -eq $beforeCheck -and -not(Test-Path (Join-Path $game 'fixture-argv.txt'))) 'check does not stage a profile or start the game'
+    Check ($checkResult.EndsWith('|1 2 0 0 1') -and (Get-Content -Raw $introPreference) -ceq '0') 'update check preserves intro draft without writing and Mod Off remains Off'
     Check ((Get-Content -Raw $channelMarker) -ceq 'Dev') 'explicit Dev selection is persisted across chooser reopen'
     [IO.File]::WriteAllText($registered,$actualScript,[Text.UTF8Encoding]::new($false))
     & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -DisableMod -RememberChoice
