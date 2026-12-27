@@ -11,7 +11,7 @@ Select Race in the game's **Host a Game** or **Training mode (solo)** screen.
 1. Press **Insert**, then open **Race**.
 2. Under **Race duration**, use **Game default**, **15 min**, **30 min**, **60 min** or enter a custom duration in minutes.
 3. Set the duration before the race starts. Changes in a running race apply to the next lobby.
-4. Enable **Height minimap** under **Race HUD** to compare each player's current height during the race.
+4. Enable **Height minimap** under **Race HUD** (Public beta.17), or in **HUD** (Dev beta.27), to compare player heights.
 
 Only the eligible local/private host can change the countdown. Your custom race duration stays the same when restarting with [Full map reload](HUD-Profiles-and-Discord.md#full-map-reload).
 
@@ -29,6 +29,6 @@ Neither restored profile guarantees faster movement on every surface. The game u
 
 Install only one B-Hop profile at a time. Race Unlock is independent and can be used alongside either profile. Changing a B-Hop profile requires a restart.
 
-**Dev beta.18 onward:** presets are 15, 30 (default), 60 and 120 minutes, with a custom option. In Dev beta.23, **Minimap placement** is in the Race HUD card. B-Hop settings are in Training Advanced, not Race.
+**Dev beta.18 onward:** presets are 15, 30 (default), 60 and 120 minutes, with a custom option. In Dev beta.27, Race contains countdown controls only. Use **HUD → HUD placement** for the minimap. B-Hop settings are in Training Advanced, not Race.
 
 [Next: Ghosts →](Ghosts.md)

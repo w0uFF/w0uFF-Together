@@ -29,13 +29,13 @@ Under **Ghosts → Advanced settings → Recording & appearance** (Public beta.1
 
 ## Library
 
-**Dev beta.26:** Record Ghost and Play Ghost are stacked on the left. The wider library on the right previews up to five matching recordings, depending on available space. **View all ghosts** opens the full list without nested scrolling; **< Back** returns to Ghosts. Dev beta.20–25 used **Open Ghost Library**.
+**Dev beta.27:** compact Record Ghost and Play Ghost cards are stacked on the left; inactive save-filter thresholds are greyed out. The wider library on the right previews up to five matching recordings, depending on available space. **View all ghosts** opens the full list without nested scrolling; **< Back** returns to Ghosts. Dev beta.20–25 used **Open Ghost Library**.
 
 - **Import Ghost**: open a shared `.wghost` file. In Dev beta.20, **Importing...** appears while the file picker and import run in the background.
 - **Export selected ghosts** (Public beta.17) / **Open selected files in Explorer** (Dev beta.26): select the original files in Windows Explorer for sharing; it does not create duplicate files.
 - **Refresh archive list**: rescan the library when outside an active recording or playback session.
 - **Open archive folder**: find the files on your PC.
-- **Select all shown** / **Clear all selections** (Dev beta.26): manage checked recordings across the current filters. Public beta.17 uses **Select all** / **Clear selection**.
+- **Select all shown** / **Clear all selections** (Dev beta.26 onward): manage checked recordings across the current filters, not only the preview. Public beta.17 uses **Select all** / **Clear selection**.
 - **Delete selected ghosts**: move selected recordings into Trash after confirmation. **Undo last deletion** is available for that operation.
 - Star a recording to protect it from automatic cleanup. **Show favorites only** filters the list; it does not change the protected status.
 - **Current SDK only** (Public beta.17) / **Current game version only** (Dev beta.26) filters recordings from incompatible game versions.
