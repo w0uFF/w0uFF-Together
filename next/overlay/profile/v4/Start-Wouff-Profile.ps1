@@ -9,7 +9,7 @@ param(
   [switch]$PrepareLaunch,
   [ValidateSet('Public','Dev')][string]$UpdateChannel='Public',
   [string]$UpdateStatus="Update check is available when launching through Steam.",
-  [ValidatePattern('^[01] [012] 0 [01]$')][string]$DraftChoice,
+  [ValidatePattern('^[01] [012] 0 [01]( [01])?$')][string]$DraftChoice,
   [ValidatePattern('^[01] [012] [01]$')][string]$Selection,
   [switch]$RememberChoice,
   [switch]$DisableMod,
@@ -56,6 +56,60 @@ function Write-AtomicText([string]$Path,[string]$Text){
     else{[System.IO.File]::Move($tmp,$Path)}
   } finally {if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}}
 }
+# Same one-byte global preference consumed by the native wrapper and in-game
+# Startup settings. Missing is ON; unreadable/linked/invalid fails closed.
+function Read-StartupIntroPreference([string]$Path){
+  try{
+    $attrs=[IO.File]::GetAttributes($Path)
+    if($attrs -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)){
+      return @{valid=$false;value=$false;state='unsafe'}
+    }
+    $f=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try{
+      if($f.Length -ne 1){return @{valid=$false;value=$false;state='invalid'}}
+      $byte=$f.ReadByte()
+      if($f.ReadByte() -ne -1){return @{valid=$false;value=$false;state='invalid'}}
+      if($byte -eq 49){return @{valid=$true;value=$true;state='on'}}
+      if($byte -eq 48){return @{valid=$true;value=$false;state='off'}}
+      return @{valid=$false;value=$false;state='invalid'}
+    }finally{$f.Dispose()}
+  }catch{
+    if($_.Exception -is [IO.FileNotFoundException] -or $_.Exception.InnerException -is [IO.FileNotFoundException]){
+      return @{valid=$true;value=$true;state='missing'}
+    }
+    return @{valid=$false;value=$false;state='unavailable'}
+  }
+}
+function Save-StartupIntroPreference([string]$Path,[bool]$Value,[string]$Expected){
+  $before=Read-StartupIntroPreference $Path
+  if(-not $before.valid -or $before.state -cne $Expected){throw 'Skip game intro preference changed or is unreadable. Reopen the launcher; existing settings were preserved.'}
+  if($before.value -eq $Value){return}
+  $tmp="$Path.launcher.$([guid]::NewGuid().ToString('N')).tmp"
+  $backup="$tmp.previous"
+  try{
+    $f=[IO.File]::Open($tmp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{$f.WriteByte($(if($Value){[byte]49}else{[byte]48}));$f.Flush($true)}finally{$f.Dispose()}
+    $current=Read-StartupIntroPreference $Path
+    if(-not $current.valid -or $current.state -cne $Expected){throw 'Skip game intro preference changed. Nothing overwritten.'}
+    if($Expected -eq 'missing'){
+      [IO.File]::Move($tmp,$Path) # no overwrite if another process created it
+    }else{
+      [IO.File]::Replace($tmp,$Path,$backup)
+      $previous=Read-StartupIntroPreference $backup
+      if(-not $previous.valid -or $previous.state -cne $Expected){
+        # Preserve unexpected original bytes. Roll back only our exact new value.
+        $now=Read-StartupIntroPreference $Path
+        if((($previous.valid -and $previous.state -ne 'missing') -or $previous.state -eq 'invalid') -and $now.valid -and $now.value -eq $Value){
+          [IO.File]::Replace($backup,$Path,"$backup.rollback")
+        }
+        throw 'Skip game intro preference changed during save. Recovery backup retained.'
+      }
+    }
+    $after=Read-StartupIntroPreference $Path
+    if(-not $after.valid -or $after.state -eq 'missing' -or $after.value -ne $Value){throw 'Could not verify Skip game intro preference. Recovery backup retained.'}
+    if(Test-Path -LiteralPath $backup -PathType Leaf){[IO.File]::Delete($backup)}
+  }finally{if(Test-Path -LiteralPath $tmp -PathType Leaf){[IO.File]::Delete($tmp)}}
+}
 function Assert-Profile([string]$Request){
   if($Request -notmatch '^[01] [012] [01]$'){throw 'Invalid startup profile request.'}
 }
@@ -100,7 +154,12 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $vanilla=[Windows.Forms.Button]::new();$vanilla.Text='Vanilla (all off)';$vanilla.BackColor=[Drawing.Color]::FromArgb(50,56,74);$vanilla.ForeColor=[Drawing.Color]::White;Place $vanilla 24 96 144 32
   $fullGpt=[Windows.Forms.Button]::new();$fullGpt.Text='Full (GPT B-Hop)';$fullGpt.BackColor=[Drawing.Color]::FromArgb(50,56,74);$fullGpt.ForeColor=[Drawing.Color]::White;Place $fullGpt 174 96 150 32
   $fullClaude=[Windows.Forms.Button]::new();$fullClaude.Text='Full (Claude B-Hop)';$fullClaude.BackColor=[Drawing.Color]::FromArgb(50,56,74);$fullClaude.ForeColor=[Drawing.Color]::White;Place $fullClaude 330 96 164 32
-  $mod=[Windows.Forms.CheckBox]::new();$mod.Text='Enable Wouff Together (DLL)';$mod.Checked=$ModEnabled;Place $mod 24 138 470 32
+  $mod=[Windows.Forms.CheckBox]::new();$mod.Text='Enable Wouff Together (DLL)';$mod.Checked=$ModEnabled;Place $mod 24 138 260 30
+  $introState=Read-StartupIntroPreference (Join-Path $Win64 'WouffSkipIntro.txt')
+  $intro=[Windows.Forms.CheckBox]::new();$intro.Text='Skip game intro';$intro.Checked=$introState.value;Place $intro 288 138 206 30
+  if($PrepareLaunch -and $DraftChoice -match '^[01] [012] 0 [01] ([01])$' -and $introState.valid){$intro.Checked=$Matches[1] -eq '1'}
+  $introHint=[Windows.Forms.Label]::new();$introHint.Font=[Drawing.Font]::new('Segoe UI',9);$introHint.ForeColor=[Drawing.Color]::LightGray;Place $introHint 288 168 206 19
+  $introTip=[Windows.Forms.ToolTip]::new();$introTip.SetToolTip($intro,'Startup logos only. Saved when you click Play; also available in Settings > Startup. Requires Wouff Together DLL.')
   $label=[Windows.Forms.Label]::new();$label.Text='B-Hop Profile';Place $label 24 190 470 25
   $select=[Windows.Forms.ComboBox]::new();$select.DropDownStyle='DropDownList';[void]$select.Items.AddRange(@('Vanilla (off)','GPT - Strict Revert','JnkProd (Claude)'));Place $select 24 218 470 32
   $race=[Windows.Forms.CheckBox]::new();$race.Text='Unlock Race 1-4';Place $race 24 264 470 30
@@ -119,6 +178,8 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $parts=$Initial.Split(' ');$select.SelectedIndex=[int]$parts[1];$race.Checked=$parts[0] -eq '1'
   $updateStatus={
     $select.Enabled=$true;$race.Enabled=$true
+    $intro.Enabled=$mod.Checked -and $introState.valid
+    $introHint.Text=if(-not $introState.valid){'Preference unavailable'}elseif(-not $mod.Checked){'DLL off: original intro'}else{'Startup logos only'}
     $dllText=if($mod.Checked){'ON'}else{'OFF'}
     $raceText=if($race.Checked){'ON'}else{'OFF'}
     $note.Text="DLL $dllText | Race $raceText | B-Hop $($select.SelectedItem)"
@@ -144,11 +205,11 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   try {
     $result=$form.ShowDialog()
     if($result -eq [Windows.Forms.DialogResult]::Retry -and $PrepareLaunch){
-      return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked;update=$true;channel=$(if($channel.SelectedIndex -eq 1){'Dev'}else{'Public'})}
+      return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked;update=$true;channel=$(if($channel.SelectedIndex -eq 1){'Dev'}else{'Public'});introChanged=($introState.valid -and $intro.Checked -ne $introState.value);introValue=[bool]$intro.Checked;introExpected=$introState.state}
     }
     if($result -ne [Windows.Forms.DialogResult]::OK){return $null}
-    return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked;channel=$(if($channel.SelectedIndex -eq 1){'Dev'}else{'Public'})}
-  }finally{$frontTimer.Stop();$frontTimer.Dispose();$note.Font.Dispose();$versionLabel.Font.Dispose();$channelHint.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
+    return @{request=('{0} {1} 0' -f [int]$race.Checked,$select.SelectedIndex);remember=$false;enabled=$mod.Checked;channel=$(if($channel.SelectedIndex -eq 1){'Dev'}else{'Public'});introChanged=($introState.valid -and $intro.Checked -ne $introState.value);introValue=[bool]$intro.Checked;introExpected=$introState.state}
+  }finally{$frontTimer.Stop();$frontTimer.Dispose();$introTip.Dispose();$introHint.Font.Dispose();$note.Font.Dispose();$versionLabel.Font.Dispose();$channelHint.Font.Dispose();$form.Dispose();$font.Dispose();if($gameIcon){$gameIcon.Dispose()}}
 }
 
 if(-not $GameRoot){$GameRoot=Find-GameRoot}
@@ -199,7 +260,7 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51','8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400')
+        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51','8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400','19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}
@@ -299,7 +360,7 @@ if($Selection){$choice=@{request=(Normalize-Profile $Selection);remember=$false;
 elseif($StageOnly){throw 'StageOnly requires an explicit selection.'}
 else{
   $enabled=[bool](-not $saved -or $saved.enabled)
-  if($PrepareLaunch -and $DraftChoice){$requested=$DraftChoice.Substring(0,5);$enabled=$DraftChoice.EndsWith(' 1')}
+  if($PrepareLaunch -and $DraftChoice){$requested=$DraftChoice.Substring(0,5);$enabled=$DraftChoice.Split(' ')[3] -eq '1'}
   $choice=Show-Chooser $requested $enabled
   if($null -eq $choice){if($PrepareLaunch){exit 3};return}
   if($PrepareLaunch){
@@ -312,7 +373,11 @@ else{
     if($choice.channel -notin @('Public','Dev')){throw 'Invalid update channel.'}
     Write-AtomicText $channelPath $choice.channel
   }
-  if($PrepareLaunch -and $choice.update){Write-Output ("WOUFF_UPDATE_DRAFT {0} {1}" -f $choice.request,[int]$choice.enabled);exit 4}
+  if($PrepareLaunch -and $choice.update){
+    $draft="WOUFF_UPDATE_DRAFT {0} {1}" -f $choice.request,[int]$choice.enabled
+    if($choice.introChanged){$draft+=" "+[int][bool]$choice.introValue}
+    Write-Output $draft;exit 4
+  }
 }
 Assert-Profile $choice.request
 # The DLL, Race Unlock and B-Hop PAK choice are independent.
@@ -357,6 +422,9 @@ try{
   if($null -ne $previousRequest){Write-AtomicText $reqPath $previousRequest}
   elseif(Test-Path -LiteralPath $reqPath){Remove-Item -LiteralPath $reqPath -Force}
   throw
+}
+if($choice.enabled -and $choice.introChanged){
+  Save-StartupIntroPreference (Join-Path $Win64 'WouffSkipIntro.txt') ([bool]$choice.introValue) $choice.introExpected
 }
 Write-AtomicText $settingsPath (@{version=2;request=$choice.request;remember=$false;enabled=[bool]$choice.enabled}|ConvertTo-Json)
 Write-Host "PROFILE_LAUNCHER_STAGED $($choice.request) remember=$($choice.remember)"
