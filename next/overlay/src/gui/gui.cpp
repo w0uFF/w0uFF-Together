@@ -4,6 +4,7 @@
 #include "features/session_master_policy.hpp"
 #include "features/session_section_policy.hpp"
 #include "features/studio_interface.hpp"
+#include "features/dashboard_fixed_layout.hpp"
 #include "features/chain_probe.hpp"
 #include "features/practice_checkpoints.hpp"
 #include "features/teleport_mailbox.hpp"
@@ -6348,6 +6349,34 @@ static void snapshot_body()
             return opened>32;
         });
     }
+    // One fixed line, with measured fallbacks instead of state-dependent
+    // wrapping. The full value remains available in the tooltip/details popup.
+    static std::string dashboard_fit_line(float width,std::initializer_list<std::string_view> candidates){
+        std::array<float,4> measured{};std::size_t count=0;
+        auto* font=ImGui::GetFont();const float size=ImGui::GetFontSize();
+        for(const auto candidate:candidates){
+            if(count==measured.size())break;
+            measured[count++]=font->CalcTextSizeA(size,std::numeric_limits<float>::max(),0.f,candidate.data(),candidate.data()+candidate.size()).x;
+        }
+        if(count==0)return {};
+        const auto choice=wouff::dashboard_fit_text(std::span<const float>(measured.data(),count),width);
+        return std::string(*(candidates.begin()+choice));
+    }
+    static void dashboard_draw_line(ImVec2 p,float width,float height,std::string_view text,ImVec4 color){
+        if(text.empty())return;
+        auto* draw=ImGui::GetWindowDrawList();
+        draw->PushClipRect(p,{p.x+std::max(1.f,width),p.y+height},true);
+        draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),p,ImGui::GetColorU32(color),text.data(),text.data()+text.size());
+        draw->PopClipRect();
+    }
+    static void dashboard_profile_line(std::initializer_list<std::string_view> candidates,ImVec4 color,std::string_view tooltip={}){
+        const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const float height=wouff::dashboard_profile_status_height(ImGui::GetTextLineHeight());
+        const auto text=dashboard_fit_line(width,candidates);
+        dashboard_draw_line(ImGui::GetCursorScreenPos(),width,height,text,color);
+        ImGui::Dummy({width,height});
+        if(!tooltip.empty()&&ImGui::IsItemHovered())ImGui::SetTooltip("%.*s",static_cast<int>(tooltip.size()),tooltip.data());
+    }
     static void draw_studio_header(bool player_ready){
         static std::future<wouff::wiki_open_result> guide_request;
         static std::string guide_status="Steam Overlay if available";
@@ -6382,7 +6411,8 @@ static void snapshot_body()
         };
         const auto profile_group=[&]{
             const bool master_locked=g_master_mode.load(std::memory_order_acquire)!=0||g_section_request.load(std::memory_order_acquire)!=0;
-            ImGui::TextWrapped("Active profile: %s",g_mod_profile_applied.c_str());
+            const std::string active_profile="Active profile: "+g_mod_profile_applied;
+            dashboard_profile_line({active_profile,"Active profile: ...","Profile"},ImGui::GetStyleColorVec4(ImGuiCol_Text),active_profile);
             if(master_locked||!g_mod_profiles_loaded||!g_mod_profiles_writable)ImGui::BeginDisabled();
             if(ImGui::Button("Save settings"))request_save=true;
             if(master_locked||!g_mod_profiles_loaded||!g_mod_profiles_writable)ImGui::EndDisabled();
@@ -6390,14 +6420,15 @@ static void snapshot_body()
             if(master_locked||!g_mod_profiles_loaded)ImGui::BeginDisabled();
             if(ImGui::Button("Load profile"))request_load=true;
             if(master_locked||!g_mod_profiles_loaded)ImGui::EndDisabled();
-            if(master_locked)ImGui::TextDisabled("Resume session mods to save or load.");
-            else if(!g_mod_profiles_loaded)ImGui::TextDisabled("Profiles loading...");
-            else if(!g_mod_profiles_writable)ImGui::TextWrapped("Saving unavailable. Files preserved.");
+            const auto muted=ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+            if(master_locked&&g_section_request.load()!=0)dashboard_profile_line({"Switching section...","Switching..."},muted,"Wait for the section change to finish.");
+            else if(master_locked)dashboard_profile_line({"Session paused","Paused"},muted,"Resume session mods to save or load.");
+            else if(!g_mod_profiles_loaded)dashboard_profile_line({"Profiles loading...","Loading..."},muted);
+            else if(!g_mod_profiles_writable)dashboard_profile_line({"Saving unavailable","Save unavailable"},muted,"Saving unavailable. Files preserved.");
             else if(!quick_status.empty()){
                 const auto color=quick_failed?ImVec4(1.f,.55f,.45f,1.f):ImVec4(.43f,.88f,.67f,1.f);
-                ImGui::TextColored(color,"%s",quick_status.c_str());
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",quick_detail.c_str());
-            }
+                dashboard_profile_line({quick_status,quick_failed?"Failed":"Complete"},color,quick_detail);
+            }else dashboard_profile_line({""},muted); // same slot in every state
         };
         const auto help_group=[&]{
         ImGui::BeginDisabled(guide_request.valid());
@@ -6894,27 +6925,29 @@ static void snapshot_body()
         const auto title_size=ImGui::GetFont()->CalcTextSizeA(24.f,1000.f,0.f,"Dashboard",nullptr);
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),24.f,ImGui::GetCursorScreenPos(),IM_COL32(230,235,245,255),"Dashboard");
         ImGui::Dummy({title_size.x,27.f});
-        const char* master_label=pending?"Switching...":suspended?"Session mods: OFF":"Session mods: ON";
-        const float master_width=ImGui::CalcTextSize(master_label).x+24.f;
-        const float right=row_left+row_width-master_width;
-        const float after_title=row_left+title_size.x+ImGui::GetStyle().ItemSpacing.x;
-        if(right>=after_title){ImGui::SameLine();ImGui::SetCursorPosX(right);}
+        const char* master_label=pending?"Switching...###master_toggle":suspended?"Session mods: OFF###master_toggle":"Session mods: ON###master_toggle";
+        const float max_master_width=std::max({ImGui::CalcTextSize("Switching...").x,ImGui::CalcTextSize("Session mods: OFF").x,ImGui::CalcTextSize("Session mods: ON").x})+24.f;
+        const auto master_geometry=wouff::dashboard_master_header(row_width,title_size.x,27.f,max_master_width,30.f,
+            ImGui::GetStyle().ItemSpacing.x,ImGui::GetStyle().ItemSpacing.y);
+        if(master_geometry.inline_button)ImGui::SameLine();
+        ImGui::SetCursorPosX(row_left+master_geometry.button_x);
         const ImVec4 active_color(.20f,.47f,.31f,1.f),off_color(.30f,.30f,.34f,1.f);
         ImGui::PushStyleColor(ImGuiCol_Button,suspended?off_color:active_color);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,suspended?ImVec4(.38f,.38f,.42f,1.f):ImVec4(.27f,.57f,.38f,1.f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,suspended?off_color:active_color);
         ImGui::BeginDisabled(pending||section_pending||work_pending||block!=B::none);
-        if(ImGui::Button(master_label,{master_width,30.f})){
+        if(ImGui::Button(master_label,{master_geometry.button_width,30.f})){
             int expected=suspended?2:0;g_master_mode.compare_exchange_strong(expected,suspended?3:1);
         }
         ImGui::EndDisabled();ImGui::PopStyleColor(3);
-        if(!pending){
-            if(block!=B::none)ImGui::TextDisabled("%s",master_block_text(block));
-            else if(work_pending)ImGui::TextDisabled("Wait for the current action to finish.");
+        const int rejected=g_section_rejected.load();
+        const std::string block_reason=block!=B::none?master_block_text(block):work_pending?"Wait for the current action to finish.":"";
+        const std::string rejected_reason=rejected?std::string("Section unchanged: ")+master_block_text(static_cast<B>(rejected)):"";
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
+            ImGui::SetTooltip("%s",!block_reason.empty()?block_reason.c_str():!rejected_reason.empty()?rejected_reason.c_str():"Session only. Pausing preserves your selected settings.");
         }
-        if(const int rejected=g_section_rejected.load();rejected)ImGui::TextWrapped("Section unchanged: %s",master_block_text(static_cast<B>(rejected)));
-        std::string enabled;
-        const auto add=[&](bool on,const char* label){if(on){if(!enabled.empty())enabled+="  |  ";enabled+=label;}};
+        std::string enabled;unsigned enabled_count=0;
+        const auto add=[&](bool on,const char* label){if(on){++enabled_count;if(!enabled.empty())enabled+="  |  ";enabled+=label;}};
         using F=wouff::feature_id;
         add(wouff::feature_registry::enabled(F::fly_mode),"Fly hotkey");
         add(wouff::feature_registry::enabled(F::teleport),"Checkpoint shortcuts");
@@ -6940,29 +6973,64 @@ static void snapshot_body()
         const auto startup=startup_intro_state().enabled;
         const bool startup_remaining=!startup.has_value()||*startup;
         const bool native_race_residual=g_solo_race_option_count.load()!=0||g_native_menu_flag_repairs.load()!=0||snapshot.play_button_forced_frames!=0;
-        if(suspended){
-            const auto ghost_state=snapshot.ghost_status.state;
-            const bool stopping=g_ghost_command.load()!=0||g_ghost_pending.load()!=0||
-                ghost_state==wouff::ghost_state::armed_record||ghost_state==wouff::ghost_state::armed_play;
-            const bool discord_pending=g_discord_presence.status()!=0;
-            const bool all_off=wouff::session_master_fully_off(true,pak_remaining,startup_remaining,native_race_residual,pending||stopping||discord_pending);
-            ImGui::PushStyleColor(ImGuiCol_Text,all_off?disabled_text:warning_text);
-            ImGui::TextWrapped("%s",stopping?"Stopping armed ghost":discord_pending?"Disconnecting Discord":all_off?"Mods off":"Runtime mods suspended");
-            ImGui::PopStyleColor();
+        const auto ghost_state=snapshot.ghost_status.state;
+        const bool stopping=suspended&&(g_ghost_command.load()!=0||g_ghost_pending.load()!=0||
+            ghost_state==wouff::ghost_state::armed_record||ghost_state==wouff::ghost_state::armed_play);
+        const bool discord_pending=suspended&&g_discord_presence.status()!=0;
+        const bool all_off=wouff::session_master_fully_off(suspended,pak_remaining,startup_remaining,native_race_residual,pending||stopping||discord_pending);
+        std::string active_paks;
+        if(installed.race_pak)active_paks="Race Unlock";
+        if(installed.known!=0){if(!active_paks.empty())active_paks+=" | ";active_paks+=installed.known==1?"GPT B-Hop":installed.known==2?"JnkProd B-Hop":"Unverified PAKs";}
+        const std::string count_label=std::to_string(enabled_count)+" enabled features";
+        const std::string full_status=pending?"Switching session mods...":stopping?"Stopping armed ghost":discord_pending?"Disconnecting Discord":
+            suspended?(all_off?"Mods off":"Runtime mods suspended"):enabled.empty()?"No enabled settings":"Enabled features: "+enabled;
+        const std::string compact_status=suspended||pending?(all_off?"Mods off":pending?"Switching...":"Runtime paused"):enabled.empty()?"No enabled settings":count_label;
+        const ImVec4 status_color=all_off?disabled_text:suspended||pending||enabled.empty()?warning_text:enabled_text;
+        std::string context,compact_context;
+        ImVec4 context_color=ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+        if(suspended&&pak_remaining){
+            context="Still active: "+active_paks+" - restart via launcher";
+            compact_context="PAKs active - restart via launcher";
+            if(startup_remaining){context+=startup.has_value()?" | Skip intro ON next launch":" | Skip intro unverified";compact_context=startup.has_value()?"PAKs: restart | Intro ON next launch":"PAKs: restart | Intro unverified";}
+            context_color=warning_text;
+        }else if(suspended&&native_race_residual){
+            context="Native menu changes - restart required";compact_context="Restart required";context_color=warning_text;
+        }else if(suspended&&startup_remaining){
+            context=startup.has_value()?"Skip game intro: ON next launch":"Skip game intro: preference unverified";
+            compact_context=startup.has_value()?"Skip intro ON next launch":"Skip intro unverified";context_color=warning_text;
+        }else if(section_pending){context="Switching section...";compact_context="Switching...";}
+        else if(!rejected_reason.empty()){context=rejected_reason;compact_context="Section unchanged";context_color=warning_text;}
+        else if(!block_reason.empty()){context=block_reason;compact_context="Available in lobby";}
+        else{context="Session only. Settings preserved.";compact_context="Session only";}
+        const auto& summary_style=ImGui::GetStyle();
+        const float summary_width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const float line_height=ImGui::GetTextLineHeight(),details_height=ImGui::GetFrameHeight();
+        const float details_width=ImGui::CalcTextSize("Details").x+2.f*summary_style.FramePadding.x+4.f;
+        const auto summary=wouff::dashboard_summary(summary_width,line_height,details_height,details_width,summary_style.ItemSpacing.x,summary_style.ItemSpacing.y);
+        const auto status_text=dashboard_fit_line(summary.status_width,{full_status,compact_status,suspended?"Paused":pending?"Switching":"Features"});
+        const auto context_text=dashboard_fit_line(summary_width,{context,compact_context,suspended&&(pak_remaining||native_race_residual)?"Restart required":suspended&&startup_remaining?"Next launch":"Session only"});
+        ImGui::BeginGroup();
+        const auto origin=ImGui::GetCursorScreenPos();
+        dashboard_draw_line({origin.x,origin.y+summary.status_y},summary.status_width,line_height,status_text,status_color);
+        dashboard_draw_line({origin.x,origin.y+summary.context_y},summary_width,line_height,context_text,context_color);
+        ImGui::Dummy({summary_width,summary.height});
+        ImGui::SetCursorScreenPos({origin.x+summary.details_x,origin.y+summary.details_y});
+        if(ImGui::Button("Details###master_details",{summary.details_width,std::max(line_height,details_height)}))
+            ImGui::OpenPopup("Session mod details##dashboard");
+        ImGui::EndGroup();
+        if(ImGui::BeginPopup("Session mod details##dashboard")){
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+std::max(100.f,std::min(440.f,ImGui::GetIO().DisplaySize.x-40.f)));
+            ImGui::PushStyleColor(ImGuiCol_Text,status_color);ImGui::TextWrapped("%s",full_status.c_str());ImGui::PopStyleColor();
+            if(!block_reason.empty())ImGui::TextWrapped("%s",block_reason.c_str());
+            if(!rejected_reason.empty())ImGui::TextWrapped("%s",rejected_reason.c_str());
             if(pak_remaining){
-                std::string active;
-                if(installed.race_pak)active="Race Unlock";
-                if(installed.known!=0){if(!active.empty())active+=" | ";active+=installed.known==1?"GPT B-Hop":installed.known==2?"JnkProd B-Hop":"Unverified PAKs";}
-                ImGui::PushStyleColor(ImGuiCol_Text,enabled_text);ImGui::TextWrapped("Still active: %s",active.c_str());ImGui::PopStyleColor();
+                ImGui::TextColored(enabled_text,"Loaded PAKs: %s",active_paks.c_str());
                 ImGui::TextWrapped("To disable Race/B-Hop, turn them off in the launcher and restart. Keep Wouff Together DLL on to use this menu.");
             }
             if(startup_remaining)ImGui::TextWrapped("%s",startup.has_value()?"Skip game intro remains ON for the next launch.":"Skip game intro preference could not be verified.");
             if(native_race_residual)ImGui::TextWrapped("Native menu changes may remain until restart.");
             ImGui::TextWrapped("Session only. Resume restores your previous settings; restarting reloads your configured profile.");
-        }else{
-            ImGui::PushStyleColor(ImGuiCol_Text,enabled.empty()?warning_text:enabled_text);
-            ImGui::TextWrapped("%s",enabled.empty()?"No enabled settings":("Enabled features: "+enabled).c_str());
-            ImGui::PopStyleColor();
+            ImGui::PopTextWrapPos();ImGui::EndPopup();
         }
         if(summary_font)ImGui::PopFont();
         ImGui::Spacing();
