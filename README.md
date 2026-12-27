@@ -49,6 +49,8 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ## Features
 
+**Dev beta: [0.9.2-beta.17](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-95).** The timer shows Game Time (IGT) and Real Time (RTA) at the finish. Both freeze at completion. RTA uses the observed native start and includes Alt-Tab. IGT records remain unchanged. Choose Dev in the launcher to test; Public remains beta.16.
+
 Click any dashboard tile to open its settings. Each category shows its main controls first, with **Advanced settings** for more options. The Windows build and installer passed automated tests; in-game verification of the new timer and dashboard is pending.
 
 | Area | Features |
