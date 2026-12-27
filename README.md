@@ -19,7 +19,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
   <a href="#installation"><img src="docs/installation-guide.svg" alt="Open the installation guide" width="250"></a>
 </p>
 
-[**Manual downloads**](#downloads) · [**Features**](#features) · [**Quick start**](#quick-start) · [**Support**](#support)
+[**Manual downloads**](#downloads) · [**Features**](#features) · [**Quick start**](#quick-start) · [**Support**](#support) · [**Wiki**](https://github.com/w0uFF/w0uFF-Together/wiki)
 
 </div>
 
@@ -49,7 +49,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ## Features
 
-**Dev beta: [0.9.2-beta.18](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-96).** Compact ON/OFF controls, enabled-feature summary, Fly speed slider and custom value, 15/30/60/120-minute Race presets and a Settings tile for Full map reload. Ghost Trash keeps deleted files for 24 hours; Empty Trash requires confirmation. Public remains beta.17.
+**Dev beta: [0.9.2-beta.19](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-97).** The mod menu captures mouse clicks and scrolling. Settings cards use one main page scroll; timer controls fit on one row when space allows. Includes beta.18 compact ON/OFF controls, Fly speed slider, Race presets (15/30/60/120 minutes), enabled-feature summary, Full map reload in Settings and 24-hour Ghost Trash. Public remains beta.17.
 
 Click any dashboard tile to open its settings. Each category shows its main controls first, with **Advanced settings** for more options. The Windows build and installer passed automated tests; in-game verification of the new timer and dashboard is pending.
 
@@ -93,7 +93,7 @@ A full map reload resets the entire official map and all obstacles, then returns
 
 The host starts the full map reload. The mod restores mode, character, cosmetics, teams and player identities where possible. Ghosts save according to your filter; the timer and recording start with the next run.
 
-In **Training → Full map reload**, choose the full map reload or the original game reset. Both official maps are supported. Remove any old standalone Full Reset PAK; keep your Race/B-Hop PAKs.
+In **Settings → Full map reload** (Dev beta.18 and later; Public beta.17: **Training → Full map reload**), choose full map reload or the original game reset. Both official maps are supported. Remove any old standalone Full Reset PAK; keep your Race/B-Hop PAKs.
 
 ### Speedrun & LiveSplit
 
