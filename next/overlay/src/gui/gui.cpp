@@ -6771,7 +6771,7 @@ static void snapshot_body()
         }
     }
     struct dashboard_section_switch{bool present=false,on=false,available=false,pending=false,clicked=false;const char* reason="";};
-    struct dashboard_tile_line{std::string text;bool enabled=false;};
+    struct dashboard_tile_line{std::string text;bool enabled=false,profile_accent=false;};
     using dashboard_tile_summary=std::array<dashboard_tile_line,3>;
     static std::string dashboard_key_name(unsigned vk){
         const auto known=wouff::dashboard_key_name(vk);
@@ -6911,7 +6911,7 @@ static void snapshot_body()
             auto text=summary[n].text;
             const auto fits=[&](const std::string& candidate){return summary_font->CalcTextSizeA(summary_size,std::numeric_limits<float>::max(),0.f,candidate.c_str()).x<=horizontal.content_width;};
             if(!fits(text)){while(!text.empty()&&!fits(text+"...")){do{text.pop_back();}while(!text.empty()&&(static_cast<unsigned char>(text.back())&0xc0u)==0x80u);if(!text.empty()&&(static_cast<unsigned char>(text.back())&0xc0u)==0xc0u)text.pop_back();}text=fits(text+"...")?text+"...":std::string{};}
-            const auto color=summary[n].enabled&&!dimmed?IM_COL32(110,224,171,255):IM_COL32(168,175,190,255);
+            const auto color=summary[n].profile_accent?IM_COL32(184,140,255,255):summary[n].enabled&&!dimmed?IM_COL32(110,224,171,255):IM_COL32(168,175,190,255);
             draw->AddText(summary_font,summary_size,{p.x+horizontal.padding,p.y+vertical.description_y+static_cast<float>(n)*summary_pitch},color,text.c_str());
         }
         const ImVec2 footer_min{p.x+horizontal.padding,p.y+vertical.footer_y},footer_max{q.x-horizontal.padding,q.y-13.f};
@@ -7384,7 +7384,7 @@ static void snapshot_body()
         tile(P::profiles,"Settings",{{
             {std::string("Skip intro: ")+(startup.has_value()?onoff(*startup):"Unknown"),startup.value_or(false)},
             {std::string("Full map reload ")+onoff(reload)+" | Discord "+onoff(discord),reload||discord},
-            {"Profile: "+g_mod_profile_applied,false}
+            {"Profile: "+g_mod_profile_applied,false,true}
         }},"Open settings",amber);
         ImGui::EndDisabled();ImGui::PopStyleVar();
         ImGui::Spacing();draw_leaderboards_dashboard(nav);
