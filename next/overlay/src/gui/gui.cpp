@@ -7511,8 +7511,7 @@ static void snapshot_body()
     static void draw_quick_race(const game_snapshot_t& snapshot,bool valid){
         const bool edit=valid&&snapshot.race_countdown_editable;
         const bool in_race=valid&&snapshot.race_height_mode;
-        const bool height=g_race_height_enabled.load();
-        studio_pair("Race duration","Race HUD",ImVec4(.96f,.75f,.39f,1.f),studio_feature_accent(height),[&]{
+        studio_card("Race duration","Race duration",ImVec4(.96f,.75f,.39f,1.f),ImGui::GetContentRegionAvail().x,[&]{
             ImGui::TextWrapped("Configured duration: %s",studio_race_duration().c_str());
             if(!edit)ImGui::BeginDisabled();
             float min_button=0.f;
@@ -7521,7 +7520,7 @@ static void snapshot_body()
             const auto presets=wouff::make_studio_preset_grid(ImGui::GetContentRegionAvail().x,ImGui::GetStyle().ItemSpacing.x,min_button);
             int index=0;
             for(const auto& preset:wouff::studio_race_presets){
-                if(index++%presets.columns)ImGui::SameLine();else studio_center_group(presets.card_width,presets.columns);
+                if(index++%presets.columns)ImGui::SameLine();
                 const bool selected=g_requested_race_seconds.load()==preset.seconds||
                     (preset.seconds==0&&g_requested_race_seconds.load()==1800);
                 if(selected)ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.40f,.31f,.66f,1.f));
@@ -7532,32 +7531,22 @@ static void snapshot_body()
             draw_race_custom_minutes();
             if(!edit)ImGui::EndDisabled();
             const int native_status=g_race_timer_status.load();
-            if(!edit)ImGui::TextWrapped("Select Race in Training Solo or host a private Race lobby to change duration.");
-            else if(!in_race)ImGui::TextWrapped("Configured for your next Race.");
-            else if(native_status==1&&g_requested_race_seconds.load()>=60&&g_current_race_seconds.load()==g_requested_race_seconds.load())ImGui::TextWrapped("Applied to the native Race countdown.");
-            else if(native_status==2)ImGui::TextWrapped("Race already started. Changes apply to the next Race.");
-            else if(native_status<0)ImGui::TextWrapped("Native countdown update failed.");
-            else ImGui::TextWrapped("Waiting for the native Race countdown.");
-        },[&]{
-            if(studio_toggle("Height minimap",height))g_race_height_enabled.store(!height);
-            ImGui::TextWrapped("Shows each player's height during Race.");
-            ImGui::Spacing();
+            const char* feedback=!edit?"Select Race in Training Solo or host a private Race lobby to change duration.":
+                !in_race?"Configured for your next Race.":
+                native_status==1&&g_requested_race_seconds.load()>=60&&g_current_race_seconds.load()==g_requested_race_seconds.load()?"Applied to the native Race countdown.":
+                native_status==2?"Race already started. Changes apply to the next Race.":
+                native_status<0?"Native countdown update failed.":"Waiting for the native Race countdown.";
+            studio_status_row(feedback,{"Select Race in Training Solo or host a private Race lobby to change duration.","Configured for your next Race.","Applied to the native Race countdown.","Race already started. Changes apply to the next Race.","Native countdown update failed.","Waiting for the native Race countdown."});
+            std::string native="No native Race active.";
             if(in_race){
                 const int seconds=g_current_race_seconds.load();
-                if(seconds%60==0)ImGui::Text("Native duration: %d min",seconds/60);else ImGui::Text("Native duration: %d s",seconds);
-                if(snapshot.split_native_running){
-                    const int remaining=g_race_remaining_seconds.load();
-                    if(remaining>=0)ImGui::Text("Remaining: %d:%02d",remaining/60,remaining%60);
+                native="Native duration: "+std::to_string(seconds%60==0?seconds/60:seconds)+(seconds%60==0?" min":" s");
+                const int remaining=g_race_remaining_seconds.load();
+                if(snapshot.split_native_running&&remaining>=0){
+                    char clock[64]{};std::snprintf(clock,sizeof(clock)," | Remaining: %d:%02d",remaining/60,remaining%60);native+=clock;
                 }
-            }else ImGui::TextDisabled("No native Race active.");
-            ImGui::TextWrapped("Drag the minimap while the mod menu is open.");
-        });
-        // Placement is a separate logical full-width block; advanced sliders
-        // no longer stretch only the right column and leave a large left hole.
-        studio_card("Race minimap placement","Minimap placement",studio_feature_accent(height),ImGui::GetContentRegionAvail().x,[&]{
-            ImGui::PushItemWidth(std::min(340.f,std::max(1.f,ImGui::GetContentRegionAvail().x-95.f)));
-            draw_hud_placement_controls("Customize placement",race_hud_placement);
-            ImGui::PopItemWidth();
+            }
+            studio_status_row(native.c_str(),{"No native Race active.","Native duration: 86400 s | Remaining: 1440:00"});
         });
     }
     static void draw_quick_hud(){
@@ -7859,48 +7848,16 @@ static void snapshot_body()
                     const auto tick_calls = g_tick_calls.load(std::memory_order_relaxed);
                     if (selected_tab==5)
                     {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE — SETTINGS");
-                        const bool edit_host_rules=s_snap_valid && s_snap.race_countdown_editable;
-                        if (!edit_host_rules) {
-                            ImGui::TextDisabled("Race rules are controlled by the lobby host.");
-                            if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
-                            else ImGui::TextDisabled("Active player count unavailable.");
-                            ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
-                            ImGui::TextDisabled("Native authority: %s | Local controller: %s | Local pawn: %s",
-                                s_snap.race_countdown_game_authority?"yes":"no",s_snap.race_countdown_local_controller?"yes":"no",
-                                s_snap.race_countdown_local_pawn?"yes":"no");
-                            ImGui::TextDisabled("No remote connections: %s",s_snap.race_countdown_no_remote?"yes":"no");
-                            if(s_snap_valid&&s_snap.race_height_mode){
-                                ImGui::Text("Native initial duration: %d seconds",g_current_race_seconds.load());
-                                if(s_snap.split_native_running)ImGui::Text("Native remaining: %d seconds",g_race_remaining_seconds.load());
-                            }else ImGui::TextDisabled("No native Race active.");
-                            ImGui::TextDisabled("Host B-Hop profile synchronization is not yet available.");
-                        } else {
-                        ImGui::TextDisabled(s_snap.race_countdown_training_solo?"TRAINING SOLO RULES":"HOST RULES");
-                        ImGui::Separator();
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "RACE COUNTDOWN");
-                        if(s_snap_valid&&s_snap.race_height_mode){
-                            ImGui::Text("Native initial duration: %d seconds",g_current_race_seconds.load());
-                            if(s_snap.split_native_running)ImGui::Text("Native remaining: %d seconds",g_race_remaining_seconds.load());
-                        }else ImGui::TextDisabled("No native Race active.");
-                        const auto status=g_race_timer_status.load();
-                        if(status==1) ImGui::TextDisabled("Applied to the authoritative Race countdown.");
-                        else if(status==2) ImGui::TextDisabled("Already started; changes apply to the next lobby.");
-                        else if(status<0) ImGui::TextDisabled("GameState read failed; not applied.");
-                        else ImGui::TextDisabled("Not applied. Solo or private host Race required.");
-                        ImGui::SeparatorText("Race settings");
-                        ImGui::TextDisabled(s_snap.race_countdown_training_solo?"Local Training Solo controls.":"Host-only Race controls. Use in private lobbies.");
-                        const bool height_hud=g_race_height_enabled.load();
-                        if(height_hud&&!s_snap.race_height_mode)ImGui::TextDisabled("Only visible during Race gameplay.");
-                        else if(height_hud&&!s_snap.race_height_visible)ImGui::TextDisabled("Waiting for a local character.");
-                        ImGui::TextDisabled("Shows the local character and available racer positions.");
-                        if(s_snap.active_player_states>=0) ImGui::Text("Active player records: %d",s_snap.active_player_states);
-                            else ImGui::TextDisabled("Active player count unavailable.");
-                            ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
-                        ImGui::TextDisabled("Local installed PAKs determine each participant’s movement rules. Use private lobbies only.");
-
-
-                        }
+                        ImGui::SeparatorText("Race diagnostics");
+                        const bool edit_host_rules=s_snap_valid&&s_snap.race_countdown_editable;
+                        ImGui::TextDisabled(!edit_host_rules?"Race rules are controlled by the lobby host.":s_snap.race_countdown_training_solo?"Training Solo rules.":"Private host rules.");
+                        if(s_snap.active_player_states>=0)ImGui::Text("Active player records: %d",s_snap.active_player_states);
+                        else ImGui::TextDisabled("Active player count unavailable.");
+                        ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
+                        ImGui::TextDisabled("Native authority: %s | Local controller: %s | Local pawn: %s",
+                            s_snap.race_countdown_game_authority?"yes":"no",s_snap.race_countdown_local_controller?"yes":"no",s_snap.race_countdown_local_pawn?"yes":"no");
+                        ImGui::TextDisabled("No remote connections: %s",s_snap.race_countdown_no_remote?"yes":"no");
+                        ImGui::TextWrapped("Host B-Hop sync is unavailable. Local PAKs determine each player's movement rules.");
                     }
                     else if(selected_tab==7)
                     {
@@ -8147,7 +8104,7 @@ static void snapshot_body()
                         draw_hud_placement_controls("Customize timer HUD placement",timer_hud_placement);
                         draw_hud_placement_controls("Customize input overlay placement",input_hud_placement);
                         draw_hud_placement_controls("Customize coordinates placement",coordinates_hud_placement);
-                        draw_hud_placement_controls("Customize minimap placement",race_hud_placement);
+                        draw_hud_placement_controls("Customize height minimap placement",race_hud_placement);
                         draw_hud_placement_controls("Customize ghost card placement",ghost_cards_placement);
                         draw_hud_placement_controls("Customize ghost session status placement",ghost_hud_placement);
                         bool hitbox=wouff::feature_registry::enabled(wouff::feature_id::hitbox_debug);
