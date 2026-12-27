@@ -1,0 +1,17 @@
+name: Intro integration fixture
+on:
+  push:
+    branches:
+      - dev/skip-intro-video-integration
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile setup stub and run actual wrapper fixture
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Add-Type -Path 'next/overlay/installer/v4/Setup.cs' -OutputAssembly (Join-Path (Get-Location) 'dist/WouffSetupStub.exe') -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll'
+          & 'tests/profile_v4_fixture.ps1'
