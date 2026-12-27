@@ -163,14 +163,14 @@ function Run-Probe {
     Write-Host 'Temporarily moves only the two known logo MP4s. Originals are verified and restored after the game closes.'
     if(Game-Running){Write-Host 'Close Chained Together normally to begin.';if(-not(Wait-GameClosed 120)){throw 'Game still open. Nothing moved.'}}
     $install=Steam-Install;$content=$install.Content;$state=Join-Path $content $StateName
-    if((Kind $state)-ne'missing'){Write-Host (Restore-Videos $content);Write-Host 'Previous test recovered. Run again to start a new test.';return}
-    if($install.Flags-ne'4'){throw 'Steam reports game is not fully installed or an update is pending. Nothing moved.'}
-    if($install.Build-ne'27499314'){throw "Steam build $($install.Build) differs from the verified build 27499314. Nothing moved."}
     $mutex=[Threading.Mutex]::new($false,'Local\WouffIntroVideoProbe2567870')
     $locked=$false
     try{
         try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
         if(-not$locked){throw 'Another probe is active. Nothing moved.'}
+        if((Kind $state)-ne'missing'){Write-Host (Restore-Videos $content);Write-Host 'Previous test recovered. Run again to start a new test.';return}
+        if($install.Flags-ne'4'){throw 'Steam reports game is not fully installed or an update is pending. Nothing moved.'}
+        if($install.Build-ne'27499314'){throw "Steam build $($install.Build) differs from the verified build 27499314. Nothing moved."}
         # Re-check install immediately before moving.
         $now=Steam-Install
         if($now.Content-cne$content -or $now.Flags-ne'4' -or $now.Build-cne$install.Build){throw 'Steam installation changed. Nothing moved.'}
