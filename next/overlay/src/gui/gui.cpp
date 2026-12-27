@@ -7058,58 +7058,131 @@ static void snapshot_body()
         leaderboard_compact_text(status,failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     }
     static void draw_leaderboards_dashboard(wouff::studio_navigation& nav){
+        leaderboard_poll_link();
         const ImVec4 accent(.47f,.79f,.95f,1.f),muted(.68f,.70f,.75f,1.f),text_color=ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        const ImVec4 warning(.96f,.75f,.39f,1.f);
         studio_card("Leaderboards overview","Leaderboards",accent,ImGui::GetContentRegionAvail().x,[&]{
-            ImGui::TextWrapped("Official world records - Any%% Restricted / Main / v1.7.3+");
-            const int columns=ImGui::GetContentRegionAvail().x>=660.f?2:1;
-            const auto render_map=[&](unsigned map_index){
-                ImGui::PushID(static_cast<int>(map_index));
-                ImGui::TextWrapped("%s",lb::map_names[map_index].data());
-                for(unsigned team=0;team<2;++team){
-                    const auto filter=lb::dashboard_filters[map_index*2+team];
-                    const auto view=leaderboard_view(filter);
-                    const auto summary=lb::summarize_wr(view,filter);
-                    ImGui::PushID(static_cast<int>(team));
-                    const float available=ImGui::GetContentRegionAvail().x;
-                    const float label_width=std::max(ImGui::CalcTextSize("Solo").x,ImGui::CalcTextSize("Duo").x)+2.f*ImGui::GetStyle().FramePadding.x+4.f;
-                    const auto content=[&]{
-                        const bool stale=summary.state==lb::ui_board_state::stale||summary.state==lb::ui_board_state::stale_empty;
-                        const bool has_run=summary.state==lb::ui_board_state::fresh||summary.state==lb::ui_board_state::stale;
-                        std::string timing="IGT: "+summary.time;
-                        if(summary.ties)timing+=" (+"+std::to_string(summary.ties)+" tied)";
-                        timing+=" | "+lb::board_status(view,filter);
-                        leaderboard_compact_text(timing,stale?ImVec4(.96f,.75f,.39f,1.f):muted);
-                        if(ImGui::IsItemHovered()&&view.last_error!=lb::failure::none)
-                            ImGui::SetTooltip("%s",lb::failure_label(view.last_error));
-                        for(unsigned n=0;n<filter.players;++n)
-                            leaderboard_compact_text(summary.names[n],has_run?text_color:muted);
-                    };
-                    const auto action=[&]{
-                        if(ImGui::Button(lb::team_names[team].data(),{label_width,0})){
-                            g_lb_filter=filter;g_lb_filter.top=50;nav.open(wouff::studio_page::leaderboards);
-                        }
-                        if(ImGui::IsItemHovered())ImGui::SetTooltip("View this official leaderboard.");
-                    };
-                    if(available>=label_width+130.f&&ImGui::BeginTable("##wr_row",2,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoPadOuterX|ImGuiTableFlags_NoSavedSettings)){
-                        ImGui::TableSetupColumn("##team",ImGuiTableColumnFlags_WidthFixed,label_width);
-                        ImGui::TableSetupColumn("##record",ImGuiTableColumnFlags_WidthStretch);
-                        ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);action();ImGui::TableSetColumnIndex(1);content();ImGui::EndTable();
-                    }else{action();content();}
-                    ImGui::PopID();
+            ImGui::TextWrapped("Official rankings - Any%% Restricted / Main / v1.7.3+");
+            const auto layout=wouff::make_leaderboard_dashboard_layout(ImGui::GetContentRegionAvail().x,ImGui::GetWindowHeight(),ImGui::GetTextLineHeight());
+            const auto render_team=[&](unsigned map_index,unsigned team){
+                ImGui::PushID(static_cast<int>(team));
+                const auto filter=lb::dashboard_filters[map_index*2+team];
+                const auto view=leaderboard_view(filter);
+                const auto state=lb::presentation_state(view,filter);
+                const bool stale=state==lb::ui_board_state::stale||state==lb::ui_board_state::stale_empty;
+                const bool has_records=(state==lb::ui_board_state::fresh||state==lb::ui_board_state::stale)&&view.data&&view.data->selection==filter;
+                const char* badge=state==lb::ui_board_state::fresh?(view.refreshing?"Refreshing":"Verified"):
+                    state==lb::ui_board_state::fresh_empty?"Verified empty":
+                    state==lb::ui_board_state::stale?"Cached":
+                    state==lb::ui_board_state::stale_empty?"Cached empty":
+                    state==lb::ui_board_state::unavailable?"Unavailable":
+                    state==lb::ui_board_state::busy?"Waiting...":"Loading...";
+                const float button_width=std::max(ImGui::CalcTextSize("Solo").x,ImGui::CalcTextSize("Duo").x)+2.f*ImGui::GetStyle().FramePadding.x+4.f;
+                if(ImGui::Button(lb::team_names[team].data(),{button_width,0})){
+                    g_lb_filter=filter;g_lb_filter.top=50;nav.open(wouff::studio_page::leaderboards);
                 }
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("View this official leaderboard.");
+                // Use a width threshold independent of the current status
+                // string so a cache transition cannot move the rankings.
+                studio_next_item(100.f);
+                ImGui::AlignTextToFramePadding();
+                leaderboard_compact_text(badge,stale||state==lb::ui_board_state::unavailable?warning:muted);
+                if(ImGui::IsItemHovered()){
+                    const auto status=lb::board_status(view,filter);
+                    if(view.last_error!=lb::failure::none)ImGui::SetTooltip("%s\n%s",status.c_str(),lb::failure_label(view.last_error));
+                    else ImGui::SetTooltip("%s",status.c_str());
+                }
+                std::array<const lb::record*,3> records{};
+                unsigned shown=0;std::size_t verified=0;
+                if(has_records){
+                    for(const auto& record:view.data->records){
+                        if(!wouff::leaderboard_dashboard_rank_in_range(record.rank,3))continue;
+                        ++verified;
+                        if(shown<static_cast<unsigned>(layout.rank_rows)&&wouff::leaderboard_dashboard_rank_in_range(record.rank,layout.rank_rows))
+                            records[shown++]=&record;
+                    }
+                }
+                const auto width=ImGui::GetContentRegionAvail().x;
+                const float rank_width=std::max(28.f,ImGui::CalcTextSize("Rank").x+6.f);
+                const float time_width=ImGui::CalcTextSize("8760:59:59.999").x+6.f;
+                const bool compact=width<rank_width+time_width+95.f;
+                const auto flags=ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_RowBg|ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings;
+                ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{4.f,3.f});
+                if(ImGui::BeginTable("##preview_ranks",compact?2:3,flags)){
+                    ImGui::TableSetupColumn("Rank",ImGuiTableColumnFlags_WidthFixed,std::min(rank_width,std::max(1.f,width*.25f)));
+                    ImGui::TableSetupColumn(compact?"Runners / IGT":"Runners",ImGuiTableColumnFlags_WidthStretch);
+                    if(!compact)ImGui::TableSetupColumn("IGT",ImGuiTableColumnFlags_WidthFixed,time_width);
+                    ImGui::TableHeadersRow();
+                    // The same number and height of rows are allocated
+                    // while loading, cached, empty and verified. Empty slots
+                    // contain no fictitious ranks or placeholder runners.
+                    const float row_height=ImGui::GetTextLineHeightWithSpacing()*static_cast<float>(filter.players+(compact?1u:0u))+6.f;
+                    for(int i=0;i<layout.rank_rows;++i){
+                        ImGui::TableNextRow(ImGuiTableRowFlags_None,row_height);
+                        const auto* record=records[static_cast<unsigned>(i)];
+                        ImGui::TableSetColumnIndex(1);
+                        if(!record){
+                            if(i==0){
+                                const char* message=state==lb::ui_board_state::fresh_empty?"No verified run yet":
+                                    state==lb::ui_board_state::stale_empty?"Current board not verified":
+                                    state==lb::ui_board_state::unavailable?"Could not retrieve results":
+                                    state==lb::ui_board_state::busy?"Awaiting request slot":
+                                    state==lb::ui_board_state::loading?"Awaiting results":"No rank in this preview";
+                                leaderboard_compact_text(message,stale||state==lb::ui_board_state::unavailable?warning:muted);
+                            }
+                            continue;
+                        }
+                        ImGui::TableSetColumnIndex(0);ImGui::TextColored(stale?warning:text_color,"%u",record->rank);
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::PushID(record->run_id.c_str());
+                        for(unsigned n=0;n<record->names.size()&&n<filter.players;++n){
+                            ImGui::PushID(static_cast<int>(n));leaderboard_runner_link(*record,record->names[n],true);ImGui::PopID();
+                        }
+                        ImGui::PopID();
+                        if(!compact)ImGui::TableSetColumnIndex(2);
+                        leaderboard_compact_text(lb::igt_text(record->igt_ms),stale?warning:text_color);
+                    }
+                    ImGui::EndTable();
+                }
+                ImGui::PopStyleVar();
+                // API rankings can tie. Keep their true rank values, and
+                // expose any additional matching entries via the full board.
+                const auto extra=verified>shown?"+ "+std::to_string(verified-shown)+" more results":"";
+                leaderboard_compact_text(extra,muted);
                 ImGui::PopID();
             };
-            if(ImGui::BeginTable("##official_wr_maps",columns,ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings)){
-                for(unsigned m=0;m<2;++m){
-                    if(m%columns==0)ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(m%columns);render_map(m);
+            const auto render_map=[&](unsigned map_index){
+                ImGui::PushID(static_cast<int>(map_index));
+                // Separate maps visually without an additional scroll area.
+                studio_card("map_records",lb::map_names[map_index].data(),map_index?accent:ImVec4(.96f,.75f,.39f,1.f),ImGui::GetContentRegionAvail().x,[&]{
+                    if(layout.team_columns==2){
+                        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{7.f,0.f});
+                        constexpr ImGuiTableFlags flags=ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoPadOuterX|ImGuiTableFlags_NoSavedSettings|ImGuiTableFlags_BordersInnerV;
+                        if(ImGui::BeginTable("##teams",2,flags,{ImGui::GetContentRegionAvail().x,0.f})){
+                            ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);render_team(map_index,0);
+                            ImGui::TableSetColumnIndex(1);render_team(map_index,1);ImGui::EndTable();
+                        }
+                        ImGui::PopStyleVar();
+                    }else{render_team(map_index,0);ImGui::Separator();render_team(map_index,1);}
+                });
+                ImGui::PopID();
+            };
+            if(layout.map_columns==2){
+                ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{7.f,0.f});
+                constexpr ImGuiTableFlags flags=ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoPadOuterX|ImGuiTableFlags_NoSavedSettings;
+                if(ImGui::BeginTable("##official_wr_maps",2,flags,{ImGui::GetContentRegionAvail().x,0.f})){
+                    ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);render_map(0);
+                    ImGui::TableSetColumnIndex(1);render_map(1);ImGui::EndTable();
                 }
-                ImGui::EndTable();
-            }
+                ImGui::PopStyleVar();
+            }else{render_map(0);ImGui::Spacing();render_map(1);}
             ImGui::Separator();
             if(ImGui::Button("View leaderboards"))nav.open(wouff::studio_page::leaderboards);
             studio_next_item(ImGui::CalcTextSize(lb::source_label.data()).x);
             ImGui::TextWrapped("%s",lb::source_label.data());
+            const auto [link_status,link_failed]=leaderboard_link_feedback();
+            leaderboard_compact_text(link_status.empty()?"Select a runner to open the video or run.":link_status,
+                link_failed?ImVec4(1.f,.55f,.45f,1.f):muted);
         });
     }
     static void draw_leaderboards_page(){

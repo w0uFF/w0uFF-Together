@@ -120,6 +120,15 @@ int main(){
     }
     const auto desktop_ghosts=make_ghost_page_layout(1540.f,760.f,18.f);
     assert(desktop_ghosts.columns==2&&desktop_ghosts.left_width>640.f&&desktop_ghosts.left_width<720.f&&desktop_ghosts.right_width>desktop_ghosts.left_width);
+    const auto leaderboard_desktop=make_leaderboard_dashboard_layout(1500.f,760.f,18.f);
+    assert(leaderboard_desktop.map_columns==2&&leaderboard_desktop.team_columns==2&&leaderboard_desktop.rank_rows==3);
+    const auto leaderboard_medium=make_leaderboard_dashboard_layout(900.f,620.f,18.f);
+    assert(leaderboard_medium.map_columns==1&&leaderboard_medium.team_columns==2&&leaderboard_medium.rank_rows==1);
+    const auto leaderboard_narrow=make_leaderboard_dashboard_layout(420.f,760.f,18.f);
+    assert(leaderboard_narrow.map_columns==1&&leaderboard_narrow.team_columns==1&&leaderboard_narrow.rank_rows==1);
+    const auto leaderboard_scaled=make_leaderboard_dashboard_layout(1500.f,760.f,26.f);
+    assert(leaderboard_scaled.map_columns==1&&leaderboard_scaled.team_columns==2&&leaderboard_scaled.rank_rows==1);
+    assert(leaderboard_dashboard_rank_in_range(1,1)&&!leaderboard_dashboard_rank_in_range(0,3)&&!leaderboard_dashboard_rank_in_range(2,1)&&leaderboard_dashboard_rank_in_range(3,3));
     assert(make_ghost_page_layout(1000.f,330.f,18.f).preview_rows==1);
     assert(make_ghost_page_layout(1000.f,402.f,18.f).preview_rows==2);
     assert(make_ghost_page_layout(1000.f,1000.f,18.f).preview_rows==5);
