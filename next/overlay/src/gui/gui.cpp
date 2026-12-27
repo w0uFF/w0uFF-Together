@@ -39,6 +39,7 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CoreUObject_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/InputCore_structs.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Engine_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/EnhancedInput_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/UnrealContainers.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_Character_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CustomGI_classes.hpp"
@@ -54,6 +55,7 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_MainMenu_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GM_MainMenu_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Basic.hpp"
+#include "gui/native_input_bindings.hpp"
 
 #include "gui/renderer.hpp"
 #include "hooks/hooking.hpp"
@@ -1586,6 +1588,15 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
 
 
 
+    static wouff::native_input_binding_reader g_native_input_bindings;
+    static void read_native_input_bindings_cpp(SDK::APlayerController* controller,wouff::input_binding_set* out,uint64_t now) noexcept {
+        try{g_native_input_bindings.read(controller,out,now,now<g_input_wheel_up_until.load(),now<g_input_wheel_down_until.load());}catch(...){*out={};g_native_input_bindings.clear();}
+    }
+    static void read_native_input_bindings(SDK::APlayerController* controller,wouff::input_binding_set* out,uint64_t now) noexcept {
+        __try{read_native_input_bindings_cpp(controller,out,now);}
+        __except(EXCEPTION_EXECUTE_HANDLER){*out={};g_native_input_bindings.clear();}
+    }
+
     // Read game-owned values early on the game thread, independently of
     // the heavy world snapshot. No game pointers cross the render mailbox.
     static void snapshot_input_overlay(SDK::ABP_Character_C* pawn,SDK::APlayerController* controller) noexcept {
@@ -1606,6 +1617,7 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
                         sample.input_native_jump=controller->IsA(SDK::APC_Game_C::StaticClass())?
                             static_cast<SDK::APC_Game_C*>(controller)->IsPressingJump:false;
                         sample.captured_ms=::GetTickCount64();
+                        read_native_input_bindings(controller,&sample.bindings,sample.captured_ms);
                         sample.input_overlay_valid=true;
                     }
                 }
@@ -6213,18 +6225,12 @@ static void snapshot_body()
         }else g_input_sample_age.store(0,std::memory_order_relaxed);
         if(!sampled.input_overlay_valid&&(!g_gui||!g_gui->is_open()))return;
         const auto& snapshot=fresh?sampled:empty;
-        // Observe only the allowlisted physical controls while a fresh local
-        // game sample is valid. Do not retain, inject or hook actual input.
-        unsigned input_keys=0;
-        if(fresh){
-            constexpr int keys[]={'W','A','S','D',VK_SPACE,VK_SHIFT,VK_CONTROL,VK_LBUTTON,VK_RBUTTON};
-            for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);++i)if((::GetAsyncKeyState(keys[i])&0x8000)!=0)input_keys|=(1u<<i);
-            if(now<g_input_wheel_up_until.load())input_keys|=(1u<<9);
-            if(now<g_input_wheel_down_until.load())input_keys|=(1u<<10);
-        }
+        // Keyboard/controller labels and pressed states come from the
+        // live native local input sample. The four physical mouse indicators
+        // remain explicitly separate from the player's action bindings.
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<400||display.y<300)return;
-        constexpr float width=292.f,height=250.f;
+        constexpr float width=352.f,height=282.f;
         const ImVec2 preferred=placed_hud(display,width,height,{0,0},{true,97,86});
         ImDrawList* draw=nullptr;
         const ImVec2 origin=draggable_hud("##input_hud_drag",display,width,height,preferred,input_hud_placement,&draw),end{origin.x+width,origin.y+height};
@@ -6233,37 +6239,72 @@ static void snapshot_body()
         draw->AddRectFilled({origin.x+2,origin.y+3},{end.x+2,end.y+3},IM_COL32(0,0,0,70),12.f);
         draw->AddRectFilled(origin,end,IM_COL32(14,17,25,154),12.f);
         draw->AddRect(origin,end,IM_COL32(148,170,210,65),12.f);
-        draw->AddText(ImVec2(origin.x+14,origin.y+10),IM_COL32(234,241,255,255),"INPUT");
+        const auto& bindings=fresh?snapshot.bindings:sampled.bindings;
+        const char* heading=!fresh||!bindings.resolved?"INPUT | Unknown binds":bindings.controller?"INPUT | Controller":"INPUT | Keyboard";
+        draw->AddText(ImVec2(origin.x+14,origin.y+10),IM_COL32(234,241,255,255),heading);
         char text[128]{};
         if(fresh)std::snprintf(text,sizeof(text),"%.2f m/s",snapshot.input_speed/100.);
         else std::snprintf(text,sizeof(text),"-- m/s");
         const auto speed_size=ImGui::CalcTextSize(text);
         draw->AddText(ImVec2(end.x-14-speed_size.x,origin.y+10),accent,text);
-        static float level[11]{};
-        const auto key=[&](const char* label,unsigned bit,float x,float y,float w){
-            const bool down=(input_keys&(1u<<bit))!=0;
-            const float dt=std::clamp(ImGui::GetIO().DeltaTime,0.f,.1f);
-            level[bit]=down?1.f:level[bit]*std::max(0.f,1.f-dt*32.f);
-            const float a=std::clamp(level[bit],0.f,1.f);
-            const auto v=[](int from,int to,float f){return static_cast<int>(from+(to-from)*f);};
-            const ImVec2 p{origin.x+x,origin.y+y},q{p.x+w,p.y+31.f};
-            draw->AddRectFilled({p.x,p.y+2},{q.x,q.y+2},IM_COL32(4,7,12,175),6.f);
-            draw->AddRectFilled(p,q,IM_COL32(v(22,120,a),v(27,185,a),v(41,255,a),v(222,255,a)),6.f);
-            draw->AddRect(p,q,IM_COL32(v(105,185,a),v(120,225,a),v(147,255,a),v(160,255,a)),6.f,0,1.2f);
-            const auto size=ImGui::CalcTextSize(label);
-            draw->AddText(ImVec2(p.x+(w-size.x)/2,p.y+(31-size.y)/2),
-                IM_COL32(v(231,13,a),v(237,23,a),v(246,46,a),255),label);
+        const auto key=[&](std::string_view label,bool down,float x,float y,float w,float h){
+            const ImVec2 p{origin.x+x,origin.y+y},q{p.x+w,p.y+h};
+            draw->AddRectFilled({p.x,p.y+2},{q.x,q.y+2},IM_COL32(4,7,12,175),5.f);
+            draw->AddRectFilled(p,q,down?IM_COL32(120,185,255,255):IM_COL32(22,27,41,222),5.f);
+            draw->AddRect(p,q,down?IM_COL32(185,225,255,255):IM_COL32(105,120,147,160),5.f,0,1.1f);
+            auto* font=ImGui::GetFont();
+            const auto measure=[&](std::string_view value,float size){return font->CalcTextSizeA(size,10000.f,0.f,value.data(),value.data()+value.size());};
+            float size=ImGui::GetFontSize();
+            const auto natural=measure(label,size);
+            if(natural.x>w-6.f)size=std::max(9.f,size*(w-6.f)/std::max(1.f,natural.x));
+            std::string shortened;
+            std::string_view shown=label;
+            if(measure(shown,size).x>w-6.f){
+                size=std::min(size,ImGui::GetFontSize());
+                std::size_t n=label.size();
+                do{
+                    if(n){--n;while(n&&((static_cast<unsigned char>(label[n])&0xC0)==0x80))--n;}
+                    shortened=std::string(label.substr(0,n))+"...";
+                }while(n&&measure(shortened,size).x>w-6.f);
+                shown=shortened;
+            }
+            const auto fitted=measure(shown,size);
+            draw->AddText(font,size,{p.x+(w-fitted.x)/2.f,p.y+(h-fitted.y)/2.f},
+                down?IM_COL32(13,23,46,255):IM_COL32(231,237,246,255),shown.data(),shown.data()+shown.size());
+            if(shown!=label&&g_gui&&g_gui->is_open()&&ImGui::IsMouseHoveringRect(p,q))
+                ImGui::SetTooltip("%.*s",static_cast<int>(label.size()),label.data());
         };
-        // Keyboard-shaped layout and a separate mouse section, not debug cells.
-        key("W",0,54,34,36);
-        key("A",1,14,70,36);key("S",2,54,70,36);key("D",3,94,70,36);
-        key("SHIFT",5,14,106,58);key("CTRL",6,76,106,54);
-        key("SPACE",4,14,142,116);
-        key("LMB",7,144,34,62);key("RMB",8,210,34,68);
-        key("SCROLL UP",9,144,70,134);key("SCROLL DOWN",10,144,106,134);
-        draw->AddText(ImVec2(origin.x+144,origin.y+146),snapshot.input_native_jump?accent:muted,!fresh?"Jump --":snapshot.input_native_jump?"Jump held":"Jump released");
-        draw->AddText(ImVec2(origin.x+144,origin.y+163),snapshot.input_grounded?muted:accent,!fresh?"Ground --":snapshot.input_grounded?"Grounded":"Airborne");
-        draw->AddLine(ImVec2(origin.x+14,origin.y+179),ImVec2(end.x-14,origin.y+179),IM_COL32(148,170,210,65),1.f);
+        constexpr const char* actions[]={"Forward","Left","Back","Right","Jump","Sprint","Use","Pull"};
+        constexpr float cell=77.f,gap=5.f;
+        for(unsigned a=0;a<wouff::input_binding_actions;++a){
+            const float x=14.f+(cell+gap)*(a%4), y=36.f+67.f*(a/4);
+            const auto& row=bindings.actions[a];
+            draw->AddText({origin.x+x,origin.y+y},muted,actions[a]);
+            if(!bindings.resolved||!row.count){
+                key(!bindings.resolved||row.partial?"Unknown":"Not mapped",false,x,y+18.f,cell,35.f);
+                continue;
+            }
+            if(row.count==1){
+                const auto& k=row.keys[0];key(wouff::input_key_label(wouff::input_key_name(k)),fresh&&k.down,x,y+18.f,cell,35.f);
+            }else{
+                const bool pair=row.count>2;
+                const float w=pair?(cell-gap)/2.f:cell;
+                for(unsigned n=0;n<row.count;++n){
+                    const auto& k=row.keys[n];
+                    key(wouff::input_key_label(wouff::input_key_name(k)),fresh&&k.down,
+                        x+(pair?n%2:0)*(w+gap),y+18.f+18.f*(pair?n/2:n),w,16.f);
+                }
+            }
+            if(row.partial)draw->AddText({origin.x+x+cell-10.f,origin.y+y},accent,"+");
+        }
+        draw->AddText({origin.x+14,origin.y+168},snapshot.input_native_jump?accent:muted,!fresh?"Jump --":snapshot.input_native_jump?"Jump held":"Jump released");
+        draw->AddText({origin.x+184,origin.y+168},snapshot.input_grounded?muted:accent,!fresh?"Ground --":snapshot.input_grounded?"Grounded":"Airborne");
+        draw->AddLine({origin.x+14,origin.y+185},{end.x-14,origin.y+185},IM_COL32(148,170,210,65),1.f);
+        draw->AddText({origin.x+14,origin.y+191},muted,"Mouse");
+        key("LMB",fresh&&(::GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0,64,188,43,20);
+        key("RMB",fresh&&(::GetAsyncKeyState(VK_RBUTTON)&0x8000)!=0,111,188,43,20);
+        key("Wheel Up",fresh&&now<g_input_wheel_up_until.load(),158,188,82,20);
+        key("Wheel Down",fresh&&now<g_input_wheel_down_until.load(),244,188,94,20);
         // Raw mouse deltas already delivered to the game; camera-angle
         // change is explicitly labelled as fallback if raw input was absent.
         static double last_yaw=0,last_pitch=0;
@@ -6282,20 +6323,20 @@ static void snapshot_body()
         else{mx*=decay;my*=decay;}
         const float length=std::sqrt(mx*mx+my*my);
         const float divisor=std::max(1.f,length);
-        const ImVec2 centre{origin.x+239.f,origin.y+214.f};
+        const ImVec2 centre{origin.x+303.f,origin.y+246.f};
         const ImVec2 pointer{centre.x+23.f*mx/divisor,centre.y+23.f*my/divisor};
         draw->AddCircleFilled(centre,27.f,IM_COL32(19,24,39,212),32);
         draw->AddCircle(centre,27.f,IM_COL32(148,170,210,190),32,1.3f);
         draw->AddCircleFilled(centre,3.2f,muted,12);
         draw->AddLine(centre,pointer,accent,2.f);
         draw->AddCircleFilled(pointer,4.2f,accent,16);
-        draw->AddText(ImVec2(origin.x+14,origin.y+185),accent,raw?"MOUSE MOTION":"CAMERA MOTION");
+        draw->AddText(ImVec2(origin.x+14,origin.y+218),accent,raw?"MOUSE MOTION":"CAMERA MOTION");
         if(fresh)std::snprintf(text,sizeof(text),"F %+.2f / R %+.2f",snapshot.input_forward,snapshot.input_right);
         else std::snprintf(text,sizeof(text),"Awaiting game sample");
-        draw->AddText(ImVec2(origin.x+14,origin.y+203),muted,text);
+        draw->AddText(ImVec2(origin.x+14,origin.y+236),muted,text);
         if(fresh)std::snprintf(text,sizeof(text),"Yaw %.0f  Pitch %.0f",snapshot.input_yaw,snapshot.input_pitch);
         else std::snprintf(text,sizeof(text),"Yaw --  Pitch --");
-        draw->AddText(ImVec2(origin.x+14,origin.y+221),muted,text);
+        draw->AddText(ImVec2(origin.x+14,origin.y+254),muted,text);
     }
 
     static const char* studio_page_name(wouff::studio_page page){
