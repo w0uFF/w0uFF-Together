@@ -875,9 +875,16 @@ public:
 // Only an explicit local native menu action can authorize a rescue. A game
 // rescue dispatch inside that action may complete asynchronously; unrelated
 // teleports and completed/no-op duplicates cannot increment the counter.
+struct native_teleport_sample {
+    split_point location{};
+    bool teleporting=false,recently_teleported=false;
+    std::optional<split_point> rescue_target,alternate_target;
+};
 class native_rescue_assist {
     int epoch_=-1,pawn_=-1;uint64_t deadline_=0;unsigned confirmed_=0,scope_=0;
     bool dispatched_=false,awaiting_=false,confirmed_request_=false;
+    bool native_started_in_scope_=false,sample_valid_=false,failed_target_=false;
+    native_teleport_sample click_{},last_{};
     split_point before_{},target_{},alternate_{};
     bool alternate_valid_=false;
     static constexpr uint64_t window_ms=5000;
@@ -885,34 +892,89 @@ class native_rescue_assist {
         return valid_split_point(a)&&valid_split_point(b)&&std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<=tolerance;
     }
     void expire(uint64_t now)noexcept{
-        if(deadline_&&now>deadline_){scope_=0;dispatched_=false;awaiting_=false;confirmed_request_=false;deadline_=0;}
+        if(deadline_&&now>deadline_){scope_=0;dispatched_=false;awaiting_=false;confirmed_request_=false;
+            native_started_in_scope_=false;sample_valid_=false;failed_target_=false;deadline_=0;}
+    }
+    bool confirm_once()noexcept{
+        if(confirmed_request_)return false;
+        awaiting_=false;dispatched_=false;native_started_in_scope_=false;confirmed_request_=true;
+        if(confirmed_<999999)++confirmed_;return true;
     }
 public:
     void context(int epoch,int pawn,int mode,uint64_t now)noexcept{
         if(epoch<0||pawn<0||mode<0||mode==5||epoch!=epoch_||pawn!=pawn_){*this={};epoch_=epoch;pawn_=pawn;}
         expire(now);
     }
-    bool begin_menu(int epoch,int pawn,int mode,uint64_t now)noexcept{
+    bool begin_menu(int epoch,int pawn,int mode,uint64_t now,std::optional<native_teleport_sample> sample={})noexcept{
         context(epoch,pawn,mode,now);
         if(epoch<0||pawn<0||mode<0||mode==5)return false;
-        scope_=1;deadline_=now+window_ms;dispatched_=awaiting_=confirmed_request_=false;return true;
+        // A W_Button event may broadcast the settings delegate inside it.
+        // Both belong to one physical click, not two rescue requests.
+        if(scope_&&deadline_){if(scope_>=8)return false;++scope_;return true;}
+        scope_=1;deadline_=now+window_ms;dispatched_=awaiting_=confirmed_request_=native_started_in_scope_=failed_target_=false;
+        sample_valid_=sample&&valid_split_point(sample->location);
+        if(sample_valid_)click_=last_=*sample;
+        return true;
     }
-    void end_menu()noexcept{scope_=0;}
-    void dispatch(uint64_t now)noexcept{expire(now);if(scope_)dispatched_=true;}
-    bool begin_teleport(int epoch,int pawn,int mode,uint64_t now,split_point before,split_point target,std::optional<split_point> alternate={})noexcept{
+    void end_menu()noexcept{if(scope_)--scope_;}
+    bool in_menu()const noexcept{return scope_!=0&&!confirmed_request_;}
+    bool observing(uint64_t now)noexcept{expire(now);return deadline_&&!confirmed_request_;}
+    void dispatch(uint64_t now)noexcept{expire(now);if(scope_&&!confirmed_request_)dispatched_=true;}
+    bool begin_teleport(int epoch,int pawn,int mode,uint64_t now,split_point before,split_point target,std::optional<split_point> alternate={},bool refine=false)noexcept{
         context(epoch,pawn,mode,now);
-        if(mode==5||!deadline_||(!scope_&&!dispatched_)||awaiting_||confirmed_request_||
-            !valid_split_point(before)||!valid_split_point(target))return false;
-        before_=before;target_=target;alternate_valid_=alternate&&valid_split_point(*alternate);
+        if(mode==5||!deadline_||(!scope_&&!awaiting_&&!native_started_in_scope_)||
+            (awaiting_&&!refine)||confirmed_request_||!valid_split_point(before)||!valid_split_point(target))return false;
+        // The local PC's Rescue(Srv) destination can be refined by the
+        // subsequent exact pawn RescueTeleport location, without resetting
+        // the original location or permitting a second counted request.
+        if(awaiting_&&!scope_&&!within_rescue_distance(target,target_)&&(!alternate_valid_||!within_rescue_distance(target,alternate_)))return false;
+        if(!awaiting_)before_=before;
+        target_=target;alternate_valid_=alternate&&valid_split_point(*alternate);
         if(alternate_valid_)alternate_=*alternate;
-        awaiting_=true;dispatched_=false;return true;
+        awaiting_=true;dispatched_=false;failed_target_=false;return true;
     }
     bool confirm_arrival(int epoch,int pawn,int mode,uint64_t now,split_point here)noexcept{
         context(epoch,pawn,mode,now);
         if(!awaiting_||within_rescue_distance(here,before_,1.)||(!within_rescue_distance(here,target_)&&(!alternate_valid_||!within_rescue_distance(here,alternate_))))return false;
-        awaiting_=false;confirmed_request_=true;if(confirmed_<999999)++confirmed_;return true;
+        return confirm_once();
     }
-    bool pending(uint64_t now)noexcept{expire(now);return awaiting_||dispatched_;}
+    // A native BP can execute nested nodes entirely inside its outer
+    // ProcessEvent. Observe native teleport flags at that exact event boundary
+    // as well as native completion, rather than relying on nested ProcessEvent.
+    // Unknown destination requires causal native state inside the click.
+    // Delayed generic movement or a stale flag never qualifies.
+    bool observe_native(int epoch,int pawn,int mode,uint64_t now,native_teleport_sample sample,bool completion=false)noexcept{
+        context(epoch,pawn,mode,now);
+        if(!deadline_||confirmed_request_||!valid_split_point(sample.location))return false;
+        const bool teleport_edge=sample_valid_&&sample.teleporting&&!last_.teleporting;
+        const bool recent_edge=sample_valid_&&sample.recently_teleported&&!last_.recently_teleported;
+        const bool moved=sample_valid_&&!within_rescue_distance(sample.location,click_.location,1.);
+        if(scope_&&(teleport_edge||recent_edge||(completion&&moved)))native_started_in_scope_=true;
+        const bool ended_without_movement=sample_valid_&&last_.teleporting&&!sample.teleporting&&!sample.recently_teleported&&!moved;
+        if(sample_valid_)last_=sample;
+        // A newly assigned native RescueTransform inside the explicit click
+        // is exact destination evidence even if the Blueprint skipped flags
+        // between outer ProcessEvent entry/return. Never use a stale transform.
+        if(scope_&&!failed_target_&&moved&&sample.rescue_target&&click_.rescue_target&&
+            !within_rescue_distance(*sample.rescue_target,*click_.rescue_target,1.)&&
+            (within_rescue_distance(sample.location,*sample.rescue_target)||
+             (sample.alternate_target&&within_rescue_distance(sample.location,*sample.alternate_target))))return confirm_once();
+        // Known exact destination: asynchronous arrival still requires a
+        // native event/edge, not incidental movement into a checkpoint.
+        if(awaiting_&&(completion||teleport_edge||recent_edge||
+                (native_started_in_scope_&&sample.recently_teleported))){
+            if(confirm_arrival(epoch,pawn,mode,now,sample.location))return true;
+        }
+        // No destination observed: only a transition inside the explicit
+        // click can authorize, followed by moved native completion.
+        if(!awaiting_&&!failed_target_&&native_started_in_scope_&&moved&&
+            (recent_edge||completion))
+            return confirm_once();
+        if((ended_without_movement||(completion&&!moved))&&!awaiting_)native_started_in_scope_=false;
+        return false;
+    }
+    void reject_target()noexcept{awaiting_=false;alternate_valid_=false;native_started_in_scope_=false;failed_target_=true;}
+    bool pending(uint64_t now)noexcept{expire(now);return !confirmed_request_&&(awaiting_||dispatched_||native_started_in_scope_);}
     unsigned consume()noexcept{const auto n=confirmed_;confirmed_=0;return n;}
 };
 

@@ -8162,6 +8162,23 @@ static void snapshot_body()
                         }
                         if(diagnostic_copied==1)disabled_wrap("Frame pacing copy requested.");
                         disabled_wrap("Last 144 samples. CPU timings exclude GPU execution.");
+                        ImGui::SeparatorText("Native teleport diagnostic");
+                        static int native_tp_trace_copy=0;static bool native_tp_trace_armed=false;
+                        if(ImGui::Button("Start native TP trace")){native_full_reset::arm_native_rescue_trace();native_tp_trace_copy=0;native_tp_trace_armed=true;}
+                        studio_next_button("Copy TP trace");
+                        if(ImGui::Button("Copy TP trace")){
+                            try{
+                                const auto report=native_full_reset::native_rescue_trace_report();
+                                ImGui::SetClipboardText(report.c_str());
+                                const auto* copied=ImGui::GetClipboardText();native_tp_trace_copy=copied&&report==copied?1:2;
+                            }catch(...){native_tp_trace_copy=2;}
+                        }
+                        ImGui::TextWrapped("Start, close the mod menu, use one native Teleport command, then return and copy. Local event flags only; 45 seconds max.");
+                        const auto trace_count=native_full_reset::native_rescue_trace_size();
+                        const std::string tp_trace_status=native_tp_trace_copy==1?"Trace copied.":native_tp_trace_copy==2?"Trace copy failed.":
+                            native_full_reset::native_rescue_trace_running()?"Capturing ("+std::to_string(trace_count)+" events)":native_tp_trace_armed?"Trace ready ("+std::to_string(trace_count)+" events)":"Ready to capture.";
+                        studio_status_row(tp_trace_status.c_str(),{"Ready to capture.","Capturing (96 events)","Trace ready (96 events)","Trace copied.","Trace copy failed."},
+                            native_tp_trace_copy==2?ImVec4(1.f,.55f,.42f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                         ImGui::SeparatorText("Runtime diagnostics");
                         DWORD console_pids[2]{};
                         const HWND diagnostic_console=::GetConsoleWindow();

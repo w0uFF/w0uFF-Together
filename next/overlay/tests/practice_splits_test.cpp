@@ -37,8 +37,8 @@ int main(){
         assert(timer.view().phase==basic_timer_phase::running&&timer.view().elapsed_ms>=251000);
         assert(wall.observe(epoch,true,false,false,252000)==250000);
         // Explicit click, authoritative native dispatch, delayed local event.
-        assert(rescue.begin_menu(epoch,pawn,mode,252000));rescue.dispatch(252000);rescue.end_menu();
-        assert(rescue.begin_teleport(epoch,pawn,mode,252010,{0,0,0},{100,100,100}));
+        assert(rescue.begin_menu(epoch,pawn,mode,252000));rescue.dispatch(252000);
+        assert(rescue.begin_teleport(epoch,pawn,mode,252010,{0,0,0},{100,100,100}));rescue.end_menu();
         assert(!rescue.confirm_arrival(epoch,pawn,mode,252011,{0,0,0}));assert(rescue.consume()==0);
         assert(rescue.confirm_arrival(epoch,pawn,mode,252100,{100,100,100}));assert(rescue.consume()==1);
         assert(!rescue.confirm_arrival(epoch,pawn,mode,252101,{100,100,100})&&rescue.consume()==0);
@@ -66,6 +66,83 @@ int main(){
         continuity.observe(epoch,mode,40,true,false);
         assert(continuity.observe(epoch,mode,1,true,false).clock_reset);
         assert(!continuity.observe(epoch+1,mode,251,false,false).hold);
+    }
+
+    {
+        native_rescue_assist TP;
+        const int epoch=17,pawn=39,mode=0;
+        const native_teleport_sample start{{0,0,0},false,false};
+        // Nearest safe location: outer button plus inner settings delegate
+        // are one request, even when nested BP nodes bypass ProcessEvent.
+        assert(TP.begin_menu(epoch,pawn,mode,100,start));
+        assert(TP.begin_menu(epoch,pawn,mode,101,start));
+        assert(!TP.observe_native(epoch,pawn,mode,102,{{10,0,0},false,false}));
+        TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,103,{{100,100,100},true,false}));
+        assert(TP.observe_native(epoch,pawn,mode,104,{{100,100,100},false,true}));
+        TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,105,{{100,100,100},false,true},true));
+        assert(TP.consume()==1&&TP.consume()==0);
+        // Highest unlocked point: native state starts inside exact button,
+        // arrival/replication may happen after its return (client or host).
+        assert(TP.begin_menu(epoch,pawn,mode,200,start));
+        assert(!TP.observe_native(epoch,pawn,mode,201,{{0,0,0},true,false}));
+        TP.end_menu();
+        assert(TP.pending(202));
+        assert(!TP.observe_native(epoch,pawn,mode,203,{{0,0,0},true,false}));
+        assert(TP.observe_native(epoch,pawn,mode,204,{{200,0,0},false,true},true));
+        assert(TP.consume()==1);
+        // Load checkpoint: exact local Rescue(Srv) target; unobserved
+        // incidental motion is not proof. Only native completion/edge at
+        // the verified target may count. No later unrelated target refine.
+        assert(TP.begin_menu(epoch,pawn,mode,300,start));TP.dispatch(301);
+        assert(TP.begin_teleport(epoch,pawn,mode,302,{0,0,0},{300,0,0},split_point{300,0,90}));
+        TP.end_menu();
+        assert(!TP.begin_teleport(epoch,pawn,mode,303,{0,0,0},{999,0,0},{},true));
+        assert(!TP.observe_native(epoch,pawn,mode,304,{{300,0,90},false,false}));
+        assert(TP.observe_native(epoch,pawn,mode,305,{{300,0,90},false,true},true));
+        assert(TP.consume()==1);
+        // Native RescueTransform changed to the exact arrived location
+        // within the verified click, even with no observable flag edge.
+        assert(TP.begin_menu(epoch,pawn,mode,400,native_teleport_sample{{0,0,0},false,false,split_point{10,0,0},{}}));
+        assert(TP.observe_native(epoch,pawn,mode,401,{{400,0,90},false,false,split_point{400,0,0},split_point{400,0,90}}));
+        TP.end_menu();assert(TP.consume()==1);
+        // Failed menu/cancel, unrelated pads, cuts, stale native flags, and
+        // automatic native TP after a dispatch-only failure are never counted.
+        assert(TP.begin_menu(epoch,pawn,mode,500,start));TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,501,{{1000,0,0},false,true},true));
+        assert(TP.consume()==0);
+        assert(TP.begin_menu(epoch,pawn,mode,600,start));TP.dispatch(601);TP.end_menu();
+        assert(!TP.begin_teleport(epoch,pawn,mode,602,{0,0,0},{999,0,0}));
+        assert(!TP.observe_native(epoch,pawn,mode,603,{{999,0,0},false,true},true));
+        assert(TP.consume()==0);
+        assert(TP.begin_menu(epoch,pawn,mode,700,start));
+        assert(!TP.observe_native(epoch,pawn,mode,701,{{0,0,0},true,false}));
+        TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,702,{{0,0,0},false,false},true));
+        assert(!TP.observe_native(epoch,pawn,mode,703,{{999,0,0},false,true},true));
+        assert(TP.consume()==0);
+        assert(TP.begin_menu(epoch,pawn,mode,800,native_teleport_sample{{0,0,0},false,true}));
+        assert(!TP.observe_native(epoch,pawn,mode,801,{{0,0,0},false,true}));
+        TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,802,{{100,0,0},false,true}));
+        assert(TP.consume()==0);
+        // A direct native setter returned false. Even a new flag/partial
+        // motion cannot stand in for its failed exact result.
+        assert(TP.begin_menu(epoch,pawn,mode,850,start));
+        assert(TP.begin_teleport(epoch,pawn,mode,851,{0,0,0},{100,0,0}));
+        TP.reject_target();
+        assert(!TP.observe_native(epoch,pawn,mode,852,{{50,0,0},false,true},true));
+        TP.end_menu();assert(TP.consume()==0);
+        assert(!TP.begin_menu(epoch,pawn,5,900,start));
+        assert(!TP.observe_native(epoch,pawn,5,901,{{1000,0,0},true,true},true)&&TP.consume()==0);
+        // Genuinely new world/pawn and expired clicks invalidate evidence.
+        assert(TP.begin_menu(epoch,pawn,mode,1000,start));
+        assert(!TP.observe_native(epoch+1,pawn,mode,1001,{{1000,0,0},true,true},true));
+        assert(TP.consume()==0);
+        assert(TP.begin_menu(epoch,pawn,mode,2000,start));TP.end_menu();
+        assert(!TP.observe_native(epoch,pawn,mode,8000,{{1000,0,0},true,true},true));
+        assert(TP.consume()==0);
     }
 
     {native_igt_sampler sampler;
