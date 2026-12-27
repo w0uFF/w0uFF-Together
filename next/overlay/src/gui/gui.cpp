@@ -2642,7 +2642,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // The game-thread snapshot owns all UObject reads and projection calls.
     static wouff::native_attempt_identity g_native_attempt_identity;
     static void snapshot_practice_ghosts(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* pawn,
-                                         SDK::APlayerController* controller,bool manual_teleport,int attempt_identity,bool preserve_run=false) {
+                                         SDK::APlayerController* controller,bool manual_teleport,int attempt_identity,bool preserve_run=false,bool native_rescue_pending=false) {
         try {
             const int command=g_ghost_command.exchange(0);
             g_snap.ghost_eligible=false;
@@ -2675,7 +2675,13 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
             if(!command&&!active&&!g_ghost_prearm.pending()&&!(g_gui&&g_gui->is_open()))return;
-            if(preserve_run&&!pawn){g_snap.ghost_status=g_ghost_session.status();return;}
+            const bool waiting_for_rescue=(preserve_run||native_rescue_pending)&&active;
+            if(waiting_for_rescue){
+                g_snap.ghost_status=g_ghost_session.hold_native_gap(attempt_identity,game?static_cast<int>(game->Selected_Game_Mode):-1,
+                    ::GetTickCount64(),manual_teleport,g_ghost_cancel_on_assist.load());
+                if(g_snap.ghost_status.state==G::cancelled){g_ghost_prearm.cancel();automatic_pending=false;g_ghost_auto.suppress();g_ghost_pending.store(0);return;}
+                if(!pawn||!controller)return;
+            }
             wouff::ghost_context ctx;
             wouff::ghost_pose pose;
             if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()){
@@ -2742,7 +2748,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             // A normal run boundary must save the valid prefix before a new context
             // is sampled. Explicit Cancel/teleport/Fly and invalid pose gaps remain cancellations.
-            if(active&&(finished||!live||!ctx.allowed||g_ghost_session.context_changed(ctx))){
+            if(active&&!waiting_for_rescue&&(finished||!live||!ctx.allowed||g_ghost_session.context_changed(ctx))){
                 g_ghost_session.stop();g_snap.ghost_status=g_ghost_session.status();
                 // Finalize before offering the next attempt. A fast same-map
                 // reload can expose only one waiting snapshot before GO.
@@ -2753,7 +2759,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 return;
             }
             const auto now=::GetTickCount64();
-            const int begin=g_ghost_prearm.observe(live,ctx.allowed,now);
+            const int begin=waiting_for_rescue?0:g_ghost_prearm.observe(live,ctx.allowed,now);
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
             if(begin){
                 const bool from_automatic=automatic_pending;automatic_pending=false;
@@ -2770,7 +2776,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 g_ghost_session.arm(ctx,intent.record,label,intent.play);
             }
             if(!ctx.allowed||!live){g_snap.ghost_status=g_ghost_session.status();return;}
-            g_snap.ghost_status=g_ghost_session.step(ctx,pose,now,begin!=0,false,wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
+            if(!waiting_for_rescue)g_snap.ghost_status=g_ghost_session.step(ctx,pose,now,begin!=0,false,wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
             const double map_floor=g_snap.ghost_floor_cm;
             const bool height_valid=g_snap.ghost_floor_valid;
             const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
@@ -3188,7 +3194,7 @@ static void snapshot_body()
 			}
 
             snapshot_discord_presence(World,active_game,g_pawn,attempt_identity,ghost_manual_teleport,continuity.hold);
-            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity,continuity.hold);
+            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity,continuity.hold,rescue_pending);
             guarded_native_ghost_visuals(World,g_pawn);
             snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity,successful_manual_tp,continuity.hold,rescue_pending,continuity.clock_reset);
 
