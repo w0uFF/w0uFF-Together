@@ -1,0 +1,41 @@
+name: Official leaderboard backend fixture
+on:
+  push:
+    branches:
+      - dev/official-speedrun-leaderboard
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned JSON 3.11.3 header and verify
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force leaderboard-fixture/include/nlohmann | Out-Null
+          Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp -OutFile leaderboard-fixture/include/nlohmann/json.hpp
+          if ((Get-FileHash leaderboard-fixture/include/nlohmann/json.hpp -Algorithm SHA256).Hash.ToLowerInvariant() -ne '9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6') { throw 'JSON header hash mismatch' }
+      - name: Compile exact backend and WinHTTP tests
+        shell: powershell
+        run: |
+          @'
+          cmake_minimum_required(VERSION 3.24)
+          project(leaderboard_fixture LANGUAGES CXX)
+          enable_testing()
+          add_executable(speedrun_leaderboard_test ../next/overlay/tests/speedrun_leaderboard_test.cpp)
+          target_include_directories(speedrun_leaderboard_test PRIVATE ../next/overlay/src include)
+          target_compile_features(speedrun_leaderboard_test PRIVATE cxx_std_20)
+          target_link_libraries(speedrun_leaderboard_test PRIVATE winhttp)
+          add_test(NAME speedrun_leaderboard_test COMMAND speedrun_leaderboard_test)
+          '@ | Set-Content -LiteralPath leaderboard-fixture/CMakeLists.txt -Encoding Ascii
+          cmake -S leaderboard-fixture -B leaderboard-build
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build leaderboard-build --config Debug
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          ctest --test-dir leaderboard-build -C Debug --no-tests=error --output-on-failure -V
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture failed' }
+      - name: Live official transport diagnostic (external service)
+        shell: powershell
+        continue-on-error: true
+        run: |
+          & ./leaderboard-build/Debug/speedrun_leaderboard_test.exe --live
+          if ($LASTEXITCODE -ne 0) { throw 'Live transport not verified on this runner' }
