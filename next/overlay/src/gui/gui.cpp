@@ -6423,7 +6423,7 @@ static void snapshot_body()
         ImGui::Dummy({width,height});
         if(!tooltip.empty()&&ImGui::IsItemHovered())ImGui::SetTooltip("%.*s",static_cast<int>(tooltip.size()),tooltip.data());
     }
-    static void draw_studio_header(bool player_ready){
+    static void draw_studio_header(wouff::studio_navigation& navigation,bool player_ready){
         static std::future<wouff::wiki_open_result> guide_request;
         static std::string guide_status="Steam Overlay if available";
         static bool guide_failed=false;
@@ -6454,6 +6454,16 @@ static void snapshot_body()
             ImGui::TextDisabled("%s",wouff_display_build);
             studio_next_item(ImGui::CalcTextSize("LOBBY / WAITING").x);
             ImGui::TextColored(player_ready?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.62f,.70f,.82f,1.f),"%s",player_ready?"IN GAME":"LOBBY / WAITING");
+            // Same compact slot in every category and on the Dashboard.
+            const float available=std::max(1.f,ImGui::GetContentRegionAvail().x);
+            const auto back=wouff::dashboard_back_slot(available,ImGui::CalcTextSize("< Back").x+2.f*style.FramePadding.x,ImGui::GetFrameHeight());
+            if(navigation.page==wouff::studio_page::dashboard)ImGui::Dummy({back.width,back.height});
+            else{
+                const bool to_ghosts=navigation.page==wouff::studio_page::ghost_library;
+                const char* label=available>=ImGui::CalcTextSize("< Back").x+2.f*style.FramePadding.x?"< Back###header_back":"<###header_back";
+                if(ImGui::Button(label,{back.width,back.height}))navigation.back();
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",to_ghosts?"Back to Ghosts":"Back to Dashboard");
+            }
         };
         const auto profile_group=[&]{
             const bool master_locked=g_master_mode.load(std::memory_order_acquire)!=0||g_section_request.load(std::memory_order_acquire)!=0;
@@ -7515,13 +7525,8 @@ static void snapshot_body()
                 if (ImGui::Begin("w0uFF Together  |  Practice Studio##wouff_main", nullptr, ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse))
                 {
                     static wouff::studio_navigation studio;
-                    draw_studio_header(s_snap_valid&&s_snap.pawn_valid);
+                    draw_studio_header(studio,s_snap_valid&&s_snap.pawn_valid);
                     using P=wouff::studio_page;
-                    if(studio.page!=P::dashboard){
-                        if(studio.page==P::ghost_library){
-                            if(ImGui::Button("< Ghosts"))studio.back();
-                        }else if(ImGui::Button("< Dashboard",{-1,32.f}))studio.back();
-                    }
                     ImGui::PushID(static_cast<int>(studio.page));
                     // The single Studio scroll region fills the menu. Only compact control groups center within their own cards.
                     if(ImGui::BeginChild("##studio_content",ImVec2(0,0),false)){
