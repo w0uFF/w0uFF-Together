@@ -74,3 +74,6 @@ DEV-36-83	27499314	6b6d3d86e29c5e91ed241eaf64dd0286aaf32fe4f13bd1d9977d3319e7895
 # WOUFF_PUBLIC_VERSION	DEV-36-85	0.9.2-beta.7
 # WOUFF_UPDATE_SUMMARY	DEV-36-85	Local Co-op: restore native Reset Game; other modes unchanged. | Discord: display run time and Hell To Heaven map name.
 DEV-36-85	27499314	d33ffeb86031fc48381f1bead7d09160ef908b7b84f9542a17342620181990c5	33e08f8746a2adfb3023d9c203c1cb419fd3b002e6a66a824631cdc2821b9489	2884282
+# WOUFF_PUBLIC_VERSION	DEV-36-89	0.9.2-beta.11
+# WOUFF_UPDATE_SUMMARY	DEV-36-89	New Public/Dev launcher selector with saved choice. | Smoother Ghost sliders and one playback limit. | Lava Retry full reset; independent Enable AutoSplit.
+DEV-36-89	27499314	117f425e16618d9b29171b403b647ffe368784fe819a4eed0f2414483302f5f4	8a8d557ba01650c811dbd8cb904123617c98dcc1a08c60a51045b9e1e70d94cf	2887754

@@ -2,6 +2,22 @@
 
 Technical release notes and verification evidence. These entries describe the state at publication; use the current README for user instructions.
 
+## 0.9.2-beta.11 — AutoSplit controls
+
+- Place Enable AutoSplit beside Enable timer and Enable splits. The runtime control disables automatic checkpoints and native finish while preserving manual splits, existing timing history, and configured routes. Defaults on; persists in profiles.
+- Keep separate Match automatic gates on import control to preserve file import behavior.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951281) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021952090) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951951) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951283) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-89). Public promotion approved by w0uFF on December 27, 2026. Reuses the exact Dev release assets without rebuilding.
+
+## 0.9.2-beta.10 — Combined Dev launcher, ghost sliders and Lava Retry
+
+- Add opt-in Dev/Public launcher channels, Public by default, with persisted selection and no automatic downgrade.
+- In Lava mode, only the verified native Retry button uses the same full reload as Reset Game. Back to menu, Local Co-op and disabled Full Reset retain vanilla behavior.
+- Coalesce changes to the ghost playback cap; archive validation runs once after editing rather than every slider frame. The old automatic cap is removed; one simultaneous limit applies to both selection modes.
+- Audited all existing slider call sites: HUD layout uses debounce/deactivation, retention saves on release, split radius uses a local draft, Race/Fly use atomic settings, and debug sliders use local geometry. Only the two ghost-cap sliders performed repeated archive restaging.
+- Rename the import matching checkbox to Enable AutoSplit while keeping an explicit import-time tooltip.
+- Beta.10 remained Dev-only; its fixes were included in the subsequently approved beta.11 Public build.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52018580809) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52018580085) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52018581017) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52018580260) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-88). Real game/Discord verification remains required.
+
 ## 0.9.2-beta.7 — Combined Discord and Local Co-op update
 
 - Always use the original game Reset Game handler in local split-screen/co-op, before any full-reload changes.
