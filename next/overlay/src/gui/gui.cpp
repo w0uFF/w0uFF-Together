@@ -7144,7 +7144,7 @@ static void snapshot_body()
         const auto onoff=[](bool on){return on?"ON":"OFF";};
         const auto key=[](unsigned vk){return dashboard_key_name(vk);};
         tile(P::training,!section_on(section_id::training)?"Paused":training_status.c_str(),{{
-            {std::string("Fly ")+onoff(fly)+" / "+(g_fly_hold_mode.load()?"Hold":"Toggle")+" / "+key(g_wouff_fly_mode.get_vk_value()),fly},
+            {std::string("Fly ")+onoff(fly)+" / "+(g_fly_hold_mode.load()?"Hold":"Toggle")+" / Key: "+key(g_wouff_fly_mode.get_vk_value()),fly},
             {std::string("Speed: ")+std::to_string(static_cast<int>(g_fly_speed.load()))+" cm/s",fly},
             {std::string("TP ")+onoff(tp)+" / "+key(g_wouff_tp_to_latest_saved_position.get_vk_value())+" | Camera "+onoff(free_camera)+" / "+key(g_wouff_freecam_hotkey.get_vk_value()),tp||free_camera}
         }},"Configure",purple,true);
@@ -7161,7 +7161,7 @@ static void snapshot_body()
         tile(P::ghosts,!section_on(section_id::ghosts)?"Paused":record?(play?"Record & Play":"Record"):play?"Play":"Off",{{
             {std::string("Record ")+onoff(record)+" | Play "+onoff(play),record||play},
             {"Playback limit: "+std::to_string(g_ghost_playback_limit.load()),play},
-            {ghost_next?"Starts next run":snapshot.ghost_status.state==wouff::ghost_state::running_record?"Recording":snapshot.ghost_status.state==wouff::ghost_state::running_play?"Playing":"Automatic on next run",record||play}
+            {ghost_next?"Starts next run":snapshot.ghost_status.state==wouff::ghost_state::running_record?"Recording":snapshot.ghost_status.state==wouff::ghost_state::running_play?"Playing":record||play?"Automatic next run":"Automatic off",record||play}
         }},"My ghosts",green,true);
         tile(P::speedrun,!section_on(section_id::speedrun)?"Paused":timer?"Enabled":"Off",{{
             {std::string("Timer ")+onoff(timer)+" | Splits "+onoff(splits),timer},
@@ -7182,7 +7182,7 @@ static void snapshot_body()
         tile(P::profiles,"Settings",{{
             {std::string("Skip intro: ")+(startup.has_value()?onoff(*startup):"Unknown"),startup.value_or(false)},
             {std::string("Full map reload ")+onoff(reload)+" | Discord "+onoff(discord),reload||discord},
-            {"Profile: "+g_mod_profile_applied,true}
+            {"Profile: "+g_mod_profile_applied,false}
         }},"Open settings",amber);
         ImGui::EndDisabled();ImGui::PopStyleVar();
         ImGui::Spacing();draw_leaderboards_dashboard(nav);
