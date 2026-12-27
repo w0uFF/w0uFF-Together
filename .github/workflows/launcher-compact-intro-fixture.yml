@@ -42,3 +42,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\hud_placement_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify display-only main timer precision
+        shell: powershell
+        run: |
+          cl /EHsc /std:c++20 /W4 /I next\overlay\src next\overlay\tests\main_timer_display_test.cpp /Fe:main_timer_display_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\main_timer_display_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
