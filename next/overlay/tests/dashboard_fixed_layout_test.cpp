@@ -1,10 +1,13 @@
 #include "features/dashboard_fixed_layout.hpp"
+#include "features/studio_interface.hpp"
 #include <array>
 #include <cassert>
 #include <iostream>
 using namespace wouff;
 struct geometry {float tile_y,master_x,master_y,status_width,status_y,context_y,details_x,details_y;};
 geometry render(float width,float line,std::span<const float> status,std::span<const float> profile,std::span<const float> feedback,std::span<const float> guide){
+    const auto back=dashboard_back_slot(width,75.f,line+8.f);
+    assert(back.width<=width&&back.width>0.f&&back.height==line+8.f);
     const auto header=dashboard_master_header(width,120.f,27.f,168.f,30.f,8.f,5.f);
     const auto summary=dashboard_summary(width,line,line+8.f,64.f,8.f,5.f);
     // Fitting differs by state, but it never participates in row geometry.
@@ -20,7 +23,7 @@ geometry render(float width,float line,std::span<const float> status,std::span<c
     if(summary.inline_details)assert(summary.status_width+8.f<=summary.details_x);
     else assert(summary.details_y>=summary.context_y+line+5.f);
     assert(summary.height>=summary.context_y+line);
-    return {dashboard_profile_status_height(line)*3.f+header.height+summary.height+15.f,header.button_x,header.button_y,
+    return {dashboard_profile_status_height(line)*3.f+back.height+header.height+summary.height+15.f,header.button_x,header.button_y,
         summary.status_width,summary.status_y,summary.context_y,summary.details_x,summary.details_y};
 }
 int main(){
@@ -43,6 +46,12 @@ int main(){
             }
         }
     }
+    studio_navigation nav;
+    for(auto page:{studio_page::training,studio_page::race,studio_page::ghosts,studio_page::speedrun,studio_page::hud,studio_page::profiles,studio_page::leaderboards}){
+        nav.open(page);nav.back();assert(nav.page==studio_page::dashboard);
+    }
+    nav.open(studio_page::ghost_library);nav.back();assert(nav.page==studio_page::ghosts);
+    nav.back();assert(nav.page==studio_page::dashboard);
     assert(dashboard_fit_text(on,1000.f)==0);
     assert(dashboard_fit_text(on,200.f)==1);
     assert(dashboard_fit_text(on,80.f)==2);
