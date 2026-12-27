@@ -2181,7 +2181,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             sample.live=!sample.finished&&(preserve_run||(!sample.resetting&&game->CharactersAreAttached&&
                 (sample.mode==5?sample.seconds>0:(game->GameBegun&&sample.seconds>=0))));
             if(pawn&&pawn->IsLocallyControlled()){
-                sample.flying=pawn->FlyMode;sample.teleported=manual_teleport;sample.gameplay_wings=pawn->HasWings;
+                sample.flying=pawn->FlyMode;sample.teleported=manual_teleport;sample.gameplay_wings=static_cast<bool>(pawn->HasWings);
                 if(g_snap.player_height_valid)sample.height=g_snap.player_height_m;
                 else{
                     if(now>=next_floor){double z=0.;if(try_map_floor(game,&z))floor=z;else floor.reset();next_floor=now+1000;}
