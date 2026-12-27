@@ -24,6 +24,19 @@ inline studio_grid make_studio_grid(float width,float gap=14.f){
     const auto columns=width>=3.f*min_card+2.f*gap?3:width>=2.f*min_card+gap?2:1;
     return {columns,std::max(1.f,(width-gap*(columns-1))/columns)};
 }
+// Detailed cards need more space than dashboard tiles because they contain controls.
+inline constexpr studio_grid make_studio_pair(float width,float gap=14.f){
+    width=std::max(1.f,width);gap=std::max(0.f,gap);
+    const int columns=width>=2.f*418.f+gap?2:1;
+    return {columns,std::max(1.f,(width-gap*(columns-1))/columns)};
+}
+inline constexpr bool studio_item_fits(float previous_right,float region_right,float item_width,float gap) noexcept {
+    return previous_right+std::max(0.f,gap)+std::max(0.f,item_width)<=region_right;
+}
+inline constexpr bool studio_wide_split_table(float width,float metric_width,float name_width,float padding) noexcept {
+    // All five columns need padding on both edges; keep a small rounding reserve.
+    return width>=4.f*metric_width+name_width+10.f*padding+4.f;
+}
 enum class studio_fly_action { enable_and_start, start, stop, stopping };
 struct studio_fly_ui {
     studio_fly_action action;
