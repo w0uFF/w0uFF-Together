@@ -720,7 +720,9 @@ namespace big
                 }
             };
             static std::string overwrite_target;
-            if(ImGui::Button("Save to selected profile")){
+            const char* save_label=g_mod_profile_selected==g_mod_profile_applied?"Save changes###save_selected_profile":"Save to selected###save_selected_profile";
+            studio_next_button(save_label);
+            if(ImGui::Button(save_label)){
                 if(g_mod_profile_selected==g_mod_profile_applied)save_to_profile(g_mod_profile_selected);
                 else{overwrite_target=g_mod_profile_selected;ImGui::OpenPopup("Overwrite selected profile?");}
             }
@@ -6638,10 +6640,10 @@ static void snapshot_body()
                             const ImVec4 settings_accent(.96f,.75f,.39f,1.f);
                             studio_stacked_pair([&]{
                                 studio_card("Profiles","Profiles",settings_accent,ImGui::GetContentRegionAvail().x,[&]{draw_mod_profiles();});
-                            },[&]{
-                                studio_card("Full map reload","Full map reload",settings_accent,ImGui::GetContentRegionAvail().x,[]{native_full_reset::draw_settings();});
                                 ImGui::Spacing();
                                 studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});
+                            },[&]{
+                                studio_card("Full map reload","Full map reload",settings_accent,ImGui::GetContentRegionAvail().x,[]{native_full_reset::draw_settings();});
                                 ImGui::Spacing();
                                 bool share=g_discord_choice.load()==1;
                                 studio_card("Discord Rich Presence","Discord Rich Presence",studio_feature_accent(share),ImGui::GetContentRegionAvail().x,[&]{
