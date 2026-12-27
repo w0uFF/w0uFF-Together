@@ -29,6 +29,7 @@
 #include <type_traits>
 #include "features/frame_metrics.hpp"
 #include "features/input_overlay_sample.hpp"
+#include "features/input_hud_layout.hpp"
 #include "features/hud_snapshot_mailbox.hpp"
 #include "features/discord_presence_rpc.hpp"
 #include "features/wiki_link_policy.hpp"
@@ -6402,12 +6403,11 @@ static void snapshot_body()
         }else g_input_sample_age.store(0,std::memory_order_relaxed);
         if(!sampled.input_overlay_valid&&(!g_gui||!g_gui->is_open()))return;
         const auto& snapshot=fresh?sampled:empty;
-        // Keyboard/controller labels and pressed states come from the
-        // live native local input sample. The four physical mouse indicators
-        // remain explicitly separate from the player's action bindings.
+        // Keep the original keyboard-shaped layout. Native action bindings
+        // supply the key labels; shared physical keys are shown only once.
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<400||display.y<300)return;
-        constexpr float width=352.f,height=282.f;
+        constexpr float width=wouff::input_hud_width,height=wouff::input_hud_height;
         const ImVec2 preferred=placed_hud(display,width,height,{0,0},{true,97,86});
         ImDrawList* draw=nullptr;
         const ImVec2 origin=draggable_hud("##input_hud_drag",display,width,height,preferred,input_hud_placement,&draw),end{origin.x+width,origin.y+height};
@@ -6417,71 +6417,99 @@ static void snapshot_body()
         draw->AddRectFilled(origin,end,IM_COL32(14,17,25,154),12.f);
         draw->AddRect(origin,end,IM_COL32(148,170,210,65),12.f);
         const auto& bindings=fresh?snapshot.bindings:sampled.bindings;
-        const char* heading=!fresh||!bindings.resolved?"INPUT | Unknown binds":bindings.controller?"INPUT | Controller":"INPUT | Keyboard";
+        const auto layout=wouff::make_input_hud_layout(bindings,fresh,{
+            fresh&&(::GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0,
+            fresh&&(::GetAsyncKeyState(VK_RBUTTON)&0x8000)!=0,
+            fresh&&now<g_input_wheel_up_until.load(),fresh&&now<g_input_wheel_down_until.load()});
+        const char* heading=!fresh||!bindings.resolved?"INPUT | Unknown":bindings.controller?"INPUT | Controller":"INPUT";
         draw->AddText(ImVec2(origin.x+14,origin.y+10),IM_COL32(234,241,255,255),heading);
         char text[128]{};
         if(fresh)std::snprintf(text,sizeof(text),"%.2f m/s",snapshot.input_speed/100.);
         else std::snprintf(text,sizeof(text),"-- m/s");
         const auto speed_size=ImGui::CalcTextSize(text);
         draw->AddText(ImVec2(end.x-14-speed_size.x,origin.y+10),accent,text);
-        const auto key=[&](std::string_view label,bool down,float x,float y,float w,float h){
-            const ImVec2 p{origin.x+x,origin.y+y},q{p.x+w,p.y+h};
-            draw->AddRectFilled({p.x,p.y+2},{q.x,q.y+2},IM_COL32(4,7,12,175),5.f);
-            draw->AddRectFilled(p,q,down?IM_COL32(120,185,255,255):IM_COL32(22,27,41,222),5.f);
-            draw->AddRect(p,q,down?IM_COL32(185,225,255,255):IM_COL32(105,120,147,160),5.f,0,1.1f);
+        // Fades belong to a visual slot and its current label. Rebinding
+        // immediately clears the previous key's highlight.
+        struct input_visual_level{uint64_t identity=0;float level=0;};
+        static input_visual_level levels[static_cast<unsigned>(wouff::input_hud_slot::count)][4]{};
+        const auto key=[&](std::string_view label,std::string_view identity,bool down,wouff::input_hud_rect rect,unsigned slot,unsigned index){
+            uint64_t hash=1469598103934665603ull;
+            for(const auto ch:identity){hash^=static_cast<unsigned char>(ch);hash*=1099511628211ull;}
+            auto& current=levels[slot][index];
+            if(current.identity!=hash){current={hash,0.f};}
+            const float dt=std::clamp(ImGui::GetIO().DeltaTime,0.f,.1f);
+            current.level=down?1.f:current.level*std::max(0.f,1.f-dt*32.f);
+            const float a=std::clamp(current.level,0.f,1.f);
+            const auto v=[](int from,int to,float f){return static_cast<int>(from+(to-from)*f);};
+            const ImVec2 p{origin.x+rect.x,origin.y+rect.y},q{p.x+rect.w,p.y+rect.h};
+            draw->AddRectFilled({p.x,p.y+2},{q.x,q.y+2},IM_COL32(4,7,12,175),6.f);
+            draw->AddRectFilled(p,q,IM_COL32(v(22,120,a),v(27,185,a),v(41,255,a),v(222,255,a)),6.f);
+            draw->AddRect(p,q,IM_COL32(v(105,185,a),v(120,225,a),v(147,255,a),v(160,255,a)),6.f,0,1.2f);
             auto* font=ImGui::GetFont();
             const auto measure=[&](std::string_view value,float size){return font->CalcTextSizeA(size,10000.f,0.f,value.data(),value.data()+value.size());};
-            float size=ImGui::GetFontSize();
+            float size=std::min(ImGui::GetFontSize(),std::max(9.f,rect.h-3.f));
             const auto natural=measure(label,size);
-            if(natural.x>w-6.f)size=std::max(9.f,size*(w-6.f)/std::max(1.f,natural.x));
+            if(natural.x>rect.w-6.f)size=std::max(9.f,size*(rect.w-6.f)/std::max(1.f,natural.x));
+            // Rounded glyph metrics can exceed the first proportional fit.
+            // Reduce the font before ellipsizing a standard key label.
+            while(size>9.f&&measure(label,size).x>rect.w-6.f)size=std::max(9.f,size-.5f);
             std::string shortened;
             std::string_view shown=label;
-            if(measure(shown,size).x>w-6.f){
-                size=std::min(size,ImGui::GetFontSize());
+            if(measure(shown,size).x>rect.w-6.f){
                 std::size_t n=label.size();
                 do{
                     if(n){--n;while(n&&((static_cast<unsigned char>(label[n])&0xC0)==0x80))--n;}
                     shortened=std::string(label.substr(0,n))+"...";
-                }while(n&&measure(shortened,size).x>w-6.f);
+                }while(n&&measure(shortened,size).x>rect.w-6.f);
                 shown=shortened;
             }
             const auto fitted=measure(shown,size);
-            draw->AddText(font,size,{p.x+(w-fitted.x)/2.f,p.y+(h-fitted.y)/2.f},
-                down?IM_COL32(13,23,46,255):IM_COL32(231,237,246,255),shown.data(),shown.data()+shown.size());
-            if(shown!=label&&g_gui&&g_gui->is_open()&&ImGui::IsMouseHoveringRect(p,q))
-                ImGui::SetTooltip("%.*s",static_cast<int>(label.size()),label.data());
+            draw->AddText(font,size,{p.x+(rect.w-fitted.x)/2.f,p.y+(rect.h-fitted.y)/2.f},
+                IM_COL32(v(231,13,a),v(237,23,a),v(246,46,a),255),shown.data(),shown.data()+shown.size());
         };
-        constexpr const char* actions[]={"Forward","Left","Back","Right","Jump","Sprint","Use","Pull"};
-        constexpr float cell=77.f,gap=5.f;
-        for(unsigned a=0;a<wouff::input_binding_actions;++a){
-            const float x=14.f+(cell+gap)*(a%4), y=36.f+67.f*(a/4);
-            const auto& row=bindings.actions[a];
-            draw->AddText({origin.x+x,origin.y+y},muted,actions[a]);
-            if(!bindings.resolved||!row.count){
-                key(!bindings.resolved||row.partial?"Unknown":"Not mapped",false,x,y+18.f,cell,35.f);
-                continue;
-            }
-            if(row.count==1){
-                const auto& k=row.keys[0];key(wouff::input_key_label(wouff::input_key_name(k)),fresh&&k.down,x,y+18.f,cell,35.f);
+        constexpr const char* action_names[]={"Forward","Left","Back","Right","Jump","Sprint","Use","Pull"};
+        for(unsigned slot=0;slot<wouff::input_hud_rects.size();++slot){
+            const auto rect=wouff::input_hud_rects[slot];
+            const auto& group=layout.groups[slot];
+            if(group.count==0){
+                for(auto& level:levels[slot])level={};
+                if(group.unknown||group.partial)key("?","unknown",false,rect,slot,0);
+                else if(!group.claimed)key("--","unbound",false,rect,slot,0);
             }else{
-                const bool pair=row.count>2;
-                const float w=pair?(cell-gap)/2.f:cell;
-                for(unsigned n=0;n<row.count;++n){
-                    const auto& k=row.keys[n];
-                    key(wouff::input_key_label(wouff::input_key_name(k)),fresh&&k.down,
-                        x+(pair?n%2:0)*(w+gap),y+18.f+18.f*(pair?n/2:n),w,16.f);
+                const auto chips=wouff::make_input_hud_chips(rect,group.count);
+                for(unsigned n=0;n<chips.count;++n){
+                    const wouff::input_hud_rect chip{rect.x+(chips.width+chips.gap)*static_cast<float>(n%chips.columns),
+                        rect.y+(chips.height+chips.gap)*static_cast<float>(n/chips.columns),chips.width,chips.height};
+                    if(chips.overflow&&n+1==chips.count){
+                        bool down=false;for(unsigned i=n;i<group.count;++i)down|=group.keys[i].down;
+                        const auto more="+"+std::to_string(group.count-n);
+                        key(more,more,down,chip,slot,n);
+                    }else{
+                        const auto& item=group.keys[n];
+                        key(wouff::input_hud_key_label(item.name,chip.w>=90.f),item.name,item.down,chip,slot,n);
+                    }
                 }
+                for(unsigned n=chips.count;n<4;++n)levels[slot][n]={};
+                if(group.partial)draw->AddText({origin.x+rect.x+rect.w-9.f,origin.y+rect.y+1.f},accent,"?");
             }
-            if(row.partial)draw->AddText({origin.x+x+cell-10.f,origin.y+y},accent,"+");
+            if(g_gui&&g_gui->is_open()&&ImGui::IsMouseHoveringRect({origin.x+rect.x,origin.y+rect.y},{origin.x+rect.x+rect.w,origin.y+rect.y+rect.h})){
+                std::string info;
+                for(unsigned n=0;n<group.count;++n){
+                    if(!info.empty())info+='\n';
+                    const auto& item=group.keys[n];info.append(item.name);
+                    bool first=true;
+                    for(unsigned action=0;action<wouff::input_binding_actions;++action)if(item.actions&(1u<<action)){
+                        info+=first?" - ":" / ";info+=action_names[action];first=false;
+                    }
+                }
+                if(group.unknown||group.partial){if(!info.empty())info+='\n';info+="Some native bindings are unavailable.";}
+                if(info.empty()&&!group.claimed)info="Not mapped.";
+                if(!info.empty())ImGui::SetTooltip("%s",info.c_str());
+            }
         }
-        draw->AddText({origin.x+14,origin.y+168},snapshot.input_native_jump?accent:muted,!fresh?"Jump --":snapshot.input_native_jump?"Jump held":"Jump released");
-        draw->AddText({origin.x+184,origin.y+168},snapshot.input_grounded?muted:accent,!fresh?"Ground --":snapshot.input_grounded?"Grounded":"Airborne");
-        draw->AddLine({origin.x+14,origin.y+185},{end.x-14,origin.y+185},IM_COL32(148,170,210,65),1.f);
-        draw->AddText({origin.x+14,origin.y+191},muted,"Mouse");
-        key("LMB",fresh&&(::GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0,64,188,43,20);
-        key("RMB",fresh&&(::GetAsyncKeyState(VK_RBUTTON)&0x8000)!=0,111,188,43,20);
-        key("Wheel Up",fresh&&now<g_input_wheel_up_until.load(),158,188,82,20);
-        key("Wheel Down",fresh&&now<g_input_wheel_down_until.load(),244,188,94,20);
+        draw->AddText(ImVec2(origin.x+144,origin.y+146),snapshot.input_native_jump?accent:muted,!fresh?"Jump --":snapshot.input_native_jump?"Jump held":"Jump released");
+        draw->AddText(ImVec2(origin.x+144,origin.y+163),snapshot.input_grounded?muted:accent,!fresh?"Ground --":snapshot.input_grounded?"Grounded":"Airborne");
+        draw->AddLine(ImVec2(origin.x+14,origin.y+179),ImVec2(end.x-14,origin.y+179),IM_COL32(148,170,210,65),1.f);
         // Raw mouse deltas already delivered to the game; camera-angle
         // change is explicitly labelled as fallback if raw input was absent.
         static double last_yaw=0,last_pitch=0;
@@ -6500,20 +6528,20 @@ static void snapshot_body()
         else{mx*=decay;my*=decay;}
         const float length=std::sqrt(mx*mx+my*my);
         const float divisor=std::max(1.f,length);
-        const ImVec2 centre{origin.x+303.f,origin.y+246.f};
+        const ImVec2 centre{origin.x+239.f,origin.y+214.f};
         const ImVec2 pointer{centre.x+23.f*mx/divisor,centre.y+23.f*my/divisor};
         draw->AddCircleFilled(centre,27.f,IM_COL32(19,24,39,212),32);
         draw->AddCircle(centre,27.f,IM_COL32(148,170,210,190),32,1.3f);
         draw->AddCircleFilled(centre,3.2f,muted,12);
         draw->AddLine(centre,pointer,accent,2.f);
         draw->AddCircleFilled(pointer,4.2f,accent,16);
-        draw->AddText(ImVec2(origin.x+14,origin.y+218),accent,raw?"MOUSE MOTION":"CAMERA MOTION");
+        draw->AddText(ImVec2(origin.x+14,origin.y+185),accent,raw?"MOUSE MOTION":"CAMERA MOTION");
         if(fresh)std::snprintf(text,sizeof(text),"F %+.2f / R %+.2f",snapshot.input_forward,snapshot.input_right);
         else std::snprintf(text,sizeof(text),"Awaiting game sample");
-        draw->AddText(ImVec2(origin.x+14,origin.y+236),muted,text);
+        draw->AddText(ImVec2(origin.x+14,origin.y+203),muted,text);
         if(fresh)std::snprintf(text,sizeof(text),"Yaw %.0f  Pitch %.0f",snapshot.input_yaw,snapshot.input_pitch);
         else std::snprintf(text,sizeof(text),"Yaw --  Pitch --");
-        draw->AddText(ImVec2(origin.x+14,origin.y+254),muted,text);
+        draw->AddText(ImVec2(origin.x+14,origin.y+221),muted,text);
     }
 
     static const char* studio_page_name(wouff::studio_page page){

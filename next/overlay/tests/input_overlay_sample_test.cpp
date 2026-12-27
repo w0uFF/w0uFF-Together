@@ -143,7 +143,73 @@ static void check_native_reader(){
     assert(input_binding_refresh_due(101,100,true));
 }
 
+#include "../src/features/input_hud_layout.hpp"
+#include <set>
+static void check_compact_input_hud(){
+    using namespace wouff;
+    using A=input_action;using S=input_hud_slot;
+    input_binding_set native;native.resolved=true;
+    const auto set=[&](A a,std::initializer_list<std::string_view> names){
+        auto& row=native.actions[static_cast<unsigned>(a)];row={};
+        for(auto name:names)append_input_binding(row,name);
+    };
+    const auto pressed=[&](A a,unsigned i){native.actions[static_cast<unsigned>(a)].keys[i].down=true;};
+    set(A::forward,{"W"});set(A::left,{"A"});set(A::back,{"S"});set(A::right,{"D"});
+    set(A::sprint,{"LeftShift"});set(A::jump,{"SpaceBar","MouseScrollDown"});set(A::use,{"E"});set(A::pull,{"E"});
+    pressed(A::pull,0);pressed(A::jump,1);
+    auto layout=make_input_hud_layout(native,true,{false,false,false,false});
+    assert(layout[S::forward].keys[0].name=="W"&&layout[S::left].keys[0].name=="A");
+    assert(layout[S::use_pull].count==1&&layout[S::use_pull].keys[0].name=="E"&&layout[S::use_pull].keys[0].down);
+    assert(layout[S::use_pull].keys[0].actions==(input_hud_action_bit(A::use)|input_hud_action_bit(A::pull)));
+    assert(layout[S::jump].count==1&&layout[S::jump].keys[0].name=="SpaceBar");
+    assert(layout[S::wheel_down].keys[0].name=="MouseScrollDown"&&layout[S::wheel_down].keys[0].down);
+    assert(layout[S::wheel_down].keys[0].actions==input_hud_action_bit(A::jump));
+    const auto unique=[&](const input_hud_layout& hud){
+        std::set<std::string_view> keys;
+        for(const auto& group:hud.groups)for(unsigned i=0;i<group.count;++i)
+            if(!group.keys[i].directional)assert(keys.insert(group.keys[i].name).second);
+    };
+    unique(layout);
+    // Rebind midway; the physical cross keeps its original positions.
+    set(A::forward,{"Z"});set(A::left,{"Q"});set(A::use,{"F12"});set(A::pull,{"VeryLongCustomDeviceKey"});
+    layout=make_input_hud_layout(native,true,{});
+    assert(layout[S::forward].keys[0].name=="Z"&&layout[S::left].keys[0].name=="Q"&&layout[S::back].keys[0].name=="S"&&layout[S::right].keys[0].name=="D");
+    assert(layout[S::use_pull].count==2&&layout[S::use_pull].keys[0].name=="F12"&&layout[S::use_pull].keys[1].name=="VeryLongCustomDeviceKey");unique(layout);
+    // If even movement and a mouse action share a physical key, one
+    // indicator retains every action and ORs the pressed state.
+    set(A::forward,{"LeftMouseButton"});set(A::use,{"LeftMouseButton"});set(A::jump,{"LeftMouseButton","MouseScrollDown"});
+    pressed(A::use,0);
+    layout=make_input_hud_layout(native,true,{});
+    assert(layout[S::forward].count==1&&layout[S::forward].keys[0].down);
+    assert(layout[S::forward].keys[0].actions==(input_hud_action_bit(A::forward)|input_hud_action_bit(A::use)|input_hud_action_bit(A::jump)));
+    assert(layout[S::mouse_left].count==0&&layout[S::mouse_left].claimed&&layout[S::jump].count==0);
+    unique(layout);
+    layout=make_input_hud_layout(native,false,{true,true,true,true});
+    for(const auto& group:layout.groups)for(unsigned i=0;i<group.count;++i)assert(!group.keys[i].down);
+    layout=make_input_hud_layout({},true,{});
+    assert(layout[S::forward].unknown&&layout[S::jump].unknown&&layout[S::use_pull].unknown&&layout[S::forward].count==0);
+    // A stick's opposite directions are separate movement states rather
+    // than duplicate digital buttons.
+    native.controller=true;set(A::left,{"Gamepad_LeftX"});set(A::right,{"Gamepad_LeftX"});pressed(A::right,0);
+    layout=make_input_hud_layout(native,true,{});
+    assert(layout[S::left].keys[0].directional&&!layout[S::left].keys[0].down&&layout[S::right].keys[0].down);
+    assert(input_hud_key_label("MouseScrollDown",true)=="SCROLL DOWN");
+    assert(input_hud_key_label("MouseScrollUp",true)=="SCROLL UP");
+    assert(input_hud_key_label("MouseScrollDown",false)=="Scr Dn");
+    static_assert(input_hud_width==292.f&&input_hud_height==250.f);
+    for(const auto rect:input_hud_rects){
+        assert(rect.x>=0&&rect.y>=0&&rect.x+rect.w<=input_hud_width&&rect.y+rect.h<=input_hud_height);
+        for(unsigned n=1;n<=8;++n){
+            const auto chips=make_input_hud_chips(rect,n);
+            assert(chips.count<=4&&chips.count<=n&&chips.width>0&&chips.height>0);
+            assert(chips.columns*chips.width+(chips.columns-1)*chips.gap<=rect.w+.01f);
+            assert(chips.rows*chips.height+(chips.rows-1)*chips.gap<=rect.h+.01f);
+        }
+    }
+}
+
 int main(){
+    check_compact_input_hud();
     check_native_reader();
     using namespace wouff;
     input_overlay_mailbox box;
