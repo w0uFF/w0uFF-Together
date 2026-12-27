@@ -432,15 +432,16 @@ void tick(UWorld* world,AGS_Game_C* game,APlayerController* controller,int epoch
     __except(EXCEPTION_EXECUTE_HANDLER){g_status.store(5);}
 }
 void draw_settings(){
-    ImGui::SeparatorText("Full reset");
     int mode=behavior()==static_cast<int>(full_reset_behavior::native)?0:1;
-    const char* modes[]={"Original game reset","Reload full map and return to lobby"};
-    if(ImGui::Combo("Reset Game behavior",&mode,modes,2))set_behavior(mode?2:0);
-    ImGui::TextWrapped("Reset Game reloads the full map and returns everyone to character selection. Press Play to begin a new run. Lava Retry uses the same full reset. Local Co-op always uses the original game reset.");
+    const char* modes[]={"Original game reset","Full map reload"};
+    ImGui::TextUnformatted("Reset Game behavior");
+    ImGui::SetNextItemWidth(std::min(350.f,ImGui::GetContentRegionAvail().x));
+    if(ImGui::Combo("##reset_behavior",&mode,modes,2))set_behavior(mode?2:0);
+    ImGui::TextWrapped("Full map reload resets the map and returns everyone to character selection. Press Play for a new run. Restart Race keeps its duration. Lava Retry also uses full map reload. Local Co-op always uses the original game reset.");
     const auto status=g_status.load();
     if(status==2)ImGui::TextDisabled("Native reset hook unavailable on this game build; original reset retained.");
     else if(status==5||status==6){
-        ImGui::TextDisabled("Full reset could not restore the expected session; native lobby remains available.");
+        ImGui::TextDisabled("Full map reload could not restore the expected session; native lobby remains available.");
         const char* stages[]={"Idle","Map travel","Finding character lobby","Waiting for player states","Matching players","Restoring selections"};
         const auto stage=g_wait_stage.load();
         if(stage>=0&&stage<6)ImGui::TextDisabled("Last reset stage: %s",stages[stage]);

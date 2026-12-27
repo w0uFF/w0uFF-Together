@@ -16,6 +16,8 @@
 #include "features/hud_placement.hpp"
 #include "features/settings_profiles_store.hpp"
 #include "features/ghost_library_policy.hpp"
+#include "features/ghost_trash_policy.hpp"
+#include <chrono>
 #include "features/frame_metrics.hpp"
 #include "features/input_overlay_sample.hpp"
 #include "features/hud_snapshot_mailbox.hpp"
@@ -91,8 +93,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-95";
-    static constexpr char wouff_display_build[]="0.9.2-beta.17";
+    static constexpr char wouff_build_id[]="DEV-36-96";
+    static constexpr char wouff_display_build[]="0.9.2-beta.18";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -486,7 +488,6 @@ namespace big
 	static hotkey g_wouff_fly_mode("wouff_fly_mode", 'N');
     // UI/input values are published atomically; only the game thread writes UE movement.
     static constexpr float kFlyMinSpeed = 100.f;
-    static constexpr float kFlyQuickMaxSpeed = 3000.f;
     static constexpr float kFlyMaxSpeed = 100000.f; // 1000 m/s; bounded to avoid unbounded physics input
     static std::atomic<float> g_fly_speed{600.f};
     static std::atomic<bool> g_fly_scroll_adjust{true};
@@ -3942,12 +3943,30 @@ static void snapshot_body()
     // Execute file mutations outside ImGui's popup/child scopes next UI tick.
     static std::vector<ghost_candidate_t> g_ghost_remove_confirm,g_ghost_remove_request;
     static bool g_ghost_undo_requested=false;
+    static bool g_ghost_empty_trash_requested=false;
+    static std::string g_ghost_trash_status;
     static bool ghost_edit_idle(){
         return wouff::ghost_library_edit_allowed(g_ghost_session.status().state,g_ghost_native_live.load());
     }
     static bool ghost_directory_plain(const std::filesystem::path& path){
         const auto attr=::GetFileAttributesW(path.c_str());
         return attr!=INVALID_FILE_ATTRIBUTES&&(attr&FILE_ATTRIBUTE_DIRECTORY)&&!(attr&FILE_ATTRIBUTE_REPARSE_POINT);
+    }
+    static uint64_t ghost_trash_now_seconds(){
+        const auto now=std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        return now>0?static_cast<uint64_t>(now):0;
+    }
+    static std::optional<std::filesystem::path> ghost_trash_destination(
+            const std::filesystem::path& trash,const std::filesystem::path& original,uint64_t now){
+        if(!now)return {};
+        static uint64_t serial=0;
+        for(int attempt=0;attempt<32;++attempt){
+            const auto dest=trash/wouff::ghost_trash_name(original.filename().wstring(),now,
+                (::GetTickCount64()<<10)+(++serial));
+            if(::GetFileAttributesW(dest.c_str())==INVALID_FILE_ATTRIBUTES)return dest;
+        }
+        return {};
     }
     static bool delete_selected_ghosts(const std::vector<ghost_candidate_t>& targets){
         std::vector<ghost_trash_item> moved;
@@ -3957,19 +3976,19 @@ static void snapshot_body()
             std::filesystem::create_directory(trash);
             if(!ghost_directory_plain(trash)){g_ghost_archive_status="Trash folder is not a regular directory.";return false;}
             moved.reserve(targets.size());
-            size_t skipped=0;static unsigned serial=0;
+            size_t skipped=0;const auto removed_at=ghost_trash_now_seconds();
             for(const auto& item:targets){
                 std::error_code ec;
                 if(item.path.parent_path()!=directory||item.path.extension()!=L".wghost"||!ghost_file_plain(item.path)||
                    std::filesystem::last_write_time(item.path,ec)!=item.modified||ec){++skipped;continue;}
-                auto destination=trash/item.path.filename();
-                if(std::filesystem::exists(destination))destination=trash/(std::to_wstring(::GetTickCount64())+L"_"+std::to_wstring(++serial)+L"_"+item.path.filename().wstring());
-                moved.push_back({item.path,destination});
-                if(!::MoveFileExW(item.path.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)){moved.pop_back();++skipped;continue;}
+                const auto destination=ghost_trash_destination(trash,item.path,removed_at);
+                if(!destination){++skipped;continue;}
+                moved.push_back({item.path,*destination});
+                if(!::MoveFileExW(item.path.c_str(),destination->c_str(),MOVEFILE_WRITE_THROUGH)){moved.pop_back();++skipped;continue;}
             }
             const auto count=moved.size();
             if(count)g_ghost_last_removed=std::move(moved);
-            g_ghost_archive_status="Moved "+std::to_string(count)+" ghost(s) to Trash; "+std::to_string(skipped)+" skipped. You can undo the last removal.";
+            g_ghost_archive_status="Moved "+std::to_string(count)+" ghost(s) to Trash; "+std::to_string(skipped)+" skipped. Trash keeps deleted ghosts for 24 hours.";
             return count!=0;
         }catch(...){if(!moved.empty())g_ghost_last_removed=std::move(moved);g_ghost_archive_status="Could not move all selected ghosts to Trash; check Undo or Trash.";return false;}
     }
@@ -4003,6 +4022,68 @@ static void snapshot_body()
         if(g_ghost_auto_play_enabled.load()&&ghost_edit_idle())
             if(!prepare_ghost_bank(snapshot,g_ghost_auto_record_enabled.load(),false))g_ghost_session.replace_bank({},true);
         g_ghost_archive_status=result;
+    }
+    // Only direct-child archives already in Trash are eligible. Never use
+    // run age as deletion age, and never recurse into other directories.
+    static void process_ghost_trash(const game_snapshot_t& snapshot){
+        static std::optional<std::filesystem::directory_iterator> cursor;
+        static uint64_t next_scan=0;
+        static bool empty=false;
+        static size_t removed=0,adopted=0,failed=0;
+        if(!snapshot.world_valid||!ghost_edit_idle()||ghost_export_busy()||
+            !g_ghost_remove_request.empty()||g_ghost_undo_requested)return;
+        if(std::exchange(g_ghost_empty_trash_requested,false)){
+            empty=true;cursor.reset();next_scan=0;
+        }
+        const auto tick=::GetTickCount64();
+        const auto now=ghost_trash_now_seconds();
+        if(!now)return;
+        try{
+            const auto directory=ghost_directory(),trash=directory/L"Trash";
+            const auto plain=[&]{return ghost_edit_idle()&&ghost_directory_plain(directory)&&ghost_directory_plain(trash);};
+            if(!cursor){
+                if(!empty&&tick<next_scan)return;
+                next_scan=tick+300000;removed=adopted=failed=0;
+                if(!plain()){
+                    if(empty){g_ghost_trash_status="Trash is empty or unavailable.";empty=false;}
+                    return;
+                }
+                cursor.emplace(trash);
+                if(empty)g_ghost_trash_status="Emptying Trash...";
+            }
+            for(int n=0;n<4&&*cursor!=std::filesystem::directory_iterator{};++n){
+                if(!plain())return;
+                const auto path=(**cursor).path();++*cursor;
+                if(!wouff::ghost_trash_direct_archive(trash,path)||!ghost_file_plain(path))continue;
+                const auto name=path.filename().wstring();
+                const auto stamp=wouff::ghost_trash_removed_at(name);
+                if(empty||wouff::ghost_trash_expired(name,now)){
+                    if(!plain()||!ghost_file_plain(path)||!::DeleteFileW(path.c_str())){++failed;continue;}
+                    ++removed;
+                    std::erase_if(g_ghost_last_removed,[&](const auto& item){return item.trashed==path;});
+                }else if(!stamp){
+                    // Old versions did not record deletion time. Give existing
+                    // Trash files a fresh 24-hour grace period, preserving bytes.
+                    const auto destination=ghost_trash_destination(trash,path,now);
+                    if(destination&&plain()&&ghost_file_plain(path)&&
+                        ::MoveFileExW(path.c_str(),destination->c_str(),MOVEFILE_WRITE_THROUGH)){
+                        ++adopted;
+                        for(auto& item:g_ghost_last_removed)if(item.trashed==path)item.trashed=*destination;
+                    }
+                }
+            }
+            if(*cursor==std::filesystem::directory_iterator{}){
+                cursor.reset();
+                if(empty||removed||adopted||failed){
+                    g_ghost_trash_status=std::to_string(removed)+" ghost(s) removed from Trash.";
+                    if(adopted)g_ghost_trash_status+=" "+std::to_string(adopted)+" older entries now have a 24-hour grace period.";
+                    if(failed)g_ghost_trash_status+=" "+std::to_string(failed)+" could not be removed.";
+                }
+                empty=false;
+            }
+        }catch(...){
+            cursor.reset();empty=false;g_ghost_trash_status="Trash cleanup interrupted. Remaining files retained.";
+        }
     }
     // Age-based permanent cleanup is opt-in and runs once per session, in
     // menus/lobby only, a few directory entries per frame. Never touches
@@ -4183,13 +4264,74 @@ static void snapshot_body()
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),25.f,ImGui::GetCursorScreenPos(),IM_COL32(232,236,248,255),title);
         ImGui::Dummy({1.f,30.f});
     }
+    // Compact status control. The stable ID does not change with the ON/OFF label.
     static bool studio_toggle(const char* label,bool value){
         ImGui::PushID(label);
-        ImGui::TextWrapped("%s",label);
+        constexpr float button_width=66.f;
+        const float height=std::max(28.f,ImGui::GetFrameHeight());
+        const float spacing=12.f;
+        const bool inline_label=ImGui::CalcTextSize(label).x+spacing+button_width<=ImGui::GetContentRegionAvail().x;
+        if(inline_label){
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label);
+            ImGui::SameLine(0.f,spacing);
+        }else ImGui::TextWrapped("%s",label);
         ImGui::PushStyleColor(ImGuiCol_Button,value?ImVec4(.18f,.39f,.31f,1.f):ImVec4(.24f,.25f,.31f,1.f));
-        const bool clicked=ImGui::Button(value?"ON":"OFF",{std::max(1.f,ImGui::GetContentRegionAvail().x),36.f});
-        ImGui::PopStyleColor();ImGui::PopID();
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,value?ImVec4(.24f,.49f,.39f,1.f):ImVec4(.34f,.35f,.43f,1.f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,value?ImVec4(.14f,.32f,.25f,1.f):ImVec4(.19f,.20f,.26f,1.f));
+        const bool clicked=ImGui::Button(value?"ON###state":"OFF###state",
+            {std::max(1.f,std::min(button_width,ImGui::GetContentRegionAvail().x)),height});
+        ImGui::PopStyleColor(3);ImGui::PopID();
         return clicked;
+    }
+    static void draw_fly_activation_controls(bool pawn_ready){
+        bool enabled=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
+        if(studio_toggle("Enable Fly hotkey",enabled)){
+            enabled=!enabled;
+            wouff::feature_registry::set(wouff::feature_id::fly_mode,enabled);
+            if(!enabled)g_wouff_fly_mode_state.store(false);
+        }
+        const int status=g_fly_runtime_status.load();
+        using A=wouff::studio_fly_action;
+        const auto control=wouff::make_studio_fly_ui(enabled,g_wouff_fly_mode_state.load(),status,
+            g_fly_hold_mode.load(),pawn_ready,g_fly_host_authority.load());
+        const char* action=control.action==A::stop?"Stop Fly###flight_action":
+            control.action==A::stopping?"Stopping...###flight_action":
+            control.action==A::enable_and_start?"Enable & Start Fly###flight_action":"Start Fly###flight_action";
+        const bool green=control.action==A::stop&&status==1;
+        if(green){
+            ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.18f,.39f,.31f,1.f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.24f,.49f,.39f,1.f));
+        }
+        if(!control.clickable)ImGui::BeginDisabled();
+        if(ImGui::Button(action,{std::min(190.f,ImGui::GetContentRegionAvail().x),32.f})){
+            if(control.action==A::stop)g_wouff_fly_mode_state.store(false);
+            else if(control.action==A::start||control.action==A::enable_and_start){
+                wouff::feature_registry::set(wouff::feature_id::fly_mode,true);
+                g_wouff_fly_mode_state.store(true);
+            }
+        }
+        if(!control.clickable)ImGui::EndDisabled();
+        if(green)ImGui::PopStyleColor(2);
+        ImGui::TextWrapped("%s",control.status);
+    }
+    static void draw_fly_speed_controls(){
+        float speed=g_fly_speed.load(std::memory_order_relaxed);
+        ImGui::Text("Fly speed: %.0f cm/s",speed);
+        ImGui::SetNextItemWidth(std::min(370.f,ImGui::GetContentRegionAvail().x));
+        if(ImGui::SliderFloat("##fly_speed_slider",&speed,kFlyMinSpeed,kFlyMaxSpeed,"%.0f",
+                ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp))
+            g_fly_speed.store(speed,std::memory_order_relaxed);
+        ImGui::SetNextItemWidth(std::min(185.f,std::max(110.f,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize("Custom speed").x-12.f)));
+        if(ImGui::InputFloat("Custom speed",&speed,100.f,1000.f,"%.0f")&&std::isfinite(speed))
+            g_fly_speed.store(std::clamp(speed,kFlyMinSpeed,kFlyMaxSpeed),std::memory_order_relaxed);
+        const float w=std::min(104.f,std::max(1.f,(ImGui::GetContentRegionAvail().x-2*ImGui::GetStyle().ItemSpacing.x)/3));
+        if(ImGui::Button("Slow",{w,30}))g_fly_speed.store(300.f);
+        ImGui::SameLine();if(ImGui::Button("Normal",{w,30}))g_fly_speed.store(600.f);
+        ImGui::SameLine();if(ImGui::Button("Fast",{w,30}))g_fly_speed.store(1800.f);
+        const bool scroll=g_fly_scroll_adjust.load(std::memory_order_relaxed);
+        if(studio_toggle("Mouse wheel adjusts speed",scroll))g_fly_scroll_adjust.store(!scroll,std::memory_order_relaxed);
+        ImGui::TextWrapped("When ON: scroll up to fly faster, down to slow down (menu closed).");
     }
     static void draw_ghost_controls(const game_snapshot_t& snapshot){
         if(!g_ghost_loaded)scan_ghost_candidates(g_ghost_archive_status.empty());
@@ -4216,7 +4358,7 @@ static void snapshot_body()
         bool selection_changed=false;
         bool auto_record=g_ghost_auto_record_enabled.load();
         bool auto_play=g_ghost_auto_play_enabled.load();
-        studio_pair("Record Ghost","Play Ghost",ImVec4(.43f,.88f,.67f,1.f),180.f,[&]{
+        studio_pair("Record Ghost","Play Ghost",ImVec4(.43f,.88f,.67f,1.f),145.f,[&]{
             if(studio_toggle("Record each run",auto_record)){auto_record=!auto_record;g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;}
             ImGui::TextWrapped("Recordings save when you leave or restart.");
         },[&]{
@@ -4306,7 +4448,19 @@ static void snapshot_body()
         if(count==0)ImGui::EndDisabled();
         if(!edit_allowed)ImGui::BeginDisabled();
         if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
+        if(ImGui::Button("Empty Trash")&&edit_allowed)ImGui::OpenPopup("Empty Trash?");
         if(!edit_allowed)ImGui::EndDisabled();
+        ImGui::TextWrapped("Trash keeps deleted ghosts for 24 hours.");
+        if(!g_ghost_trash_status.empty())ImGui::TextWrapped("%s",g_ghost_trash_status.c_str());
+        if(ImGui::BeginPopupModal("Empty Trash?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Permanently delete all ghost files in Trash? This cannot be undone.");
+            const bool can_empty=ghost_edit_idle();
+            if(!can_empty)ImGui::BeginDisabled();
+            if(ImGui::Button("Empty Trash")&&can_empty){g_ghost_empty_trash_requested=true;ImGui::CloseCurrentPopup();}
+            if(!can_empty)ImGui::EndDisabled();
+            ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
         if(!edit_allowed)ImGui::TextDisabled("Return to the lobby to delete or restore ghosts.");
         ImGui::TextWrapped("All checked files can be exported or deleted. Playback and saved profiles use the first selections up to your simultaneous limit. Different maps/SDKs cannot play in the current run.");
         if(active)ImGui::EndDisabled();
@@ -4314,7 +4468,7 @@ static void snapshot_body()
             ImGui::Text("Move %zu selected ghost(s) to Trash?",g_ghost_remove_confirm.size());
             const auto favorites=std::count_if(g_ghost_remove_confirm.begin(),g_ghost_remove_confirm.end(),[](const auto& item){return g_ghost_library_policy.is_favorite(wouff::ghost_identity(item.preview));});
             if(favorites>0)ImGui::TextColored(ImVec4(1.f,.72f,.33f,1.f),"Includes %zu favorite ghost(s).",static_cast<size_t>(favorites));
-            ImGui::TextDisabled("You can undo the last removal.");
+            ImGui::TextWrapped("You can undo the last removal for 24 hours. Trash is then deleted automatically.");
             const bool can_remove=ghost_edit_idle()&&!g_ghost_remove_confirm.empty();
             if(!can_remove)ImGui::BeginDisabled();
             if(ImGui::Button("Move to Trash")&&can_remove){
@@ -5470,7 +5624,7 @@ static void snapshot_body()
             case P::ghosts:return "Ghosts";
             case P::speedrun:return "Speedrun";
             case P::hud:return "HUD";
-            case P::profiles:return "Profiles";
+            case P::profiles:return "Settings";
             default:return "Dashboard";
         }
     }
@@ -5571,7 +5725,7 @@ static void snapshot_body()
     }
     static std::string studio_race_duration(){
         const int seconds=g_requested_race_seconds.load();
-        if(seconds<=0)return "Game default duration";
+        if(seconds<=0)return "30 min (default)";
         if(seconds%60==0)return std::to_string(seconds/60)+" min race";
         return std::to_string(seconds)+" sec race";
     }
@@ -5581,6 +5735,26 @@ static void snapshot_body()
         ImGui::Dummy({1.f,27.f});
         ImGui::TextWrapped("Active profile: %s",g_mod_profile_applied.c_str());
         if(ImGui::SmallButton("Switch profile"))nav.open(P::profiles);
+        std::string enabled;
+        const auto add=[&](bool on,const char* label){if(on){if(!enabled.empty())enabled+="  |  ";enabled+=label;}};
+        using F=wouff::feature_id;
+        add(wouff::feature_registry::enabled(F::fly_mode),"Fly hotkey");
+        add(wouff::feature_registry::enabled(F::teleport),"Checkpoint shortcuts");
+        add(wouff::feature_registry::enabled(F::free_camera),"Free Camera");
+        const auto& installed=installed_profile_info();
+        add(installed.race_pak||wouff::feature_registry::enabled(F::native_race_unlock),"Race Unlock");
+        add(installed.known==1,"GPT Strict Revert B-Hop");add(installed.known==2,"JnkProd B-Hop");
+        add(g_ghost_auto_record_enabled.load(),"Record Ghost");
+        add(g_ghost_auto_play_enabled.load(),"Play Ghost");
+        const bool timer=g_speedrun_enabled.load(),splits=timer&&g_speedrun_splits_enabled.load();
+        add(timer,"Timer");add(splits,"Splits");add(splits&&g_speedrun_autosplit_enabled.load(),"AutoSplit");
+        add(g_race_height_enabled.load(),"Height minimap");
+        add(g_input_overlay_requested.load(),"Input overlay");
+        add(wouff::feature_registry::enabled(F::coordinates_hud),"Coordinates");
+        add(g_ghost_race_cards.load(),"Ghost height cards");add(g_ghost_height_hud.load(),"Ghost status");
+        add(native_full_reset::behavior()!=0,"Full map reload");
+        add(g_discord_choice.load()==1,"Discord Rich Presence");
+        ImGui::TextWrapped("Enabled features: %s",enabled.empty()?"None":enabled.c_str());
         ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{14.f,14.f});
         const float width=ImGui::GetContentRegionAvail().x;
@@ -5605,38 +5779,23 @@ static void snapshot_body()
         const auto add_hud=[&](bool enabled,const char* name){if(enabled){if(!hud_detail.empty())hud_detail+=" / ";hud_detail+=name;}};
         add_hud(g_speedrun_enabled.load(),"Timer");add_hud(g_input_overlay_requested.load(),"Input");add_hud(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),"Coordinates");add_hud(g_race_height_enabled.load(),"Height");add_hud(g_ghost_race_cards.load(),"Ghost cards");add_hud(g_ghost_height_hud.load(),"Ghost status");
         tile(P::hud,hud_status.c_str(),"Choose on-screen tools",hud_detail.empty()?"No overlays":"Adjust overlay placement","Customize HUD",purple);
-        tile(P::profiles,"Current profile","Save, load and share settings","Save or switch profiles","Manage profiles",amber);
+        tile(P::profiles,"Settings","Game options, profiles and Discord","Save or switch profiles","Open settings",amber);
         ImGui::PopStyleVar();
         ImGui::Separator();ImGui::TextDisabled("Choose a category to configure your next run.");
     }
     static void draw_quick_training(const game_snapshot_t& snapshot,bool valid,bool& browser_open){
         const ImVec4 purple(.72f,.55f,1.f,1.f);
-        studio_pair("Checkpoints","Flight",purple,320.f,[&]{
+        studio_pair("Checkpoints","Flight",purple,405.f,[&]{
             ImGui::TextWrapped("Save positions and practice difficult sections.");
             if(ImGui::Button("Open Checkpoint Browser",{-1,38.f})){browser_open=true;g_checkpoint_scan_requested.store(true);}
             bool tp=wouff::feature_registry::enabled(wouff::feature_id::teleport);
             if(studio_toggle("Checkpoint shortcuts",tp))wouff::feature_registry::set(wouff::feature_id::teleport,!tp);
             ImGui::TextWrapped(!valid||!snapshot.pawn_valid?"Enter a game to use checkpoints.":"Teleport requires private host authority.");
         },[&]{
-            bool fly=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
-            if(studio_toggle("Fly shortcut",fly)){
-                fly=!fly;wouff::feature_registry::set(wouff::feature_id::fly_mode,fly);
-                if(!fly)g_wouff_fly_mode_state.store(false);
-            }
-            const bool hold=g_fly_hold_mode.load();
-            const bool blocked=!fly||hold||g_wouff_fly_mode_state.load()||!valid||!snapshot.pawn_valid||!g_fly_host_authority.load();
-            if(blocked)ImGui::BeginDisabled();
-            if(ImGui::Button("Start Fly"))g_wouff_fly_mode_state.store(true);
-            if(blocked)ImGui::EndDisabled();
-            ImGui::SameLine();if(ImGui::Button("Stop Fly"))g_wouff_fly_mode_state.store(false);
-            ImGui::TextWrapped(hold?"Hold your Fly shortcut to fly.":"Fly is for solo and private host practice.");
-            ImGui::Text("Fly speed: %.0f cm/s",g_fly_speed.load());
-            const float w=std::max(1.f,(ImGui::GetContentRegionAvail().x-2*ImGui::GetStyle().ItemSpacing.x)/3);
-            if(ImGui::Button("Slow",{w,35}))g_fly_speed.store(300.f);
-            ImGui::SameLine();if(ImGui::Button("Normal",{w,35}))g_fly_speed.store(600.f);
-            ImGui::SameLine();if(ImGui::Button("Fast",{w,35}))g_fly_speed.store(1800.f);
+            draw_fly_activation_controls(valid&&snapshot.pawn_valid);
+            ImGui::Spacing();
+            draw_fly_speed_controls();
         });
-        studio_card("reload","Full map reload",purple,ImGui::GetContentRegionAvail().x,170.f,[]{native_full_reset::draw_settings();});
     }
     static void draw_race_custom_minutes(){
         static std::string text;
@@ -5662,11 +5821,16 @@ static void snapshot_body()
         studio_pair("Race duration","Race HUD",ImVec4(.96f,.75f,.39f,1.f),390.f,[&]{
             ImGui::TextWrapped("Current setting: %s",studio_race_duration().c_str());
             if(!edit)ImGui::BeginDisabled();
-            const float w=std::max(1.f,(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)/2.f);
-            if(ImGui::Button("Game default",{w,38}))g_requested_race_seconds.store(0);
-            ImGui::SameLine();if(ImGui::Button("15 min",{w,38}))g_requested_race_seconds.store(900);
-            if(ImGui::Button("30 min",{w,38}))g_requested_race_seconds.store(1800);
-            ImGui::SameLine();if(ImGui::Button("60 min",{w,38}))g_requested_race_seconds.store(3600);
+            const float w=std::min(170.f,std::max(1.f,(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)/2.f));
+            int index=0;
+            for(const auto& preset:wouff::studio_race_presets){
+                if(index++%2)ImGui::SameLine();
+                const bool selected=g_requested_race_seconds.load()==preset.seconds||
+                    (preset.seconds==0&&g_requested_race_seconds.load()==1800);
+                if(selected)ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.40f,.31f,.66f,1.f));
+                if(ImGui::Button(preset.label,{w,34.f}))g_requested_race_seconds.store(preset.seconds);
+                if(selected)ImGui::PopStyleColor();
+            }
             draw_race_custom_minutes();
             if(!edit)ImGui::EndDisabled();
             ImGui::TextWrapped(!edit?"Select Race in Training Solo or host a private Race lobby to change duration.":"Changes apply before the race begins or in the next lobby.");
@@ -5676,7 +5840,8 @@ static void snapshot_body()
             ImGui::TextWrapped("Shows each player's height during Race.");
             ImGui::Spacing();
             ImGui::TextDisabled("Current race duration");
-            ImGui::Text("%d s",g_current_race_seconds.load());
+            const int seconds=g_current_race_seconds.load();
+            if(seconds%60==0)ImGui::Text("%d min",seconds/60);else ImGui::Text("%d s",seconds);
         });
     }
     static void draw_quick_hud(){
@@ -5685,7 +5850,7 @@ static void snapshot_body()
         int index=0;
         const auto tile=[&](const char* title,const char* desc,bool value,auto setter){
             if(index++%grid.columns)ImGui::SameLine(0,14.f);
-            studio_card(title,title,purple,grid.card_width,165.f,[&]{
+            studio_card(title,title,purple,grid.card_width,125.f,[&]{
                 if(studio_toggle(desc,value))setter(!value);
             });
         };
@@ -5807,6 +5972,7 @@ static void snapshot_body()
             save_completed_ghost(s_snap.ghost_status.completion);
             restore_ghost_profile_choices(s_snap);
             process_ghost_library_edits(s_snap);
+            process_ghost_trash(s_snap);
             process_ghost_auto_cleanup(s_snap);
             static uint64_t restaged_completion=0;
             const auto completion=s_snap.ghost_status.completion;
@@ -5919,9 +6085,11 @@ static void snapshot_body()
                         case P::speedrun:draw_speedrun_controls(s_snap,g_gui_toggle.get_vk_value(),g_renderer->m_window_handle);break;
                         case P::hud:draw_quick_hud();break;
                         case P::profiles:{
+                            studio_card("reload","Full map reload",ImVec4(.96f,.75f,.39f,1.f),ImGui::GetContentRegionAvail().x,225.f,[]{native_full_reset::draw_settings();});
+                            ImGui::Spacing();
                             studio_pair("Profiles","Discord Rich Presence",ImVec4(.96f,.75f,.39f,1.f),425.f,[&]{draw_mod_profiles();},[&]{
                                 bool share=g_discord_choice.load()==1;
-                                if(studio_toggle("Share live run activity on Discord",share)){
+                                if(studio_toggle("Enable Rich Presence",share)){
                                     share=!share;g_discord_choice.store(share?1:0);
                                     m_table.insert_or_assign("discord_presence_choice",share?1:0);save_pref();
                                     if(!share)g_discord_presence.publish(false,{});
@@ -6236,14 +6404,7 @@ static void snapshot_body()
                         ImGui::Text("Game mode: %d | Host authority: %s",g_fly_observed_mode.load(),g_fly_host_authority.load()?"Yes":"No");
                         if(g_fly_runtime_status.load()==1)
                             ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"FLY ACTIVE — PRACTICE ONLY");
-                        const char* fly_states[]={"Off","Active (native flag verified)","Blocked: local controller or pawn is not authoritative","Player/controller not ready","Native Fly request not reflected","Stopping: awaiting native confirmation"};
-                        const auto fly_status=g_fly_runtime_status.load();
-                        ImGui::Text("Fly status: %s",fly_states[fly_status>=0&&fly_status<=5?fly_status:3]);
-                        bool fly_armed=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
-                        if(ImGui::Checkbox("Enable Fly hotkey",&fly_armed)){
-                            wouff::feature_registry::set(wouff::feature_id::fly_mode,fly_armed);
-                            if(!fly_armed)g_wouff_fly_mode_state.store(false);
-                        }
+                        draw_fly_activation_controls(s_snap_valid&&s_snap.pawn_valid);
                         bool hold=g_fly_hold_mode.load();
                         const char* fly_mode_labels[]={"Toggle","Hold"};
                         int activation=hold?1:0;
@@ -6251,28 +6412,11 @@ static void snapshot_body()
                             g_fly_hold_mode.store(activation==1);
                             g_wouff_fly_mode_state.store(false);
                         }
-                        if(fly_armed && !hold && !g_wouff_fly_mode_state.load()){
-                            if(ImGui::Button("Start Fly"))g_wouff_fly_mode_state.store(true);
-                            ImGui::SameLine();
-                        }
-                        if(ImGui::Button("Stop Fly"))g_wouff_fly_mode_state.store(false);
                         ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
-                        float speed = g_fly_speed.load(std::memory_order_relaxed);
-                        float quick_speed=std::min(speed,kFlyQuickMaxSpeed);
-                        if (ImGui::SliderFloat("Quick Fly speed (cm/s)", &quick_speed, kFlyMinSpeed, kFlyQuickMaxSpeed, "%.0f")) {
-                            speed=quick_speed;
-                            g_fly_speed.store(speed, std::memory_order_relaxed);
-                        }
-                        if (ImGui::InputFloat("Custom Fly speed (cm/s)",&speed,100.f,1000.f,"%.0f") && std::isfinite(speed))
-                            g_fly_speed.store(std::clamp(speed,kFlyMinSpeed,kFlyMaxSpeed),std::memory_order_relaxed);
-                        ImGui::TextDisabled("Current base speed: %.0f cm/s | maximum %.0f",g_fly_speed.load(),kFlyMaxSpeed);
-                        bool scroll = g_fly_scroll_adjust.load(std::memory_order_relaxed);
-                        if (ImGui::Checkbox("Mouse wheel changes Fly speed", &scroll))
-                            g_fly_scroll_adjust.store(scroll, std::memory_order_relaxed);
+                        draw_fly_speed_controls();
                         bool use_pitch=g_fly_camera_pitch.load();
                         if(ImGui::Checkbox("Follow camera pitch when flying forward",&use_pitch))g_fly_camera_pitch.store(use_pitch);
                         ImGui::TextDisabled("W/A/S/D = camera-relative | Space/Ctrl = altitude | Shift = 1.5x boost | N = Fly");
-                        ImGui::TextDisabled("Mouse wheel adjusts speed during Fly with the menu closed.");
                         ImGui::SeparatorText("FREE CAMERA");
                         ImGui::TextDisabled("Camera only; does not move your character. F7 by default.");
                         bool freecam_enabled=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
@@ -6322,7 +6466,7 @@ static void snapshot_body()
                         if(ImGui::Checkbox("Enable hitbox debug",&hitbox))wouff::feature_registry::set(wouff::feature_id::hitbox_debug,hitbox);
                     }
                     if ((selected_tab==0 || selected_tab==2) && (!s_snap_valid || !s_snap.pawn_valid))
-                        ImGui::TextColored(ImVec4(1.f,.60f,.37f,1.f), "No active local character detected. See Profiles > Advanced settings.");
+                        ImGui::TextColored(ImVec4(1.f,.60f,.37f,1.f), "No active local character detected. See Settings > Advanced settings.");
 
 					// ===== 游戏内功能：全部消费游戏主线程快照，渲染线程不再解引用 UE 对象 =====
 					if (s_snap_valid && s_snap.pawn_valid)

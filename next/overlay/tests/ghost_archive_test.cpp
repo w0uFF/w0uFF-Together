@@ -1,4 +1,5 @@
 #include "features/ghost_archive.hpp"
+#include "features/ghost_trash_policy.hpp"
 #include "features/ghost_legacy_climb.hpp"
 #include <cassert>
 #include <sstream>
@@ -6,6 +7,22 @@
 #include <random>
 using namespace wouff;
 int main(){
+    const auto trashed=ghost_trash_name(L"original.wghost",100000,1);
+    assert(ghost_trash_removed_at(trashed)==100000);
+    assert(!ghost_trash_expired(trashed,99999));
+    assert(!ghost_trash_expired(trashed,186399));
+    assert(ghost_trash_expired(trashed,186400));
+    assert(!ghost_trash_removed_at(L"original.wghost"));
+    assert(!ghost_trash_removed_at(L"WouffTrash-v1_18446744073709551616_1_original.wghost"));
+    assert(!ghost_trash_removed_at(L"WouffTrash-v1_100000_bad_original.wghost"));
+    assert(!ghost_trash_removed_at(L"WouffTrash-v1_100000_1_../original.wghost"));
+    assert(!ghost_trash_expired(L"original.wghost",9999999));
+    const std::filesystem::path trash="Ghosts/Trash";
+    assert(ghost_trash_direct_archive(trash,trash/"one.wghost"));
+    assert(!ghost_trash_direct_archive(trash,"Ghosts/one.wghost"));
+    assert(!ghost_trash_direct_archive(trash,trash/"nested"/"one.wghost"));
+    assert(!ghost_trash_direct_archive(trash,trash/"one.txt"));
+
     assert(std::abs(smooth_ghost_yaw(179.,-179.,.05)+179.)<1e-8);
     assert(std::abs(legacy_ghost_heading(30.,0.,0.,.05,-90.)-30.)<1e-8);
     assert(std::abs(legacy_ghost_heading(0.,100.,0.,.05,-90.)+15.)<1e-8);

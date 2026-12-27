@@ -21,4 +21,19 @@ int main(){
     assert(make_studio_grid(940.f).columns==3);
     assert(make_studio_grid(600.f).columns==2);
     assert(make_studio_grid(450.f).columns==1);
+    assert(make_studio_fly_ui(false,false,0,false,true,true).action==studio_fly_action::enable_and_start);
+    assert(make_studio_fly_ui(false,false,0,false,true,true).clickable);
+    assert(make_studio_fly_ui(true,false,0,false,true,true).action==studio_fly_action::start);
+    assert(!make_studio_fly_ui(true,false,0,true,true,true).clickable);
+    assert(!make_studio_fly_ui(true,false,0,false,false,true).clickable);
+    assert(!make_studio_fly_ui(true,false,0,false,true,false).clickable);
+    assert(make_studio_fly_ui(true,true,1,false,true,true).action==studio_fly_action::stop);
+    assert(make_studio_fly_ui(true,true,4,false,true,true).clickable);
+    assert(make_studio_fly_ui(true,true,2,false,true,false).clickable);
+    assert(make_studio_fly_ui(false,false,5,false,true,true).action==studio_fly_action::stopping);
+    assert(!make_studio_fly_ui(false,false,5,false,true,true).clickable);
+    assert(sizeof(studio_race_presets)/sizeof(studio_race_presets[0])==4);
+    assert(studio_race_presets[0].seconds==900&&studio_race_presets[1].seconds==0&&
+        studio_race_presets[2].seconds==3600&&studio_race_presets[3].seconds==7200);
+
 }

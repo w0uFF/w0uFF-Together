@@ -8,7 +8,10 @@ For installation, supported game versions, feature guides and approved Public do
 - Previous Real Time (RTA) files stay in the original folder. Routes and triggers carry over; RTA and IGT times are never mixed. LiveSplit import and export use Game Time.
 - The timer HUD shows confirmed Fly activations and mod teleports. Native Race teleports are not counted. Assisted runs do not set new clean split records.
 - At a completed run, the timer shows Game Time (IGT) and Real Time (RTA) separately. RTA uses the observed native start and monotonic wall time; if that start was missed, RTA is unavailable. IGT records remain unchanged.
-- One dashboard with fully clickable category tiles, quick controls and category-specific Advanced settings.
+- Dashboard shows enabled features. Compact green ON / gray OFF controls throughout the categories.
+- Training has a single Start/Stop Fly action, custom speed and slider, and mouse-wheel speed instructions. Race presets are 15, 30 (default), 60 and 120 minutes.
+- Settings contains Full map reload, profiles and Discord Rich Presence. Training no longer contains global reset behavior.
+- Ghost Trash expires after 24 hours; older entries get a fresh grace period. Empty Trash requires confirmation. Active archives and Exports are untouched.
 - Windows CI and in-game verification are required before Public promotion.
 
 Source and licensing: see [LICENSE](LICENSE) and [NOTICE](NOTICE.md).
