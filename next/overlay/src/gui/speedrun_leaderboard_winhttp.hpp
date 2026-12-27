@@ -52,6 +52,8 @@ inline response fetch_winhttp(const std::string& path,const std::atomic_bool& st
         if(!WinHttpSetOption(request.get(),WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)))return {winhttp_failure(),{}};
         if(stop.load())return {failure::cancelled,{}};
         if(!WinHttpSendRequest(request.get(),WINHTTP_NO_ADDITIONAL_HEADERS,0,WINHTTP_NO_REQUEST_DATA,0,0,0))return {winhttp_failure(),{}};
+        if(stop.load())return {failure::cancelled,{}};
+        if(expired())return {failure::timeout,{}};
         if(!WinHttpReceiveResponse(request.get(),nullptr))return {winhttp_failure(),{}};
         DWORD status=0,size=sizeof(status);
         if(!WinHttpQueryHeaders(request.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX))
