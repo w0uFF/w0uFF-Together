@@ -324,15 +324,71 @@ IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARA
 
 namespace big
 {
-	static LRESULT static_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
-	{
-		if (g_running)
-		{
-			g_renderer->wndproc(hwnd, msg, wparam, lparam);
-		}
+    // The game can receive both Win32 mouse messages and raw mouse packets.
+    // Track their edges separately (the same physical click can generate both).
+    static bool capture_native_mouse(bool open, UINT msg, WPARAM wparam, LPARAM lparam)
+    {
+        static wouff::native_pointer_input legacy;
+        static wouff::native_pointer_input raw_mouse;
 
-		return CallWindowProcW(g_renderer->m_og_wndproc, hwnd, msg, wparam, lparam);
-	}
+        if(msg==WM_KILLFOCUS || (msg==WM_ACTIVATEAPP && !wparam)){
+            legacy.focus_lost();
+            raw_mouse.focus_lost();
+        }
+
+        const unsigned xbutton=HIWORD(wparam)==XBUTTON1?8u:16u;
+        switch(msg){
+            case WM_LBUTTONDOWN:case WM_LBUTTONDBLCLK:return legacy.route_buttons(open,1,0);
+            case WM_RBUTTONDOWN:case WM_RBUTTONDBLCLK:return legacy.route_buttons(open,2,0);
+            case WM_MBUTTONDOWN:case WM_MBUTTONDBLCLK:return legacy.route_buttons(open,4,0);
+            case WM_XBUTTONDOWN:case WM_XBUTTONDBLCLK:return legacy.route_buttons(open,xbutton,0);
+            case WM_LBUTTONUP:return legacy.route_buttons(open,0,1);
+            case WM_RBUTTONUP:return legacy.route_buttons(open,0,2);
+            case WM_MBUTTONUP:return legacy.route_buttons(open,0,4);
+            case WM_XBUTTONUP:return legacy.route_buttons(open,0,xbutton);
+            case WM_MOUSEMOVE:{
+                const unsigned held=(wparam&MK_LBUTTON?1u:0u)|(wparam&MK_RBUTTON?2u:0u)|
+                    (wparam&MK_MBUTTON?4u:0u)|(wparam&MK_XBUTTON1?8u:0u)|(wparam&MK_XBUTTON2?16u:0u);
+                return legacy.route_motion(open,held);
+            }
+            case WM_MOUSEHOVER:return legacy.route_motion(open,0);
+            case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:return legacy.route_scroll(open);
+            case WM_INPUT:{
+                RAWINPUT raw{};
+                UINT size=sizeof(raw);
+                const UINT read=GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam),RID_INPUT,
+                    &raw,&size,sizeof(RAWINPUTHEADER));
+                if(read==static_cast<UINT>(-1)||read<sizeof(RAWINPUTHEADER)||
+                    raw.header.dwType!=RIM_TYPEMOUSE)return false; // Preserve keyboard/HID input.
+                const auto f=raw.data.mouse.usButtonFlags;
+                const unsigned down=(f&RI_MOUSE_LEFT_BUTTON_DOWN?1u:0u)|
+                    (f&RI_MOUSE_RIGHT_BUTTON_DOWN?2u:0u)|(f&RI_MOUSE_MIDDLE_BUTTON_DOWN?4u:0u)|
+                    (f&RI_MOUSE_BUTTON_4_DOWN?8u:0u)|(f&RI_MOUSE_BUTTON_5_DOWN?16u:0u);
+                const unsigned up=(f&RI_MOUSE_LEFT_BUTTON_UP?1u:0u)|
+                    (f&RI_MOUSE_RIGHT_BUTTON_UP?2u:0u)|(f&RI_MOUSE_MIDDLE_BUTTON_UP?4u:0u)|
+                    (f&RI_MOUSE_BUTTON_4_UP?8u:0u)|(f&RI_MOUSE_BUTTON_5_UP?16u:0u);
+                return (down||up)?raw_mouse.route_buttons(open,down,up):raw_mouse.route_motion(open);
+            }
+            default:return false;
+        }
+    }
+
+    static LRESULT static_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+    {
+        if(g_running){
+            // Decide before ImGui dispatch: its SetCapture/ReleaseCapture may
+            // synchronously re-enter this window procedure.
+            const bool consume=capture_native_mouse(g_gui && g_gui->is_open(),msg,wparam,lparam);
+            g_renderer->wndproc(hwnd,msg,wparam,lparam);
+            if(consume){
+                // The system requires default cleanup for foreground WM_INPUT.
+                if(msg==WM_INPUT)return DefWindowProcW(hwnd,msg,wparam,lparam);
+                if(msg==WM_XBUTTONDOWN||msg==WM_XBUTTONUP||msg==WM_XBUTTONDBLCLK)return TRUE;
+                return 0;
+            }
+        }
+        return CallWindowProcW(g_renderer->m_og_wndproc,hwnd,msg,wparam,lparam);
+    }
 
 	void renderer::wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	{
