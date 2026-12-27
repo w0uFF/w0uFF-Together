@@ -1,0 +1,16 @@
+name: Session master guard fixture
+on:
+  push:
+    branches:
+      - dev/session-master-toggle
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and run exact portable CMake target
+        shell: powershell
+        run: |
+          cmake -S next/overlay -B master-test -DWOUFF_TESTS_ONLY=ON
+          cmake --build master-test --config Debug --target session_master_policy_test
+          ctest --test-dir master-test -C Debug -R '^session_master_policy_test$' --output-on-failure
