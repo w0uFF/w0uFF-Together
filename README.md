@@ -80,12 +80,18 @@ Playback is limited to the matching map, game version and starting position. Off
 
 ### Full Reset
 
-- **Reset Game:** reloads the entire official map, resets level cycles and returns all connected players to the character-selection lobby. Press **Play** to begin a new run.
-- **Restart Race** preserves the custom race duration; Lava **Retry** uses the same reset. Local Co-op keeps the original reset.
-- The host initiates the reset. The mod attempts to restore mode, character, cosmetics, teams and player identities. Ghosts save according to your filter; the next timer and recording start with the new run.
-- **Settings → Full reset:** choose the full map reload or original game reset.
+Full Reset reloads the entire official map, including all obstacle cycles, and returns players to the character-selection lobby. Press **Play** to begin a new run.
 
-Both official maps are supported. Remove any old standalone Full Reset PAK before using this feature; keep your Race/B-Hop PAKs.
+| Game mode | Full Reset action |
+| :--- | :--- |
+| Solo / Online | **Reset Game** reloads the map for all connected players. |
+| Race | **Restart Race** reloads the map and preserves the custom race duration. |
+| Lava | **Retry** on the Game Over screen now performs a full map reload instead of the original Retry behavior. |
+| Local Co-op | Original game reset; unchanged. |
+
+The host initiates the reset. The mod restores mode, character, cosmetics, teams and player identities where possible. Ghosts save according to your filter; the next timer and recording start with the new run.
+
+Switch between Full Reset and the original game reset in **Settings → Full reset**. Both official maps are supported. Remove any old standalone Full Reset PAK; keep your Race/B-Hop PAKs.
 
 ### Speedrun & LiveSplit
 
