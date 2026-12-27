@@ -65,7 +65,7 @@ inline std::optional<std::string> lss_name_utf8(std::wstring value){
     return result;
 }
 // XML Lite, DTD prohibited and bounded in size/depth; file is never executed.
-// Only the selected timing method is imported; missing GameTime values do not fall back to RealTime.
+// The overlay's GameTime mode imports both methods into separate timing fields.
 // Split geometry does not exist in LSS; imported segments are manual gates.
 inline std::optional<split_plan> import_lss(std::string_view bytes,std::string map,bool game_time=false){
     if(bytes.empty()||bytes.size()>lss_max_bytes||!valid_split_map(map))return {};
@@ -78,7 +78,7 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
     if(!stream||FAILED(reader->SetInput(stream.get())))return {};
     split_plan plan;plan.map=std::move(map);
     std::vector<std::wstring> path;
-    std::wstring game_name,segment_name,pb_time,best_time,attempts;
+    std::wstring game_name,segment_name,pb_time,best_time,rta_pb_time,rta_best_time,attempts;
     bool pb_active=false,root_seen=false;
     const auto is=[&](std::initializer_list<std::wstring_view> wanted){
         if(wanted.size()!=path.size())return false;
@@ -88,8 +88,9 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
         auto name=lss_name_utf8(std::move(segment_name));
         if(!name||plan.segments.size()>=split_max_segments)return false;
         practice_segment s;s.name=std::move(*name);s.pb_ms=lss_rta_ms(pb_time).value_or(-1);s.best_ms=lss_rta_ms(best_time).value_or(-1);
+        if(game_time){s.rta_pb_ms=lss_rta_ms(rta_pb_time).value_or(-1);s.rta_best_ms=lss_rta_ms(rta_best_time).value_or(-1);}
         plan.segments.push_back(std::move(s));
-        segment_name.clear();pb_time.clear();best_time.clear();pb_active=false;
+        segment_name.clear();pb_time.clear();best_time.clear();rta_pb_time.clear();rta_best_time.clear();pb_active=false;
         return true;
     };
     HRESULT hr=S_OK;XmlNodeType type;
@@ -104,7 +105,7 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
             const bool empty=reader->IsEmptyElement()!=FALSE;
             if(is({L"Run",L"Segments",L"Segment"})){
                 if(empty)return {};
-                segment_name.clear();pb_time.clear();best_time.clear();pb_active=false;
+                segment_name.clear();pb_time.clear();best_time.clear();rta_pb_time.clear();rta_best_time.clear();pb_active=false;
             }
             if(is({L"Run",L"Segments",L"Segment",L"SplitTimes",L"SplitTime"})){
                 pb_active=false;
@@ -127,6 +128,8 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
             else if(is({L"Run",L"Segments",L"Segment",L"Name"}))dest=&segment_name;
             else if(pb_active&&is({L"Run",L"Segments",L"Segment",L"SplitTimes",L"SplitTime",game_time?L"GameTime":L"RealTime"}))dest=&pb_time;
             else if(is({L"Run",L"Segments",L"Segment",L"BestSegmentTime",game_time?L"GameTime":L"RealTime"}))dest=&best_time;
+            else if(game_time&&pb_active&&is({L"Run",L"Segments",L"Segment",L"SplitTimes",L"SplitTime",L"RealTime"}))dest=&rta_pb_time;
+            else if(game_time&&is({L"Run",L"Segments",L"Segment",L"BestSegmentTime",L"RealTime"}))dest=&rta_best_time;
             if(dest){
                 const wchar_t* value=nullptr;UINT size=0;
                 if(FAILED(reader->GetValue(&value,&size))||!value||dest->size()+size>256)return {};
@@ -142,13 +145,20 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
     attempts=lss_trim(attempts);
     unsigned n=0;for(wchar_t c:attempts){if(c<L'0'||c>L'9'||n>1000000){n=0;break;}n=n*10+unsigned(c-L'0');}
     plan.attempts=std::min(n,10000000u);
-    if(game_time&&std::none_of(plan.segments.begin(),plan.segments.end(),[](const auto& segment){return segment.pb_ms>=0||segment.best_ms>=0;}))plan.attempts=0;
-    int64_t last=0;bool whole_pb=true;
+    int64_t last=0,last_rta=0;bool whole_pb=true,whole_rta_pb=true;
     for(const auto& segment:plan.segments){
         if(segment.pb_ms<last||segment.pb_ms<0)whole_pb=false;
+        if(segment.rta_pb_ms>=0){if(segment.rta_pb_ms<last_rta)whole_rta_pb=false;last_rta=segment.rta_pb_ms;}
         last=segment.pb_ms;
     }
     if(!whole_pb)for(auto& segment:plan.segments)segment.pb_ms=-1;
+    if(!whole_rta_pb)for(auto& segment:plan.segments)segment.rta_pb_ms=-1;
+    if(game_time){
+        // AttemptCount is global to LiveSplit, not split by method; attribute
+        // it to the comparison methods which actually have recorded times.
+        plan.rta_attempts=has_rta_comparisons(plan)?plan.attempts:0;
+        if(!has_igt_comparisons(plan))plan.attempts=0;
+    }
     if(!valid_split_plan(plan))return {};
     normalize_corporate_split_names(plan);
     return plan;

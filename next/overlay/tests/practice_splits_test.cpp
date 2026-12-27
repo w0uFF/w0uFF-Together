@@ -84,9 +84,74 @@ int main(){
      auto migrated=migrate_rta_route_to_igt(old);
      assert(old.attempts==17&&old.segments[0].pb_ms==1250);
      assert(migrated.attempts==0&&migrated.segments[0].pb_ms==-1&&migrated.segments[0].best_ms==-1);
+     assert(migrated.rta_attempts==17&&migrated.segments[0].rta_pb_ms==1250&&migrated.segments[0].rta_best_ms==1250);
      assert(migrated.segments[0].name=="Start"&&migrated.segments[0].target.z==3);
      std::stringstream lss;assert(export_practice_lss(lss,old,true));
      assert(lss.str().find("<GameTime>")!=std::string::npos&&lss.str().find("<RealTime>")==std::string::npos);
+    }
+    { // RTA fallback uses only the independently observed elapsed wall time.
+     split_plan old{"L_Game02",{{"First",split_gate::manual,{},500,30000,30000},{"Finish",split_gate::manual,{},500,70000,40000}},17};
+     auto rta=migrate_rta_route_to_igt(old);
+     assert(valid_split_plan(rta)&&prefer_rta(rta)&&!has_igt_comparisons(rta)&&has_rta_comparisons(rta));
+     std::stringstream file;assert(write_split_plan(file,rta)&&file.str().starts_with("WOUFF_SPLIT_PLAN_V3"));
+     auto roundtrip=read_split_plan(file);assert(roundtrip&&roundtrip->rta_attempts==17&&roundtrip->attempts==0&&roundtrip->segments.back().rta_pb_ms==70000);
+     std::stringstream fallback_xml;assert(export_practice_lss(fallback_xml,*roundtrip,true));
+     assert(fallback_xml.str().find("<RealTime>00:01:10.000</RealTime>")!=std::string::npos&&fallback_xml.str().find("<GameTime>")==std::string::npos);
+     practice_timer t;assert(t.replace_plan(*roundtrip));split_context ctx{1,1,0,0,"L_Game02",true,{}};
+     assert(t.view().compare_rta&&split_comparison_view(t.view()).plan.segments.back().pb_ms==70000);
+     assert(t.start_from_native(ctx,1,0,1000,1000));
+     // Simulate Alt-Tab: wall advances far more than native IGT. Manual gate is exact.
+     t.observe(ctx,40001,false,true,false,true,55000,55000);
+     auto v=t.view();auto cmp=split_comparison_view(v);
+     assert(v.current==std::vector<int64_t>{40000}&&cmp.current==std::vector<int64_t>{55000}&&cmp.elapsed_ms==55000);
+     assert(completed_split_comparison(cmp,0).delta_ms==25000);
+     t.observe(ctx,41001,false,false,false,true,70500,70500);
+     cmp=split_comparison_view(t.view());
+     assert(live_split_comparison(cmp,cmp.elapsed_ms,true).target_gap_ms==500);
+     t.observe(ctx,42001,false,true,false,true,71000,71000);
+     v=t.view();assert(v.state==split_state::complete&&v.compare_rta&&t.completed_elapsed()==42000);
+     assert(v.plan.segments.back().pb_ms==42000&&v.plan.segments.back().rta_pb_ms==70000);
+     assert(split_comparison_view(v).current.back()==71000&&!live_split_comparison(split_comparison_view(v),71000,false).personal_best);
+     t.reset();assert(!t.view().compare_rta); // New attempts prefer the newly recorded IGT PB.
+     assert(t.start_from_native(ctx,1,0,80000,0));
+     t.observe(ctx,10001,false,true,false,true,90000,10000);
+     t.observe(ctx,20001,false,true,false,true,100000,20000);
+     v=t.view();assert(v.plan.segments.back().pb_ms==20000&&v.plan.segments.back().rta_pb_ms==20000&&!v.compare_rta);
+     std::stringstream both_xml;assert(export_practice_lss(both_xml,v.plan,true));
+     assert(both_xml.str().find("<GameTime>00:00:20.000</GameTime>")!=std::string::npos&&both_xml.str().find("<RealTime>00:00:20.000</RealTime>")!=std::string::npos);
+     // No observed native GO: later wall samples cannot invent an origin.
+     practice_timer missing;assert(missing.replace_plan(rta)&&missing.start_from_native(ctx,1,0,1000));
+     missing.observe(ctx,10001,false,true,false,true,11000,15000);
+     cmp=split_comparison_view(missing.view());assert(cmp.current.empty()&&!cmp.rta_elapsed_ms&&!live_split_comparison(cmp,15000,true).delta_ms);
+     missing.observe(ctx,20001,false,true,false,true,21000,25000);
+     assert(missing.view().plan.segments.back().rta_pb_ms==70000&&missing.view().plan.rta_attempts==17);
+     // A confirmed assist/discontinuity cancels the RTA attempt without writing a new best.
+     practice_timer assisted;assert(assisted.replace_plan(rta)&&assisted.start_from_native(ctx,1,0,1000,0));
+     assisted.observe(ctx,5001,false,true,false,true,6000,5000);
+     assert(assisted.view().plan.segments[0].rta_best_ms==30000);
+     assisted.cancel();cmp=split_comparison_view(assisted.view());
+     assert(cmp.current.empty()&&!cmp.rta_elapsed_ms&&assisted.view().plan.segments[0].rta_pb_ms==30000);
+     assisted.reset();assert(assisted.start_from_native(ctx,1,0,7000,0));
+     assisted.observe(ctx,5001,false,true,false,true,12000,5000);
+     assisted.observe(ctx,6001,false,false,false,true,13000,4000); // nonmonotonic invalidates RTA only
+     assisted.observe(ctx,7001,false,true,false,true,14000,7000);
+     assert(assisted.view().plan.segments.back().rta_pb_ms==70000&&!assisted.view().rta_elapsed_ms);
+     assisted.reset();assert(assisted.select_map("L_ReturnToHell_P",corporate_reference_plan()));
+     assert(!has_rta_comparisons(assisted.view().plan));assert(assisted.select_map("L_Game02"));
+     assert(assisted.view().plan.segments.back().rta_pb_ms==70000);
+     assert(assisted.clear_timing_history(assisted.view().revision,"L_Game02"));
+     assert(!has_igt_comparisons(assisted.view().plan)&&!has_rta_comparisons(assisted.view().plan)&&assisted.view().plan.rta_attempts==0);
+     auto incoming=rta;assert(merge_linked_split_comparisons(incoming,assisted.view().plan));
+     assert(!has_rta_comparisons(incoming)); // A linked source cannot resurrect cleared history.
+    }
+    { // Native finish edge samples both domains independently.
+     split_plan p{"L_ReturnToHell_P",{{"Lightbringer",split_gate::native_finish,{},500,-1,-1,10000,10000}},0};
+     practice_timer t;assert(t.replace_plan(p));
+     split_context ctx{1,1,0,0,"L_ReturnToHell_P",true,{}};
+     assert(t.start_from_native(ctx,1,0,1000,0));ctx.end_launched=true;
+     assert(t.observe_native_finish(ctx,5001,false,true,8000,7000));
+     const auto v=t.view();assert(v.state==split_state::complete&&v.plan.segments[0].pb_ms==5000&&v.plan.segments[0].rta_pb_ms==7000);
+     assert(split_comparison_view(v).current[0]==7000);
     }
     {run_assist_counter c;
      assert(!c.observe(1,false,true,1).assisted());
