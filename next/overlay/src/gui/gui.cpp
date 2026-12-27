@@ -4,6 +4,7 @@
 #include "features/session_master_policy.hpp"
 #include "features/session_section_policy.hpp"
 #include "features/studio_interface.hpp"
+#include "features/dashboard_tile_summary.hpp"
 #include "features/chain_probe.hpp"
 #include "features/practice_checkpoints.hpp"
 #include "features/teleport_mailbox.hpp"
@@ -6610,8 +6611,24 @@ static void snapshot_body()
         }
     }
     struct dashboard_section_switch{bool present=false,on=false,available=false,pending=false,clicked=false;const char* reason="";};
-    static bool draw_studio_tile(wouff::studio_page page,const char* status,const char* description,
-        const std::string& value,const char* action,float width,ImVec4 accent,bool primary=false,dashboard_section_switch* toggle=nullptr){
+    struct dashboard_tile_line{std::string text;bool enabled=false;};
+    using dashboard_tile_summary=std::array<dashboard_tile_line,3>;
+    static std::string dashboard_key_name(unsigned vk){
+        const auto known=wouff::dashboard_key_name(vk);
+        if(!known.empty())return known;
+        const UINT scan=::MapVirtualKeyW(vk,MAPVK_VK_TO_VSC_EX);
+        wchar_t name[64]{};
+        const LONG data=static_cast<LONG>((scan&0xffu)<<16u)|((scan&0xff00u)?1L<<24:0);
+        const int chars=::GetKeyNameTextW(data,name,64);
+        if(chars>0){
+            char ascii[64]{};bool latin=true;
+            for(int i=0;i<chars;++i){if(name[i]<32||name[i]>126){latin=false;break;}ascii[i]=static_cast<char>(name[i]);}
+            if(latin)return ascii;
+        }
+        return "Key "+std::to_string(vk);
+    }
+    static bool draw_studio_tile(wouff::studio_page page,const char* status,const dashboard_tile_summary& summary,
+        const char* action,float width,ImVec4 accent,bool primary=false,dashboard_section_switch* toggle=nullptr){
         width=std::max(1.f,width);
         auto horizontal=wouff::studio_tile_horizontal(width);
         const bool has_switch=toggle&&toggle->present;
@@ -6631,24 +6648,26 @@ static void snapshot_body()
         for(char& c:title)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
         const auto badge_size=measure(status,font_size,horizontal.badge_wrap);
         const auto title_size=measure(title.c_str(),21.f,horizontal.content_width);
-        const auto description_size=measure(description,font_size,horizontal.content_width);
-        const auto value_size=measure(value.c_str(),font_size,horizontal.content_width);
+        auto* summary_font=studio_summary_font();
+        if(!summary_font)summary_font=font;
+        const float summary_size=std::max(11.f,font_size*.90f);
+        const float summary_pitch=summary_size+4.f;
+        const auto summary_height=wouff::dashboard_tile_summary_height(summary_size,4.f);
         const auto action_size=measure(action,font_size,horizontal.footer_wrap);
         // Reserve the largest label/value used by each section so switching
         // does not move the body, footer, or neighboring row at any given width.
-        float badge_height=badge_size.y,value_height=value_size.y;
+        float badge_height=badge_size.y;
         const auto reserve_badge=[&](const char* text){badge_height=std::max(badge_height,measure(text,font_size,horizontal.badge_wrap).y);};
-        const auto reserve_value=[&](const char* text){value_height=std::max(value_height,measure(text,font_size,horizontal.content_width).y);};
         using P=wouff::studio_page;
         switch(page){
-            case P::training:reserve_badge("0/3 enabled");reserve_badge("1/3 enabled");reserve_badge("2/3 enabled");reserve_badge("3/3 enabled");reserve_badge("Paused");reserve_value("Fly speed: 100000 cm/s");break;
-            case P::race:reserve_badge("Restart required");reserve_badge("Host controls");reserve_badge("Host only");reserve_badge("Paused");reserve_value("Runtime paused; loaded PAK/menu changes remain until restart.");reserve_value("86400 sec race");reserve_value("Next Race: 86400 sec race");break;
-            case P::ghosts:reserve_badge("Record & Play");reserve_badge("Record");reserve_badge("Play");reserve_badge("Paused");reserve_badge("Off");reserve_value("Current playback limit: 100");reserve_value("Ghosts start next run");break;
-            case P::speedrun:reserve_badge("Enabled");reserve_badge("Paused");reserve_badge("Off");reserve_value("AutoSplit OFF");reserve_value("Timer OFF");reserve_value("Splits OFF");reserve_value("Auto-start next run");break;
-            case P::hud:for(int n=0;n<=6;++n){const auto label=std::to_string(n)+" configured";reserve_badge(label.c_str());}reserve_badge("Hidden");reserve_value("HUD hidden; timing and recording continue.");reserve_value("Adjust overlay placement");reserve_value("No overlays");break;
+            case P::training:reserve_badge("0/3 enabled");reserve_badge("1/3 enabled");reserve_badge("2/3 enabled");reserve_badge("3/3 enabled");reserve_badge("Paused");break;
+            case P::race:reserve_badge("Restart required");reserve_badge("Host controls");reserve_badge("Host only");reserve_badge("Paused");break;
+            case P::ghosts:reserve_badge("Record & Play");reserve_badge("Record");reserve_badge("Play");reserve_badge("Paused");reserve_badge("Off");break;
+            case P::speedrun:reserve_badge("Enabled");reserve_badge("Paused");reserve_badge("Off");break;
+            case P::hud:for(int n=0;n<=6;++n){const auto label=std::to_string(n)+" configured";reserve_badge(label.c_str());}reserve_badge("Hidden");break;
             default:break;
         }
-        const auto vertical=wouff::studio_tile_vertical(horizontal,badge_height,title_size.y,description_size.y,value_height,action_size.y);
+        const auto vertical=wouff::studio_tile_vertical(horizontal,badge_height,title_size.y,summary_height,0.f,action_size.y);
         const bool dimmed=has_switch&&!toggle->on;
         const ImVec4 normal=dimmed?ImVec4(.075f,.080f,.102f,1.f):ImVec4(.098f,.110f,.155f,1.f);
         const ImVec4 hover=dimmed?ImVec4(.12f,.13f,.16f,1.f):ImVec4(.15f,.16f,.23f,1.f);
@@ -6708,7 +6727,11 @@ static void snapshot_body()
         const bool focused=ImGui::IsItemFocused();
         ImGui::EndGroup();
         ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);
-        if(hovered)ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if(hovered){
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            std::string details;for(const auto& row:summary)if(!row.text.empty()){if(!details.empty())details+='\n';details+=row.text;}
+            if(!details.empty())ImGui::SetTooltip("%s",details.c_str());
+        }
         auto* draw=ImGui::GetWindowDrawList();
         const auto col=ImGui::ColorConvertFloat4ToU32(accent);
         const auto background=ImGui::ColorConvertFloat4ToU32(active&&hovered?held:hovered?hover:normal);
@@ -6723,10 +6746,14 @@ static void snapshot_body()
         const auto badge_color=std::string_view(status)=="Restart required"?IM_COL32(245,191,99,255):col;
         draw->AddText(font,font_size,{badge_min.x+horizontal.badge_padding,badge_min.y+5.f},badge_color,status,nullptr,horizontal.badge_wrap);
         draw->AddText(font,21.f,{p.x+horizontal.padding,p.y+vertical.title_y},IM_COL32(230,235,245,255),title.c_str(),nullptr,horizontal.content_width);
-        draw->AddText(font,font_size,{p.x+horizontal.padding,p.y+vertical.description_y},
-            ImGui::GetColorU32(ImGuiCol_TextDisabled),description,nullptr,horizontal.content_width);
-        draw->AddText(font,font_size,{p.x+horizontal.padding,p.y+vertical.value_y},
-            ImGui::GetColorU32(ImGuiCol_Text),value.c_str(),nullptr,horizontal.content_width);
+        // One measured line per reserved slot: no wrap/height changes as settings change.
+        for(std::size_t n=0;n<summary.size();++n){
+            auto text=summary[n].text;
+            const auto fits=[&](const std::string& candidate){return summary_font->CalcTextSizeA(summary_size,std::numeric_limits<float>::max(),0.f,candidate.c_str()).x<=horizontal.content_width;};
+            if(!fits(text)){while(!text.empty()&&!fits(text+"...")){do{text.pop_back();}while(!text.empty()&&(static_cast<unsigned char>(text.back())&0xc0u)==0x80u);if(!text.empty()&&(static_cast<unsigned char>(text.back())&0xc0u)==0xc0u)text.pop_back();}text=fits(text+"...")?text+"...":std::string{};}
+            const auto color=summary[n].enabled&&!dimmed?IM_COL32(110,224,171,255):IM_COL32(168,175,190,255);
+            draw->AddText(summary_font,summary_size,{p.x+horizontal.padding,p.y+vertical.description_y+static_cast<float>(n)*summary_pitch},color,text.c_str());
+        }
         const ImVec2 footer_min{p.x+horizontal.padding,p.y+vertical.footer_y},footer_max{q.x-horizontal.padding,q.y-13.f};
         const auto footer=ImGui::ColorConvertFloat4ToU32(dimmed?(hovered?ImVec4(.34f,.37f,.43f,1.f):ImVec4(.23f,.25f,.30f,1.f)):
             hovered?ImVec4(.48f,.37f,.76f,1.f):primary?ImVec4(.40f,.31f,.66f,1.f):ImVec4(.28f,.19f,.45f,1.f));
@@ -7084,7 +7111,7 @@ static void snapshot_body()
         const float width=ImGui::GetContentRegionAvail().x;
         const auto grid=wouff::make_studio_grid(width,14.f);
         int index=0;
-        const auto tile=[&](P page,const char* state,const char* info,std::string value,const char* action,ImVec4 accent,bool primary=false){
+        const auto tile=[&](P page,const char* state,dashboard_tile_summary summary,const char* action,ImVec4 accent,bool primary=false){
             if(index%grid.columns)ImGui::SameLine();
             dashboard_section_switch control;
             const auto section=dashboard_section(page);
@@ -7099,7 +7126,7 @@ static void snapshot_body()
                     !hud&&work_pending?"Wait for the current action to finish.":enabled&&*section==section_id::ghosts&&snapshot.ghost_status.state==wouff::ghost_state::running_record?"Stop recording using your save filter, then pause Ghosts.":enabled&&*section==section_id::ghosts&&snapshot.ghost_status.state==wouff::ghost_state::running_play?"Stop playback and pause Ghosts.":enabled?"Pause this section for this session.":snapshot.split_native_running&&(*section==section_id::ghosts||*section==section_id::speedrun)?"Resume settings. Automatic recording/timing starts on the next run.":snapshot.split_native_running&&*section==section_id::race?"Resume settings. Current Race duration stays unchanged.":"Resume your previously selected settings.";
                 if(!control.on)accent=ImVec4(.58f,.60f,.66f,1.f);
             }
-            if(draw_studio_tile(page,state,info,value,action,grid.card_width,accent,primary,section?&control:nullptr)&&!section_pending)nav.open(page);
+            if(draw_studio_tile(page,state,summary,action,grid.card_width,accent,primary,section?&control:nullptr)&&!section_pending)nav.open(page);
             if(section&&control.clicked){
                 const bool on=!section_on(*section);
                 g_section_rejected.store(0);
@@ -7114,22 +7141,49 @@ static void snapshot_body()
         const bool free_camera=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
         const int training_count=static_cast<int>(fly)+static_cast<int>(tp)+static_cast<int>(free_camera);
         const auto training_status=std::to_string(training_count)+"/3 enabled";
-        tile(P::training,!section_on(section_id::training)?"Paused":training_status.c_str(),"Fly, teleport, checkpoints",
-            "Fly speed: "+std::to_string(static_cast<int>(g_fly_speed.load()))+" cm/s","Configure",purple,true);
-        const bool race_on=section_on(section_id::race);
+        const auto onoff=[](bool on){return on?"ON":"OFF";};
+        const auto key=[](unsigned vk){return dashboard_key_name(vk);};
+        tile(P::training,!section_on(section_id::training)?"Paused":training_status.c_str(),{{
+            {std::string("Fly ")+onoff(fly)+" / "+(g_fly_hold_mode.load()?"Hold":"Toggle")+" / "+key(g_wouff_fly_mode.get_vk_value()),fly},
+            {std::string("Speed: ")+std::to_string(static_cast<int>(g_fly_speed.load()))+" cm/s",fly},
+            {std::string("TP ")+onoff(tp)+" / "+key(g_wouff_tp_to_latest_saved_position.get_vk_value())+" | Camera "+onoff(free_camera)+" / "+key(g_wouff_freecam_hotkey.get_vk_value()),tp||free_camera}
+        }},"Configure",purple,true);
+        const bool race_on=section_on(section_id::race)&&!locked;
         const bool race_restart=wouff::section_restart_remaining(installed.race_pak,installed.known!=0,native_race_residual);
-        tile(P::race,!race_on?(race_restart?"Restart required":"Paused"):(valid&&snapshot.race_countdown_editable?"Host controls":"Host only"),"Race duration and native unlock",
-            !race_on&&race_restart?"Runtime paused; loaded PAK/menu changes remain until restart.":snapshot.race_height_mode&&snapshot.split_native_running?"Next Race: "+studio_race_duration():studio_race_duration(),"Race settings",amber);
+        const bool race_unlock=installed.race_pak||wouff::feature_registry::enabled(F::native_race_unlock);
+        tile(P::race,!race_on?(race_restart?"Restart required":"Paused"):(valid&&snapshot.race_countdown_editable?"Host controls":"Host only"),{{
+            {(snapshot.race_height_mode&&snapshot.split_native_running?"Next Race: ":"Duration: ")+studio_race_duration(),race_on},
+            {std::string("Race Unlock ")+onoff(race_unlock)+(installed.race_pak?" / PAK":""),race_unlock},
+            {!race_on&&race_restart?"Restart via launcher":valid&&snapshot.race_countdown_editable?"Host controls available":"Host only",race_on&&valid&&snapshot.race_countdown_editable}
+        }},"Race settings",amber);
         const bool record=section_on(section_id::ghosts)&&g_ghost_auto_record_enabled.load(),play=section_on(section_id::ghosts)&&g_ghost_auto_play_enabled.load();
-        tile(P::ghosts,!section_on(section_id::ghosts)?"Paused":record?(play?"Record & Play":"Record"):play?"Play":"Off","Record, play and manage runs",snapshot.split_native_running&&snapshot.ghost_status.state!=wouff::ghost_state::running_record&&snapshot.ghost_status.state!=wouff::ghost_state::running_play&&(record||play)?"Ghosts start next run":"Current playback limit: "+std::to_string(g_ghost_playback_limit.load()),"My ghosts",green,true);
-        tile(P::speedrun,!section_on(section_id::speedrun)?"Paused":timer?"Enabled":"Off","Timer, splits and personal best",
-            !timer?"Timer OFF":snapshot.split_native_running&&snapshot.basic_timer.phase==wouff::basic_timer_phase::waiting?"Auto-start next run":g_speedrun_splits_enabled.load()?(g_speedrun_autosplit_enabled.load()?"AutoSplit ON":"AutoSplit OFF"):"Splits OFF","Configure",cyan);
+        const bool ghost_next=snapshot.split_native_running&&snapshot.ghost_status.state!=wouff::ghost_state::running_record&&snapshot.ghost_status.state!=wouff::ghost_state::running_play&&(record||play);
+        tile(P::ghosts,!section_on(section_id::ghosts)?"Paused":record?(play?"Record & Play":"Record"):play?"Play":"Off",{{
+            {std::string("Record ")+onoff(record)+" | Play "+onoff(play),record||play},
+            {"Playback limit: "+std::to_string(g_ghost_playback_limit.load()),play},
+            {ghost_next?"Starts next run":snapshot.ghost_status.state==wouff::ghost_state::running_record?"Recording":snapshot.ghost_status.state==wouff::ghost_state::running_play?"Playing":"Automatic on next run",record||play}
+        }},"My ghosts",green,true);
+        tile(P::speedrun,!section_on(section_id::speedrun)?"Paused":timer?"Enabled":"Off",{{
+            {std::string("Timer ")+onoff(timer)+" | Splits "+onoff(splits),timer},
+            {std::string("AutoSplit ")+onoff(splits&&g_speedrun_autosplit_enabled.load()),splits&&g_speedrun_autosplit_enabled.load()},
+            {snapshot.split_native_running&&snapshot.basic_timer.phase==wouff::basic_timer_phase::waiting?"Auto-start next run":"Action: "+key(g_split_action_hotkey.get_vk_value())+" / Reset: "+key(g_split_reset_hotkey.get_vk_value()),timer}
+        }},"Configure",cyan);
+        const bool hud_on=section_on(section_id::hud)&&!locked,ghost_on=section_on(section_id::ghosts);
+        const bool hud_timer=hud_on&&timer,hud_input=hud_on&&g_input_overlay_requested.load(),
+            hud_coords=hud_on&&wouff::feature_registry::enabled(F::coordinates_hud),hud_height=hud_on&&g_race_height_enabled.load(),
+            hud_cards=hud_on&&ghost_on&&g_ghost_race_cards.load(),hud_ghost=hud_on&&ghost_on&&g_ghost_height_hud.load();
         const auto hud_status=section_on(section_id::hud)?std::to_string(studio_hud_count())+" configured":std::string{"Hidden"};
-        std::string hud_detail;
-        const auto add_hud=[&](bool enabled,const char* name){if(enabled){if(!hud_detail.empty())hud_detail+=" / ";hud_detail+=name;}};
-        add_hud(g_speedrun_enabled.load(),"Timer");add_hud(g_input_overlay_requested.load(),"Input");add_hud(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),"Coordinates");add_hud(g_race_height_enabled.load(),"Height");add_hud(g_ghost_race_cards.load(),"Ghost cards");add_hud(g_ghost_height_hud.load(),"Ghost status");
-        tile(P::hud,hud_status.c_str(),"Choose on-screen tools",!section_on(section_id::hud)?"HUD hidden; timing and recording continue.":hud_detail.empty()?"No overlays":"Adjust overlay placement","Customize HUD",purple);
-        tile(P::profiles,"Settings","Game options, profiles and Discord","Save or switch profiles","Open settings",amber);
+        tile(P::hud,hud_status.c_str(),{{
+            {std::string("Timer ")+onoff(hud_timer)+" | Input "+onoff(hud_input),hud_timer||hud_input},
+            {std::string("Coordinates ")+onoff(hud_coords)+" | Height "+onoff(hud_height),hud_coords||hud_height},
+            {std::string("Ghost cards ")+onoff(hud_cards)+" | Status "+onoff(hud_ghost),hud_cards||hud_ghost}
+        }},"Customize HUD",purple);
+        const bool reload=native_full_reset::behavior()!=0,discord=g_discord_choice.load()==1;
+        tile(P::profiles,"Settings",{{
+            {std::string("Skip intro: ")+(startup.has_value()?onoff(*startup):"Unknown"),startup.value_or(false)},
+            {std::string("Full map reload ")+onoff(reload)+" | Discord "+onoff(discord),reload||discord},
+            {"Profile: "+g_mod_profile_applied,true}
+        }},"Open settings",amber);
         ImGui::EndDisabled();ImGui::PopStyleVar();
         ImGui::Spacing();draw_leaderboards_dashboard(nav);
         ImGui::Separator();ImGui::TextDisabled(locked?"Resume session mods to configure your settings.":"Choose a category to configure your next run.");
