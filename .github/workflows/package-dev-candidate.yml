@@ -18,7 +18,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      CANDIDATE_SHA: 87ab08bd30a285d274a28a8a3f56c9a2bafb9aea
+      CANDIDATE_SHA: 40b7bbb86cc3004d6ad70b0b3aada42640559d85
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +39,7 @@ jobs:
               return subprocess.check_output(["gh",*args],text=True)
           
           expected = os.environ["CANDIDATE_SHA"]
-          ids = {"native":"52079995540","profile":"52079995514","installer":"52079995492","livesplit":"52079995548"}
+          ids = {"native":"52080932046","profile":"52080932072","installer":"52080932020","livesplit":"52080932044"}
           deadline=time.monotonic()+1200
           while True:
               waiting=[]
@@ -73,7 +73,7 @@ jobs:
               shutil.copyfile(path,release/name)
           dll=pathlib.Path("candidate/d3d12.dll")
           data=dll.read_bytes()
-          if not data.startswith(b"MZ") or b"DEV-36-92" not in data or b"0.9.2-beta.14" not in data:
+          if not data.startswith(b"MZ") or b"DEV-36-93" not in data or b"0.9.2-beta.15" not in data:
               raise SystemExit("Candidate DLL build identity mismatch")
           shutil.copyfile(dll,kit/"d3d12.dll");shutil.copyfile(dll,release/"d3d12.dll")
           (kit/"DLLSHA256.txt").write_text(digest(dll)+"\n",encoding="ascii")
@@ -85,9 +85,9 @@ jobs:
           for name in ["Start-Wouff-Profile.ps1","Apply-Wouff-Profile.ps1","Start-Wouff-Profile.bat","SteamProfileLauncher.cs"]:
               shutil.copyfile(root/"profile/v4"/name,kit/name)
           shutil.copyfile(root/"installer/v4/Install-Wouff-Together.ps1",kit/"Install-Wouff-Together.ps1")
-          exe=release/"WouffTogether-Setup-0.9.2-beta.14.exe"
+          exe=release/"WouffTogether-Setup-0.9.2-beta.15.exe"
           run(sys.executable,str(root/"installer/v4/build_wouff_setup.py"),"--stub","installer/WouffSetupStub.exe","--kit",str(kit),"--out",str(exe))
-          legacy=release/"WouffTogether-Setup-DEV-36-92.exe"
+          legacy=release/"WouffTogether-Setup-DEV-36-93.exe"
           shutil.copyfile(exe,legacy)
           assert digest(exe)==digest(legacy)
           (release/"SHA256SUMS.txt").write_text("".join(f"{digest(p)}  {p.name}\n" for p in sorted(release.iterdir())),encoding="ascii")
@@ -97,7 +97,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $exe=(Resolve-Path 'release/WouffTogether-Setup-0.9.2-beta.14.exe').Path
+          $exe=(Resolve-Path 'release/WouffTogether-Setup-0.9.2-beta.15.exe').Path
           $p=Start-Process -FilePath $exe -ArgumentList ('--test-payload "'+$exe+'"') -Wait -PassThru
           if($p.ExitCode -ne 0){throw 'Installer payload test failed'}
       - name: Publish and verify the Dev release
@@ -108,14 +108,15 @@ jobs:
           import hashlib,json,os,pathlib,subprocess
           repo=os.environ["GITHUB_REPOSITORY"]
           sha=os.environ["CANDIDATE_SHA"]
-          tag="dev-36-92"
+          tag="dev-36-93"
           root=pathlib.Path("release")
-          notes="""## Dashboard and Speedrun HUD
+          notes="""## Speedrun Game Time
 
-          - One dashboard with quick controls and category-specific Advanced settings.
-          - More space around splits; gold comparisons use numbers, not labels. The timer HUD appears only during a run or while the mod menu is open.
-          - Race duration supports custom minutes, with a minimum of 1 minute and a maximum cap.
-          - Windows CI passed; in-game interface verification required.
+          - Timer and splits follow the native game clock (IGT), including Alt-Tab. Subseconds use estimated game-world time.
+          - Game Time history is separate. Previous Real Time files and routes are preserved. LiveSplit import and export use Game Time.
+          - Fly and mod teleport counts appear on the HUD. Native Race teleports are excluded; assisted runs do not set new clean split records.
+          - Includes the unified dashboard, compact split HUD and custom Race duration from beta.14.
+          - Windows CI passed; in-game verification required.
           - Dev channel only. Public promotion requires approval.
           """
           pathlib.Path("release-notes.md").write_text(notes,encoding="utf-8")
@@ -123,7 +124,7 @@ jobs:
           if len(files)!=8: raise SystemExit(f"Unexpected asset count: {len(files)}")
           if subprocess.run(["gh","release","view",tag,"--repo",repo],capture_output=True).returncode==0:
               raise SystemExit("Release already exists; refusing to overwrite")
-          subprocess.run(["gh","release","create",tag,"--repo",repo,"--target",sha,"--prerelease","--title","Wouff Together 0.9.2-beta.14 (Dev)","--notes-file","release-notes.md",*[str(p) for p in files]],check=True)
+          subprocess.run(["gh","release","create",tag,"--repo",repo,"--target",sha,"--prerelease","--title","Wouff Together 0.9.2-beta.15 (Dev)","--notes-file","release-notes.md",*[str(p) for p in files]],check=True)
           r=json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/releases/tags/{tag}"],text=True))
           assets={a["name"]:a for a in r["assets"]}
           assert r["prerelease"] and not r["draft"] and r["target_commitish"]==sha and set(assets)=={p.name for p in files}
