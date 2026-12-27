@@ -30,6 +30,11 @@ struct split_plan {
     std::string map;std::vector<practice_segment> segments;unsigned attempts=0;
     bool local_comparisons_only=false; // explicit reset: never resurrect linked source times
 };
+inline split_plan migrate_rta_route_to_igt(split_plan plan){
+    plan.attempts=0;plan.local_comparisons_only=false;
+    for(auto& segment:plan.segments){segment.pb_ms=-1;segment.best_ms=-1;}
+    return plan;
+}
 struct split_context {
     int world=-1,pawn=-1,mode=-1,observed_igt_s=-1;
     std::string map;
@@ -451,17 +456,18 @@ inline std::string xml_escape_split(std::string_view s){
     return out;
 }
 // Standard LSS layout, real-time practice compared only. No invented IGT or leaderboard claims.
-inline bool export_practice_lss(std::ostream& out,const split_plan& plan){
+inline bool export_practice_lss(std::ostream& out,const split_plan& plan,bool game_time=false){
     if(!valid_split_plan(plan))return false;
     out<<"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Run version=\"1.7.0\">\n"
-       <<"<GameIcon/><GameName>"<<(plan.map=="L_ReturnToHell_P"?"Chained Together - The Corporate Ladder":"Chained Together")<<"</GameName><CategoryName>Wouff private practice (RTA)</CategoryName>"
+       <<"<GameIcon/><GameName>"<<(plan.map=="L_ReturnToHell_P"?"Chained Together - The Corporate Ladder":"Chained Together")<<"</GameName><CategoryName>Wouff private practice ("<<(game_time?"IGT":"RTA")<<")</CategoryName>"
        <<"<Metadata><Run id=\"\"/><Platform usesEmulator=\"False\">PC</Platform><Region/><Variables/></Metadata>"
        <<"<Offset>00:00:00</Offset><AttemptCount>"<<plan.attempts<<"</AttemptCount><AttemptHistory/><Segments>\n";
     for(const auto& s:plan.segments){
         out<<"<Segment><Name>"<<xml_escape_split(s.name)<<"</Name><Icon/><SplitTimes><SplitTime name=\"Personal Best\">";
-        if(s.pb_ms>=0)out<<"<RealTime>"<<split_time_text(s.pb_ms,true)<<"</RealTime>";
+        const auto tag=game_time?"GameTime":"RealTime";
+        if(s.pb_ms>=0)out<<'<'<<tag<<'>'<<split_time_text(s.pb_ms,true)<<"</"<<tag<<'>';
         out<<"</SplitTime></SplitTimes><BestSegmentTime>";
-        if(s.best_ms>=0)out<<"<RealTime>"<<split_time_text(s.best_ms,true)<<"</RealTime>";
+        if(s.best_ms>=0)out<<'<'<<tag<<'>'<<split_time_text(s.best_ms,true)<<"</"<<tag<<'>';
         out<<"</BestSegmentTime><SegmentHistory/></Segment>\n";
     }
     out<<"</Segments><AutoSplitterSettings/></Run>\n";return out.good();
@@ -474,7 +480,7 @@ class practice_timer {
     split_context identity_;
     split_point previous_{};
     bool previous_end_passed_=false,previous_end_launched_=false;
-    uint64_t start_=0,last_=0,revision_=0,completion_revision_=0;
+    uint64_t start_=0,last_=0,last_wall_=0,revision_=0,completion_revision_=0;
     std::optional<split_plan> latest_completed_;
     std::vector<split_timing_update> pending_timing_;
     uint64_t timing_sequence_=0;
@@ -502,7 +508,7 @@ class practice_timer {
     void clear_attempt(){current_.clear();comparison_pb_.clear();comparison_best_.clear();elapsed_=0;}
     void install_plan(split_plan plan){plan_=std::move(plan);state_=split_state::idle;clear_attempt();++revision_;}
     void clear_comparisons(){for(auto& s:plan_.segments){s.pb_ms=-1;s.best_ms=-1;}plan_.attempts=0;++revision_;}
-    void start_now(uint64_t now,const split_point& p){state_=split_state::running;start_=last_=now;clear_attempt();previous_=p;previous_end_passed_=identity_.end_passed;previous_end_launched_=identity_.end_launched;for(const auto& segment:plan_.segments){comparison_pb_.push_back(segment.pb_ms);comparison_best_.push_back(segment.best_ms);}if(plan_.attempts<10000000)++plan_.attempts;++revision_;publish_timing();}
+    void start_now(uint64_t now,const split_point& p){state_=split_state::running;start_=last_=now;last_wall_=0;clear_attempt();previous_=p;previous_end_passed_=identity_.end_passed;previous_end_launched_=identity_.end_launched;for(const auto& segment:plan_.segments){comparison_pb_.push_back(segment.pb_ms);comparison_best_.push_back(segment.best_ms);}if(plan_.attempts<10000000)++plan_.attempts;++revision_;publish_timing();}
     void split_now(){
         if(state_!=split_state::running||current_.size()>=plan_.segments.size())return;
         auto& next=plan_.segments[current_.size()];
@@ -617,18 +623,18 @@ public:
     }
     // A native stopwatch start is authoritative even if the pawn appears one
     // snapshot later. Match its monotonic origin, without inventing passed gates.
-    bool start_from_native(const split_context& ctx,uint64_t now,uint64_t elapsed){
+    bool start_from_native(const split_context& ctx,uint64_t now,uint64_t elapsed,std::optional<uint64_t> wall={}){
         std::lock_guard lock(mutex_);if(!valid(ctx)||!valid_split_plan(plan_)||plan_.map!=ctx.map||elapsed>now||elapsed>static_cast<uint64_t>(split_max_ms))return false;
-        identity_=ctx;start_now(now-elapsed,ctx.position);last_=now;elapsed_=static_cast<int64_t>(elapsed);return true;
+        identity_=ctx;start_now(now-elapsed,ctx.position);last_=now;last_wall_=wall.value_or(0);elapsed_=static_cast<int64_t>(elapsed);return true;
     }
     void reset(){std::lock_guard lock(mutex_);state_=split_state::idle;clear_attempt();}
     // A native finish edge may coincide with the game stopping its clock.
     // Accept only the explicit final native gate in the same live identity.
-    bool observe_native_finish(const split_context& ctx,uint64_t now,bool discontinuity=false,bool autosplit=true){
+    bool observe_native_finish(const split_context& ctx,uint64_t now,bool discontinuity=false,bool autosplit=true,std::optional<uint64_t> wall={}){
         std::lock_guard lock(mutex_);
         if(!autosplit||discontinuity||!same(ctx)||state_!=split_state::running||current_.size()>=plan_.segments.size()||
            current_.size()+1!=plan_.segments.size()||plan_.segments[current_.size()].gate!=split_gate::native_finish||ctx.map!="L_ReturnToHell_P"||
-           now<last_||now-start_>static_cast<uint64_t>(split_max_ms)||now-last_>1000)return false;
+           now<last_||now-start_>static_cast<uint64_t>(split_max_ms)||(!wall&&now-last_>1000))return false;
         const bool edge=(ctx.end_passed&&!previous_end_passed_)||(ctx.end_launched&&!previous_end_launched_);
         previous_end_passed_=ctx.end_passed;previous_end_launched_=ctx.end_launched;
         if(!edge)return false;
@@ -637,7 +643,7 @@ public:
     void cancel(){std::lock_guard lock(mutex_);if(active())state_=split_state::cancelled;observed_igt_=-1;}
     // manual_action begins an armed/idle practice attempt or marks the next split.
     // Movement arms the timer without requiring the menu to be clicked mid-run.
-    void observe(const split_context& ctx,uint64_t now,bool movement,bool manual_action,bool discontinuity=false,bool autosplit=true){
+    void observe(const split_context& ctx,uint64_t now,bool movement,bool manual_action,bool discontinuity=false,bool autosplit=true,std::optional<uint64_t> wall={}){
         std::lock_guard lock(mutex_);
         observed_igt_=ctx.allowed&&ctx.mode>=0&&ctx.mode<5&&ctx.observed_igt_s>=0?ctx.observed_igt_s:-1;
         if(discontinuity||!valid(ctx)|| (active()&&!same(ctx))){
@@ -649,15 +655,19 @@ public:
         }
         if(state_==split_state::armed&&(movement||manual_action)){identity_=ctx;start_now(now,ctx.position);return;}
         if(state_!=split_state::running)return;
-        if(now<last_||now-start_>static_cast<uint64_t>(split_max_ms)||now-last_>1000){state_=split_state::cancelled;return;}
+        if(now<last_||now-start_>static_cast<uint64_t>(split_max_ms)||(!wall&&now-last_>1000)){state_=split_state::cancelled;return;}
+        // IGT may remain unchanged while the player is moving, or advance
+        // several seconds between observations after Alt-Tab. Wall sample
+        // gaps govern movement validation, never elapsed/recorded split time.
+        const auto sample_gap=wall&&last_wall_&&*wall>=last_wall_?*wall-last_wall_:now-last_;
         const auto distance=std::hypot(ctx.position.x-previous_.x,ctx.position.y-previous_.y,ctx.position.z-previous_.z);
-        if(distance>std::max(500.,15000.*double(now-last_)/1000.)){state_=split_state::cancelled;return;}
-        elapsed_=static_cast<int64_t>(now-start_);last_=now;
+        if(distance>std::max(500.,15000.*double(sample_gap)/1000.)){state_=split_state::cancelled;return;}
+        elapsed_=static_cast<int64_t>(now-start_);last_=now;last_wall_=wall.value_or(0);
         const bool finish_edge=(ctx.end_passed&&!previous_end_passed_)||(ctx.end_launched&&!previous_end_launched_);
         if(current_.size()<plan_.segments.size()){
             const auto& segment=plan_.segments[current_.size()];
             const bool native_finish=segment.gate==split_gate::native_finish&&ctx.map=="L_ReturnToHell_P"&&finish_edge;
-            if(manual_action||(autosplit&&(native_finish||entering_split_gate(segment,previous_,ctx.position))))split_now();
+            if(manual_action||(autosplit&&(native_finish||(sample_gap<=1000&&entering_split_gate(segment,previous_,ctx.position)))))split_now();
         }
         previous_=ctx.position;previous_end_passed_=ctx.end_passed;previous_end_launched_=ctx.end_launched;
     }
@@ -669,6 +679,7 @@ struct basic_timer_view {
     bool matched_native_start=false;
     int observed_igt_s=-1;
     int observed_countdown_s=-1;
+    bool native_igt_locked=false;
 };
 // Only the visual RTA readout extrapolates briefly between confirmed monotonic
 // samples. Split times, native IGT/countdown and final elapsed are never altered.
@@ -679,7 +690,8 @@ inline basic_timer_display_view basic_timer_display(const basic_timer_view& view
     if(!sampled_at||now<sampled_at)return {view.elapsed_ms,true};
     const auto age=now-sampled_at;
     if(age>max_visual_age)return {view.elapsed_ms,true};
-    return {view.elapsed_ms+age,false};
+    // Native IGT never extrapolates from wall time while rendering.
+    return {view.elapsed_ms+(view.native_igt_locked?0:age),false};
 }
 // The native upward timer and Race countdown both start when characters
 // attach; GameBegun alone can be observed earlier. Race can begin independently
@@ -747,6 +759,107 @@ public:
             state_.matched_native_start=start_edge;
             state_.elapsed_ms=0;start_=now;seen_wait_=false;return true;
         }
+        return false;
+    }
+};
+
+// The authoritative game exposes whole seconds. Interpolate only inside the
+// current native second using the world clock (which pauses with the game).
+// Never accumulate real-world time, and never enter a second that the game
+// has not reported. Subseconds are estimates; native whole seconds are exact.
+struct run_assist_counts {unsigned fly=0,teleport=0;bool assisted()const noexcept{return fly||teleport;}};
+class run_assist_counter{
+    int world_=-1;bool live_=false,fly_=false;
+    run_assist_counts counts_{};
+public:
+    run_assist_counts observe(int world,bool live,std::optional<bool> flying,unsigned successful_manual_tp=0)noexcept{
+        if(world<0||!live){world_=world;live_=false;fly_=false;counts_={};return counts_;}
+        if(world!=world_||!live_){world_=world;live_=true;fly_=false;counts_={};}
+        if(flying){
+            if(*flying&&!fly_&&counts_.fly<999999)++counts_.fly;
+            fly_=*flying;
+        }
+        counts_.teleport+=std::min(successful_manual_tp,999999u-counts_.teleport);
+        return counts_;
+    }
+};
+class native_igt_sampler {
+    int whole_=-1;
+    double anchor_=0.;
+    uint64_t value_=0;
+public:
+    std::optional<uint64_t> observe(int whole,double world_seconds)noexcept{
+        if(whole<0||whole>split_max_ms/1000||whole<whole_)return {};
+        const auto base=static_cast<uint64_t>(whole)*1000;
+        if(whole!=whole_){whole_=whole;anchor_=world_seconds;value_=base;}
+        else if(std::isfinite(world_seconds)&&std::isfinite(anchor_)&&world_seconds>=anchor_){
+            const auto part=static_cast<uint64_t>(std::clamp(std::floor((world_seconds-anchor_)*1000.),0.,999.));
+            value_=std::max(value_,base+part);
+        }
+        // Do not falsely extrapolate beyond maximum supported run time.
+        return std::min(value_,static_cast<uint64_t>(split_max_ms));
+    }
+};
+class native_practice_timer {
+    basic_timer_view state_{};
+    native_igt_sampler clock_;
+    bool enabled_=false,seen_wait_=false,previous_begun_=false;
+    int world_=-1,race_base_=-1;
+    void reset_clock()noexcept{clock_={};race_base_=-1;}
+public:
+    basic_timer_view view()const noexcept{return state_;}
+    void finish_at(uint64_t elapsed)noexcept{
+        if(state_.phase!=basic_timer_phase::waiting){state_.elapsed_ms=elapsed;state_.phase=basic_timer_phase::stopped;}
+    }
+    bool observe(bool enabled,int world,bool begun,bool finished,int native_s,
+                 double world_seconds,int action=0,int countdown_s=-1,bool resetting=false,int race_initial=-1)noexcept{
+        if(!enabled){*this=native_practice_timer{};return false;}
+        if(!enabled_){enabled_=true;state_={};world_=-1;seen_wait_=false;previous_begun_=false;}
+        if(world<0){
+            if(action==2||action==3)state_={};
+            else if(state_.phase==basic_timer_phase::running)state_.phase=basic_timer_phase::stopped;
+            state_.native_igt_locked=true;
+            world_=-1;previous_begun_=false;seen_wait_=true;reset_clock();return false;
+        }
+        if(world_!=world){
+            const bool waiting_before=seen_wait_;
+            world_=world;state_={};previous_begun_=false;seen_wait_=waiting_before||!begun;
+            reset_clock();
+        }
+        state_.native_igt_locked=true;state_.observed_igt_s=native_s;state_.observed_countdown_s=countdown_s;
+        if(resetting){state_.phase=basic_timer_phase::waiting;state_.elapsed_ms=0;
+            state_.matched_native_start=false;seen_wait_=true;previous_begun_=false;reset_clock();return false;}
+        if(action==2||action==3){state_.phase=basic_timer_phase::waiting;state_.elapsed_ms=0;
+            state_.matched_native_start=false;previous_begun_=begun;reset_clock();return false;}
+        const bool start_edge=begun&&!previous_begun_&&seen_wait_&&!finished;
+        previous_begun_=begun;
+        if(!begun){
+            seen_wait_=true;
+            // Race completes at native zero. Preserve the final exact elapsed.
+            if(state_.phase==basic_timer_phase::running){
+                if(finished&&countdown_s==0&&race_base_>=0)
+                    if(auto end=clock_.observe(race_base_,world_seconds))state_.elapsed_ms=*end;
+                state_.phase=basic_timer_phase::stopped;
+            }
+            return false;
+        }
+        const bool start=start_edge||((action==1||action==5)&&!finished&&state_.phase!=basic_timer_phase::running);
+        if(state_.phase!=basic_timer_phase::running&&!start)return false;
+        if(start_edge)reset_clock();
+        int elapsed_seconds=native_s;
+        if(countdown_s>=0){
+            // The host's initial countdown is usable when it agrees with the
+            // first observed live sample. For clients without a replicated
+            // custom duration, latch the observed GO countdown instead.
+            if(race_base_<0)race_base_=race_initial>=countdown_s&&race_initial-countdown_s<=2?race_initial:countdown_s;
+            if(countdown_s>race_base_){reset_clock();state_.phase=basic_timer_phase::stopped;return false;}
+            elapsed_seconds=race_base_-countdown_s;
+        }
+        const auto elapsed=clock_.observe(elapsed_seconds,world_seconds);
+        if(!elapsed){state_.phase=basic_timer_phase::stopped;return false;}
+        state_.elapsed_ms=*elapsed;
+        if(start){state_.phase=basic_timer_phase::running;state_.matched_native_start=start_edge;seen_wait_=false;return true;}
+        if(finished||action==1||action==4)state_.phase=basic_timer_phase::stopped;
         return false;
     }
 };

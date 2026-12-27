@@ -11,11 +11,11 @@ namespace wouff {
 // The caller owns the native Save As dialog and explicit overwrite consent.
 // All work is local to the selected destination; a failed write never
 // truncates the previous destination or touches the practice plan.
-inline bool export_split_lss_atomic(const std::filesystem::path& destination,const split_plan& plan,bool allow_overwrite){
+inline bool export_split_lss_atomic(const std::filesystem::path& destination,const split_plan& plan,bool allow_overwrite,bool game_time=false){
     try{
         const auto text=destination.u8string();
         if(text.empty()||!valid_split_source_path(std::string_view(reinterpret_cast<const char*>(text.data()),text.size())))return false;
-        std::ostringstream stream;if(!export_practice_lss(stream,plan))return false;
+        std::ostringstream stream;if(!export_practice_lss(stream,plan,game_time))return false;
         const auto bytes=stream.str();if(bytes.empty()||bytes.size()>4*1024*1024)return false;
         const auto attr=::GetFileAttributesW(destination.c_str());
         const bool exists=attr!=INVALID_FILE_ATTRIBUTES;

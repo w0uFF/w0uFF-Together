@@ -91,8 +91,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-92";
-    static constexpr char wouff_display_build[]="0.9.2-beta.14";
+    static constexpr char wouff_build_id[]="DEV-36-93";
+    static constexpr char wouff_display_build[]="0.9.2-beta.15";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -284,7 +284,8 @@ namespace big
     static wouff::ghost_session g_ghost_session;
     static void save_completed_ghost(uint64_t completion,bool retry);
     static wouff::practice_timer g_practice_timer;
-    static wouff::basic_practice_timer g_basic_timer;
+    static wouff::native_practice_timer g_basic_timer;
+    static wouff::run_assist_counter g_run_assist_counter;
     static std::atomic_bool g_speedrun_splits_enabled{false};
     static std::atomic_bool g_speedrun_autosplit_enabled{true};
     static bool g_split_auto_save=true; // render-owned preference
@@ -354,6 +355,7 @@ namespace big
         std::uint64_t basic_timer_sample_ms=0;
         char split_map[97]{};
         bool split_native_running=false,timer_hud_run_active=false;
+        wouff::run_assist_counts run_assists{};
         bool ghost_eligible=false;
         bool ghost_floor_valid=false,ghost_race=false;double ghost_floor_cm=0;
         char ghost_map[97]{};
@@ -2703,7 +2705,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     static std::optional<wouff::split_plan> split_map_fallback(const std::string& map){
         if(!wouff::valid_split_map(map))return {};
         try{
-            const auto directory=g_file_manager.get_project_file("./practice_splits").get_path();
+            const auto directory=g_file_manager.get_project_file("./practice_splits_igt").get_path();
             const auto path=directory/(map+".txt");
             const auto attr=::GetFileAttributesW(path.c_str());
             if(attr!=INVALID_FILE_ATTRIBUTES){
@@ -2713,6 +2715,13 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             const auto error=::GetLastError();
             if(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND)return {};
+            // Preserve the old RTA archive byte for byte. Only copy the route
+            // and triggers into the new IGT history when no IGT plan exists.
+            const auto legacy=g_file_manager.get_project_file("./practice_splits").get_path()/(map+".txt");
+            if(hud_regular_file(legacy)&&std::filesystem::file_size(legacy)<=128*1024){
+                std::ifstream in(legacy,std::ios::binary);
+                if(auto plan=wouff::read_split_plan(in);plan&&plan->map==map)return wouff::migrate_rta_route_to_igt(std::move(*plan));
+            }
             if(map=="L_Game02")return wouff::classic_reference_plan();
             if(map=="L_ReturnToHell_P")return wouff::corporate_reference_plan();
         }catch(...){}
@@ -2737,10 +2746,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         apply_prepared_split_plan(map);
     }
 
-    // Practice RTA is a local stopwatch; report observed in-game seconds separately.
-    // No GameState timer, Race score, player data or input is ever changed.
+    // Speedrun observes the native game timer and world time; it never
+    // writes the GameState clock, Race score, player data or input.
     static void snapshot_practice_timer(SDK::UWorld* world,SDK::AGS_Game_C* game,
-            SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity,int attempt_identity){
+            SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity,int attempt_identity,unsigned manual_tp_count=0){
         try{
             const int action=g_speedrun_action.exchange(0);
             g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;
@@ -2759,16 +2768,20 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished,game->IsResetting);
             g_snap.split_native_running=native_running;
             g_snap.timer_hud_run_active=native_running&&(race||(!game->bHasPassedEndCinematic&&!game->EndCinematicAlreadyLaunched));
+            g_snap.run_assists=g_run_assist_counter.observe(attempt_identity,g_snap.timer_hud_run_active,pawn&&pawn->IsLocallyControlled()?std::optional<bool>{pawn->FlyMode}:std::nullopt,manual_tp_count);
             const auto now=::GetTickCount64();
             // 1 is the existing Page Up start/split (or stopwatch toggle),
             // 4 explicit Stop, 5 explicit Start, 6 explicit Split.
             const bool split_action=splits&&(action==6||(action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running));
+            const double world_seconds=enabled&&has_game?SDK::UGameplayStatics::GetTimeSeconds(world):0.;
+            const int race_initial=has_game&&race?game->InitialCountdown:-1;
             const bool started=g_basic_timer.observe(enabled,has_game?attempt_identity:-1,native_running,
-                finished,native_s,now,split_action?0:action,countdown_s,has_game&&game->IsResetting);
+                finished,native_s,world_seconds,split_action?0:action,countdown_s,has_game&&game->IsResetting,race_initial);
             g_snap.basic_timer=g_basic_timer.view();g_snap.basic_timer_sample_ms=now;
+            const auto split_clock=g_snap.basic_timer.elapsed_ms+1; // logical origin is 1, elapsed is always native IGT
             if(!enabled&&!menu_open){g_practice_timer.cancel();return;}
             wouff::split_context ctx;
-            if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()&&!pawn->FlyMode){
+            if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()){
                 static SDK::UWorld* world_cache=nullptr;
                 static int world_index=-1;
                 static std::string map;
@@ -2780,21 +2793,23 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 const auto where=g_snap.pawn_location;
                 ctx.position={where.X,where.Y,where.Z};
                 ctx.end_passed=game->bHasPassedEndCinematic;ctx.end_launched=game->EndCinematicAlreadyLaunched;
-                ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_split_map(map)&&wouff::valid_split_point(ctx.position);
-                if(ctx.allowed){g_snap.split_eligible=true;std::snprintf(g_snap.split_map,sizeof(g_snap.split_map),"%s",map.c_str());}
+                ctx.allowed=!pawn->FlyMode&&ctx.mode>=0&&ctx.mode<=5&&wouff::valid_split_map(map)&&wouff::valid_split_point(ctx.position);
+                if(wouff::valid_split_map(map))std::snprintf(g_snap.split_map,sizeof(g_snap.split_map),"%s",map.c_str());
+                g_snap.split_eligible=ctx.allowed;
             }
             static bool pending_start=false;
             if(!enabled||!splits){pending_start=false;g_practice_timer.cancel();return;}
             if(ctx.allowed&&native_running)ensure_automatic_split_plan(ctx.map);
             if(action==3||action==2){pending_start=false;g_practice_timer.reset();return;}
             if(action==4){pending_start=false;g_practice_timer.cancel();return;}
+            if(g_snap.run_assists.assisted()){pending_start=false;g_practice_timer.cancel();return;}
             if(started&&!discontinuity){g_practice_timer.reset();pending_start=true;}
             if(discontinuity||!native_running||finished)pending_start=false;
             if(pending_start&&ctx.allowed){
-                if(g_practice_timer.start_from_native(ctx,now,g_snap.basic_timer.elapsed_ms))pending_start=false;
+                if(g_practice_timer.start_from_native(ctx,split_clock,g_snap.basic_timer.elapsed_ms,now))pending_start=false;
             }
             if(!native_running||finished){
-                if(ctx.allowed&&game&&!game->IsResetting&&g_practice_timer.observe_native_finish(ctx,now,discontinuity,autosplit)){
+                if(ctx.allowed&&game&&!game->IsResetting&&g_practice_timer.observe_native_finish(ctx,split_clock,discontinuity,autosplit,now)){
                     if(const auto elapsed=g_practice_timer.completed_elapsed()){
                         g_basic_timer.finish_at(*elapsed);g_snap.basic_timer=g_basic_timer.view();
                     }
@@ -2803,7 +2818,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             if(split_action&&!started)pending_start=false;
             if(g_basic_timer.view().phase!=wouff::basic_timer_phase::running){g_practice_timer.cancel();return;}
-            g_practice_timer.observe(ctx,now,false,split_action&&!started,discontinuity,autosplit);
+            // A manual restart also uses the current native elapsed time,
+            // not a second stopwatch with an arbitrary zero point.
+            if(split_action&&!started&&ctx.allowed&&!discontinuity&&g_practice_timer.view().state!=wouff::split_state::running){
+                g_practice_timer.start_from_native(ctx,split_clock,g_snap.basic_timer.elapsed_ms,now);
+            }else g_practice_timer.observe(ctx,split_clock,false,split_action&&!started,discontinuity,autosplit,now);
             if(const auto elapsed=g_practice_timer.completed_elapsed()){
                 g_basic_timer.finish_at(*elapsed);g_snap.basic_timer=g_basic_timer.view();
             }
@@ -2883,6 +2902,7 @@ static void snapshot_body()
                     active_game->CharactersAreAttached,active_game->Timer,active_mode==5&&active_game->IsRaceScoreFinalised,active_game->IsResetting);
             }
             bool ghost_discontinuity=false,ghost_manual_teleport=false;
+            unsigned successful_manual_tp=0;
             snapshot_chain_probe(active_game,g_pawn);
             snapshot_race_height(World,active_game,g_pawn);
             const bool host_authority=active_game && active_game->HasAuthority();
@@ -2896,6 +2916,7 @@ static void snapshot_body()
             if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request){
                 ghost_discontinuity=true;
                 const int result=try_rescue_preview(World,g_pawn,rescue_request,authorized_practice);g_rescue_preview_status.store(result);ghost_manual_teleport=result==2||result==7;
+                if(result==2)++successful_manual_tp;
             }
             if (const auto pending = g_teleports.consume(); pending)
             {
@@ -2907,6 +2928,7 @@ static void snapshot_body()
                 else {
                     SDK::FVector target{pending->x,pending->y,pending->z};
                     ghost_manual_teleport=true;SetPlayerPosition(g_pawn,target);
+                    if(g_tp_runtime_status.load()==1)++successful_manual_tp;
                 }
             }
 
@@ -3010,7 +3032,7 @@ static void snapshot_body()
             snapshot_discord_presence(World,active_game,g_pawn,attempt_identity,ghost_manual_teleport);
             snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity);
             guarded_native_ghost_visuals(World,g_pawn);
-            snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity);
+            snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity,successful_manual_tp);
 
 			// ---- 快照：脚底投影 ----
 			g_snap.foot_on_screen = false;
@@ -3148,7 +3170,7 @@ static void snapshot_body()
             }
             g_snap.ghost_status=g_ghost_session.status();
             g_speedrun_action.store(0);g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;
-            g_snap.basic_timer={};g_snap.basic_timer_sample_ms=0;
+            g_snap.basic_timer={};g_snap.basic_timer_sample_ms=0;g_snap.run_assists={};
 			g_pawn              = nullptr;
 			g_player_controller = nullptr;
 			g_snap.pawn_valid              = false;
@@ -4449,7 +4471,7 @@ static void snapshot_body()
 
     static std::string g_split_file_status;
     static uint64_t g_split_saved_revision=0;
-    static std::filesystem::path split_directory(){return g_file_manager.get_project_file("./practice_splits").get_path();}
+    static std::filesystem::path split_directory(){return g_file_manager.get_project_file("./practice_splits_igt").get_path();}
     static bool prepare_split_directory(const std::filesystem::path& directory){
         std::filesystem::create_directories(directory);
         const auto attr=::GetFileAttributesW(directory.c_str());
@@ -4518,14 +4540,21 @@ static void snapshot_body()
     static bool load_split_plan(std::string map){
         if(!wouff::valid_split_map(map))return false;
         try{
-            const auto path=split_directory()/(map+".txt");
+            auto path=split_directory()/(map+".txt");
+            bool legacy=false;
+            const auto attr=::GetFileAttributesW(path.c_str());
+            if(attr==INVALID_FILE_ATTRIBUTES){
+                const auto error=::GetLastError();
+                if(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND){path=g_file_manager.get_project_file("./practice_splits").get_path()/(map+".txt");legacy=true;}
+            }
             if(!ghost_file_plain(path)||std::filesystem::file_size(path)>128*1024){g_split_file_status="No readable saved plan for this map.";return false;}
             std::ifstream in(path,std::ios::binary);
             if(!in){g_split_file_status="Could not open split plan.";return false;}
             auto plan=wouff::read_split_plan(in);
+            if(plan&&legacy)*plan=wouff::migrate_rta_route_to_igt(std::move(*plan));
             if(!plan||plan->map!=map||!g_practice_timer.replace_plan(std::move(*plan))){g_split_file_status="Invalid or incompatible split plan; draft unchanged.";return false;}
-            g_split_saved_revision=g_practice_timer.view().revision;
-            g_split_file_status="Loaded saved map plan and practice comparisons.";return true;
+            g_split_saved_revision=legacy?0:g_practice_timer.view().revision;
+            g_split_file_status=legacy?"Loaded the previous route. Real Time history is preserved separately.":"Loaded saved Game Time plan and comparisons.";return true;
         }catch(...){g_split_file_status="Could not load saved split plan.";return false;}
     }
     static bool split_plan_matches_disk(const wouff::split_view& view){
@@ -4570,7 +4599,7 @@ static void snapshot_body()
                         std::string("Could not open the Save As dialog."):std::string("Export cancelled. Current plan unchanged.");
                     const std::filesystem::path destination(filename.data());
                     const bool existing=::GetFileAttributesW(destination.c_str())!=INVALID_FILE_ATTRIBUTES;
-                    if(!wouff::export_split_lss_atomic(destination,plan,existing))
+                    if(!wouff::export_split_lss_atomic(destination,plan,existing,true))
                         return std::string("Could not save the selected .lss file. Current plan unchanged.");
                     const auto path=destination.u8string();
                     return std::string("Exported to ")+std::string(reinterpret_cast<const char*>(path.data()),path.size());
@@ -4651,11 +4680,12 @@ static void snapshot_body()
                     if(!in.read(bytes.data(),static_cast<std::streamsize>(n))||in.peek()!=std::char_traits<char>::eof()){
                         result.status="LSS read failed or file changed; draft unchanged.";return result;
                     }
-                    auto plan=wouff::import_lss(bytes,result.source.map);
+                    auto plan=wouff::import_lss(bytes,result.source.map,true);
                     if(!plan){result.status="Unsupported or invalid LSS file; draft unchanged.";return result;}
                     const auto mapped=result.source.map=="L_Game02"&&result.source.match_legacy?wouff::attach_classic_reference_gates(*plan):
                         result.source.map=="L_ReturnToHell_P"&&result.source.match_corporate?wouff::attach_corporate_reference_gates(*plan):0;
-                    result.status="Imported "+std::to_string(plan->segments.size())+" splits ("+std::to_string(mapped)+" recognized automatic gates). RealTime comparisons only.";
+                    const bool has_igt=std::any_of(plan->segments.begin(),plan->segments.end(),[](const auto& segment){return segment.pb_ms>=0||segment.best_ms>=0;});
+                    result.status="Imported "+std::to_string(plan->segments.size())+" splits ("+std::to_string(mapped)+" automatic gates). "+(has_igt?"Game Time comparisons imported.":"No Game Time data; route imported without Real Time comparisons.");
                     if(automatic&&ghost_file_plain(saved_path)&&std::filesystem::file_size(saved_path)<=128*1024){
                         std::ifstream saved(saved_path,std::ios::binary);
                         const auto local=wouff::read_split_plan(saved);
@@ -4825,12 +4855,13 @@ static void snapshot_body()
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Automatically advance splits at configured gates. Manual splitting still works when disabled.");
         const auto time=wouff::split_time_text(static_cast<int64_t>(clock.elapsed_ms));
         live_pace=advanced?wouff::live_split_comparison(view,static_cast<int64_t>(clock.elapsed_ms),running):wouff::split_live_comparison{};
-        const auto main_tone=advanced?wouff::timer_hud_tone(view,live_pace,running,clock.stale):running&&!clock.stale?wouff::split_timer_hud_tone::ahead:wouff::split_timer_hud_tone::neutral;
+        const auto main_tone=snapshot.run_assists.assisted()?wouff::split_timer_hud_tone::neutral:advanced?wouff::timer_hud_tone(view,live_pace,running,clock.stale):running&&!clock.stale?wouff::split_timer_hud_tone::ahead:wouff::split_timer_hud_tone::neutral;
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),32.f,ImGui::GetCursorScreenPos(),speedrun_timer_colour(main_tone),time.c_str());
         ImGui::Dummy({1.f,37.f});
         ImGui::TextDisabled("%s",!enabled?"Disabled":running?"Running":basic.phase==wouff::basic_timer_phase::stopped?"Stopped":"Ready");
         if(advanced&&(live_pace.delta_ms||live_pace.personal_best))ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(split_pace_color(live_pace.tone)),"%s",split_comparison_label(live_pace).c_str());
         else ImGui::TextDisabled("PB comparison: -");
+        ImGui::TextWrapped("Fly used: %u | Teleport used: %u",snapshot.run_assists.fly,snapshot.run_assists.teleport);
         if(basic.observed_countdown_s>=0)ImGui::Text("Race remaining: %d:%02d",basic.observed_countdown_s/60,basic.observed_countdown_s%60);
         else if(basic.observed_igt_s>=0)ImGui::Text("Native game time: %d s",basic.observed_igt_s);
         else ImGui::TextDisabled("Native game time: -");
@@ -4839,7 +4870,7 @@ static void snapshot_body()
         if(ImGui::Button("Start"))g_speedrun_action.store(5);
         if(!can_start)ImGui::EndDisabled();
         ImGui::SameLine();
-        const bool can_split=enabled&&advanced&&running&&view.state==wouff::split_state::running;
+        const bool can_split=enabled&&advanced&&running&&!snapshot.run_assists.assisted()&&view.state==wouff::split_state::running;
         if(!can_split)ImGui::BeginDisabled();
         if(ImGui::Button("Split"))g_speedrun_action.store(6);
         if(!can_split)ImGui::EndDisabled();
@@ -4851,7 +4882,7 @@ static void snapshot_body()
         if(!enabled)ImGui::BeginDisabled();
         if(ImGui::Button("Reset"))g_speedrun_action.store(3);
         if(!enabled)ImGui::EndDisabled();
-        ImGui::TextWrapped("Starts with the game. Reset waits for the next start.");
+        ImGui::TextWrapped("Follows the game timer (IGT). Subseconds are estimated. Reset waits for the next start.");
         };
         const auto records=[&]{
             const auto summary=wouff::summarize_split_hud(view,static_cast<int64_t>(clock.elapsed_ms),running);
@@ -4865,6 +4896,7 @@ static void snapshot_body()
         };
         studio_pair("Timer","Run records",ImVec4(.47f,.79f,.95f,1.f),360.f,run_controls,records);
         ImGui::SeparatorText("Splits & history");
+        ImGui::TextWrapped("Game Time (IGT) history. Previous Real Time (RTA) files are preserved separately.");
         const bool active=split_running(view.state)||running||(snapshot.split_native_running&&!snapshot.split_eligible);
         const bool import_busy=split_import_busy(),export_busy=split_export_busy();
         const bool file_busy=import_busy||export_busy;
@@ -5092,7 +5124,7 @@ static void snapshot_body()
         }
         if(ImGui::TreeNode("Timer HUD and placement")){
             draw_hud_placement_controls("Customize timer HUD placement",timer_hud_placement);
-            ImGui::TextWrapped("Independent real-time stopwatch. Native game time is observed separately.");
+            ImGui::TextWrapped("Game Time (IGT) follows the native clock. Subseconds use the game world clock and are estimated.");
             ImGui::TreePop();
         }
     }
@@ -5104,9 +5136,9 @@ static void snapshot_body()
         const auto display=ImGui::GetIO().DisplaySize;
         if(display.x<390||display.y<400)return;
         const bool show_splits=splits_enabled&&!view.plan.segments.empty()&&
-            ((snapshot.split_eligible&&view.plan.map==snapshot.split_map)||(menu_open&&!snapshot.timer_hud_run_active));
-        constexpr float title_height=29.f,column_height=30.f,timer_height=58.f,stats_height=72.f,status_height=29.f;
-        constexpr float fixed_height=title_height+column_height+timer_height+stats_height+status_height;
+            ((snapshot.split_map[0]&&view.plan.map==snapshot.split_map)||(menu_open&&!snapshot.timer_hud_run_active));
+        constexpr float title_height=29.f,column_height=30.f,timer_height=58.f,stats_height=72.f,assist_height=27.f,status_height=29.f;
+        constexpr float fixed_height=title_height+column_height+timer_height+stats_height+assist_height+status_height;
         const auto rows=show_splits?wouff::make_split_hud_rows(view.plan.segments.size(),view.current.size(),display.y-40.f-fixed_height):wouff::split_hud_rows{};
         const auto window=rows.window;
         static uint64_t measured_revision=~uint64_t{0};
@@ -5120,7 +5152,7 @@ static void snapshot_body()
         const float width=show_splits?columns.width:310.f;
         const float rows_y=title_height+column_height;
         const float timer_y=show_splits?rows_y+rows.height():title_height;
-        const float h=timer_y+timer_height+status_height+(show_splits?stats_height:0.f);
+        const float h=timer_y+timer_height+assist_height+status_height+(show_splits?stats_height:0.f);
         ImDrawList* draw=nullptr;
         const ImVec2 origin=draggable_hud("##timer_hud_drag",display,width,h,{20.f,155.f},timer_hud_placement,&draw),bottom{origin.x+width,origin.y+h};
         if(!draw)return;
@@ -5144,7 +5176,7 @@ static void snapshot_body()
         const bool running=snapshot.basic_timer.phase==wouff::basic_timer_phase::running;
         const auto pace=show_splits?wouff::live_split_comparison(view,elapsed,running):wouff::split_live_comparison{};
         const auto summary=show_splits?wouff::summarize_split_hud(view,elapsed,running):wouff::split_hud_summary{};
-        const auto tone=show_splits?wouff::timer_hud_tone(view,pace,running,clock.stale):
+        const auto tone=snapshot.run_assists.assisted()?wouff::split_timer_hud_tone::neutral:show_splits?wouff::timer_hud_tone(view,pace,running,clock.stale):
             running&&!clock.stale?wouff::split_timer_hud_tone::ahead:wouff::split_timer_hud_tone::neutral;
         if(show_splits){
             const std::string map_name=view.plan.map=="L_Game02"?"Hell To Heaven":
@@ -5171,7 +5203,7 @@ static void snapshot_body()
                 if(done&&row.delta_ms)right_text(columns.delta_end,y,split_pace_color(row.tone),wouff::split_hud_delta_text(*row.delta_ms),columns.name_end+3.f);
                 else if(next&&pace.live&&pace.delta_ms)right_text(columns.delta_end,y,split_pace_color(pace.tone),wouff::split_hud_delta_text(*pace.delta_ms),columns.name_end+3.f);
             }
-        }else left_text(12,origin.y+7,width-12,white,"PRACTICE TIMER / RTA");
+        }else left_text(12,origin.y+7,width-12,white,"PRACTICE TIMER / IGT");
         divider(timer_y);
         const auto current=wouff::split_time_text(elapsed);
         const float font=38.f;
@@ -5195,6 +5227,10 @@ static void snapshot_body()
             footer_y+=stats_height;
         }
         divider(footer_y);
+        const auto assists="Fly used: "+std::to_string(snapshot.run_assists.fly)+" | Teleport used: "+std::to_string(snapshot.run_assists.teleport);
+        left_text(12,origin.y+footer_y+4,width-12,snapshot.run_assists.assisted()?IM_COL32(244,181,82,255):muted,assists);
+        footer_y+=assist_height;
+        divider(footer_y);
         char igt[96]{};
         if(clock.stale)std::snprintf(igt,sizeof(igt),"Game data delayed");
         else if(snapshot.basic_timer.observed_countdown_s>=0&&snapshot.basic_timer.phase!=wouff::basic_timer_phase::waiting)
@@ -5203,7 +5239,7 @@ static void snapshot_body()
             std::snprintf(igt,sizeof(igt),"Native IGT: %d s",snapshot.basic_timer.observed_igt_s);
         else if(snapshot.basic_timer.phase==wouff::basic_timer_phase::waiting)std::snprintf(igt,sizeof(igt),"Ready - auto start with game");
         else if(snapshot.basic_timer.observed_igt_s>=0)std::snprintf(igt,sizeof(igt),"Native IGT: %d s | manual start",snapshot.basic_timer.observed_igt_s);
-        else std::snprintf(igt,sizeof(igt),"RTA clock");
+        else std::snprintf(igt,sizeof(igt),"Game time (IGT)");
         std::string range;
         if(show_splits&&(window.first||window.last<view.plan.segments.size()))range=std::to_string(window.first+1)+"-"+std::to_string(window.last)+"/"+std::to_string(view.plan.segments.size());
         const float status_right=range.empty()?width-12:width-12-ImGui::CalcTextSize(range.c_str()).x-8;

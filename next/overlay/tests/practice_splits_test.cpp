@@ -7,6 +7,68 @@
 #include <sstream>
 using namespace wouff;
 int main(){
+    {native_igt_sampler sampler;
+     assert(sampler.observe(40,40.)==40000);
+     auto sub=sampler.observe(40,40.5);assert(sub&&*sub==40500);
+     // A large wall-time delay, even a long world-clock delay inside a
+     // frozen native second, cannot move the display into second 41.
+     assert(sampler.observe(40,50.)==40999);
+     assert(sampler.observe(41,50.1)==41000);
+     assert(!sampler.observe(0,51.));
+     native_practice_timer timer;
+     assert(!timer.observe(true,-1,false,false,-1,0.));
+     assert(!timer.observe(true,1,false,false,0,0.));
+     assert(timer.observe(true,1,true,false,1,1.));
+     assert(timer.view().elapsed_ms==1000&&timer.view().native_igt_locked);
+     timer.observe(true,1,true,false,40,40.);
+     assert(timer.view().elapsed_ms==40000);
+     assert(basic_timer_display(timer.view(),50000,50150).elapsed_ms==40000);
+     timer.observe(true,1,true,false,40,40.5);
+     assert(timer.view().elapsed_ms==40500);
+     assert(basic_timer_display(timer.view(),60000,70000).stale&&basic_timer_display(timer.view(),60000,70000).elapsed_ms==40500);
+     timer.observe(true,1,true,false,41,40.9);assert(timer.view().elapsed_ms==41000);
+     timer.observe(true,1,false,false,41,41.,0,-1,true);assert(timer.view().phase==basic_timer_phase::waiting&&timer.view().elapsed_ms==0);
+     assert(timer.observe(true,1,true,false,1,42.));assert(timer.view().elapsed_ms==1000);
+     // The native countdown is the source of Race elapsed time.
+     native_practice_timer race;race.observe(true,-1,false,false,-1,0.);
+     race.observe(true,2,false,false,-1,0.,0,900,false,900);
+     assert(race.observe(true,2,true,false,-1,1.,0,899,false,900));
+     assert(race.view().elapsed_ms==1000);
+     race.observe(true,2,true,false,-1,40.,0,860,false,900);
+     assert(race.view().elapsed_ms==40000);
+     race.observe(true,2,false,true,-1,900.,0,0,false,900);
+     assert(race.view().elapsed_ms==900000&&race.view().phase==basic_timer_phase::stopped);
+    }
+    {practice_timer timer;split_context ctx{1,1,0,1,"Map",true,{0,0,0}};
+     assert(timer.add_segment("Map",{"First",split_gate::manual,{},500}));
+     assert(timer.add_segment("Map",{"Finish",split_gate::manual,{},500}));
+     assert(timer.start_from_native(ctx,1001,1000,1000));
+     timer.observe(ctx,40001,false,true,false,true,50000);
+     assert(timer.view().current==std::vector<int64_t>{40000});
+     timer.observe(ctx,41001,false,true,false,true,51000);
+     assert(timer.view().state==split_state::complete&&timer.completed_elapsed()==41000);
+    }
+    {split_plan old{"Map",{{"Start",split_gate::sphere,{1,2,3},500,1250,1250}},17,true};
+     auto migrated=migrate_rta_route_to_igt(old);
+     assert(old.attempts==17&&old.segments[0].pb_ms==1250);
+     assert(migrated.attempts==0&&migrated.segments[0].pb_ms==-1&&migrated.segments[0].best_ms==-1);
+     assert(migrated.segments[0].name=="Start"&&migrated.segments[0].target.z==3);
+     std::stringstream lss;assert(export_practice_lss(lss,old,true));
+     assert(lss.str().find("<GameTime>")!=std::string::npos&&lss.str().find("<RealTime>")==std::string::npos);
+    }
+    {run_assist_counter c;
+     assert(!c.observe(1,false,true,1).assisted());
+     assert(c.observe(1,true,true).fly==1);
+     assert(c.observe(1,true,true).fly==1);
+     assert(c.observe(1,true,std::nullopt).fly==1);
+     assert(c.observe(1,true,true).fly==1);
+     auto x=c.observe(1,true,false,2);assert(x.fly==1&&x.teleport==2);
+     x=c.observe(1,true,true);assert(x.fly==2&&x.teleport==2);
+     assert(!c.observe(1,false,false).assisted());
+     assert(!c.observe(1,true,false).assisted());
+     assert(c.observe(2,true,true,1).fly==1);
+    }
+
     {wouff::practice_timer imported;auto first=wouff::classic_reference_plan();assert(imported.replace_plan(first));
      auto prior=imported.view();auto changed=first;changed.segments[0].name="Imported";
      assert(!imported.replace_plan_if_unchanged(changed,prior.revision+1,prior.completion_revision));

@@ -29,6 +29,13 @@ int main(){
  auto parsed=import_lss(s.str(),"L_Game02");
  assert(parsed&&parsed->segments.size()==2&&parsed->segments[0].name=="Start & <test>"&&parsed->segments[0].gate==split_gate::manual);
  assert(parsed->segments[0].pb_ms==1250&&parsed->segments[1].pb_ms==3000&&parsed->segments[1].best_ms==1750&&parsed->attempts==17);
+ auto rta_only_as_igt=import_lss(s.str(),"L_Game02",true);
+ assert(rta_only_as_igt&&rta_only_as_igt->attempts==0&&rta_only_as_igt->segments[0].pb_ms==-1&&rta_only_as_igt->segments[1].best_ms==-1);
+ std::stringstream igt;assert(export_practice_lss(igt,p,true));
+ auto igt_plan=import_lss(igt.str(),"L_Game02",true);
+ assert(igt_plan&&igt_plan->segments[0].pb_ms==1250&&igt_plan->segments[1].best_ms==1750&&igt_plan->attempts==17);
+ auto igt_as_rta=import_lss(igt.str(),"L_Game02");
+ assert(igt_as_rta&&igt_as_rta->segments[0].pb_ms==-1&&igt_as_rta->segments[1].best_ms==-1);
  auto missing=import_lss("<Run><GameName>Chained Together</GameName><Segments><Segment><Name>A</Name><SplitTimes><SplitTime name=\"Personal Best\"><GameTime>00:00:03</GameTime></SplitTime></SplitTimes></Segment><Segment><Name>B</Name><SplitTimes><SplitTime name=\"Personal Best\"><RealTime>00:00:05.1234567</RealTime></SplitTime></SplitTimes></Segment></Segments></Run>","Map");
  assert(missing&&missing->segments[0].pb_ms==-1&&missing->segments[1].pb_ms==-1);
  assert(lss_rta_ms(L"01:02:03.1234567")==3723123);

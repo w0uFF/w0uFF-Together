@@ -65,9 +65,9 @@ inline std::optional<std::string> lss_name_utf8(std::wstring value){
     return result;
 }
 // XML Lite, DTD prohibited and bounded in size/depth; file is never executed.
-// Only segment names and fully present RTA PBs / best real-time segments are read.
+// Only the selected timing method is imported; missing GameTime values do not fall back to RealTime.
 // Split geometry does not exist in LSS; imported segments are manual gates.
-inline std::optional<split_plan> import_lss(std::string_view bytes,std::string map){
+inline std::optional<split_plan> import_lss(std::string_view bytes,std::string map,bool game_time=false){
     if(bytes.empty()||bytes.size()>lss_max_bytes||!valid_split_map(map))return {};
     IXmlReader* raw=nullptr;
     if(FAILED(::CreateXmlReader(__uuidof(IXmlReader),reinterpret_cast<void**>(&raw),nullptr))||!raw)return {};
@@ -125,8 +125,8 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
             if(is({L"Run",L"GameName"}))dest=&game_name;
             else if(is({L"Run",L"AttemptCount"}))dest=&attempts;
             else if(is({L"Run",L"Segments",L"Segment",L"Name"}))dest=&segment_name;
-            else if(pb_active&&is({L"Run",L"Segments",L"Segment",L"SplitTimes",L"SplitTime",L"RealTime"}))dest=&pb_time;
-            else if(is({L"Run",L"Segments",L"Segment",L"BestSegmentTime",L"RealTime"}))dest=&best_time;
+            else if(pb_active&&is({L"Run",L"Segments",L"Segment",L"SplitTimes",L"SplitTime",game_time?L"GameTime":L"RealTime"}))dest=&pb_time;
+            else if(is({L"Run",L"Segments",L"Segment",L"BestSegmentTime",game_time?L"GameTime":L"RealTime"}))dest=&best_time;
             if(dest){
                 const wchar_t* value=nullptr;UINT size=0;
                 if(FAILED(reader->GetValue(&value,&size))||!value||dest->size()+size>256)return {};
@@ -142,6 +142,7 @@ inline std::optional<split_plan> import_lss(std::string_view bytes,std::string m
     attempts=lss_trim(attempts);
     unsigned n=0;for(wchar_t c:attempts){if(c<L'0'||c>L'9'||n>1000000){n=0;break;}n=n*10+unsigned(c-L'0');}
     plan.attempts=std::min(n,10000000u);
+    if(game_time&&std::none_of(plan.segments.begin(),plan.segments.end(),[](const auto& segment){return segment.pb_ms>=0||segment.best_ms>=0;}))plan.attempts=0;
     int64_t last=0;bool whole_pb=true;
     for(const auto& segment:plan.segments){
         if(segment.pb_ms<last||segment.pb_ms<0)whole_pb=false;
