@@ -7547,6 +7547,14 @@ static void snapshot_body()
                 }
             }
             studio_status_row(native.c_str(),{"No native Race active.","Native duration: 86400 s | Remaining: 1440:00"});
+            const char* rules=!edit?"Race rules: lobby host":snapshot.race_countdown_training_solo?"Race rules: Training Solo":"Race rules: private host";
+            studio_status_row(rules,{"Race rules: lobby host","Race rules: Training Solo","Race rules: private host"});
+            if(ImGui::IsItemHovered()){
+                ImGui::SetTooltip("Native authority: %s | Local controller: %s | Local pawn: %s\nActive player records: %d | GameState records: %d\nNo remote connections: %s",
+                    snapshot.race_countdown_game_authority?"yes":"no",snapshot.race_countdown_local_controller?"yes":"no",snapshot.race_countdown_local_pawn?"yes":"no",
+                    snapshot.active_player_states,snapshot.gamestate_player_states,snapshot.race_countdown_no_remote?"yes":"no");
+            }
+            ImGui::TextWrapped("B-Hop profiles are local to each player.");
         });
     }
     static void draw_quick_hud(){
@@ -7835,7 +7843,7 @@ static void snapshot_body()
                         }
                         default:break;
                     }
-                    if(studio.page!=P::ghosts&&studio.page!=P::ghost_library&&studio.page!=P::speedrun&&studio.page!=P::leaderboards&&ImGui::CollapsingHeader("Advanced settings")){
+                    if(studio.page!=P::race&&studio.page!=P::ghosts&&studio.page!=P::ghost_library&&studio.page!=P::speedrun&&studio.page!=P::leaderboards&&ImGui::CollapsingHeader("Advanced settings")){
                     ImGui::PushID("advanced_details");
                     int selected_tab=wouff::studio_advanced_tab(studio.page);
                     static int training_detail=0;
@@ -7846,20 +7854,7 @@ static void snapshot_body()
                         const int tabs[]={0,7,4};selected_tab=tabs[training_detail];
                     }
                     const auto tick_calls = g_tick_calls.load(std::memory_order_relaxed);
-                    if (selected_tab==5)
-                    {
-                        ImGui::SeparatorText("Race diagnostics");
-                        const bool edit_host_rules=s_snap_valid&&s_snap.race_countdown_editable;
-                        ImGui::TextDisabled(!edit_host_rules?"Race rules are controlled by the lobby host.":s_snap.race_countdown_training_solo?"Training Solo rules.":"Private host rules.");
-                        if(s_snap.active_player_states>=0)ImGui::Text("Active player records: %d",s_snap.active_player_states);
-                        else ImGui::TextDisabled("Active player count unavailable.");
-                        ImGui::TextDisabled("GameState records: %d",s_snap.gamestate_player_states);
-                        ImGui::TextDisabled("Native authority: %s | Local controller: %s | Local pawn: %s",
-                            s_snap.race_countdown_game_authority?"yes":"no",s_snap.race_countdown_local_controller?"yes":"no",s_snap.race_countdown_local_pawn?"yes":"no");
-                        ImGui::TextDisabled("No remote connections: %s",s_snap.race_countdown_no_remote?"yes":"no");
-                        ImGui::TextWrapped("Host B-Hop sync is unavailable. Local PAKs determine each player's movement rules.");
-                    }
-                    else if(selected_tab==7)
+                    if(selected_tab==7)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"B-HOP — NORMAL PRACTICE");
                         ImGui::TextWrapped("Choose B-Hop here or in the startup launcher. The installed PAK applies to this game launch.");
