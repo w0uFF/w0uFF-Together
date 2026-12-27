@@ -49,7 +49,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ## Features
 
-**Dev beta: [0.9.2-beta.14](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-92).** One dashboard with quick controls and category-specific Advanced settings. Compact Speedrun HUD, clearer gold comparisons and custom Race duration. Choose Dev in the launcher to test; Public is unchanged.
+**Dev beta: [0.9.2-beta.15](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-93).** Speedrun uses Game Time (IGT): native seconds with estimated subseconds. Real Time history is preserved separately; LiveSplit imports and exports Game Time. Fly and mod teleport counts appear on the HUD; native teleports are excluded. Assisted runs do not set clean records. Includes the unified dashboard, Advanced settings per category, compact split HUD and custom Race duration. Choose Dev in the launcher to test. Public is unchanged.
 
 The following describes **0.9.2-beta.11**. The Ghost library now supports an optional minimum height or duration for saved recordings, favorites and automatic cleanup. Named profiles use individual JSON files. The DirectX 12 GUI uses the game's backbuffer format and caps fully opaque GUI colors at alpha 254 for AMD compatibility; AMD in-game verification is pending. See the release notes for verified checks.
 
