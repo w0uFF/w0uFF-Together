@@ -147,7 +147,7 @@ class ghost_session {
         current_->native_swim_visual=current_->native_motion&&std::any_of(current_->poses.begin(),current_->poses.end(),[](const auto& p){return p.swim.state!=0;});
         current_->native_mantle_phase=current_->native_swim_visual||(current_->native_motion&&std::any_of(current_->poses.begin(),current_->poses.end(),[](const auto& p){return p.mantle_position_ms>=0;}));
         auto run=std::make_shared<const ghost_run>(std::move(*current_));
-        if(!bank_pinned_&&!assisted_ghost_label(run->label)&&!remember(run))return false;
+        if(!bank_pinned_&&!assisted_ghost_label(run->label)&&!partial_ghost_label(run->label)&&!remember(run))return false;
         completed_=run;++completion_;clear_active(final_state);return true;
     }
     // A native transition, hitch, or invalid reading can arrive before the
@@ -223,6 +223,15 @@ public:
     void interrupt(){
         std::lock_guard lock(mutex_);
         interrupt_recording();
+    }
+    void stop_partial(){
+        std::lock_guard lock(mutex_);
+        if(state_==ghost_state::running_record&&current_&&!partial_ghost_label(current_->label)){
+            constexpr std::string_view suffix="_Partial";
+            if(current_->label.size()>96-suffix.size())current_->label.resize(96-suffix.size());
+            current_->label+=suffix;
+        }
+        interrupt_recording(); // valid prefix only, never a full-run claim
     }
     // The native clock identifies this as the same attempt, despite a
     // short rescue / attachment gap. Retain the playback bank and start time;
