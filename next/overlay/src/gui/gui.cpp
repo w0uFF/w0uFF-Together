@@ -25,6 +25,7 @@
 #include "features/input_overlay_sample.hpp"
 #include "features/hud_snapshot_mailbox.hpp"
 #include "features/discord_presence_rpc.hpp"
+#include "features/wiki_link_policy.hpp"
 #include <ctime>
 
 //Include just the files needed for faster compilation
@@ -5998,30 +5999,56 @@ static void snapshot_body()
             default:return "Dashboard";
         }
     }
-    enum class wiki_page {player_guide,troubleshooting};
-    // Only the two official Wiki destinations can be passed to the shell.
-    static bool open_wiki_page(wiki_page page){
-        const wchar_t* url=nullptr;
-        switch(page){
-            case wiki_page::player_guide:url=L"https://github.com/w0uFF/w0uFF-Together/wiki";break;
-            case wiki_page::troubleshooting:url=L"https://github.com/w0uFF/w0uFF-Together/wiki/Troubleshooting";break;
-            default:return false;
+    using wiki_page=wouff::wiki_page;
+    // The existing game runtime owns Steam initialization and callbacks.
+    // Resolve only the exact versioned flat API observed in Valve's SDK.
+    static bool try_steam_wiki_unchecked(HMODULE module,wiki_page page){
+        wouff::steam_wiki_api api;
+        api.user=reinterpret_cast<decltype(api.user)>(::GetProcAddress(module,"SteamAPI_GetHSteamUser"));
+        api.pipe=reinterpret_cast<decltype(api.pipe)>(::GetProcAddress(module,"SteamAPI_GetHSteamPipe"));
+        api.utils=reinterpret_cast<decltype(api.utils)>(::GetProcAddress(module,"SteamAPI_SteamUtils_v010"));
+        api.friends=reinterpret_cast<decltype(api.friends)>(::GetProcAddress(module,"SteamAPI_SteamFriends_v017"));
+        api.app_id=reinterpret_cast<decltype(api.app_id)>(::GetProcAddress(module,"SteamAPI_ISteamUtils_GetAppID"));
+        api.overlay_enabled=reinterpret_cast<decltype(api.overlay_enabled)>(::GetProcAddress(module,"SteamAPI_ISteamUtils_IsOverlayEnabled"));
+        api.activate=reinterpret_cast<decltype(api.activate)>(::GetProcAddress(module,"SteamAPI_ISteamFriends_ActivateGameOverlayToWebPage"));
+        api.release_thread_memory=reinterpret_cast<decltype(api.release_thread_memory)>(::GetProcAddress(module,"SteamAPI_ReleaseCurrentThreadMemory"));
+        return wouff::request_steam_wiki(api,page);
+    }
+    static bool try_steam_wiki(HMODULE module,wiki_page page){
+        __try{return try_steam_wiki_unchecked(module,page);}
+        __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+    }
+    static wouff::wiki_open_result open_wiki_page(wiki_page page){
+        using result=wouff::wiki_open_result;
+        if(!wouff::wiki_url(page))return result::failed;
+        HMODULE module=nullptr;
+        // GetModuleHandleEx only references a module already loaded in this process.
+        // Balance the temporary reference; never load another library.
+        if(::GetModuleHandleExW(0,L"steam_api64.dll",&module)){
+            const bool requested=try_steam_wiki(module,page);
+            ::FreeLibrary(module);
+            if(requested)return result::steam_requested;
         }
+        // Only the two fixed Wiki destinations can be passed to the shell.
+        const wchar_t* url=page==wiki_page::player_guide?
+            L"https://github.com/w0uFF/w0uFF-Together/wiki":L"https://github.com/w0uFF/w0uFF-Together/wiki/Troubleshooting";
         const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-        if(FAILED(init))return false;
+        if(FAILED(init))return result::failed;
         struct com_scope{~com_scope(){::CoUninitialize();}} scope;
-        const auto result=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",url,nullptr,nullptr,SW_SHOWNORMAL));
-        return result>32; // Request accepted; not confirmation of a loaded page.
+        const auto opened=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",url,nullptr,nullptr,SW_SHOWNORMAL));
+        return opened>32?result::browser_requested:result::failed;
     }
     static void draw_studio_header(bool player_ready){
-        static std::future<bool> guide_request;
-        static std::string guide_status="Opens in browser";
+        static std::future<wouff::wiki_open_result> guide_request;
+        static std::string guide_status="Steam Overlay if available";
         static bool guide_failed=false;
         static const char* selected_link="Player Guide";
         if(guide_request.valid()&&guide_request.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
-            try{guide_failed=!guide_request.get();}
-            catch(...){guide_failed=true;}
-            guide_status=std::string(selected_link)+(guide_failed?": open failed":": request sent");
+            auto outcome=wouff::wiki_open_result::failed;
+            try{outcome=guide_request.get();}catch(...){}
+            guide_failed=outcome==wouff::wiki_open_result::failed;
+            guide_status=std::string(selected_link)+(guide_failed?": open failed":
+                outcome==wouff::wiki_open_result::steam_requested?": Steam requested":": browser requested");
         }
 
         const auto& style=ImGui::GetStyle();
@@ -6029,7 +6056,7 @@ static void snapshot_body()
         const float links_width=ImGui::CalcTextSize("Player Guide").x+ImGui::CalcTextSize("Troubleshooting").x+
             4.f*style.FramePadding.x+style.ItemSpacing.x;
         const float guide_width=std::max({links_width,ImGui::CalcTextSize("Troubleshooting: opening...").x,
-            ImGui::CalcTextSize("Troubleshooting: open failed").x,ImGui::CalcTextSize("Troubleshooting: request sent").x});
+            ImGui::CalcTextSize("Troubleshooting: open failed").x,ImGui::CalcTextSize("Troubleshooting: browser requested").x});
         const float title_width=ImGui::CalcTextSize("w0uFF TOGETHER").x*25.f/ImGui::GetFontSize();
         const float info_width=ImGui::CalcTextSize(wouff_display_build).x+style.ItemSpacing.x+
             ImGui::CalcTextSize("LOBBY / WAITING").x;
@@ -6058,7 +6085,7 @@ static void snapshot_body()
             }
             if(ImGui::IsItemHovered()){
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                ImGui::SetTooltip("Open %s in your default browser.",label);
+                ImGui::SetTooltip("Open %s in Steam Overlay if available, otherwise your browser.",label);
             }
         };
         link("Player Guide",wiki_page::player_guide);
