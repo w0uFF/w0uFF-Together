@@ -92,3 +92,6 @@ DEV-36-92	27499314	12ac8a98d717b70fc9d592133fb6af2d3249f626d44eba8bbc425242d775c
 # WOUFF_PUBLIC_VERSION	DEV-36-93	0.9.2-beta.15
 # WOUFF_UPDATE_SUMMARY	DEV-36-93	Speedrun Game Time sync, separate IGT history and Fly/Teleport usage counters. | Includes the unified dashboard and compact split HUD.
 DEV-36-93	27499314	ab19e163e6f2abe520e1028bc4326ff6ab5436fa6dbbbfaac631baa5eca2f414	b47972e1ddb921b26120e14ed31cb76bae6617e469944056bf8fd08f6fbec8fe	2914474
+# WOUFF_PUBLIC_VERSION	DEV-36-94	0.9.2-beta.16
+# WOUFF_UPDATE_SUMMARY	DEV-36-94	Fully clickable dashboard tiles and category-specific Advanced settings. | Compact LiveSplit HUD, Game Time sync, Fly/Teleport counters and custom Race duration.
+DEV-36-94	27499314	12d74b0c0b78bb70f26e6667810cf5718b6d32bd07d8e7154abc5c7fd1a106d4	a1478af986c2a54c8ab71a887d45635d775c4c871feb1a758b4ee3c7cac875a5	2914945
