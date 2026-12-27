@@ -7602,8 +7602,9 @@ static void snapshot_body()
         if(available&&save_now&&g_hud_layout_dirty)flush_hud_layout(true);
         // A single status row, independent of the selected widget.
         const char* status=!available?"Enable a HUD to customize placement.":g_hud_layout_status.c_str();
-        studio_status_row(status,{"Enable a HUD to customize placement.","HUD positions saved locally.","Saved layout is invalid; defaults used. A changed layout will preserve the old file.","HUD save unavailable; current positions retained for this session."});
-        if(g_hud_layout_save_failed&&ImGui::Button("Save HUD layout now"))flush_hud_layout(true);
+        dashboard_profile_line({status,g_hud_layout_save_failed?"HUD save failed":"HUD layout status"},ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled),status);
+        if(g_hud_layout_save_failed){if(ImGui::Button("Save HUD layout now"))flush_hud_layout(true);}
+        else ImGui::Dummy({1.f,ImGui::GetFrameHeight()}); // reserve one retry slot; never shift debug controls
     }
     static void draw_quick_hud(){
         const auto grid=wouff::make_studio_grid(ImGui::GetContentRegionAvail().x,14.f);
