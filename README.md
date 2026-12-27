@@ -65,35 +65,43 @@ The following describes **0.9.2-beta.11**. The Ghost library now supports an opt
 
 ### Ghost practice in detail
 
-- **Record and race:** record your own attempt while competing against a previous run. **Enable Record Ghost** is on by default; **Enable Play Ghost** is off. Both can run at the same time.
-- **Choose your opponents:** select saved ghosts, including imported `.wghost` files. One adjustable Max simultaneous ghosts setting (16 by default, up to 100) limits manual and automatic playback.
-- **Compare in real time:** each ghost has its own color and live height difference. Green means you're ahead; red means you're behind.
-- **See your ghosts in 3D:** animated characters with translucent or solid appearance in solo or hosted practice, or a simplified marker if you prefer. New recordings distinguish ladder climbing, short and tall ledge mantles, and swimming, and capture native mantle animation phase when available. Surface swimming and diving use distinct native animations; new swim recordings include the character mesh origin offset to improve placement in water. Older archives remain playable, with estimated animation timing and swim selection where necessary. Playback uses compatible loaded animations. Native 3D labels follow the model, with an outlined screen-space fallback behind detected obstacles and while the ghost or viewer is swimming. Existing recordings do not need to be recreated for the label change.
-- **Share and manage runs:** import `.wghost` files or export selected recordings from the lobby. Export selects the original files in Explorer without creating duplicates or opening a modal game dialog. **Open archive folder** gives direct access to local recordings. Move unwanted ghosts to Trash and undo the last removal. Each run shows the player's name, map, maximum height and time, with RACE and WINGS tags when applicable.
+- **Record & play:** record your own runs (on by default) and play saved or imported ghosts (off by default). Both options work together.
+- **Playback:** select up to your configured limit (1–100, default 16). Solid, translucent or marker-only ghosts; animated climbing, ledge mantles and swimming. Each ghost shows its live height difference (green ahead, red behind). The HUD shows up to 16 ghosts.
+- **Library:** import/export `.wghost` files, open the archive folder, select all, or move recordings to Trash with undo. Run details include name, map, peak height, time and RACE/WINGS tags when applicable.
+- **Favorites & cleanup:** filter favorites; optional cleanup is off by default. Retention: 1–365 days (default 30). Favorites and selected/profile-selected ghosts are protected. Cleanup runs outside gameplay and leaves Exports and Trash untouched.
 
-- **Favorites and optional cleanup:** mark important recordings as favorites and filter the library to show them. Automatic cleanup is off by default; enable it only after protecting important recordings. Set a retention period of 1–365 days (default 30). Favorites and currently selected or profile-selected ghosts are protected. Cleanup runs outside gameplay and leaves existing Exports and Trash folders untouched.
-
-Ghosts play only on the matching map, game version and starting position. Official maps and individual Steam Workshop maps are kept separate.
-
-### Full Reset (experimental)
-
-In the native pause menu, **Reset Game** reloads the entire official map, ending the current attempt and returning the connected players to the character-selection lobby. Press the game's normal **Play** button to start a new run. All level cycles reload; the DLL attempts to restore validated mode, character, clothes, chains, teams and player identities. In **Settings → Full reset**, select Original game reset or Reload full map and return to lobby. The host initiates the action; clients follow native session travel. In Race, use the native Restart Race button; it runs the same reset lifecycle, preserving the Race duration. In Lava, Retry uses this same full reset on supported official maps; Local Co-op retains the original game reset. The old attempt's ghost is finalized according to your save filter, and the next attempt's timer and automatic ghost recording wait for the game's start.
-
-This beta supports the two official maps. In-game verification (solo and hosted multiplayer) is required. Remove previously installed experimental standalone Full Reset PAKs before testing; do not remove your chosen standard Race/B-Hop PAKs.
-
-The archive list supports **Select all** for bulk export and reversible deletion; playback uses the first compatible selected ghosts up to your configurable Max simultaneous ghosts limit (1–100, default 16). A replay memory budget protects the game, and the compact comparison HUD displays up to 16 cards.
+Playback is limited to the matching map, game version and starting position. Official maps and individual Steam Workshop maps remain separate. Compatible older recordings remain playable.
 
 ### Ghost recording save filter
 
-Use **Save recordings only if** in the Ghosts menu to save every run (default), set a minimum peak height in metres, a minimum duration in minutes, or require either or both conditions. The filter is checked at the end of the run. A fall after reaching the required peak height still qualifies. If the map floor is unavailable, the height threshold uses gain from the recording start. Short runs that do not qualify are not written to disk; **Save last short run anyway** can retain the latest skipped attempt manually. Existing archives and imports are unaffected. Save your profile to retain the filter.
+- **Save recordings only if:** save every run (default), or require a minimum peak height, duration, either condition or both. The filter is checked when the run ends.
+- Peak height is retained after a fall; if map-floor data is unavailable, the filter uses height gained since recording began.
+- **Save last short run anyway** keeps the latest skipped attempt. Other recordings remain unchanged. Save your profile to retain the filter.
 
-### LiveSplit and automatic timing saves
+### Full Reset
 
-**Enable timer**, **Enable splits**, and **Enable AutoSplit** are grouped at the top. AutoSplit controls automatic gates without disabling manual splitting or modifying timing history; it is enabled by default. Import matching remains a separate setting. The redesigned **Speedrun** page puts Run controls first (Start, Split, Stop, Reset). The timer still starts automatically with the native game, passes automatically configured gates, and stops at the last split. Reset returns the clock to zero until the next native or manual start. Choose either official map in the lobby's Split plan section, without starting a game. Import, Load, Save and Export are directly available even if the split HUD is disabled. Switching maps preserves each map's draft; imports save the selected map's local plan by default. Manual controls are locked during active attempts with an explanatory status. The comparison table, attempt count, PB and sum of best precede the collapsible route editor, shortcuts and HUD settings. The HUD continuously displays the next PB target and updates the live delta when the segment starts losing time. Green and red distinguish pace, gold highlights improved segments, and blue marks a new PB. The reference PB is frozen at the start of the attempt so winning deltas stay visible after completion. Between gates, the target countdown is not a measurement of spatial progress. Native IGT is shown separately as a whole-second observation without a misleading RTA-versus-IGT delta. Split deltas appear only when PB comparison data exists. The HUD uses a bounded per-route name column width to keep long checkpoint names readable. Corporate Ladder uses concise route labels, ending with Lightbringer. Legacy names are recognized automatically without changing checkpoint gates or timing history. Clear timing history first offers Original map, The Corporate Ladder or Both maps, then a separate confirmation; each affected plan is backed up and linked LiveSplit files remain read-only. Discord Rich Presence is enabled by default without a first-launch popup; explicitly disabled settings remain disabled. It sends map/mode, player count, current height, run peak, timer and training flag over the local Discord client IPC; no accounts, player names, join secrets or third-party server are used. Disable anytime in Settings/Config.
+- **Reset Game:** reloads the entire official map, resets level cycles and returns all connected players to the character-selection lobby. Press **Play** to begin a new run.
+- **Restart Race** preserves the race duration; Lava **Retry** uses the same reset. Local Co-op keeps the original reset.
+- The host initiates the reset. The mod attempts to restore mode, character, cosmetics, teams and player identities. Ghosts save according to your filter; the next timer and recording start with the new run.
+- **Settings → Full reset:** choose the full map reload or original game reset.
 
-Auto-save split times is on by default. Imported plans, attempts, best segments and completed personal-best times are saved even when the run is reset or the timer HUD is hidden. Disable the option in Speedrun to stop automatic writes; Save local plan remains available. Import selects a local LiveSplit file asynchronously. A linked file is read-only: the mod saves its own comparisons under practice_splits.
+Both official maps are supported. Remove any old standalone Full Reset PAK before using this feature; keep your Race/B-Hop PAKs.
 
-Export LiveSplit opens the native Save As dialog outside the game render thread, allowing a custom filename and location. The exporter writes the selected file atomically and asks before overwriting. **Clear timing history** resets the selected map's attempt count, PB and best segment times without removing the route or its gates. It saves the reset explicitly (even with auto-save off), keeps a backup of the previous saved plan, and prevents old comparisons from a linked file being restored on restart. The linked .lss file is not changed.
+### Speedrun & LiveSplit
+
+- **Enable timer / Enable splits / Enable AutoSplit:** three separate controls. AutoSplit is on by default; manual splits remain available when it is off.
+- **Timing:** starts with the game, follows configured checkpoints and stops at the last split. Reset returns the timer to zero.
+- **Split plans:** choose either official map in the lobby; import, load, save or export plans even with the HUD disabled. Maps keep separate plans and history. Imported names can match automatic gates; import matching is a separate setting.
+- **Live comparison:** next PB target, live time delta, attempt count, PB and sum of best. Green/red indicates pace, gold marks improved segments, blue marks a new PB. PB deltas require comparison data; native IGT is separate.
+- **Auto-save split times** is on by default. Attempts and best times persist even after reset or with the HUD hidden. Disable it for manual saving via **Save local plan**.
+- **LiveSplit export:** choose the filename and location in Windows; overwrite requires confirmation. Linked .lss files stay read-only.
+- **Clear timing history:** choose the first map (Hell To Heaven), The Corporate Ladder or both. Confirmation is required; the previous plan is backed up. Routes, checkpoints and linked .lss files stay intact.
+
+### Discord Rich Presence
+
+Enabled by default; disable in **Settings/Config**. Shows map, mode, player count, current height, run peak, run time and FLYING status. Previously disabled settings stay off. Uses the local Discord client; no external server, account login or player names.
+
+### LiveSplit profile integration
 
 External installers can configure the named profile JSON with top-level keys, for example:
 
@@ -106,9 +114,9 @@ External installers can configure the named profile JSON with top-level keys, fo
 }
 ```
 
-These are additive fields within an existing complete profile, not a standalone profile. Use L_Game02 for the original map or L_ReturnToHell_P for The Corporate Ladder. Set splits_match_legacy to true for recognized original-map automatic gates. For The Corporate Ladder, set splits_map to L_ReturnToHell_P; splits_match_corporate is true by default and maps recognized names automatically. Linked files load for the matching map, and saved comparisons are retained when the ordered segment names match.
+Add these fields to an existing profile. Use `L_Game02` for Hell To Heaven or `L_ReturnToHell_P` for The Corporate Ladder. Set `splits_match_legacy` to true to match original-map gates; `splits_match_corporate` defaults to true. Linked files load on the matching map and retain comparisons when segment names match.
 
-**The Corporate Ladder autosplits:** The native reference contains 11 positional checkpoint rules from the supplied December 17, 2026 reference plus an experimental Finish event. Checkpoints use horizontal distance, a height tolerance, and a bypass-height fallback. Import the Corporate Ladder .lss or select Load map reference gates. The DLL understands the map-specific LiveSplit game title, but never executes ASL scripts. The source's Finish event was explicitly unverified; use manual Split if necessary. Timing uses the mod's independent RTA clock, not the ASL's whole-second GameTime.
+**The Corporate Ladder:** 11 native checkpoint rules, including bypass detection, plus an experimental finish trigger (Lightbringer). Import the matching .lss or use **Load map reference gates**. If the finish trigger fails, split manually. ASL scripts are not executed; timing uses independent RTA.
 
 ### Settings profiles
 
