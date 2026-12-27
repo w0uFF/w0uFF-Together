@@ -1,7 +1,7 @@
 name: Windows standalone installer fixture
 on:
   push:
-    branches: ['dev/current-sdk-race-controls','dev/installer-v4']
+    branches: ['dev/current-sdk-race-controls','dev/installer-v4','dev/full-reset-lifecycle']
     paths:
       - 'next/overlay/installer/v4/**'
       - 'next/overlay/profile/v4/**'

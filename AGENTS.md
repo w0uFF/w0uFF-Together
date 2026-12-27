@@ -1,5 +1,6 @@
 # Repository guidance
 
+- Use concise, accessible English for players, including non-native speakers. Use short sentences, one topic per section, exact UI labels, clear defaults and practical limitations. Move implementation and test detail to development history.
 - Keep `README.md` in sync whenever a feature, default, menu label, installation step, or supported game version changes. The introductory paragraph must briefly cover every major feature area; the feature table and quick-start guide provide details.
 - Update download links and the displayed beta only after the actual published binaries and checksums are verified. Distinguish tested behavior from experimental or unverified behavior; do not describe retired features as available.
 - Preserve the prominent full Windows EXE download and installation guide, with separate DLL and PAK downloads as alternatives. Keep public-facing documentation and menu labels in English.

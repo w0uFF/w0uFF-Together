@@ -1,7 +1,7 @@
 name: Wouff Together - current SDK compatibility
 on:
   push:
-    branches: ['dev/current-sdk-race-controls']
+    branches: ['dev/current-sdk-race-controls','dev/full-reset-lifecycle']
   workflow_dispatch:
 permissions:
   contents: read

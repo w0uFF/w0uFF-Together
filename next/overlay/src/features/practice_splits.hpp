@@ -298,12 +298,12 @@ inline split_row_comparison completed_split_comparison(const split_view& v,size_
 }
 // Stable width based on the longest split in the selected route. Reserve
 // the timer and delta columns before handing remaining pixels to the name.
-struct split_hud_columns {float width=336.f,name_end=156.f,time_end=249.f,delta_end=324.f;};
+struct split_hud_columns {float width=336.f,name_end=156.f,delta_end=231.f,time_end=324.f;};
 inline split_hud_columns make_split_hud_columns(float longest_name,float available_width){
     const float max_width=std::clamp(available_width-40.f,336.f,460.f);
     const float name=std::clamp(longest_name+8.f,144.f,max_width-192.f);
     const float width=name+192.f;
-    return {width,12.f+name,105.f+name,width-12.f};
+    return {width,12.f+name,87.f+name,width-12.f};
 }
 struct split_live_comparison{
     std::optional<int64_t> delta_ms;      // last confirmed or live cumulative difference
@@ -346,6 +346,57 @@ inline split_live_comparison live_split_comparison(const split_view& v,int64_t e
         result.tone=split_delta_tone(gap,previous.value_or(0));
     }
     return result;
+}
+// HUD presentation is derived from the same frozen comparison as the split
+// engine. Do not invent a lead before the first checkpoint or use PB=0 as a loss.
+enum class split_timer_hud_tone { neutral, ahead, behind };
+inline split_timer_hud_tone timer_hud_tone(const split_view& v,const split_live_comparison& pace,bool running,bool stale=false){
+    using T=split_timer_hud_tone;
+    if(stale||v.state==split_state::cancelled)return T::neutral;
+    const auto n=v.plan.segments.size();
+    if(!n||(!running&&v.state!=split_state::complete))return T::neutral;
+    const auto pb=split_reference_pb(v,n-1);
+    if(pb<=0)return T::ahead;
+    if(pace.delta_ms)return *pace.delta_ms<0?T::ahead:*pace.delta_ms>0?T::behind:T::neutral;
+    return T::neutral;
+}
+struct split_hud_window {size_t first=0,last=0;};
+inline split_hud_window make_split_hud_window(size_t count,size_t done,size_t capacity){
+    if(!count||!capacity)return {};
+    const auto shown=std::min(count,capacity);
+    const auto active=std::min(done,count-1);
+    const auto previous=shown/2;
+    const auto first=std::min(active>previous?active-previous:0,count-shown);
+    return {first,first+shown};
+}
+struct split_hud_summary{
+    std::optional<int64_t> previous_segment_delta_ms,sum_best_ms,best_possible_ms;
+    bool previous_segment_gold=false;
+};
+inline split_hud_summary summarize_split_hud(const split_view& v,int64_t elapsed,bool running){
+    split_hud_summary out;
+    const auto n=v.plan.segments.size(),done=v.current.size();
+    if(!n||done>n)return out;
+    if(done){
+        const auto i=done-1;const auto old=split_reference_pb(v,i),prev=i?split_reference_pb(v,i-1):0;
+        if(old>=0&&prev>=0)out.previous_segment_delta_ms=(v.current[i]-(i?v.current[i-1]:0))-(old-prev);
+        out.previous_segment_gold=completed_split_comparison(v,i).best_segment;
+    }
+    int64_t total=0;bool all=true;
+    for(const auto& s:v.plan.segments){if(s.best_ms<0){all=false;break;}total+=s.best_ms;}
+    if(all)out.sum_best_ms=total;
+    if(v.state==split_state::complete&&done==n){out.best_possible_ms=v.current.back();return out;}
+    if(v.state==split_state::cancelled)return out;
+    if(!running||v.state!=split_state::running){if(!done)out.best_possible_ms=out.sum_best_ms;return out;}
+    if(done>=n||elapsed<0)return out;
+    const auto completed=done?v.current.back():0;
+    const auto best_current=v.plan.segments[done].best_ms;
+    if(best_current<0)return out;
+    // The active segment cannot finish in less than its already elapsed time.
+    int64_t projected=std::max(elapsed,completed+best_current);
+    for(size_t i=done+1;i<n;++i){const auto best=v.plan.segments[i].best_ms;if(best<0)return out;projected+=best;}
+    out.best_possible_ms=projected;
+    return out;
 }
 inline std::string split_delta_text(int64_t ms){
     std::ostringstream out;out.imbue(std::locale::classic());

@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - dev/current-sdk-race-controls
+      - dev/full-reset-lifecycle
     paths:
       - '.gitattributes'
       - 'next/overlay/profile/v3/**'

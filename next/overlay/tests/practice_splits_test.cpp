@@ -206,8 +206,41 @@ int main(){
     }
     {const auto short_columns=make_split_hud_columns(100,2560);assert(short_columns.width==336&&short_columns.name_end==156);
      const auto long_columns=make_split_hud_columns(230,2560);assert(long_columns.width>336&&long_columns.name_end-12>=230);
-     assert(long_columns.time_end-long_columns.name_end==93&&long_columns.delta_end-long_columns.time_end>=70);
-     const auto narrow=make_split_hud_columns(300,390);assert(narrow.width<=350&&narrow.name_end<narrow.time_end&&narrow.time_end<narrow.delta_end);
+     assert(long_columns.delta_end-long_columns.name_end==75&&long_columns.time_end-long_columns.delta_end>=90);
+     const auto narrow=make_split_hud_columns(300,390);assert(narrow.width<=350&&narrow.name_end<narrow.delta_end&&narrow.delta_end<narrow.time_end);
+    }
+    {using T=split_timer_hud_tone;
+     split_view v;v.state=split_state::running;
+     v.plan={"Map",{{"First",split_gate::manual,{},500,1000,900},{"Second",split_gate::manual,{},500,3000,1700},{"Finish",split_gate::manual,{},500,5000,1800}},5};
+     v.comparison_pb={1000,3000,5000};v.comparison_best={900,1700,1800};
+     assert(timer_hud_tone(v,live_split_comparison(v,500,true),true)==T::neutral);
+     assert(timer_hud_tone(v,live_split_comparison(v,1100,true),true)==T::behind);
+     v.current={800};v.plan.segments[0].best_ms=800;
+     assert(timer_hud_tone(v,live_split_comparison(v,2000,true),true)==T::ahead);
+     assert(timer_hud_tone(v,live_split_comparison(v,3000,true),true)==T::neutral);
+     assert(timer_hud_tone(v,live_split_comparison(v,3100,true),true)==T::behind);
+     assert(timer_hud_tone(v,live_split_comparison(v,2000,true),true,true)==T::neutral);
+     auto summary=summarize_split_hud(v,2000,true);
+     assert(summary.previous_segment_delta_ms==-200&&summary.previous_segment_gold&&summary.sum_best_ms==4300&&summary.best_possible_ms==4300);
+     assert(summarize_split_hud(v,3000,true).best_possible_ms==4800);
+     v.current={800,2900};summary=summarize_split_hud(v,2900,true);
+     assert(summary.previous_segment_delta_ms==100&&!summary.previous_segment_gold&&summary.best_possible_ms==4700);
+     v.state=split_state::complete;v.current={800,2900,4700};
+     assert(timer_hud_tone(v,live_split_comparison(v,4700,false),false)==T::ahead);
+     assert(summarize_split_hud(v,4700,false).best_possible_ms==4700);
+     v.current.back()=5000;assert(timer_hud_tone(v,live_split_comparison(v,5000,false),false)==T::neutral);
+     v.current.back()=5100;assert(timer_hud_tone(v,live_split_comparison(v,5100,false),false)==T::behind);
+     v.state=split_state::idle;v.current.clear();assert(timer_hud_tone(v,{},false)==T::neutral);
+     v.state=split_state::running;v.comparison_pb={-1,-1,-1};
+     assert(timer_hud_tone(v,live_split_comparison(v,100,true),true)==T::ahead);
+     v.comparison_pb={0,0,0};assert(timer_hud_tone(v,live_split_comparison(v,100,true),true)==T::ahead);
+     v.plan.segments[2].best_ms=-1;assert(!summarize_split_hud(v,100,true).sum_best_ms&&!summarize_split_hud(v,100,true).best_possible_ms);
+     v.state=split_state::cancelled;assert(timer_hud_tone(v,{},true)==T::neutral&&!summarize_split_hud(v,100,true).best_possible_ms);
+     auto all=make_split_hud_window(14,9,20);assert(all.first==0&&all.last==14);
+     auto start=make_split_hud_window(64,0,8);assert(start.first==0&&start.last==8);
+     auto middle=make_split_hud_window(64,30,8);assert(middle.first<=30&&middle.last>30&&middle.last-middle.first==8);
+     auto end=make_split_hud_window(64,64,8);assert(end.first==56&&end.last==64);
+     assert(make_split_hud_window(64,30,0).last==0);
     }
     wouff::basic_timer_view timer{wouff::basic_timer_phase::running,1000,true,1,-1};
     assert(wouff::basic_timer_display(timer,10000,10040).elapsed_ms==1040);
