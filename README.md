@@ -49,7 +49,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ## Features
 
-**Dev beta: [0.9.2-beta.20](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-98).** RTA-only LiveSplit plans show RTA comparisons; IGT stays the main timer. Live RTA deltas require an observed native start. Includes a dedicated Ghost Library, background Ghost import, direct Player Guide and Troubleshooting links, responsive settings, aligned state controls, and a startup-video skip request (ON by default; game behavior pending verification). Discord shows the map name on its own line. Public remains beta.17.
+**Dev beta: [0.9.2-beta.23](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-101).** Centered, responsive menus with related settings grouped together. Skip game intro is ON by default in the full launcher; the two startup logo videos are restored on exit. Player Guide and Troubleshooting request Steam Overlay when available, otherwise your browser. Includes RTA-only comparisons, background Ghost import, and all beta.20 improvements. Integrated gameplay and Steam Overlay verification are required. Public remains beta.17.
 
 Click any dashboard tile to open its settings. Each category shows its main controls first, with **Advanced settings** for more options. The Windows build and installer passed automated tests; in-game verification of the new timer and dashboard is pending.
 
