@@ -31,6 +31,28 @@ internal static class SteamProfileLauncher
         for(int i=start;i<args.Length;i++){if(b.Length>0)b.Append(' ');b.Append(Quote(args[i]));}
         return b.ToString();
     }
+    // Global startup preference, independent of DLL/PAK selection.
+    // Missing preference uses the requested default ON. Invalid or unsafe data
+    // fails closed and never prevents the game from launching normally.
+    const string SkipIntroFlag="-NoStartupMovies";
+    static bool ReadSkipIntro(string win64){
+        var path=Path.Combine(win64,"WouffSkipIntro.txt");
+        try {
+            var attrs=File.GetAttributes(path);
+            if((attrs&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)return false;
+            using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+                return f.Length==1&&f.ReadByte()==(int)'1'&&f.ReadByte()==-1;
+            }
+        }catch(FileNotFoundException){return true;}catch{return false;}
+    }
+    static string BuildGameArguments(string[] args,int start,bool skipIntro){
+        var command=Join(args,start);
+        if(!skipIntro)return command;
+        for(int i=start;i<args.Length;i++)
+            if(String.Equals(args[i],SkipIntroFlag,StringComparison.OrdinalIgnoreCase))return command;
+        // Fixed no-space flag: forward unquoted so UE's raw FParse sees it.
+        return command+(command.Length==0?"":" ")+SkipIntroFlag;
+    }
     static int Run(string filename,string args,string directory)
     {
         var si=new ProcessStartInfo(filename,args){UseShellExecute=false,WorkingDirectory=directory,CreateNoWindow=String.Equals(Path.GetFileName(filename),"powershell.exe",StringComparison.OrdinalIgnoreCase)};
@@ -319,6 +341,13 @@ internal static class SteamProfileLauncher
         if(SelectForInstalled(records,semUpdate,"100")!=null)return 19;
         // A newer approved public release can update a recognized Dev binary.
         if(SelectForInstalled(semRecords,records[1],"100")!=semUpdate)return 20;
+        var gameArgs=new string[]{"game.exe","-dx12","argument with spaces"};
+        if(BuildGameArguments(gameArgs,1,false)!=Join(gameArgs,1))return 21;
+        if(BuildGameArguments(gameArgs,1,true)!=Join(gameArgs,1)+" "+SkipIntroFlag)return 22;
+        var existingArgs=new string[]{"game.exe","-dx12","-nostartupmovies"};
+        if(BuildGameArguments(existingArgs,1,true)!=Join(existingArgs,1))return 23;
+        if(BuildGameArguments(existingArgs,1,false)!=Join(existingArgs,1))return 24;
+        if(BuildGameArguments(new string[]{"game.exe"},1,true)!=SkipIntroFlag)return 25;
         return 0;
     }
     // Check button re-enters the wrapper without applying or saving the current
@@ -364,7 +393,7 @@ internal static class SteamProfileLauncher
             }
             if(result==3)return 0; // user cancelled chooser
             if(result!=0){MessageBox.Show("The profile could not be applied. Your game was not started.","w0uFF Together",MessageBoxButtons.OK,MessageBoxIcon.Error);return result;}
-            return Run(exe,Join(args,1),Path.GetDirectoryName(exe));
+            return Run(exe,BuildGameArguments(args,1,ReadSkipIntro(win64)),Path.GetDirectoryName(exe));
         }catch(Exception e){MessageBox.Show(e.Message,"w0uFF Together",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}
     }
 }

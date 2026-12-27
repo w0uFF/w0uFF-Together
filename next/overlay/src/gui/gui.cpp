@@ -15,6 +15,7 @@
 #include "features/split_export_windows.hpp"
 #include "features/hud_placement.hpp"
 #include "features/settings_profiles_store.hpp"
+#include "features/startup_intro_preference.hpp"
 #include "features/ghost_library_policy.hpp"
 #include "features/ghost_trash_policy.hpp"
 #include <chrono>
@@ -93,8 +94,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-97";
-    static constexpr char wouff_display_build[]="0.9.2-beta.19";
+    static constexpr char wouff_build_id[]="DEV-36-98";
+    static constexpr char wouff_display_build[]="0.9.2-beta.20";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -3509,7 +3510,7 @@ static void snapshot_body()
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
             const bool legacy_pair=profile_script_matches(start,"68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4") &&
                 profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157");
-            const bool current_pair=(profile_script_matches(start,"75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51") || profile_script_matches(start,"2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6") || profile_script_matches(start,"b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4") || profile_script_matches(start,"7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4") || profile_script_matches(start,"8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51") || profile_script_matches(start,"11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7") || profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
+            const bool current_pair=(profile_script_matches(start,"8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400") || profile_script_matches(start,"75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51") || profile_script_matches(start,"2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6") || profile_script_matches(start,"b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4") || profile_script_matches(start,"7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4") || profile_script_matches(start,"8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51") || profile_script_matches(start,"11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7") || profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
                 profile_script_matches(apply,"9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e");
             if(!legacy_pair&&!current_pair)
                 return "Profile support is not installed or has changed. Install the private profile support pack once; the game remains open.";
@@ -4346,6 +4347,75 @@ static void snapshot_body()
             {std::max(1.f,std::min(button_width,ImGui::GetContentRegionAvail().x)),height});
         ImGui::PopStyleColor(3);ImGui::PopID();
         return clicked;
+    }
+    // Global preference read before UE starts by the Steam wrapper. Do not
+    // embed it in named practice profiles; loading one cannot reset a player's
+    // startup choice, and Mod OFF does not delete the preference.
+    static std::filesystem::path startup_intro_path(){
+        wchar_t executable[4096]{};
+        const auto count=::GetModuleFileNameW(nullptr,executable,4096);
+        if(!count||count>=4096)return {};
+        const auto image=std::filesystem::path(executable);
+        if(::CompareStringOrdinal(image.filename().c_str(),-1,L"ChainedTogether-Win64-Shipping.exe",-1,TRUE)!=CSTR_EQUAL)return {};
+        return image.parent_path()/L"WouffSkipIntro.txt";
+    }
+    static std::optional<bool> read_startup_intro(){
+        try{
+            const auto path=startup_intro_path();
+            if(path.empty())return {};
+            const auto handle=::CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+            if(handle==INVALID_HANDLE_VALUE){
+                if(::GetLastError()==ERROR_FILE_NOT_FOUND)return wouff::default_skip_game_intro;
+                return {};
+            }
+            BY_HANDLE_FILE_INFORMATION info{};char bytes[2]{};DWORD count=0;
+            const bool valid=::GetFileInformationByHandle(handle,&info)&&
+                !(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))&&
+                info.nFileSizeHigh==0&&info.nFileSizeLow==1&&::ReadFile(handle,bytes,2,&count,nullptr)&&count==1;
+            ::CloseHandle(handle);
+            return valid?wouff::decode_startup_intro(std::string_view(bytes,count)):std::nullopt;
+        }catch(...){return {};}
+    }
+    static bool save_startup_intro(bool enabled){
+        try{
+            const auto target=startup_intro_path();
+            if(target.empty())return false;
+            const DWORD attrs=::GetFileAttributesW(target.c_str());
+            const bool exists=attrs!=INVALID_FILE_ATTRIBUTES;
+            if(exists&&(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
+            if(!exists&&::GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
+            const auto tmp=std::filesystem::path(target.wstring()+L".tmp."+std::to_wstring(::GetCurrentProcessId())+L"."+std::to_wstring(::GetTickCount64()));
+            const auto handle=::CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+            if(handle==INVALID_HANDLE_VALUE)return false;
+            const char byte=wouff::encode_startup_intro(enabled);DWORD count=0;
+            const bool written=::WriteFile(handle,&byte,1,&count,nullptr)&&count==1&&::FlushFileBuffers(handle);
+            ::CloseHandle(handle);
+            if(!written||!::MoveFileExW(tmp.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH|(exists?MOVEFILE_REPLACE_EXISTING:0))){
+                ::DeleteFileW(tmp.c_str());return false;
+            }
+            return read_startup_intro()==enabled;
+        }catch(...){return false;}
+    }
+    struct startup_intro_ui_state{
+        std::optional<bool> enabled=read_startup_intro();
+        bool save_failed=false;
+    };
+    static startup_intro_ui_state& startup_intro_state(){
+        static startup_intro_ui_state state;
+        return state;
+    }
+    static void draw_startup_intro_settings(){
+        auto& state=startup_intro_state();
+        if(studio_toggle("Skip game intro",state.enabled.value_or(false))){
+            const bool next=!state.enabled.value_or(false);
+            state.save_failed=!save_startup_intro(next);
+            state.enabled=read_startup_intro();
+        }
+        ImGui::TextWrapped("Startup videos only. Applies next launch through the Wouff launcher.");
+        if(state.save_failed||!state.enabled){
+            ImGui::TextColored(ImVec4(1.f,.55f,.42f,1.f),"Could not save or read startup preference.");
+        }
     }
     static void draw_fly_activation_controls(bool pawn_ready){
         bool enabled=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
@@ -5942,6 +6012,7 @@ static void snapshot_body()
         add(wouff::feature_registry::enabled(F::coordinates_hud),"Coordinates");
         add(g_ghost_race_cards.load(),"Ghost height cards");add(g_ghost_height_hud.load(),"Ghost status");
         add(native_full_reset::behavior()!=0,"Full map reload");
+        add(startup_intro_state().enabled.value_or(false),"Skip game intro");
         add(g_discord_choice.load()==1,"Discord Rich Presence");
         ImGui::TextWrapped("Enabled features: %s",enabled.empty()?"None":enabled.c_str());
         ImGui::Spacing();
@@ -6274,8 +6345,7 @@ static void snapshot_body()
                         case P::speedrun:draw_speedrun_controls(s_snap,g_gui_toggle.get_vk_value(),g_renderer->m_window_handle);break;
                         case P::hud:draw_quick_hud();break;
                         case P::profiles:{
-                            studio_card("reload","Full map reload",ImVec4(.96f,.75f,.39f,1.f),ImGui::GetContentRegionAvail().x,[]{native_full_reset::draw_settings();});
-                            ImGui::Spacing();
+                            studio_pair("Full map reload","Startup",ImVec4(.96f,.75f,.39f,1.f),[]{native_full_reset::draw_settings();},[]{draw_startup_intro_settings();});
                             studio_pair("Profiles","Discord Rich Presence",ImVec4(.96f,.75f,.39f,1.f),[&]{draw_mod_profiles();},[&]{
                                 bool share=g_discord_choice.load()==1;
                                 if(studio_toggle("Enable Rich Presence",share)){

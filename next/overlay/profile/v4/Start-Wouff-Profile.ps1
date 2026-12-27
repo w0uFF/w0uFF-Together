@@ -56,6 +56,17 @@ function Write-AtomicText([string]$Path,[string]$Text){
     else{[System.IO.File]::Move($tmp,$Path)}
   } finally {if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp -Force}}
 }
+# Match the Steam wrapper's global startup preference. The direct wrapper
+# entry also honours the setting; the Steam shortcut delegates to the EXE.
+function Read-SkipIntro([string]$Win64){
+  $path=Join-Path $Win64 'WouffSkipIntro.txt'
+  try{
+    $attrs=[IO.File]::GetAttributes($path)
+    if($attrs -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)){return $false}
+    $f=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try{return ($f.Length -eq 1 -and $f.ReadByte() -eq 49 -and $f.ReadByte() -eq -1)}finally{$f.Dispose()}
+  }catch{if($_.Exception -is [IO.FileNotFoundException] -or $_.Exception.InnerException -is [IO.FileNotFoundException]){return $true};return $false}
+}
 function Assert-Profile([string]$Request){
   if($Request -notmatch '^[01] [012] [01]$'){throw 'Invalid startup profile request.'}
 }
@@ -199,7 +210,7 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4')
+        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}
@@ -364,6 +375,9 @@ if($showNext -and -not $Selection){Remove-Item -LiteralPath $chooserRequest -For
 if($StageOnly -or $PrepareLaunch){return}
 if($exeFull){
   # Explicit wrapper mode is not automatically installed in Steam.
+  if((Read-SkipIntro $Win64) -and $SteamWrappedArguments -notcontains '-NoStartupMovies'){
+    $SteamWrappedArguments+= '-NoStartupMovies'
+  }
   Start-Process -FilePath $exeFull -ArgumentList $SteamWrappedArguments -WorkingDirectory (Split-Path -Parent $exeFull) -Wait
 }else{
   # Direct launcher shortcut uses the official Steam game entry.

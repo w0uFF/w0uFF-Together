@@ -132,8 +132,29 @@ public static class FakeChainedTogether {
     $channelMarker=Join-Path (Split-Path -Parent $registered) 'UpdateChannel.txt'
     Check ((Get-Content -Raw $channelMarker) -ceq 'Public') 'first launch defaults to Public'
 
-    Check ((Get-Content -Raw (Join-Path $game 'fixture-argv.txt')) -ceq '-dx12|argument with spaces') 'wrapper forwards original game arguments'
-    Remove-Item (Join-Path $game 'fixture-argv.txt'),(Join-Path $game 'fixture-chooser.txt')
+    $introPreference=Join-Path $win 'WouffSkipIntro.txt'
+    $argvMarker=Join-Path $game 'fixture-argv.txt'
+    Check ((Get-Content -Raw $argvMarker) -ceq '-dx12|argument with spaces|-NoStartupMovies') 'missing Skip intro preference defaults ON; original args retained'
+    Check (-not(Test-Path $introPreference)) 'default ON does not create or mutate an unrelated preference'
+    [IO.File]::WriteAllText($introPreference,'0')
+    $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 "argument with spaces"') -Wait -PassThru
+    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12|argument with spaces') 'explicit OFF preserves native game arguments'
+    Check ((Get-Content -Raw $introPreference) -ceq '0') 'OFF persists across chooser and profile staging'
+    [IO.File]::WriteAllText($introPreference,'1')
+    $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 -nostartupmovies') -Wait -PassThru
+    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12|-nostartupmovies') 'ON does not duplicate a user supplied startup flag'
+    [IO.File]::WriteAllText($introPreference,'invalid')
+    $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
+    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12') 'malformed preference fails closed without blocking launch'
+    [IO.File]::WriteAllText($introPreference,'0')
+    [IO.File]::WriteAllText($registered,$actualScript,[Text.UTF8Encoding]::new($false))
+    & $registered -GameRoot $game -Selection '1 1 0' -SteamWrappedExe $fake -SteamWrappedArguments '-dx12'
+    Check ((Get-Content -Raw $argvMarker) -ceq '-dx12') 'direct wrapper explicit OFF preserves native args'
+    [IO.File]::WriteAllText($introPreference,'1')
+    & $registered -GameRoot $game -Selection '1 1 0' -SteamWrappedExe $fake -SteamWrappedArguments '-dx12'
+    Check ((Get-Content -Raw $argvMarker) -ceq '-dx12|-NoStartupMovies') 'direct wrapper ON forwards the startup-only request'
+    [IO.File]::WriteAllText($introPreference,'0')
+    Remove-Item $argvMarker,(Join-Path $game 'fixture-chooser.txt')
     $cancelled=$actualScript.Replace($signature,($signature+"`n"+'  [IO.File]::WriteAllText((Join-Path $GameRoot "fixture-chooser.txt"),$Initial)'+"`n"+'  return $null'+"`n"))
     [IO.File]::WriteAllText($registered,$cancelled,[Text.UTF8Encoding]::new($false))
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
@@ -173,6 +194,7 @@ public static class FakeChainedTogether {
     Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 1)) 'B-Hop standalone only'
     & $registered -GameRoot $game -PrepareLaunch -Selection '0 0 0' -DisableMod
     Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 0)) 'all off preset stages truly vanilla'
+    Check ((Get-Content -Raw $introPreference) -ceq '0') 'switching DLL and PAK presets does not reset Skip intro OFF'
     & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -ManageMod -RememberChoice
     Check ((Hash $dll) -ceq $dllHash -and -not(Test-Path $disabled)) 'Mod On restores exact DLL'
     Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2) 'Mod On restores selected PAKs'
@@ -275,6 +297,19 @@ public static class FakeChainedTogether {
     & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
     Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'pre-channel launcher upgraded'
     Check ((Get-Content -Raw $savedChannel) -ceq 'Dev') 'installer preserves selected Dev channel'
+    # Beta.19 uses a different, known wrapper source. Upgrade only if its
+    # installed binary is intact, and do not reset the explicit intro choice.
+    $beta19Source='ca695aed343f6a56da657b073db9e84d2d1c0410f5886f3b58905e62e9163b6f'
+    $setupIntroPreference=Join-Path $setupWin 'WouffSkipIntro.txt'
+    [IO.File]::WriteAllText($setupIntroPreference,'0')
+    [IO.File]::WriteAllText($sourceMarker,$beta19Source)
+    [IO.File]::WriteAllText($binaryMarker,('0'*64))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -ne 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq $beta19Source) 'modified beta.19 launcher refused'
+    [IO.File]::WriteAllText($binaryMarker,(Hash $installedWrapper))
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'beta.19 launcher upgrades to startup intro preference'
+    Check ((Get-Content -Raw $setupIntroPreference) -ceq '0') 'installer preserves explicit OFF preference'
     $accountTest=Start-Process -FilePath (Resolve-Path 'dist/WouffSetupStub.exe') -ArgumentList '--test-account-selection' -Wait -PassThru
     Check ($accountTest.ExitCode -eq 0) 'unique previous registration reused; ambiguous and foreign records refused'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
