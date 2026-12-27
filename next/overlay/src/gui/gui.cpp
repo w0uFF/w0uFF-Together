@@ -6136,24 +6136,21 @@ static void snapshot_body()
         __except(EXCEPTION_EXECUTE_HANDLER){return false;}
     }
     static wouff::wiki_open_result open_wiki_page(wiki_page page){
-        using result=wouff::wiki_open_result;
-        if(!wouff::wiki_url(page))return result::failed;
-        HMODULE module=nullptr;
-        // GetModuleHandleEx only references a module already loaded in this process.
-        // Balance the temporary reference; never load another library.
-        if(::GetModuleHandleExW(0,L"steam_api64.dll",&module)){
-            const bool requested=try_steam_wiki(module,page);
+        return wouff::request_wiki_link(page,[](wiki_page target){
+            HMODULE module=nullptr;
+            // Reference only the Steam module already loaded by the game.
+            if(!::GetModuleHandleExW(0,L"steam_api64.dll",&module))return false;
+            const bool requested=try_steam_wiki(module,target);
             ::FreeLibrary(module);
-            if(requested)return result::steam_requested;
-        }
-        // Only the two fixed Wiki destinations can be passed to the shell.
-        const wchar_t* url=page==wiki_page::player_guide?
-            L"https://github.com/w0uFF/w0uFF-Together/wiki":L"https://github.com/w0uFF/w0uFF-Together/wiki/Troubleshooting";
-        const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-        if(FAILED(init))return result::failed;
-        struct com_scope{~com_scope(){::CoUninitialize();}} scope;
-        const auto opened=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",url,nullptr,nullptr,SW_SHOWNORMAL));
-        return opened>32?result::browser_requested:result::failed;
+            return requested;
+        },[](const wchar_t* url){
+            // The policy supplies a fixed, approved HTTPS destination.
+            const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+            if(FAILED(init))return false;
+            struct com_scope{~com_scope(){::CoUninitialize();}} scope;
+            const auto opened=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",url,nullptr,nullptr,SW_SHOWNORMAL));
+            return opened>32;
+        });
     }
     static void draw_studio_header(bool player_ready){
         static std::future<wouff::wiki_open_result> guide_request;
@@ -6170,8 +6167,8 @@ static void snapshot_body()
 
         const auto& style=ImGui::GetStyle();
         const float width=ImGui::GetContentRegionAvail().x;
-        const float links_width=ImGui::CalcTextSize("Player Guide").x+ImGui::CalcTextSize("Troubleshooting").x+
-            4.f*style.FramePadding.x+style.ItemSpacing.x;
+        const float links_width=ImGui::CalcTextSize("Player Guide").x+ImGui::CalcTextSize("Troubleshooting").x+ImGui::CalcTextSize("Speedrun.com").x+
+            6.f*style.FramePadding.x+2.f*style.ItemSpacing.x;
         const float guide_width=std::max({links_width,ImGui::CalcTextSize("Troubleshooting: opening...").x,
             ImGui::CalcTextSize("Troubleshooting: open failed").x,ImGui::CalcTextSize("Troubleshooting: browser requested").x});
         const float title_width=ImGui::CalcTextSize("w0uFF TOGETHER").x*25.f/ImGui::GetFontSize();
@@ -6226,6 +6223,8 @@ static void snapshot_body()
         link("Player Guide",wiki_page::player_guide);
         studio_next_button("Troubleshooting");
         link("Troubleshooting",wiki_page::troubleshooting);
+        studio_next_button("Speedrun.com");
+        link("Speedrun.com",wiki_page::speedrun);
         ImGui::EndDisabled();
         ImGui::PushStyleColor(ImGuiCol_Text,guide_failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("%s",guide_status.c_str());ImGui::PopStyleColor();
