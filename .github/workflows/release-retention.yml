@@ -1,0 +1,50 @@
+name: Release retention review
+on:
+  workflow_dispatch:
+    inputs:
+      archive_tags:
+        description: "Optional specific managed tags to archive (space separated). Empty = read-only plan."
+        required: false
+        default: ""
+  schedule:
+    - cron: '15 5 * * 1'
+permissions:
+  contents: read
+concurrency:
+  # Publisher and Public promotion must use the same group before any destructive cleanup is enabled.
+  group: wouff-release-maintenance
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retention regression tests
+        run: python3 -m unittest discover -s scripts -p test_release_retention.py -v
+      - name: Inspect releases and live channels (no writes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_retention.py
+  archive:
+    if: github.event_name == 'workflow_dispatch' && inputs.archive_tags != ''
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Archive explicitly selected releases and prove byte identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_TAGS: ${{ inputs.archive_tags }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -ra tags <<< "$ARCHIVE_TAGS"
+          args=()
+          for tag in "${tags[@]}"; do args+=(--archive-tag "$tag"); done
+          python3 scripts/release_retention.py "${args[@]}"
