@@ -39,6 +39,27 @@ int main(){
         session.stop();
     }
 
+    {
+        ghost_session session;
+        ghost_context ctx{1,1,0,"Map","Build",true};
+        assert(session.arm(ctx,true,"PartialRun"));
+        session.step(ctx,{0,0,0,100,0},1000,true);
+        session.step(ctx,{0,0,0,110,0},1050,false);
+        session.stop_partial();
+        assert(session.status().state==ghost_state::saved_prefix);
+        assert(session.status().archived==0);
+        auto saved=session.completed();assert(saved&&partial_ghost_label(saved->label)&&saved->poses.size()==2);
+        std::stringstream wire;assert(write_ghost_archive(wire,*saved));
+        auto decoded=read_ghost_archive(wire);assert(decoded&&partial_ghost_label(decoded->label));
+        session.stop_partial();assert(session.status().completion==1);
+        assert(!partial_ghost_label("PartialRun")&&partial_ghost_label("Imported_Example_Partial_123"));
+        assert(session.arm(ctx,true,"InFlight"));
+        session.step(ctx,{0,0,0,100,0},2000,true);
+        session.step(ctx,{0,0,0,110,0},2050,false);
+        session.hold_native_gap(1,0,2100,true,false);
+        session.stop_partial();saved=session.completed();
+        assert(saved&&assisted_ghost_label(saved->label)&&partial_ghost_label(saved->label));
+    }
     const auto label_near=ghost_label_scale(500.,90.,1920);
     const auto label_far=ghost_label_scale(1000.,90.,1920);
     assert(label_near&&label_far&&*label_far>*label_near);
