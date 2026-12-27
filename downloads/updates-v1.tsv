@@ -101,3 +101,6 @@ DEV-36-95	27499314	0d07507649a23da4576d7e266daed09e3b5abaf23b0e3969138b7968fbb27
 # WOUFF_PUBLIC_VERSION	DEV-36-96	0.9.2-beta.18
 # WOUFF_UPDATE_SUMMARY	DEV-36-96	Compact toggles, Fly slider and custom speed, Race presets 15/30/60/120, a Settings tile and enabled-feature summary. | Trash expires after 24 hours; Empty Trash requires confirmation.
 DEV-36-96	27499314	72c573af57cd235d105cd576cbfe7d80dd3665be69a2c68e7708d0d4fed9db2e	63a610cd93a270d2d97c36e7968cade59bffd78632cd0b988b7a672bd9a39b25	2924290
+# WOUFF_PUBLIC_VERSION	DEV-36-97	0.9.2-beta.19
+# WOUFF_UPDATE_SUMMARY	DEV-36-97	Menu captures mouse clicks and scroll. | Single main page scroll, clearer Advanced settings, responsive timer controls and profile feedback.
+DEV-36-97	27499314	c6f3d96b0a0fd7d72f1063c27ad4999c021198b17c786999846f4f503fc1eba3	a08ad8ddaf4f749018c36ae0d1786e76816ca492639a208f55345652188fe12e	2928364
