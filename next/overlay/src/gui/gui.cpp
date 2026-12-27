@@ -2648,7 +2648,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     static void snapshot_practice_ghosts(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* pawn,
                                          SDK::APlayerController* controller,bool manual_teleport,int attempt_identity) {
         try {
-            const int command=g_ghost_command.exchange(0);
+            const int queued=g_ghost_command.exchange(0);
+            const int command=!section_on(section_id::ghosts)&&(queued==1||queued==2)?0:queued;
             g_snap.ghost_eligible=false;
             g_snap.ghost_map[0]='\0';
             g_snap.ghost_floor_valid=false;g_snap.ghost_race=game&&static_cast<int>(game->Selected_Game_Mode)==5;
