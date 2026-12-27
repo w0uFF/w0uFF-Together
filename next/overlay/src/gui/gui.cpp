@@ -6358,13 +6358,14 @@ static void snapshot_body()
         const bool work_pending=checkpoint_browser_open||!g_mod_profiles_loaded||ghost_import_busy()||ghost_export_busy()||
             split_import_busy()||split_export_busy()||g_ghost_limit_restage.pending()||
             !g_ghost_remove_request.empty()||g_ghost_undo_requested||g_ghost_profile_restage.load();
-        const auto title_size=ImGui::GetFont()->CalcTextSizeA(24.f,1000.f,0.f,"Dashboard");
+        const float row_left=ImGui::GetCursorPosX(),row_width=ImGui::GetContentRegionAvail().x;
+        const auto title_size=ImGui::GetFont()->CalcTextSizeA(24.f,1000.f,0.f,"Dashboard",nullptr);
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),24.f,ImGui::GetCursorScreenPos(),IM_COL32(230,235,245,255),"Dashboard");
         ImGui::Dummy({title_size.x,27.f});
         const char* master_label=pending?"Switching...":suspended?"Session mods: OFF":"Session mods: ON";
         const float master_width=ImGui::CalcTextSize(master_label).x+24.f;
-        const float right=ImGui::GetWindowContentRegionMax().x-master_width;
-        const float after_title=ImGui::GetItemRectMax().x-ImGui::GetWindowPos().x+ImGui::GetStyle().ItemSpacing.x;
+        const float right=row_left+row_width-master_width;
+        const float after_title=row_left+title_size.x+ImGui::GetStyle().ItemSpacing.x;
         if(right>=after_title){ImGui::SameLine();ImGui::SetCursorPosX(right);}
         const ImVec4 active_color(.20f,.47f,.31f,1.f),off_color(.46f,.23f,.27f,1.f);
         ImGui::PushStyleColor(ImGuiCol_Button,suspended?off_color:active_color);
