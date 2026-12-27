@@ -91,8 +91,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-93";
-    static constexpr char wouff_display_build[]="0.9.2-beta.15";
+    static constexpr char wouff_build_id[]="DEV-36-94";
+    static constexpr char wouff_display_build[]="0.9.2-beta.16";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -5437,7 +5437,7 @@ static void snapshot_body()
         ImGui::TextColored(player_ready?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.62f,.70f,.82f,1.f),"%s",player_ready?"IN GAME":"LOBBY / WAITING");
         ImGui::Separator();
     }
-    static void draw_studio_icon(ImDrawList* draw,wouff::studio_page page,ImVec2 p,ImU32 colour){
+    static void draw_studio_icon(ImDrawList* draw,wouff::studio_page page,ImVec2 p,ImU32 colour,ImU32 background){
         using P=wouff::studio_page;
         const auto point=[&](float x,float y){return ImVec2(p.x+x,p.y+y);};
         const auto line=[&](float x,float y,float a,float b){draw->AddLine(point(x,y),point(a,b),colour,2.4f);};
@@ -5451,7 +5451,7 @@ static void snapshot_body()
                 break;
             case P::ghosts:
                 draw->AddCircle(point(17,14),13.f,colour,24,2.3f);
-                draw->AddRectFilled(point(3,14),point(31,28),IM_COL32(25,28,40,255));
+                draw->AddRectFilled(point(3,14),point(31,28),background);
                 line(4,14,4,30);line(30,14,30,30);line(4,30,10,24);line(10,24,17,30);line(17,30,24,24);line(24,24,30,30);
                 draw->AddCircleFilled(point(12,13),2.f,colour);draw->AddCircleFilled(point(22,13),2.f,colour);break;
             case P::speedrun:
@@ -5466,40 +5466,57 @@ static void snapshot_body()
     static bool draw_studio_tile(wouff::studio_page page,const char* status,const char* description,
         const std::string& value,const char* action,float width,ImVec4 accent,bool primary=false){
         constexpr float height=240.f;
+        const ImVec4 normal(.098f,.110f,.155f,1.f),hover(.15f,.16f,.23f,1.f),held(.19f,.17f,.29f,1.f);
         ImGui::PushID(static_cast<int>(page));
-        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding,7.f);
-        ImGui::PushStyleColor(ImGuiCol_ChildBg,ImVec4(.098f,.110f,.155f,1.f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,7.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,1.f);
+        ImGui::PushStyleColor(ImGuiCol_Button,normal);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,hover);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,held);
         ImGui::PushStyleColor(ImGuiCol_Border,ImVec4(.23f,.25f,.31f,1.f));
+        // A single real button owns the whole tile, including the visual footer.
+        // The text and icons below are paint only: no overlapping hit targets.
+        const bool clicked=ImGui::Button("##dashboard_tile",{width,height});
+        const bool hovered=ImGui::IsItemHovered();
+        const bool active=ImGui::IsItemActive();
+        const bool focused=ImGui::IsItemFocused();
+        const auto p=ImGui::GetItemRectMin();
+        const auto q=ImGui::GetItemRectMax();
+        ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);
+        if(hovered)ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        auto* draw=ImGui::GetWindowDrawList();
         const auto col=ImGui::ColorConvertFloat4ToU32(accent);
-        bool clicked=false;
-        if(ImGui::BeginChild("##dashboard_tile",{width,height},true,ImGuiWindowFlags_NoScrollbar)){
-            const auto p=ImGui::GetWindowPos();
-            auto* draw=ImGui::GetWindowDrawList();
-            draw->AddRectFilled({p.x,p.y+2},{p.x+4.f,p.y+height-2},col,2.f);
-            draw_studio_icon(draw,page,{p.x+15,p.y+14},col);
-            const float badge_width=std::min(width-67.f,ImGui::CalcTextSize(status).x+14.f);
-            if(badge_width>0)draw->AddRectFilled({p.x+55,p.y+14},{p.x+55+badge_width,p.y+39},IM_COL32(42,46,62,255),5.f);
-            ImGui::SetCursorPos({61.f,19.f});
-            ImGui::TextColored(accent,"%s",status);
-            ImGui::SetCursorPos({15.f,57.f});
-            std::string title=studio_page_name(page);for(char& c:title)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
-            draw->AddText(ImGui::GetFont(),21.f,ImGui::GetCursorScreenPos(),IM_COL32(230,235,245,255),title.c_str());
-            ImGui::Dummy({1.f,24.f});
-            ImGui::SetCursorPos({15.f,84.f});
-            ImGui::PushTextWrapPos(width-15.f);
-            ImGui::TextDisabled("%s",description);
-            ImGui::PopTextWrapPos();
-            ImGui::SetCursorPos({15.f,135.f});
-            ImGui::PushTextWrapPos(width-15.f);
-            ImGui::TextUnformatted(value.c_str());
-            ImGui::PopTextWrapPos();
-            ImGui::SetCursorPos({15.f,height-43.f});
-            if(primary)ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.40f,.31f,.66f,1.f));
-            clicked=ImGui::Button(action,{std::max(1.f,width-30.f),30.f});
-            if(primary)ImGui::PopStyleColor();
+        const auto background=ImGui::ColorConvertFloat4ToU32(active&&hovered?held:hovered?hover:normal);
+        draw->PushClipRect(p,q,true);
+        if(hovered||focused)draw->AddRect({p.x+1,p.y+1},{q.x-1,q.y-1},col,7.f,0,1.8f);
+        draw->AddRectFilled({p.x+1,p.y+8},{p.x+4.f,q.y-8},col,2.f);
+        draw_studio_icon(draw,page,{p.x+15,p.y+14},col,background);
+        const float badge_width=std::min(width-67.f,ImGui::CalcTextSize(status).x+14.f);
+        if(badge_width>0){
+            draw->AddRectFilled({p.x+55,p.y+14},{p.x+55+badge_width,p.y+39},IM_COL32(42,46,62,255),5.f);
+            draw->PushClipRect({p.x+61,p.y+14},{p.x+55+badge_width-3.f,p.y+39},true);
+            draw->AddText({p.x+61,p.y+19},col,status);
+            draw->PopClipRect();
         }
-        ImGui::EndChild();
-        ImGui::PopStyleColor(2);ImGui::PopStyleVar();ImGui::PopID();
+        std::string title=studio_page_name(page);
+        for(char& c:title)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
+        draw->AddText(ImGui::GetFont(),21.f,{p.x+15,p.y+57},IM_COL32(230,235,245,255),title.c_str());
+        const float wrap=std::max(1.f,width-30.f);
+        draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),{p.x+15,p.y+84},
+            ImGui::GetColorU32(ImGuiCol_TextDisabled),description,nullptr,wrap);
+        draw->AddText(ImGui::GetFont(),ImGui::GetFontSize(),{p.x+15,p.y+135},
+            ImGui::GetColorU32(ImGuiCol_Text),value.c_str(),nullptr,wrap);
+        const ImVec2 a{p.x+15,q.y-43.f},b{q.x-15,q.y-13.f};
+        const auto footer=ImGui::ColorConvertFloat4ToU32(hovered?ImVec4(.48f,.37f,.76f,1.f):
+            primary?ImVec4(.40f,.31f,.66f,1.f):ImVec4(.28f,.19f,.45f,1.f));
+        draw->AddRectFilled(a,b,footer,6.f);
+        const auto label_size=ImGui::CalcTextSize(action);
+        draw->PushClipRect(a,b,true);
+        draw->AddText({a.x+std::max(0.f,(b.x-a.x-label_size.x)*.5f),
+            a.y+(b.y-a.y-label_size.y)*.5f},ImGui::GetColorU32(ImGuiCol_Text),action);
+        draw->PopClipRect();
+        draw->PopClipRect();
+        ImGui::PopID();
         return clicked;
     }
     static int studio_hud_count(){
