@@ -49,6 +49,8 @@ The HUD includes previous segment, sum of best segments and best possible time w
 
 **Fly used** and **Teleport used** count mod assistance during the run. Native Race teleports are excluded. Assisted runs do not set new clean split records.
 
+**Dev beta.24:** successful native rescue teleports are also counted. The timer and recording are intended to continue across a rescue, without a new attempt; live game verification is pending.
+
 ## Import and export LiveSplit files
 
 Import `.lss` files through **Import LiveSplit (.lss)**.

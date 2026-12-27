@@ -2,6 +2,14 @@
 
 [← Home](Home.md)
 
+## Session controls (Dev beta.24)
+
+- **Session mods: ON/OFF** on the dashboard pauses or resumes runtime mod features for the current session. It preserves your saved settings.
+- Each dashboard category (Training, Race, Ghosts, Speedrun, HUD) has its own switch. Use **Resume section** on a paused category to restore its previous settings.
+- Pause/resume gameplay features outside an active run, with Fly, Free Camera and active recording/playback stopped. Wait for any pending action or map reload. HUD can be hidden during a run without stopping timing or recording.
+- Loaded Race/B-Hop PAKs and native menu changes may remain active until restart. Turn off Race/B-Hop in the launcher and restart to remove them. Skip game intro is a separate startup preference.
+- Restarting reloads the configured profile. Resume session mods before saving or loading a profile.
+
 ## HUD
 
 Open **HUD** from the dashboard. Enable the overlays you need:
@@ -34,6 +42,8 @@ Mode, characters, cosmetics, teams and player identities are restored where poss
 
 Open **Settings** (Dev beta.18 onward) or **Profiles** (Public beta.17) to create, load or save a named configuration. Profiles store custom hotkeys, overlay positions, Ghost preferences and selections, and Detailed Physics capture preferences.
 
+**Dev beta.24:** the shared header shows **Active profile**, **Save settings** and **Load profile**. Save settings updates the active custom profile; built-in profiles prompt for a new name. In Settings, the pencil button beside the profile selector renames a custom profile. Built-in profiles cannot be renamed.
+
 **Open profiles folder** opens the local folder containing readable JSON configuration files:
 
 ```text
@@ -52,7 +62,7 @@ The default configuration records ghosts; ghost playback and gameplay-assist mod
 
 Enabled by default. To turn it off, open **Settings → Discord Rich Presence → Enable Rich Presence** (Dev beta.18 onward) or **Profiles → Discord Rich Presence → Share live run activity on Discord** (Public beta.17). It shows the map, game mode, player count, current height, peak height, run time and FLYING status through the local Discord client. Previously disabled settings stay off.
 
-**Dev beta.20:** the map name has its own line. Mode, party and run status share the next line; compact Discord cards may hide later statistics.
+**Dev beta.24:** the map name has its own line. The second line groups mode, party, current height, run peak and time: `Normal · Solo | 120m (Peak 150m) | IGT 02:45`. [FLYING] appears while Fly is active; [Training] identifies confirmed Fly or mod teleport use during the run. Compact Discord cards may hide later statistics.
 
 No extra account login is required. Player names are not included.
 

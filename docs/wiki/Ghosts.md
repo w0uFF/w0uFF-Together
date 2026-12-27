@@ -40,6 +40,8 @@ Under **Ghosts → Advanced settings → Recording & appearance** (Public beta.1
 - Star a recording to protect it from automatic cleanup. **Show favorites only** filters the list; it does not change the protected status.
 - **Current SDK only** filters recordings from incompatible game versions.
 
+**Dev beta.24:** a confirmed rescue teleport is intended to keep the current recording continuous when assisted recording is allowed. Live game verification is pending.
+
 The library displays the run's player, map, peak height, time and RACE/WINGS tags when applicable. Assisted recordings are kept by default and labelled Assisted. They are excluded from automatic best selection. Enable **Cancel recording on Fly / manual teleport** (Public beta.17) or **Cancel on Fly / manual teleport** in Record Ghost (Dev beta.23) if you prefer not to record assisted runs.
 
 ## Save only useful recordings
