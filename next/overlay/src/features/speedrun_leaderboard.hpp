@@ -112,6 +112,7 @@ struct board {
 };
 enum class failure { none, offline, timeout, rate_limited, unexpected_http, oversized, malformed, cancelled };
 struct response {failure error=failure::offline;std::string body;};
+inline bool json_equals_string(const nlohmann::json& j,std::string_view expected){return j.is_string()&&j.get_ref<const std::string&>()==expected;}
 inline bool matches_values(const nlohmann::json& j,const variable_set& expected,bool exact){
     if(!j.is_object()||(exact&&j.size()!=expected.size()))return false;
     for(const auto& [k,v]:expected){const auto it=j.find(k);if(it==j.end()||!it->is_string()||it->get_ref<const std::string&>()!=v)return false;}
@@ -132,7 +133,7 @@ inline std::optional<board> parse_board(filter f,std::string_view body) noexcept
         if(excessive_depth||doc.is_discarded())return {};
         const auto& d=doc.at("data");const auto expected=variables(f);
         const auto& cat=categories[static_cast<unsigned>(f.mode)];
-        if(d.at("game")!=game_id||d.at("category")!=cat.id||!d.at("level").is_null()||
+        if(!json_equals_string(d.at("game"),game_id)||!json_equals_string(d.at("category"),cat.id)||!d.at("level").is_null()||
            d.at("timing")!="ingame"||!matches_values(d.at("values"),expected,true))return {};
         board out{f,d.at("weblink").get<std::string>(),{}};
         if(!valid_board_link(out.official_url))return {};
@@ -151,7 +152,7 @@ inline std::optional<board> parse_board(filter f,std::string_view body) noexcept
             const auto& place=item.at("place");if(!place.is_number_unsigned()&&!place.is_number_integer())return {};
             const auto rank=place.get<std::int64_t>();if(rank<1||rank>f.top||rank<previous||(!previous&&rank!=1))return {};
             const auto& r=item.at("run");
-            if(r.at("game")!=game_id||r.at("category")!=cat.id||!r.at("level").is_null()||
+            if(!json_equals_string(r.at("game"),game_id)||!json_equals_string(r.at("category"),cat.id)||!r.at("level").is_null()||
                r.at("status").at("status")!="verified"||!matches_values(r.at("values"),expected,false))return {};
             record row;row.rank=static_cast<unsigned>(rank);row.run_id=r.at("id").get<std::string>();
             if(!valid_id(row.run_id))return {};
