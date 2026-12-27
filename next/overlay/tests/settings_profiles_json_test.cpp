@@ -6,9 +6,11 @@
 
 int main(){
     using namespace wouff;
-    {discord_activity activity{"Original map | Race | 4 players","842 m | Run peak: 910 m",0,2000};
+    {discord_activity activity{"Hell To Heaven","Race \xC2\xB7 4 players | 842m (Peak 910m) | Time left 01:39",0,2000};
      const auto msg=discord_presence_payload(activity,1234,"n1");
      assert(msg["cmd"]=="SET_ACTIVITY"&&msg["args"]["pid"]==1234&&msg["args"]["activity"]["type"]==0&&msg["args"]["activity"]["timestamps"]["end"]==2000);
+     const auto serialized=nlohmann::json::parse(msg.dump());
+     assert(serialized["args"]["activity"]["details"]=="Hell To Heaven"&&serialized["args"]["activity"]["state"]=="Race \xC2\xB7 4 players | 842m (Peak 910m) | Time left 01:39");
      assert(!msg["args"]["activity"].contains("secrets")&&!msg["args"]["activity"].contains("party")&&!msg["args"]["activity"]["timestamps"].contains("start"));
      assert(discord_presence_payload({},1234,"n2")["args"]["activity"].is_null());
      assert(std::string(discord_presence_app_id)=="1586491945708949536");
