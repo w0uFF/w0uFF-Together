@@ -1,0 +1,111 @@
+name: Synchronize Public release metadata
+on:
+  push:
+    branches: [main]
+    paths:
+      - downloads/updates-v1.tsv
+      - .github/workflows/sync-public-release.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: public-release-metadata
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the approved Public build and synchronize release title and notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import re
+          import subprocess
+          
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          
+          def api(path, payload=None):
+              cmd = ["gh", "api", f"repos/{REPO}/{path}"]
+              if payload is not None:
+                  cmd += ["--method", "PATCH", "--input", "-"]
+              result = subprocess.run(cmd, input=json.dumps(payload) if payload is not None else None,
+                                      text=True, capture_output=True, check=True)
+              return json.loads(result.stdout)
+          
+          def manifest(ref):
+              data = api(f"contents/downloads/updates-v1.tsv?ref={ref}")
+              return base64.b64decode(data["content"]).decode("utf-8")
+          
+          def candidate(text):
+              lines = text.splitlines()
+              if not lines or lines[0] != "WOUFF_UPDATES_V1":
+                  raise ValueError("Invalid manifest header")
+              rows = [line.split("\t") for line in lines[1:] if line.strip() and not line.startswith("#")]
+              if not rows or any(len(row) != 5 for row in rows):
+                  raise ValueError("Invalid manifest rows")
+              build, steam, dll, setup, size = rows[-1]
+              if not (re.fullmatch(r"DEV-\d+-\d+", build) and steam.isdigit()
+                      and re.fullmatch(r"[a-f0-9]{64}", dll)
+                      and re.fullmatch(r"[a-f0-9]{64}", setup) and size.isdigit()):
+                  raise ValueError("Invalid Public candidate")
+              matches = [line.split("\t")[-1] for line in lines if line.startswith(f"# WOUFF_PUBLIC_VERSION\t{build}\t")]
+              if len(matches) != 1 or not re.fullmatch(r"\d+\.\d+\.\d+(?:-beta\.\d+)?", matches[0]):
+                  raise ValueError("Missing or invalid Public version")
+              return build, matches[0], steam, dll, setup, int(size)
+          
+          def assets(release):
+              return {a["name"]: (a["id"], a["digest"], a["size"]) for a in release["assets"]}
+          
+          def verify(release, approved):
+              build, version, _, dll, setup, size = approved
+              if release["draft"] or release["tag_name"] != build.lower():
+                  raise ValueError("Release tag mismatch or draft")
+              actual = assets(release)
+              for name, digest, expected_size in [
+                  ("d3d12.dll", dll, None),
+                  (f"WouffTogether-Setup-{version}.exe", setup, size),
+                  (f"WouffTogether-Setup-{build}.exe", setup, size),
+              ]:
+                  _, actual_digest, actual_size = actual[name]
+                  if actual_digest != f"sha256:{digest}" or (expected_size is not None and actual_size != expected_size):
+                      raise ValueError(f"Asset mismatch: {name}")
+          
+          def public_body(body):
+              body = re.sub(r"(?im)^(#{1,6}\s+)DEV TEST BUILD\s*[—–:-]\s*", r"\1", body or "")
+              body = re.sub(r"(?im)^\s*[-*]\s+Public remains[^\n]*\n?", "", body)
+              body = re.sub(r"(?i)\s*Public remains[^.\n]*(?:\.\d+)*[^\n]*?until[^\n]*?\.(?=\s|$)", "", body)
+              body = re.sub(r"(?i)\s*Install this Dev setup manually once; then choose Dev in the launcher\.", "", body)
+              message = "**Public channel:** Available through Check for Update in the launcher. No manual download required for existing installations."
+              return body.rstrip() + "\n" if message in body else body.rstrip() + "\n\n" + message + "\n"
+          
+          def main():
+              public = candidate(manifest("release/public"))
+              legacy = candidate(manifest("main"))
+              if public != legacy:
+                  raise ValueError("Public and main manifest candidates differ; refusing to edit any release")
+              build, version, *_ = public
+              tag = build.lower()
+              release = api(f"releases/tags/{tag}")
+              verify(release, public)
+              before = assets(release)
+              desired = {"name": f"Wouff Together {version}", "body": public_body(release["body"])}
+              if any(release[k] != v for k, v in desired.items()):
+                  # Re-read both pointers before editing. The only write is title and notes.
+                  if candidate(manifest("release/public")) != public or candidate(manifest("main")) != public:
+                      raise ValueError("Public candidate changed during verification")
+                  api(f"releases/{release['id']}", desired)
+              after = api(f"releases/tags/{tag}")
+              verify(after, public)
+              if any(after[k] != v for k, v in desired.items()) or assets(after) != before or after["prerelease"] != release["prerelease"]:
+                  raise ValueError("Release metadata or assets failed post-edit verification")
+              print(f"Verified Public release {version}, tag {tag}; assets and prerelease status unchanged")
+          
+          if __name__ == "__main__":
+              main()
+          PY
