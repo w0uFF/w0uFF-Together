@@ -86,3 +86,6 @@ DEV-36-90	27499314	53c2d150cc08fa5f756e9ffbe7b7d18a04ceb9004010c3848b14fd6c7cd55
 # WOUFF_PUBLIC_VERSION	DEV-36-91	0.9.2-beta.13
 # WOUFF_UPDATE_SUMMARY	DEV-36-91	Easy Mode dashboard with six quick-control tiles. | Advanced Mode retains all tools. | Interface mode is saved; settings are shared.
 DEV-36-91	27499314	7b874880562a68af5f194cc0e69a2903cdbd4ce5a66c436ab8914a72ed1c41c9	6d4312bb02e7f883be265cc6dbfc50ff786de23cd9634c83a8ebcc11f6cdb737	2901506
+# WOUFF_PUBLIC_VERSION	DEV-36-92	0.9.2-beta.14
+# WOUFF_UPDATE_SUMMARY	DEV-36-92	Unified dashboard with quick controls and per-category Advanced settings. | Compact Speedrun HUD and custom Race duration.
+DEV-36-92	27499314	12ac8a98d717b70fc9d592133fb6af2d3249f626d44eba8bbc425242d775c5a3	cd8f394fb4cc331b225fad202238d6814f8cb45a1c26920294873f1aea85873a	2910464
