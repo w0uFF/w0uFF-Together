@@ -79,6 +79,7 @@ jobs:
           def public_body(body):
               body = re.sub(r"(?im)^(#{1,6}\s+)DEV TEST BUILD\s*[—–:-]\s*", r"\1", body or "")
               body = re.sub(r"(?im)^\s*[-*]\s+Public remains[^\n]*\n?", "", body)
+              body = re.sub(r"(?im)^\s*[-*]\s+Dev channel only\.\s*Public promotion requires approval\.\s*\n?", "", body)
               body = re.sub(r"(?i)\s*Public remains[^.\n]*(?:\.\d+)*[^\n]*?until[^\n]*?\.(?=\s|$)", "", body)
               body = re.sub(r"(?i)\s*Install this Dev setup manually once; then choose Dev in the launcher\.", "", body)
               message = "**Public channel:** Available through Check for Update in the launcher. No manual download required for existing installations."
