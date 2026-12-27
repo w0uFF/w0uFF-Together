@@ -2,16 +2,19 @@
 
 For installation, supported game versions, feature guides and approved Public downloads, see the [main README](https://github.com/w0uFF/w0uFF-Together#readme).
 
-**Need help?** [Player Guide (Wiki)](https://github.com/w0uFF/w0uFF-Together/wiki) | [Troubleshooting](https://github.com/w0uFF/w0uFF-Together/wiki/Troubleshooting). Both links are at the top of the mod menu. They request Steam Overlay when available, otherwise your default browser.
+**Need help?** [Player Guide (Wiki)](https://github.com/w0uFF/w0uFF-Together/wiki) | [Troubleshooting](https://github.com/w0uFF/w0uFF-Together/wiki/Troubleshooting). The menu also links directly to Speedrun.com. All three links request Steam Overlay when available, otherwise your default browser.
 
 ## Current candidate
 
 - Speedrun uses Game Time (IGT). The native clock supplies seconds; subseconds are estimated from game world time and cannot run ahead of the native second.
 - LiveSplit imports and exports Game Time (IGT) and Real Time (RTA) separately. If only RTA comparisons are available, the split list shows RTA; the main timer stays IGT. RTA delta requires an observed native start. Old IGT and RTA archives stay untouched.
-- The timer HUD shows confirmed Fly activations and mod teleports. Native Race teleports are not counted. Assisted runs do not set new clean split records.
+- The timer HUD counts confirmed Fly activations, mod teleports and native rescue teleports. Automatic Race teleports are excluded. Assisted runs do not set clean split records. Rescue teleports do not restart the timer or ghosts.
 - At a completed run, the timer shows Game Time (IGT) and Real Time (RTA) separately. RTA uses the observed native start and monotonic wall time; if that start was missed, RTA is unavailable. IGT records remain unchanged.
-- Dashboard shows enabled features. Binary cards use green when enabled and purple when disabled; compact buttons show green ON / gray OFF.
-- Menus use centered, responsive layouts. Training, Race, Settings, Speedrun and Ghosts keep related controls together; HUD cards keep their existing grid. Full map reload is green when selected, purple for the original game reset.
+- Dashboard shows enabled features in green. Disabled dashboard tiles are muted gray; binary settings cards use green when enabled and purple when disabled. Compact buttons show green ON / gray OFF.
+- Menus use the full available width. Related controls are grouped within each card; the HUD keeps its original grid. Full map reload is green when selected and purple for the original game reset.
+- Save settings and Load profile are available in the header. Rename a custom profile with the pencil next to its name.
+- Session mods can be switched off in the main menu or character-selection lobby and switched back on with your previous settings. Individual dashboard sections can be paused too. Hiding HUDs does not stop timers or recordings. Race/B-Hop PAKs require a restart; the launcher and startup preference remain unchanged.
+- Discord shows the map on its own line, then mode, party, current height (run peak), and native game time.
 - Ghost lists with up to 5 matching entries appear inline; larger lists open in Ghost Library. The checkpoint browser and library use a single scroll region.
 - Speedrun controls wrap when needed; Advanced settings appear before the long split list.
 - Open Practice Studio captures mouse clicks, scrolling and raw mouse input; closing the menu restores normal game input. Actual game verification is required.

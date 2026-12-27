@@ -63,6 +63,9 @@ inline bool valid_mod_settings(const mod_settings& s){
     return true;
 }
 inline std::string profile_key(std::string name){for(auto& c:name)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);return name;}
+inline void retarget_profile_reference(std::string& ref,const std::string& old_name,const std::string& new_name){
+    if(profile_key(ref)==profile_key(old_name))ref=new_name;
+}
 inline bool valid_profile_name(const std::string& n){
     if(n.empty()||n.size()>80||n.front()==' '||n.back()==' ')return false;
     for(unsigned char c:n)if(c<32||c==127)return false;
@@ -87,6 +90,18 @@ struct settings_profiles {
         }
         if(entries.size()>=4096)return false;
         entries.push_back({name,s});return true;
+    }
+    // Case-only renames are rejected: Windows treats those paths as the same
+    // file. The target must be an unused, valid non-built-in name.
+    bool rename(const std::string& old_name,const std::string& new_name){
+        const auto old_key=profile_key(old_name),new_key=profile_key(new_name);
+        if(builtin(old_name)||!valid_profile_name(new_name)||builtin(new_name)||old_key==new_key||contains(new_name))return false;
+        for(auto& p:entries)if(profile_key(p.name)==old_key){
+            p.name=new_name;
+            retarget_profile_reference(startup,old_name,new_name);
+            return true;
+        }
+        return false;
     }
     bool remove(const std::string& name){
         if(builtin(name))return false;

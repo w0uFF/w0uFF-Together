@@ -2,6 +2,43 @@
 #include <cassert>
 using namespace wouff;
 int main(){
+    {
+        ghost_session session;
+        ghost_context ctx{3,4,0,"Map","Build",true};
+        ghost_run replay{"Map","Build","Existing",false,{}};
+        for(int ms=0;ms<=3000;ms+=50)replay.poses.push_back({static_cast<uint32_t>(ms),0,0,100.+ms,0});
+        assert(session.import_run(replay));assert(session.arm(ctx,true,"NativeRescue",true));
+        const auto first=session.step(ctx,{0,0,0,100,0},1000,true);
+        assert(first.state==ghost_state::running_record&&first.selected==1);
+        session.step(ctx,{0,0,0,110,0},1050,false);
+        const auto attempt=first.attempt,completion=first.completion;
+        auto hold=session.hold_native_gap(3,0,1700,false,false);
+        assert(hold.state==ghost_state::running_record&&hold.attempt==attempt&&hold.completion==completion&&hold.selected==1&&hold.elapsed_ms==700&&hold.recorded==2);
+        // Same native attempt, delayed confirmed rescue: keep the original
+        // bank and playback origin, mark the next valid pose as a hard cut.
+        hold=session.hold_native_gap(3,0,2000,true,false);
+        assert(hold.attempt==attempt&&hold.selected==1&&hold.elapsed_ms==1000);
+        auto resumed=session.step(ctx,{0,10000,0,500,0},2050,false);
+        assert(resumed.state==ghost_state::running_record&&resumed.attempt==attempt&&resumed.selected==1&&resumed.elapsed_ms==1050);
+        session.stop();auto saved=session.completed();
+        assert(saved&&assisted_ghost_label(saved->label)&&saved->poses.back().cut&&saved->poses.back().elapsed_ms==1050);
+        // Failed/no-op request does not label a clean recording; same gap
+        // does not cause a new automatic attempt or discard the bank.
+        assert(session.arm(ctx,true,"FailedRescue",true));
+        session.step(ctx,{0,0,0,100,0},3000,true);
+        session.step(ctx,{0,0,0,110,0},3050,false);
+        session.hold_native_gap(3,0,3700,false,false);
+        assert(session.step(ctx,{0,0,0,120,0},3750,false).state==ghost_state::running_record);
+        session.stop();saved=session.completed();assert(saved&&!assisted_ghost_label(saved->label)&&saved->poses.back().cut);
+        // A genuine new world is never held as the previous attempt.
+        assert(session.arm(ctx,false,"Playback",true));
+        const auto playing=session.step(ctx,{0,0,0,100,0},4000,true);
+        assert(playing.state==ghost_state::running_play);
+        const auto wrong=session.hold_native_gap(4,0,4500,true,false);
+        assert(wrong.elapsed_ms==playing.elapsed_ms&&wrong.attempt==playing.attempt);
+        session.stop();
+    }
+
     const auto label_near=ghost_label_scale(500.,90.,1920);
     const auto label_far=ghost_label_scale(1000.,90.,1920);
     assert(label_near&&label_far&&*label_far>*label_near);

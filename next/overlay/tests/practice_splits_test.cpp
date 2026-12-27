@@ -7,6 +7,55 @@
 #include <sstream>
 using namespace wouff;
 int main(){
+    {
+        native_run_continuity continuity;run_assist_counter assists;
+        native_practice_timer timer;native_run_wall_timer wall;
+        native_rescue_assist rescue;
+        const int epoch=17,pawn=39,mode=0;
+        assert(!continuity.observe(epoch,mode,0,false,false).hold);
+        timer.observe(true,epoch,false,false,0,0.);wall.observe(epoch,false,false,false,1000);
+        auto go=continuity.observe(epoch,mode,1,true,false);assert(!go.hold);
+        assert(timer.observe(true,epoch,true,false,1,1.));wall.observe(epoch,true,false,false,2000);
+        auto counts=assists.observe(epoch,true,true,0);assert(counts.fly==1&&counts.teleport==0);
+        counts=assists.observe(epoch,true,false,1);assert(counts.fly==1&&counts.teleport==1);
+        timer.observe(true,epoch,true,false,251,251.);
+        auto gap=continuity.observe(epoch,mode,251,false,false);assert(gap.hold&&!gap.clock_reset);
+        counts=assists.observe(epoch,gap.hold,false,0);assert(counts.fly==1&&counts.teleport==1);
+        assert(!timer.observe(true,epoch,gap.hold,false,251,251.1));
+        assert(timer.view().phase==basic_timer_phase::running&&timer.view().elapsed_ms>=251000);
+        assert(wall.observe(epoch,true,false,false,252000)==250000);
+        // Explicit click, authoritative native dispatch, delayed local event.
+        assert(rescue.begin_menu(epoch,pawn,mode,252000));rescue.dispatch(252000);rescue.end_menu();
+        assert(rescue.begin_teleport(epoch,pawn,mode,252010,{0,0,0},{100,100,100}));
+        assert(!rescue.confirm_arrival(epoch,pawn,mode,252011,{0,0,0}));assert(rescue.consume()==0);
+        assert(rescue.confirm_arrival(epoch,pawn,mode,252100,{100,100,100}));assert(rescue.consume()==1);
+        assert(!rescue.confirm_arrival(epoch,pawn,mode,252101,{100,100,100})&&rescue.consume()==0);
+        counts=assists.observe(epoch,true,false,1);
+        assert(counts.fly==1&&counts.teleport==2&&counts.assisted());
+        assert(!continuity.observe(epoch,mode,252,true,false).hold);
+        timer.observe(true,epoch,true,false,252,252.);assert(timer.view().elapsed_ms==252000);
+        // Unrelated movement, a failed request and a native Race teleport must not count.
+        assert(!rescue.begin_teleport(epoch,pawn,mode,253000,{1,2,3},{20,30,40}));
+        assert(rescue.begin_menu(epoch,pawn,mode,253000));rescue.end_menu();
+        assert(!rescue.begin_teleport(epoch,pawn,mode,253100,{1,2,3},{20,30,40}));
+        assert(rescue.begin_menu(epoch,pawn,mode,253200));
+        assert(rescue.begin_teleport(epoch,pawn,mode,253201,{1,2,3},{1,2,3}));
+        rescue.end_menu();assert(!rescue.confirm_arrival(epoch,pawn,mode,253202,{1,2,3}));
+        assert(!rescue.pending(259000)&&rescue.consume()==0);
+        assert(!rescue.begin_menu(epoch,pawn,5,259001));
+        assert(!rescue.begin_teleport(epoch,pawn,5,259002,{1,2,3},{20,30,40}));
+        assert(rescue.consume()==0);
+        // Actual game reset zeroes timer and starts a clean attempt.
+        assert(!continuity.observe(epoch,mode,0,false,false).hold);
+        counts=assists.observe(epoch,false,false,0);assert(!counts.assisted());
+        assert(!continuity.observe(epoch,mode,1,true,false).hold);
+        counts=assists.observe(epoch,true,false,0);assert(!counts.assisted());
+        // Direct clock rollback (without an observed zero), world and mode changes.
+        continuity.observe(epoch,mode,40,true,false);
+        assert(continuity.observe(epoch,mode,1,true,false).clock_reset);
+        assert(!continuity.observe(epoch+1,mode,251,false,false).hold);
+    }
+
     {native_igt_sampler sampler;
      assert(sampler.observe(40,40.)==40000);
      auto sub=sampler.observe(40,40.5);assert(sub&&*sub==40500);
@@ -291,36 +340,38 @@ int main(){
     {assert(discord_choice_default(-1)==1&&discord_choice_default(1)==1&&discord_choice_default(0)==0&&discord_choice_default(99)==0);
      discord_run_tracker tracker;
      discord_run_sample run;run.world=1;run.mode=0;run.players=2;run.map="L_ReturnToHell_P";run.live=false;
-     auto a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal | Duo | Waiting to start"&&a.start==0&&a.end==0);
+     auto a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | Waiting to start"&&a.start==0&&a.end==0);
      run.live=true;run.seconds=12;run.unix_seconds=1000;run.height=910.0;
-     a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal | Duo | 910 m | Run peak: 910 m | IGT: 00:12"&&a.start==988&&a.end==0);
+     a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | 910m (Peak 910m) | IGT 00:12"&&a.start==988&&a.end==0);
      run.height=842;run.seconds=13;run.unix_seconds=1001;
-     a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal | Duo | 842 m | Run peak: 910 m | IGT: 00:13"&&a.start==988);
-     run.flying=true;run.height=1000;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal | Duo | [FLYING] | 1000 m | Run peak: 1000 m | IGT: 00:13");
-     run.flying=false;run.height=900;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state.find("[FLYING]")==std::string::npos&&a.state.starts_with("Normal | Duo | [Training]"));
-     run.resetting=true;run.live=false;a=tracker.observe(run);assert(a.state=="Normal | Duo | Resetting run"&&a.start==0);
-     run.resetting=false;run.live=true;run.height=2;run.seconds=0;run.unix_seconds=1100;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal | Duo | 2 m | Run peak: 2 m | IGT: 00:00"&&a.start==1100);
+     a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | 842m (Peak 910m) | IGT 00:13"&&a.start==988);
+     run.flying=true;run.height=1000;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo \xC2\xB7 [FLYING] | 1000m (Peak 1000m) | IGT 00:13");
+     run.flying=false;run.height=900;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state.find("[FLYING]")==std::string::npos&&a.state.starts_with("Normal \xC2\xB7 Duo \xC2\xB7 [Training]"));
+     run.resetting=true;run.live=false;a=tracker.observe(run);assert(a.state=="Normal \xC2\xB7 Duo | Resetting run"&&a.start==0);
+     run.resetting=false;run.live=true;run.height=2;run.seconds=0;run.unix_seconds=1100;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | 2m (Peak 2m) | IGT 00:00"&&a.start==1100);
+     run.teleported=true;a=tracker.observe(run);assert(a.state.starts_with("Normal \xC2\xB7 Duo \xC2\xB7 [Training]"));
+     run.teleported=false;a=tracker.observe(run);assert(a.state.starts_with("Normal \xC2\xB7 Duo \xC2\xB7 [Training]"));
      run.world=2;run.mode=5;run.players=6;run.map="L_Game02";run.seconds=900;run.unix_seconds=1200;run.height=40;
-     a=tracker.observe(run);assert(a.details=="Hell To Heaven"&&a.state=="Race | 6 players | 40 m | Run peak: 40 m | Time left: 15:00"&&a.end==2100&&a.start==0);
-     run.seconds=899;run.unix_seconds=1201;run.height=10;a=tracker.observe(run);assert(a.end==2100&&a.state=="Race | 6 players | 10 m | Run peak: 40 m | Time left: 14:59");
-     run.height.reset();a=tracker.observe(run);assert(a.state=="Race | 6 players | Height unavailable | Time left: 14:59");
-     run.finished=true;run.live=false;a=tracker.observe(run);assert(a.details=="Hell To Heaven"&&a.state=="Race | 6 players | Run finished"&&a.end==0);
+     a=tracker.observe(run);assert(a.details=="Hell To Heaven"&&a.state=="Race \xC2\xB7 6 players | 40m (Peak 40m) | Time left 15:00"&&a.end==2100&&a.start==0);
+     run.seconds=899;run.unix_seconds=1201;run.height=10;a=tracker.observe(run);assert(a.end==2100&&a.state=="Race \xC2\xB7 6 players | 10m (Peak 40m) | Time left 14:59");
+     run.height.reset();a=tracker.observe(run);assert(a.state=="Race \xC2\xB7 6 players | Height unavailable | Time left 14:59");
+     run.finished=true;run.live=false;a=tracker.observe(run);assert(a.details=="Hell To Heaven"&&a.state=="Race \xC2\xB7 6 players | Run finished"&&a.end==0);
      assert(discord_group_name(0,1)=="Solo"&&discord_group_name(1,3)=="Trio"&&discord_group_name(2,4)=="Squad");
      assert(discord_group_name(5,1)=="1 player"&&discord_group_name(5,4)=="4 players"&&discord_group_name(0,-1).empty());
      assert(discord_mode_name(1)=="Beginner"&&discord_mode_name(2)=="Lava");
-     assert(discord_clock_text(3723,false)=="IGT: 1:02:03"&&discord_clock_text(0,true)=="Time left: 00:00"&&discord_clock_text(-1,false).empty());
+     assert(discord_clock_text(3723,false)=="IGT 1:02:03"&&discord_clock_text(0,true)=="Time left 00:00"&&discord_clock_text(-1,false).empty());
      a=tracker.observe({});assert(a.details=="Main menu"&&a.state.empty()&&a.start==0&&a.end==0);
      discord_run_sample waiting;waiting.world=3;waiting.map="L_Game02";
      for(int mode:{0,1,2})for(int players:{1,2,3,4}){
          waiting.mode=mode;waiting.players=players;
          a=tracker.observe(waiting);
-         assert(a.details=="Hell To Heaven"&&a.state==discord_mode_name(mode)+" | "+discord_group_name(mode,players)+" | Waiting to start");
+         assert(a.details=="Hell To Heaven"&&a.state==discord_mode_name(mode)+" \xC2\xB7 "+discord_group_name(mode,players)+" | Waiting to start");
          assert(a.details.find('|')==std::string::npos&&a.state.find('\n')==std::string::npos&&a.state.size()<=128);
      }
      waiting.mode=5;waiting.players=4;waiting.map="L_ReturnToHell_P";
-     a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="Race | 4 players | Waiting to start");
+     a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="Race \xC2\xB7 4 players | Waiting to start");
      waiting.players=-1;a=tracker.observe(waiting);assert(a.state=="Race | Waiting to start");
-     waiting.flying=true;a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="Race | [FLYING]");
+     waiting.flying=true;a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="Race \xC2\xB7 [FLYING] | Waiting to start");
      waiting.world=4;waiting.map="Workshop";waiting.mode=4;waiting.players=16;waiting.flying=true;waiting.live=true;
      waiting.height=1000000.;waiting.seconds=86400;waiting.unix_seconds=100000;
      a=tracker.observe(waiting);assert(a.details=="Workshop map"&&a.state.size()<=128&&a.state.find('\n')==std::string::npos);

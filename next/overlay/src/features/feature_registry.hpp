@@ -3,6 +3,7 @@
 // w0uFF Together: intentionally independent from Unreal, ImGui and Windows APIs.
 // To add a feature, define its ID + metadata here, implement its UI/game-thread
 // behaviour in its own module, then gate all entry points with enabled(id).
+#include "session_section_policy.hpp"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -56,9 +57,16 @@ namespace wouff
             return registry;
         }
 
-        static bool enabled(feature_id id) noexcept
+        static bool configured(feature_id id) noexcept
         {
             return feature_available(id)&&instance().m_enabled[static_cast<std::size_t>(id)].load(std::memory_order_relaxed);
+        }
+        static bool enabled(feature_id id) noexcept
+        {
+            if(id==feature_id::native_race_unlock)return configured(id)&&session_sections::enabled(session_section::race);
+            if(id==feature_id::fly_mode||id==feature_id::free_camera||id==feature_id::teleport)
+                return configured(id)&&session_sections::enabled(session_section::training);
+            return configured(id);
         }
 
         static void set(feature_id id, bool enabled) noexcept

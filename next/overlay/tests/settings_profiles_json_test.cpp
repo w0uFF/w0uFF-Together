@@ -6,9 +6,11 @@
 
 int main(){
     using namespace wouff;
-    {discord_activity activity{"Original map | Race | 4 players","842 m | Run peak: 910 m",0,2000};
+    {discord_activity activity{"Hell To Heaven","Race \xC2\xB7 4 players | 842m (Peak 910m) | Time left 01:39",0,2000};
      const auto msg=discord_presence_payload(activity,1234,"n1");
      assert(msg["cmd"]=="SET_ACTIVITY"&&msg["args"]["pid"]==1234&&msg["args"]["activity"]["type"]==0&&msg["args"]["activity"]["timestamps"]["end"]==2000);
+     const auto serialized=nlohmann::json::parse(msg.dump());
+     assert(serialized["args"]["activity"]["details"]=="Hell To Heaven"&&serialized["args"]["activity"]["state"]=="Race \xC2\xB7 4 players | 842m (Peak 910m) | Time left 01:39");
      assert(!msg["args"]["activity"].contains("secrets")&&!msg["args"]["activity"].contains("party")&&!msg["args"]["activity"]["timestamps"].contains("start"));
      assert(discord_presence_payload({},1234,"n2")["args"]["activity"].is_null());
      assert(std::string(discord_presence_app_id)=="1586491945708949536");
@@ -144,6 +146,38 @@ int main(){
     assert(store.persist(*before,changed));assert(store.load()==changed);
     assert(read_json_profile_file(store.entry_path("MyCfg2"))==untouched);
     auto next=changed;next.startup="MyCfg2";assert(store.persist(changed,next));assert(store.load()==next);
+    // Rename preserves serialized settings and extension fields, retargets
+    // startup, rejects duplicates, built-ins and case-only Windows paths.
+    settings_profile_store renames(temp/"RenameProfiles");
+    settings_profiles original;
+    assert(original.upsert("Original",s,false));assert(original.upsert("Other",s,false));
+    original.startup="Original";
+    assert(renames.write_entry({"Original",s}));assert(renames.write_entry({"Other",s}));
+    assert(renames.write_startup(original));
+    auto original_json=read_json_profile_file(renames.entry_path("Original"));
+    assert(original_json);(*original_json)["future_field"]="preserved";
+    assert(atomic_profile_json_write(renames.entry_path("Original"),*original_json));
+    auto invalid_rename=original;
+    assert(!invalid_rename.rename("Original","Other"));
+    assert(!invalid_rename.rename("Original","Default"));
+    assert(!invalid_rename.rename("Default","Custom"));
+    assert(!invalid_rename.rename("Original","original"));
+    assert(!invalid_rename.rename("Original"," "));
+    assert(invalid_rename==original);
+    auto renamed=original;assert(renamed.rename("Original","New name"));
+    assert(renamed.startup=="New name"&&*renamed.find("New name")==s&&!renamed.find("Original"));
+    std::string active_name="ORIGINAL",unrelated_name="Other";
+    retarget_profile_reference(active_name,"Original","New name");retarget_profile_reference(unrelated_name,"Original","New name");
+    assert(active_name=="New name"&&unrelated_name=="Other");
+    assert(renames.rename_entry(original,renamed,"Original","New name"));
+    assert(!fs::exists(renames.entry_path("Original"))&&renames.load()->startup=="New name");
+    auto renamed_json=read_json_profile_file(renames.entry_path("New name"));assert(renamed_json);
+    (*original_json)["name"]="New name";assert(*renamed_json==*original_json);
+    assert(!renames.rename_entry(original,renamed,"Original","New name")); // stale source
+    auto live=*renames.load();auto blocked=live;assert(blocked.rename("New name","Blocked"));
+    assert(renames.write_entry({"Blocked",s}));
+    assert(!renames.rename_entry(live,blocked,"New name","Blocked")); // never overwrite
+    assert(renames.load()->startup=="New name"&&renames.load()->find("New name"));
     // Copy an independent profile JSON while the game is closed.
     settings_profile_store foreign(temp/"External");assert(foreign.write_entry({"Imported",s}));
     fs::copy_file(foreign.entry_path("Imported"),store.entry_path("Imported"));

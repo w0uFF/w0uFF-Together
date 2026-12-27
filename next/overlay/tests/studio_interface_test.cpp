@@ -9,6 +9,27 @@ static_assert(!studio_item_fits(100.f,299.f,180.f,20.f));
 static_assert(studio_wide_split_table(600.f,105.f,130.f,4.f));
 static_assert(!studio_wide_split_table(593.f,105.f,130.f,4.f));
 int main(){
+    // Measured example: 260 title, 230 profile buttons, 300 guide buttons,
+    // 8px spacing and 6px cell padding. Header wraps before overlap.
+    assert(make_studio_header_layout(1542,260,230,300,8,6).columns==3);
+    assert(make_studio_header_layout(846,260,230,300,8,6).columns==3);
+    assert(make_studio_header_layout(845,260,230,300,8,6).columns==2);
+    assert(make_studio_header_layout(730,260,230,300,8,6).columns==2);
+    assert(make_studio_header_layout(586,260,230,300,8,6).columns==2);
+    assert(make_studio_header_layout(585,260,230,300,8,6).columns==1);
+    assert(make_studio_header_layout(320,260,230,300,8,6).columns==1);
+    assert(studio_status_height(18.f,36.f)==36.f&&studio_status_height(36.f,18.f)==36.f);
+    static_assert(studio_autosplit_available(true,true));
+    static_assert(!studio_autosplit_available(false,true));
+    static_assert(!studio_autosplit_available(true,false));
+    static_assert(!studio_autosplit_available(false,false));
+    assert(studio_stack_extension(400.f,440.f)==40.f);
+    assert(studio_stack_extension(400.f,475.f)==75.f);
+    assert(studio_stack_extension(400.f,496.f)==96.f);
+    assert(studio_stack_extension(400.f,570.f)==0.f); // reorganize larger differences
+    assert(studio_stack_extension(400.f,590.f)==0.f);
+    assert(studio_stack_extension(400.f,400.f)==0.f);
+    assert(studio_stack_extension(440.f,400.f)==0.f);
     studio_navigation nav;
     assert(nav.page==studio_page::dashboard);
     for(auto page:{studio_page::training,studio_page::race,studio_page::ghosts,studio_page::speedrun,studio_page::hud,studio_page::profiles}){
@@ -22,11 +43,18 @@ int main(){
     assert(studio_input_action_width(388.f,130.f,8.f)==248.f);
     assert(studio_input_action_width(240.f,100.f,8.f)==240.f);
     assert(studio_input_action_width(0.f,50.f,8.f)==1.f);
+    // At every viewport, the grid uses the whole supplied content width.
+    // Compact rows alone are centered, leaving equal on-card margins.
     for(const float width:{40.f,320.f,730.f,1280.f,1542.f,1920.f,2560.f}){
-        const auto region=make_studio_content_region(width);
-        assert(region.width==std::min(width,1280.f));
-        assert(region.offset>=0.f&&region.width+2.f*region.offset==width);
-        assert(make_studio_grid(region.width).columns==make_studio_grid(width).columns);
+        const auto grid=make_studio_grid(width);
+        assert(std::abs(grid.card_width*grid.columns+14.f*(grid.columns-1)-width)<.01f);
+        const auto pair=make_studio_pair(width);
+        assert(std::abs(pair.card_width*pair.columns+14.f*(pair.columns-1)-width)<.01f);
+        const float button=std::min(width,190.f),offset=studio_group_offset(width,button,1);
+        assert(offset>=0.f&&std::abs(2.f*offset+button-width)<.01f);
+        const auto preset=make_studio_preset_grid(width,8.f,80.f);
+        const float group=preset.columns*preset.card_width+(preset.columns-1)*8.f;
+        assert(std::abs(2.f*studio_group_offset(width,preset.card_width,preset.columns,8.f)+group-width)<.01f);
     }
     for(const float width:{40.f,180.f,210.f,320.f,344.f,388.f,730.f,1542.f}){
         const auto presets=make_studio_preset_grid(width,8.f,80.f);

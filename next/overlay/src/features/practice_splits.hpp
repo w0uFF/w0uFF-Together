@@ -849,6 +849,73 @@ public:
 // current native second using the world clock (which pauses with the game).
 // Never accumulate real-world time, and never enter a second that the game
 // has not reported. Subseconds are estimates; native whole seconds are exact.
+// A native rescue pauses attachment/reset flags without necessarily starting
+// a new attempt. Preserve the observed run while the same authoritative
+// clock continues in the same world/mode; reset at an actual clock rollback.
+struct native_run_continuity_result {bool hold=false,clock_reset=false;};
+class native_run_continuity {
+    int epoch_=-1,mode_=-1,seconds_=-1;bool live_=false,finished_=false;
+public:
+    native_run_continuity_result observe(int epoch,int mode,int seconds,bool native_live,bool finished)noexcept{
+        if(epoch<0||mode<0){*this={};return {};}
+        const bool changed_mode=epoch==epoch_&&mode_>=0&&mode!=mode_&&live_;
+        if(epoch!=epoch_||mode!=mode_){*this={};epoch_=epoch;mode_=mode;}
+        if(finished){live_=false;finished_=true;seconds_=seconds;return {};}
+        const bool regression=live_&&seconds>0&&seconds_>0&&(mode==5?seconds>seconds_:seconds<seconds_);
+        const bool new_after_finish=(finished_&&native_live)||changed_mode;
+        if(regression||new_after_finish){
+            live_=native_live;finished_=false;seconds_=seconds;return {false,true};
+        }
+        if(seconds<=0){live_=false;finished_=false;seconds_=seconds;return {};}
+        if(native_live){live_=true;finished_=false;seconds_=seconds;return {};}
+        if(live_){seconds_=seconds;return {true,false};}
+        return {};
+    }
+};
+// Only an explicit local native menu action can authorize a rescue. A game
+// rescue dispatch inside that action may complete asynchronously; unrelated
+// teleports and completed/no-op duplicates cannot increment the counter.
+class native_rescue_assist {
+    int epoch_=-1,pawn_=-1;uint64_t deadline_=0;unsigned confirmed_=0,scope_=0;
+    bool dispatched_=false,awaiting_=false,confirmed_request_=false;
+    split_point before_{},target_{},alternate_{};
+    bool alternate_valid_=false;
+    static constexpr uint64_t window_ms=5000;
+    static bool near(split_point a,split_point b,double tolerance=8.)noexcept{
+        return valid_split_point(a)&&valid_split_point(b)&&std::hypot(a.x-b.x,a.y-b.y,a.z-b.z)<=tolerance;
+    }
+    void expire(uint64_t now)noexcept{
+        if(deadline_&&now>deadline_){scope_=0;dispatched_=false;awaiting_=false;confirmed_request_=false;deadline_=0;}
+    }
+public:
+    void context(int epoch,int pawn,int mode,uint64_t now)noexcept{
+        if(epoch<0||pawn<0||mode<0||mode==5||epoch!=epoch_||pawn!=pawn_){*this={};epoch_=epoch;pawn_=pawn;}
+        expire(now);
+    }
+    bool begin_menu(int epoch,int pawn,int mode,uint64_t now)noexcept{
+        context(epoch,pawn,mode,now);
+        if(epoch<0||pawn<0||mode<0||mode==5)return false;
+        scope_=1;deadline_=now+window_ms;dispatched_=awaiting_=confirmed_request_=false;return true;
+    }
+    void end_menu()noexcept{scope_=0;}
+    void dispatch(uint64_t now)noexcept{expire(now);if(scope_)dispatched_=true;}
+    bool begin_teleport(int epoch,int pawn,int mode,uint64_t now,split_point before,split_point target,std::optional<split_point> alternate={})noexcept{
+        context(epoch,pawn,mode,now);
+        if(mode==5||!deadline_||(!scope_&&!dispatched_)||awaiting_||confirmed_request_||
+            !valid_split_point(before)||!valid_split_point(target))return false;
+        before_=before;target_=target;alternate_valid_=alternate&&valid_split_point(*alternate);
+        if(alternate_valid_)alternate_=*alternate;
+        awaiting_=true;dispatched_=false;return true;
+    }
+    bool confirm_arrival(int epoch,int pawn,int mode,uint64_t now,split_point here)noexcept{
+        context(epoch,pawn,mode,now);
+        if(!awaiting_||near(here,before_,1.)||(!near(here,target_)&&(!alternate_valid_||!near(here,alternate_))))return false;
+        awaiting_=false;confirmed_request_=true;if(confirmed_<999999)++confirmed_;return true;
+    }
+    bool pending(uint64_t now)noexcept{expire(now);return awaiting_||dispatched_;}
+    unsigned consume()noexcept{const auto n=confirmed_;confirmed_=0;return n;}
+};
+
 struct run_assist_counts {unsigned fly=0,teleport=0;bool assisted()const noexcept{return fly||teleport;}};
 class run_assist_counter{
     int world_=-1;bool live_=false,fly_=false,finished_=false;

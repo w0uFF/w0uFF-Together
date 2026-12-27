@@ -1,6 +1,8 @@
 #include "gui.hpp"
 #include "gui/native_full_reset.hpp"
 #include "features/feature_registry.hpp"
+#include "features/session_master_policy.hpp"
+#include "features/session_section_policy.hpp"
 #include "features/studio_interface.hpp"
 #include "features/chain_probe.hpp"
 #include "features/practice_checkpoints.hpp"
@@ -21,6 +23,8 @@
 #include "features/ghost_trash_policy.hpp"
 #include <chrono>
 #include <limits>
+#include <initializer_list>
+#include <type_traits>
 #include "features/frame_metrics.hpp"
 #include "features/input_overlay_sample.hpp"
 #include "features/hud_snapshot_mailbox.hpp"
@@ -99,8 +103,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-36-101";
-    static constexpr char wouff_display_build[]="0.9.2-beta.23";
+    static constexpr char wouff_build_id[]="DEV-36-102";
+    static constexpr char wouff_display_build[]="0.9.2-beta.24";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -296,6 +300,7 @@ namespace big
     static wouff::native_practice_timer g_basic_timer;
     static wouff::native_run_wall_timer g_real_timer;
     static wouff::run_assist_counter g_run_assist_counter;
+    static wouff::native_run_continuity g_native_run_continuity;
     static std::atomic_bool g_speedrun_splits_enabled{false};
     static std::atomic_bool g_speedrun_autosplit_enabled{true};
     static bool g_split_auto_save=true; // render-owned preference
@@ -325,6 +330,7 @@ namespace big
     constexpr int kMaxCheckpointPreviews=512;
     static std::atomic_uint64_t g_checkpoint_scan_requested{0};
     static std::atomic_uint64_t g_rescue_preview_request{0}; // world index and actor index, not UE pointers
+    static bool g_tp_last_moved=false; // game-thread-only result of the most recent mod teleport
     static std::atomic_int g_rescue_preview_status{0}; // idle/queued/arrived/blocked/stale/no floor/no room/native failed
     struct discord_presence_snapshot {
         char details[129]{},state[129]{};
@@ -333,6 +339,14 @@ namespace big
         bool main_menu=false;
     };
     static wouff::discord_presence_client g_discord_presence;
+    using section_id=wouff::session_section;
+    static bool section_on(section_id section) noexcept{return wouff::session_sections::enabled(section);}
+    static std::atomic_int g_section_request{0}; // +/- (section + 1), game-thread approved except HUD
+    static std::atomic_int g_section_rejected{0};
+    static std::atomic_int g_master_mode{0}; // 0 active, 1 suspend requested, 2 suspended, 3 resume requested
+    static std::atomic_int g_master_block{static_cast<int>(wouff::session_master_block::unavailable)};
+    static wouff::session_master_flags g_master_saved; // game thread only; no profile or config writes
+    static bool master_runtime_suspended() noexcept{return g_master_mode.load(std::memory_order_acquire)>=2;}
     static std::atomic_int g_discord_choice{1}; // enabled by default; explicit Off is retained
 	struct game_snapshot_t
 	{
@@ -566,7 +580,7 @@ namespace big
     static wouff::mod_settings capture_mod_settings(){
         static_assert(wouff::features.size()==6,"Profile feature schema must be versioned");
         wouff::mod_settings s;
-        for(const auto& f:wouff::features)if(wouff::feature_registry::enabled(f.id))
+        for(const auto& f:wouff::features)if(wouff::feature_registry::configured(f.id))
             s.feature_mask|=1u<<static_cast<unsigned>(f.id);
         s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
         s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();s.splits_auto=g_speedrun_autosplit_enabled.load();s.splits_source=g_split_source;s.splits_auto_save=g_split_auto_save;
@@ -658,6 +672,11 @@ namespace big
         }catch(...){g_mod_profiles_writable=false;g_mod_profile_status="Could not load profiles; defaults retained.";}
     }
     // Place a following button beside the preceding one only if its full label fits.
+    static void studio_center_group(float width,int count=1){
+        const float gap=ImGui::GetStyle().ItemSpacing.x;
+        const float offset=wouff::studio_group_offset(ImGui::GetContentRegionAvail().x,width,count,gap);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX()+offset);
+    }
     static void studio_next_item(float item_width){
         const auto& style=ImGui::GetStyle();
         const float right=ImGui::GetCursorScreenPos().x+ImGui::GetContentRegionAvail().x;
@@ -668,6 +687,48 @@ namespace big
     }
     static void studio_next_checkbox(const char* label){
         studio_next_item(ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize(label,nullptr,true).x);
+    }
+    static bool save_mod_profile(const std::string& target){
+        auto next=g_mod_profiles;
+        if(next.builtin(target)||!next.find(target)||!next.upsert(target,capture_mod_settings(),true)){
+            g_mod_profile_status="Could not update the selected profile.";return false;
+        }
+        if(!persist_mod_profiles(next))return false;
+        g_mod_profile_applied=target;g_mod_profile_status="Saved: "+target+".";return true;
+    }
+    static bool create_mod_profile(const std::string& name){
+        auto next=g_mod_profiles;
+        if(!next.upsert(name,capture_mod_settings(),false)){
+            g_mod_profile_status="Choose a unique, valid profile name.";return false;
+        }
+        if(!persist_mod_profiles(next))return false;
+        g_mod_profile_applied=name;g_mod_profile_selected=name;
+        g_mod_profile_status="Saved new profile: "+name+".";return true;
+    }
+    static bool load_mod_profile(const std::string& target){
+        if(!g_mod_profiles.contains(target)||!apply_mod_settings(g_mod_profiles.choose(target))){
+            g_mod_profile_status="Profile unavailable; current settings retained.";return false;
+        }
+        g_mod_profile_applied=target;g_mod_profile_selected=target;
+        g_mod_profile_status="Loaded: "+target+".";return true;
+    }
+    static bool rename_mod_profile(const std::string& old_name,const std::string& new_name){
+        auto next=g_mod_profiles;
+        if(!g_mod_profiles_writable){g_mod_profile_status="Saving unavailable. Files preserved.";return false;}
+        if(next.builtin(old_name)){g_mod_profile_status="Built-in profiles cannot be renamed.";return false;}
+        if(!wouff::valid_profile_name(new_name)){g_mod_profile_status="Enter a valid profile name without surrounding spaces.";return false;}
+        if(wouff::profile_key(old_name)==wouff::profile_key(new_name)){
+            g_mod_profile_status=old_name==new_name?"Enter a different name.":"Case-only renames are not supported.";return false;
+        }
+        if(next.contains(new_name)){g_mod_profile_status="That profile name is already in use.";return false;}
+        if(!next.rename(old_name,new_name)){g_mod_profile_status="The selected profile is unavailable.";return false;}
+        if(!mod_profile_store().rename_entry(g_mod_profiles,next,old_name,new_name)){
+            g_mod_profile_status="Could not rename profile. Original settings are preserved; restart before retrying.";return false;
+        }
+        g_mod_profiles=next;
+        wouff::retarget_profile_reference(g_mod_profile_applied,old_name,new_name);
+        wouff::retarget_profile_reference(g_mod_profile_selected,old_name,new_name);
+        g_mod_profile_status="Renamed: "+new_name+".";return true;
     }
     static void draw_mod_profiles(){
         ensure_mod_profiles_loaded();
@@ -683,7 +744,10 @@ namespace big
             return wouff::studio_input_action_width(available,action_width,style.ItemSpacing.x);
         };
         ImGui::TextUnformatted("Selected profile");
-        ImGui::SetNextItemWidth(field_width("Load"));
+        const auto& style=ImGui::GetStyle();
+        const float pencil_width=ImGui::GetFrameHeight();
+        const float load_width=ImGui::CalcTextSize("Load").x+2.f*style.FramePadding.x;
+        ImGui::SetNextItemWidth(wouff::studio_input_action_width(ImGui::GetContentRegionAvail().x,pencil_width+load_width+style.ItemSpacing.x,style.ItemSpacing.x));
         if(ImGui::BeginCombo("##profile",g_mod_profile_selected.c_str())){
             const auto add=[](const char* name){
                 if(ImGui::Selectable(name,g_mod_profile_selected==name)){
@@ -696,12 +760,39 @@ namespace big
             ImGui::EndCombo();
         }
         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",g_mod_profile_selected.c_str());
+        static std::string rename_target,rename_name,rename_error;
+        const bool can_rename=g_mod_profiles_writable&&!g_mod_profiles.builtin(g_mod_profile_selected)&&g_mod_profiles.find(g_mod_profile_selected);
+        studio_next_item(pencil_width);
+        if(!can_rename)ImGui::BeginDisabled();
+        const bool rename_clicked=ImGui::Button("##rename_profile",{pencil_width,pencil_width});
+        const auto p=ImGui::GetItemRectMin();
+        const float u=pencil_width/20.f;
+        auto* draw=ImGui::GetWindowDrawList();
+        const auto color=ImGui::GetColorU32(can_rename?ImGuiCol_Text:ImGuiCol_TextDisabled);
+        draw->AddLine({p.x+6*u,p.y+14*u},{p.x+14*u,p.y+6*u},color,2.4f*u);
+        draw->AddTriangleFilled({p.x+4*u,p.y+16*u},{p.x+5*u,p.y+11*u},{p.x+9*u,p.y+15*u},color);
+        draw->AddLine({p.x+13*u,p.y+5*u},{p.x+15*u,p.y+7*u},color,2.f*u);
+        if(!can_rename)ImGui::EndDisabled();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
+            ImGui::SetTooltip("%s",can_rename?"Rename profile":"Built-in profiles are read-only, or saving is unavailable.");
+        }
+        if(rename_clicked&&can_rename){
+            rename_target=g_mod_profile_selected;rename_name=rename_target;rename_error.clear();ImGui::OpenPopup("Rename profile");
+        }
         studio_next_button("Load");
         if(ImGui::Button("Load")){
-            if(apply_mod_settings(g_mod_profiles.choose(g_mod_profile_selected))){
-                g_mod_profile_applied=g_mod_profile_selected;
-                g_mod_profile_status="Loaded: "+g_mod_profile_selected+".";
-            }else g_mod_profile_status="Profile unavailable; current settings retained.";
+            load_mod_profile(g_mod_profile_selected);
+        }
+        if(ImGui::BeginPopupModal("Rename profile",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Rename %s",rename_target.c_str());
+            ImGui::InputTextWithHint("##rename_name","New name",&rename_name);
+            if(ImGui::Button("Rename")){
+                if(rename_mod_profile(rename_target,rename_name)){rename_target.clear();rename_error.clear();ImGui::CloseCurrentPopup();}
+                else rename_error=g_mod_profile_status;
+            }
+            studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            if(!rename_error.empty())ImGui::TextWrapped("%s",rename_error.c_str());
+            ImGui::EndPopup();
         }
         if(ImGui::Button("Set as startup")){
             if(g_mod_profiles.startup==g_mod_profile_selected)g_mod_profile_status="Already set as startup profile.";
@@ -711,26 +802,17 @@ namespace big
             }
         }
         if(!g_mod_profiles.builtin(g_mod_profile_selected)){
-            const auto save_to_profile=[&](const std::string& target){
-                auto next=g_mod_profiles;
-                if(next.builtin(target)||!next.find(target)||!next.upsert(target,capture_mod_settings(),true))
-                    g_mod_profile_status="Could not update the selected profile.";
-                else if(persist_mod_profiles(next)){
-                    g_mod_profile_applied=target;
-                    g_mod_profile_status="Saved: "+target+".";
-                }
-            };
             static std::string overwrite_target;
             const char* save_label=g_mod_profile_selected==g_mod_profile_applied?"Save changes###save_selected_profile":"Save to selected###save_selected_profile";
             studio_next_button(save_label);
             if(ImGui::Button(save_label)){
-                if(g_mod_profile_selected==g_mod_profile_applied)save_to_profile(g_mod_profile_selected);
+                if(g_mod_profile_selected==g_mod_profile_applied)save_mod_profile(g_mod_profile_selected);
                 else{overwrite_target=g_mod_profile_selected;ImGui::OpenPopup("Overwrite selected profile?");}
             }
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Save current mod settings to the selected profile, replacing its previous settings.");
             if(ImGui::BeginPopupModal("Overwrite selected profile?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
                 ImGui::TextWrapped("Replace the saved settings in %s with your current settings? Loaded profile: %s.",overwrite_target.c_str(),g_mod_profile_applied.c_str());
-                if(ImGui::Button("Overwrite profile")){save_to_profile(overwrite_target);overwrite_target.clear();ImGui::CloseCurrentPopup();}
+                if(ImGui::Button("Overwrite profile")){save_mod_profile(overwrite_target);overwrite_target.clear();ImGui::CloseCurrentPopup();}
                 studio_next_button("Cancel");if(ImGui::Button("Cancel")){overwrite_target.clear();ImGui::CloseCurrentPopup();}ImGui::EndPopup();
             }
             studio_next_button("Delete profile");
@@ -766,14 +848,7 @@ namespace big
         ImGui::InputTextWithHint("##new_profile_name","Profile name",&new_name);
         studio_next_button("Save new profile");
         if(ImGui::Button("Save new profile")){
-            auto next=g_mod_profiles;
-            if(next.upsert(new_name,capture_mod_settings(),false)){
-                if(persist_mod_profiles(next)){
-                    g_mod_profile_selected=new_name;g_mod_profile_applied=new_name;
-                    g_mod_profile_status="Saved new profile: "+new_name+".";
-                    new_name.clear();
-                }
-            }else g_mod_profile_status="Choose a unique, valid profile name.";
+            if(create_mod_profile(new_name))new_name.clear();
         }
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Create a profile from the current mod settings.");
         if(ImGui::Button("Open profiles folder")){
@@ -975,17 +1050,21 @@ namespace big
 
 	static void SetPlayerPosition(SDK::ABP_Character_C* Pawn, SDK::FVector& new_position)
 	{
+        g_tp_last_moved=false;
         SDK::FHitResult sweep_hit{};
         if (!Pawn || !Pawn->Capsule || !Pawn->Sphere) { g_tp_runtime_status.store(3); return; }
         // The current Blueprint moves Capsule to NewLocation and Sphere to NewLocation - (0,0,65).
         // Its return flag is hard-coded false; confirm actual capsule position instead.
+        const auto before=Pawn->Capsule->K2_GetComponentLocation();
         const SDK::FRotator current_rotation = Pawn->Capsule->K2_GetComponentRotation();
         Pawn->SetCharacterVelocity(SDK::FVector{0,0,0},true,true);
         Pawn->SetActorLocationAndRotation_UpdateTarget_(new_position, current_rotation, false, true, &sweep_hit);
         Pawn->SetCharacterVelocity(SDK::FVector{0,0,0},true,true);
         const auto actual=Pawn->Capsule->K2_GetComponentLocation();
         const auto dx=actual.X-new_position.X,dy=actual.Y-new_position.Y,dz=actual.Z-new_position.Z;
-        g_tp_runtime_status.store(dx*dx+dy*dy+dz*dz<=100.0?1:4);
+        const bool reached=dx*dx+dy*dy+dz*dz<=100.0;
+        g_tp_last_moved=reached&&std::hypot(actual.X-before.X,actual.Y-before.Y,actual.Z-before.Z)>1.;
+        g_tp_runtime_status.store(reached?1:4);
 	}
 
 	static void SetPlayerPosition(SDK::ABP_Character_C* Pawn, SDK::FVector3f& new_position)
@@ -1925,7 +2004,7 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
             g_race_training_local.store(access.training_solo);
             const auto update=countdown.observe(world->Index,game->Index,g_snap.race_countdown_game_authority,
                 static_cast<int>(game->Selected_Game_Mode)==5,access.permitted,game->CharactersAreAttached,
-                game->IsRaceScoreFinalised,game->InitialCountdown,game->Timer,g_requested_race_seconds.load(),access.training_solo,game->GameBegun);
+                game->IsRaceScoreFinalised,game->InitialCountdown,game->Timer,section_on(section_id::race)?g_requested_race_seconds.load():0,access.training_solo,game->GameBegun);
             if(update.set_initial)game->InitialCountdown=update.initial;
             if(update.set_remaining){game->SetTimer(update.remaining);g_race_remaining_seconds.store(game->Timer);}
             if(update.set_initial||update.set_remaining)g_current_race_seconds.store(update.initial);
@@ -2006,7 +2085,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // Observe the actual native run, even if the Practice Timer and Coordinates
     // overlays are hidden. The Discord worker never dereferences game objects.
     static void snapshot_discord_presence(SDK::UWorld* world,SDK::AGS_Game_C* game,
-            SDK::ABP_Character_C* pawn,int attempt_identity,bool manual_teleport){
+            SDK::ABP_Character_C* pawn,int attempt_identity,bool manual_teleport,bool preserve_run=false){
         static wouff::discord_run_tracker tracker;
         static int map_epoch=-1;
         static std::string map;
@@ -2024,10 +2103,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             sample.players=g_snap.active_player_states>0?g_snap.active_player_states:
                 g_snap.gi_players_in_session>0?g_snap.gi_players_in_session:(g_snap.standalone_verified&&pawn?1:-1);
             sample.seconds=game->Timer;
-            sample.resetting=game->IsResetting;
+            sample.resetting=game->IsResetting&&!preserve_run;
             sample.finished=sample.mode==5?game->IsRaceScoreFinalised:(game->bHasPassedEndCinematic||game->EndCinematicAlreadyLaunched);
-            sample.live=!sample.resetting&&!sample.finished&&game->CharactersAreAttached&&
-                (sample.mode==5?sample.seconds>0:(game->GameBegun&&sample.seconds>=0));
+            sample.live=!sample.finished&&(preserve_run||(!sample.resetting&&game->CharactersAreAttached&&
+                (sample.mode==5?sample.seconds>0:(game->GameBegun&&sample.seconds>=0))));
             if(pawn&&pawn->IsLocallyControlled()){
                 sample.flying=pawn->FlyMode;sample.teleported=manual_teleport;
                 if(g_snap.player_height_valid)sample.height=g_snap.player_height_m;
@@ -2436,7 +2515,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;g_native_ghost_material=nullptr;g_native_ghost_asset=nullptr;g_mantle_tracks.fill({});
         }
         if(!world)return;
-        const bool requested=g_ghost_native_mesh.load();
+        const bool requested=section_on(section_id::ghosts)&&g_ghost_native_mesh.load();
         // SoloPlay may use a local authority world without setting either
         // Steam host metadata or SpawnWithoutLobby. This is purely visual;
         // never change the independent Race/teleport authority gates.
@@ -2636,9 +2715,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // The game-thread snapshot owns all UObject reads and projection calls.
     static wouff::native_attempt_identity g_native_attempt_identity;
     static void snapshot_practice_ghosts(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* pawn,
-                                         SDK::APlayerController* controller,bool manual_teleport,int attempt_identity) {
+                                         SDK::APlayerController* controller,bool manual_teleport,int attempt_identity,bool preserve_run=false,bool native_rescue_pending=false) {
         try {
-            const int command=g_ghost_command.exchange(0);
+            const int queued=g_ghost_command.exchange(0);
+            const int command=!section_on(section_id::ghosts)&&(queued==1||queued==2)?0:queued;
             g_snap.ghost_eligible=false;
             g_snap.ghost_map[0]='\0';
             g_snap.ghost_floor_valid=false;g_snap.ghost_race=game&&static_cast<int>(game->Selected_Game_Mode)==5;
@@ -2647,11 +2727,11 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const auto prior=g_snap.ghost_status.state;
             const bool active=prior==G::armed_record||prior==G::armed_play||prior==G::running_record||prior==G::running_play;
             const bool finished=game&&static_cast<int>(game->Selected_Game_Mode)==5&&game->IsRaceScoreFinalised;
-            const bool live=world&&game&&wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished,game->IsResetting);
+            const bool live=world&&game&&(preserve_run||wouff::practice_native_running(static_cast<int>(game->Selected_Game_Mode),game->GameBegun,game->CharactersAreAttached,game->Timer,finished,game->IsResetting));
             g_ghost_native_live.store(live);
             static bool automatic_pending=false;
             const bool profile_ready=!g_ghost_profile_restage.load();
-            const bool automatic_record=profile_ready&&g_ghost_auto_record_enabled.load(),automatic_play=profile_ready&&g_ghost_auto_play_enabled.load();
+            const bool automatic_record=section_on(section_id::ghosts)&&profile_ready&&g_ghost_auto_record_enabled.load(),automatic_play=section_on(section_id::ghosts)&&profile_ready&&g_ghost_auto_play_enabled.load();
             const int automatic_command=wouff::automatic_ghost_command(automatic_record,automatic_play);
             const bool automatic_enabled=automatic_command!=0;
             if(automatic_pending&&!live&&automatic_enabled&&g_ghost_prearm.pending()!=automatic_command)
@@ -2669,6 +2749,13 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
             if(!command&&!active&&!g_ghost_prearm.pending()&&!(g_gui&&g_gui->is_open()))return;
+            const bool waiting_for_rescue=(preserve_run||native_rescue_pending)&&active;
+            if(waiting_for_rescue){
+                g_snap.ghost_status=g_ghost_session.hold_native_gap(attempt_identity,game?static_cast<int>(game->Selected_Game_Mode):-1,
+                    ::GetTickCount64(),manual_teleport,g_ghost_cancel_on_assist.load());
+                if(g_snap.ghost_status.state==G::cancelled){g_ghost_prearm.cancel();automatic_pending=false;g_ghost_auto.suppress();g_ghost_pending.store(0);return;}
+                if(!pawn||!controller)return;
+            }
             wouff::ghost_context ctx;
             wouff::ghost_pose pose;
             if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()){
@@ -2735,7 +2822,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             // A normal run boundary must save the valid prefix before a new context
             // is sampled. Explicit Cancel/teleport/Fly and invalid pose gaps remain cancellations.
-            if(active&&(finished||!live||!ctx.allowed||g_ghost_session.context_changed(ctx))){
+            if(active&&!waiting_for_rescue&&(finished||!live||!ctx.allowed||g_ghost_session.context_changed(ctx))){
                 g_ghost_session.stop();g_snap.ghost_status=g_ghost_session.status();
                 // Finalize before offering the next attempt. A fast same-map
                 // reload can expose only one waiting snapshot before GO.
@@ -2746,7 +2833,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 return;
             }
             const auto now=::GetTickCount64();
-            const int begin=g_ghost_prearm.observe(live,ctx.allowed,now);
+            const int begin=waiting_for_rescue?0:g_ghost_prearm.observe(live,ctx.allowed,now);
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
             if(begin){
                 const bool from_automatic=automatic_pending;automatic_pending=false;
@@ -2763,7 +2850,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 g_ghost_session.arm(ctx,intent.record,label,intent.play);
             }
             if(!ctx.allowed||!live){g_snap.ghost_status=g_ghost_session.status();return;}
-            g_snap.ghost_status=g_ghost_session.step(ctx,pose,now,begin!=0,false,wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
+            if(!waiting_for_rescue)g_snap.ghost_status=g_ghost_session.step(ctx,pose,now,begin!=0,false,wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
             const double map_floor=g_snap.ghost_floor_cm;
             const bool height_valid=g_snap.ghost_floor_valid;
             const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
@@ -2859,12 +2946,12 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // Speedrun observes the native game timer and world time; it never
     // writes the GameState clock, Race score, player data or input.
     static void snapshot_practice_timer(SDK::UWorld* world,SDK::AGS_Game_C* game,
-            SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity,int attempt_identity,unsigned manual_tp_count=0){
+            SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity,int attempt_identity,unsigned manual_tp_count=0,bool preserve_run=false,bool native_rescue_pending=false,bool clock_reset=false){
         try{
             const int action=g_speedrun_action.exchange(0);
             g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;
-            const bool enabled=g_speedrun_enabled.load();
-            const bool splits=g_speedrun_splits_enabled.load();
+            const bool enabled=section_on(section_id::speedrun)&&g_speedrun_enabled.load();
+            const bool splits=section_on(section_id::speedrun)&&g_speedrun_splits_enabled.load();
             const bool autosplit=g_speedrun_autosplit_enabled.load();
             const bool menu_open=g_gui&&g_gui->is_open();
             // GameState exists before a pawn is possessed; observe the waiting
@@ -2874,30 +2961,32 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const bool race=mode==5;
             const int native_s=has_game&&!race?game->Timer:-1;
             const int countdown_s=has_game&&race?game->Timer:-1;
-            const bool resetting=has_game&&game->IsResetting;
+            const bool resetting=has_game&&game->IsResetting&&!preserve_run;
             const auto prior_timer=g_basic_timer.view();
             const bool finished=has_game&&!resetting&&(race?
                 (game->IsRaceScoreFinalised||(countdown_s==0&&game->CharactersAreAttached&&
                     (prior_timer.phase==wouff::basic_timer_phase::running||prior_timer.completed))):
                 (game->bHasPassedEndCinematic||game->EndCinematicAlreadyLaunched));
-            const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished,resetting);
+            const bool raw_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished,resetting);
+            const bool native_running=has_game&&(raw_running||preserve_run);
             g_snap.split_native_running=native_running&&!finished;
             g_snap.timer_hud_run_active=native_running&&!finished;
+            if(clock_reset)g_run_assist_counter={};
             g_snap.run_assists=g_run_assist_counter.observe(attempt_identity,g_snap.timer_hud_run_active,
                 pawn&&pawn->IsLocallyControlled()?std::optional<bool>{pawn->FlyMode}:std::nullopt,manual_tp_count,finished);
             const auto now=::GetTickCount64();
             // The normal native start is begun + attached, even while Timer is
             // still zero. Race starts when its positive countdown is live.
-            const bool real_begun=has_game&&!resetting&&game->CharactersAreAttached&&
-                (race?countdown_s>0:game->GameBegun);
-            const auto real_elapsed=g_real_timer.observe(has_game?attempt_identity:-1,real_begun,finished,resetting,now);
+            const bool real_begun=has_game&&(preserve_run||(!resetting&&game->CharactersAreAttached&&
+                (race?countdown_s>0:game->GameBegun)));
+            const auto real_elapsed=g_real_timer.observe(has_game?attempt_identity:-1,real_begun,finished,resetting||clock_reset,now);
             // 1 is the existing Page Up start/split (or stopwatch toggle),
             // 4 explicit Stop, 5 explicit Start, 6 explicit Split.
             const bool split_action=splits&&(action==6||(action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running));
             const double world_seconds=enabled&&has_game?SDK::UGameplayStatics::GetTimeSeconds(world):0.;
             const int race_initial=has_game&&race?game->InitialCountdown:-1;
             const bool started=g_basic_timer.observe(enabled,has_game?attempt_identity:-1,native_running,
-                finished,native_s,world_seconds,split_action?0:action,countdown_s,resetting,race_initial);
+                finished,native_s,world_seconds,split_action?0:action,countdown_s,resetting||clock_reset,race_initial);
             if(finished&&prior_timer.phase==wouff::basic_timer_phase::running&&
                 g_basic_timer.view().phase==wouff::basic_timer_phase::stopped&&action!=2&&action!=3&&action!=4)
                 g_basic_timer.finish_at(g_basic_timer.view().elapsed_ms,real_elapsed);
@@ -2927,7 +3016,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(ctx.allowed&&native_running)ensure_automatic_split_plan(ctx.map);
             if(action==3||action==2){pending_start=false;g_practice_timer.reset();return;}
             if(action==4){pending_start=false;g_practice_timer.cancel();return;}
-            if(g_snap.run_assists.assisted()){pending_start=false;g_practice_timer.cancel();return;}
+            if(g_snap.run_assists.assisted()||clock_reset){pending_start=false;g_practice_timer.cancel();return;}
+            // Do not advance gates across a temporary rescue detachment or
+            // unconfirmed explicit request. Failed/no-op requests are not assists.
+            if(preserve_run||native_rescue_pending)return;
             if(started&&!discontinuity){g_practice_timer.reset();pending_start=true;}
             if(discontinuity||!native_running||finished)pending_start=false;
             if(pending_start&&ctx.allowed){
@@ -2962,6 +3054,98 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         }catch(...){g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;}
     }
 
+    static wouff::session_master_flags capture_master_flags(){
+        wouff::session_master_flags s{};
+        for(const auto& f:wouff::features)if(wouff::feature_registry::configured(f.id))s.features|=1u<<static_cast<unsigned>(f.id);
+        s.input=g_input_overlay_requested.load();s.minimap=g_race_height_enabled.load();
+        s.timer=g_speedrun_enabled.load();s.splits=g_speedrun_splits_enabled.load();
+        s.record=g_ghost_auto_record_enabled.load();s.play=g_ghost_auto_play_enabled.load();
+        s.ghost_mesh=g_ghost_native_mesh.load();s.ghost_height=g_ghost_height_hud.load();s.ghost_cards=g_ghost_race_cards.load();
+        s.calibration=g_character_calibration_enabled.load();s.race_seconds=g_requested_race_seconds.load();
+        s.reset=native_full_reset::behavior();s.discord=g_discord_choice.load();return s;
+    }
+    static void apply_master_flags(const wouff::session_master_flags& s){
+        // Only runtime gates; never touch hotkeys, named profiles, startup preference or saved options.
+        g_wouff_fly_mode_state.store(false);
+        for(const auto& f:wouff::features)wouff::feature_registry::set(f.id,(s.features&(1u<<static_cast<unsigned>(f.id)))!=0);
+        g_input_overlay_requested.store(s.input);g_race_height_enabled.store(s.minimap);
+        g_speedrun_enabled.store(s.timer);g_speedrun_splits_enabled.store(s.splits);
+        g_ghost_auto_record_enabled.store(s.record);g_ghost_auto_play_enabled.store(s.play);
+        g_ghost_native_mesh.store(s.ghost_mesh);g_ghost_height_hud.store(s.ghost_height);g_ghost_race_cards.store(s.ghost_cards);
+        g_character_calibration_enabled.store(s.calibration);g_requested_race_seconds.store(s.race_seconds);
+        native_full_reset::set_behavior(s.reset);g_discord_choice.store(s.discord);
+        g_input_wheel_up_until.store(0);g_input_wheel_down_until.store(0);g_mouse_raw_x.store(0);g_mouse_raw_y.store(0);g_mouse_raw_last.store(0);
+    }
+    static bool master_camera_active(SDK::APlayerController* pc) noexcept{
+        __try{
+            if(!pc)return false;
+            if(pc->IsA(SDK::ADebugCameraController::StaticClass()))return true;
+            auto* manager=pc->CheatManager;
+            // A cached debug controller can remain after exit. Only its active Player blocks.
+            return manager&&manager->DebugCameraControllerRef&&manager->DebugCameraControllerRef->Player!=nullptr;
+        }__except(EXCEPTION_EXECUTE_HANDLER){return true;} // uncertain: refuse, never disturb the run snapshot
+    }
+    static void resolve_master_request(SDK::UWorld* world,SDK::AGS_Game_C* game,
+            SDK::APlayerController* pc,SDK::ABP_Character_C* pawn) {
+        using B=wouff::session_master_block;using G=wouff::ghost_state;
+        const int request=g_master_mode.load(std::memory_order_acquire);
+        const int section_request=g_section_request.load(std::memory_order_acquire);
+        if(request!=1&&request!=3&&!section_request&&!(g_gui&&g_gui->is_open()))return;
+        wouff::session_master_context context;
+        context.verified_lobby=world&&pc&&pc->IsLocalPlayerController()&&
+            ((world->AuthorityGameMode&&world->AuthorityGameMode->IsA(SDK::AGM_MainMenu_C::StaticClass())&&pc->IsA(SDK::APC_MainMenu_C::StaticClass()))||
+             (game&&!game->GameBegun&&!game->CharactersAreAttached&&!game->IsResetting));
+        context.active_run=g_ghost_native_live.load()||g_snap.split_native_running||
+            (game&&(game->GameBegun||game->CharactersAreAttached))||
+            g_snap.basic_timer.phase==wouff::basic_timer_phase::running;
+        if(request==1||request==3||(g_speedrun_splits_enabled.load()&&g_gui&&g_gui->is_open()))
+            context.active_run=context.active_run||g_practice_timer.view().state==wouff::split_state::running;
+        context.fly=g_wouff_fly_mode_state.load()||(pawn&&pawn->FlyMode)||g_fly_runtime_status.load()==1||g_fly_runtime_status.load()==5;
+        context.camera=!context.active_run&&master_camera_active(pc);
+        const auto ghost=g_snap.ghost_status.state;
+        context.recording=ghost==G::running_record||ghost==G::running_play||
+            g_character_telemetry.running()||g_character_capture_state.load()!=0;
+        context.resetting=native_full_reset::busy()||(game&&game->IsResetting);
+        context.pending=g_freecam_request.load()||g_speedrun_action.load()!=0||g_ghost_command.load()!=0||
+            g_rescue_preview_request.load()!=0||g_repeat_checkpoint_request.load()||g_ghost_profile_restage.load();
+        // A custom countdown already written into this lobby cannot be called
+        // fully disabled before the original value is verified; return to main menu.
+        context.race_countdown=game&&static_cast<int>(game->Selected_Game_Mode)==5&&g_current_race_seconds.load()!=1800;
+        const auto reason=wouff::session_master_permission(context);
+        g_master_block.store(static_cast<int>(reason),std::memory_order_release);
+        if(section_request){
+            if(request!=0||reason!=B::none){g_section_rejected.store(static_cast<int>(reason!=B::none?reason:B::pending_action));}
+            else{
+                const auto section=static_cast<section_id>(std::abs(section_request)-1);
+                const bool on=section_request>0;
+                wouff::session_sections::set_enabled(section,on);
+                if(!on&&section==section_id::ghosts&&(ghost==G::armed_record||ghost==G::armed_play||g_ghost_pending.load()!=0))g_ghost_command.store(3);
+                if(!on&&section==section_id::training){g_wouff_fly_mode_state.store(false);g_freecam_request.store(false);g_repeat_checkpoint_request.store(false);g_rescue_preview_request.store(0);(void)g_teleports.consume();}
+                if(!on&&section==section_id::speedrun)g_speedrun_action.store(0);
+                g_section_rejected.store(0);
+            }
+            g_section_request.store(0,std::memory_order_release);
+        }
+        if(request!=1&&request!=3)return;
+        if(reason!=B::none){g_master_mode.store(request==1?0:2,std::memory_order_release);return;}
+        if(request==1){
+            g_master_saved=capture_master_flags();
+            apply_master_flags({});
+            g_freecam_request.store(false);g_repeat_checkpoint_request.store(false);
+            g_rescue_preview_request.store(0);g_speedrun_action.store(0);
+            // A request arriving between the last check and the switch must not
+            // execute after suspension. No positions or archive data are deleted.
+            (void)g_teleports.consume();
+            // An armed attempt contains no running samples; disarm through the
+            // usual stop path, never discard an active or completed recording.
+            if(ghost==G::armed_record||ghost==G::armed_play||g_ghost_pending.load()!=0)g_ghost_command.store(3);
+            g_master_mode.store(2,std::memory_order_release);
+        }else{
+            apply_master_flags(g_master_saved);
+            g_master_mode.store(0,std::memory_order_release);
+        }
+    }
+
 static void snapshot_body()
 	{
 		g_pawn              = nullptr;
@@ -2990,9 +3174,9 @@ static void snapshot_body()
         g_snap.pawn_valid = false;
         g_snap.player_height_valid=false;
         g_snap.chain={};
-        update_native_main_menu(World);
+        if(!master_runtime_suspended()&&section_on(section_id::race))update_native_main_menu(World);
         snapshot_session_state(World);
-        scan_checkpoint_previews(World);
+        if(!master_runtime_suspended()&&section_on(section_id::training))scan_checkpoint_previews(World);
 
         // Race lobby capacity is independent of the local B-Hop profile selection.
         g_snap.race_lobby_widget_found = false;
@@ -3029,13 +3213,26 @@ static void snapshot_body()
                 reinterpret_cast<std::uintptr_t>(World),World->Index,
                 reinterpret_cast<std::uintptr_t>(active_game),active_game?active_game->Index:-1);
             native_full_reset::tick(World,active_game,playerController,attempt_identity);
+            const auto prior_timer=g_basic_timer.view();
+            const bool native_finished=active_game&&(active_mode==5?
+                (active_game->IsRaceScoreFinalised||(active_game->Timer==0&&active_game->CharactersAreAttached&&
+                    (prior_timer.phase==wouff::basic_timer_phase::running||prior_timer.completed))):
+                (active_game->bHasPassedEndCinematic||active_game->EndCinematicAlreadyLaunched));
+            const bool native_live=active_game&&wouff::practice_native_running(active_mode,active_game->GameBegun,
+                active_game->CharactersAreAttached,active_game->Timer,native_finished,active_game->IsResetting);
+            const auto continuity=g_native_run_continuity.observe(attempt_identity,active_mode,
+                active_game?active_game->Timer:-1,native_live,native_finished);
+            if(continuity.clock_reset||!active_game||active_game->Timer<=0)native_full_reset::clear_native_rescue_observation();
+            const unsigned native_rescues=native_full_reset::consume_native_rescue_teleports();
+            const bool rescue_pending=native_full_reset::native_rescue_pending();
+
             if(g_character_telemetry.running()&&g_character_capture_state.load()!=0&&active_game){
                 capture_world=attempt_identity;
                 capture_native_live=wouff::practice_native_running(active_mode,active_game->GameBegun,
                     active_game->CharactersAreAttached,active_game->Timer,active_mode==5&&active_game->IsRaceScoreFinalised,active_game->IsResetting);
             }
-            bool ghost_discontinuity=false,ghost_manual_teleport=false;
-            unsigned successful_manual_tp=0;
+            bool ghost_discontinuity=native_rescues>0,ghost_manual_teleport=native_rescues>0;
+            unsigned successful_manual_tp=native_rescues;
             snapshot_chain_probe(active_game,g_pawn);
             snapshot_race_height(World,active_game,g_pawn);
             const bool host_authority=active_game && active_game->HasAuthority();
@@ -3046,22 +3243,20 @@ static void snapshot_body()
             const bool authorized_practice = playerController &&
                 playerController->IsLocalPlayerController() && playerController->HasAuthority() &&
                 g_pawn && g_pawn->HasAuthority();
-            if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request){
-                ghost_discontinuity=true;
-                const int result=try_rescue_preview(World,g_pawn,rescue_request,authorized_practice);g_rescue_preview_status.store(result);ghost_manual_teleport=result==2||result==7;
-                if(result==2)++successful_manual_tp;
+            if(const auto rescue_request=g_rescue_preview_request.exchange(0);rescue_request&&!master_runtime_suspended()&&section_on(section_id::training)){
+                const int result=try_rescue_preview(World,g_pawn,rescue_request,authorized_practice);g_rescue_preview_status.store(result);
+                if(result==2&&g_tp_last_moved){++successful_manual_tp;ghost_discontinuity=ghost_manual_teleport=true;}
             }
             if (const auto pending = g_teleports.consume(); pending)
             {
-                ghost_discontinuity=true;
                 if (!authorized_practice || !wouff::feature_registry::enabled(wouff::feature_id::teleport))
                     g_tp_runtime_status.store(2);
                 else if (!g_pawn || !g_pawn->HasAuthority() || !g_pawn->Capsule || !g_pawn->Sphere)
                     g_tp_runtime_status.store(3);
                 else {
                     SDK::FVector target{pending->x,pending->y,pending->z};
-                    ghost_manual_teleport=true;SetPlayerPosition(g_pawn,target);
-                    if(g_tp_runtime_status.load()==1)++successful_manual_tp;
+                    SetPlayerPosition(g_pawn,target);
+                    if(g_tp_runtime_status.load()==1&&g_tp_last_moved){++successful_manual_tp;ghost_discontinuity=ghost_manual_teleport=true;}
                 }
             }
 
@@ -3164,10 +3359,12 @@ static void snapshot_body()
                 }
 			}
 
-            snapshot_discord_presence(World,active_game,g_pawn,attempt_identity,ghost_manual_teleport);
-            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity);
+            if(master_runtime_suspended())g_snap.discord={};
+            else snapshot_discord_presence(World,active_game,g_pawn,attempt_identity,ghost_manual_teleport,continuity.hold);
+            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity,continuity.hold,rescue_pending);
             guarded_native_ghost_visuals(World,g_pawn);
-            snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity,successful_manual_tp);
+            snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity,successful_manual_tp,continuity.hold,rescue_pending,continuity.clock_reset);
+            resolve_master_request(World,active_game,playerController,g_pawn);
 
 			// ---- 快照：脚底投影 ----
 			g_snap.foot_on_screen = false;
@@ -3255,11 +3452,15 @@ static void snapshot_body()
 		{
 			// 主菜单/换关卡：清空快照有效位
             g_native_attempt_identity.observe(0,-1,0,-1);
+            g_native_run_continuity.observe(-1,-1,-1,false,false);
+            native_full_reset::clear_native_rescue_observation();
             native_full_reset::tick(nullptr,nullptr,nullptr,-1);
-            snapshot_discord_presence(World,nullptr,nullptr,-1,false);
+            if(master_runtime_suspended())g_snap.discord={};
+            else snapshot_discord_presence(World,nullptr,nullptr,-1,false);
             snapshot_practice_ghosts(nullptr,nullptr,nullptr,nullptr,false,-1);
             guarded_native_ghost_visuals(nullptr,nullptr);
             snapshot_practice_timer(nullptr,nullptr,nullptr,nullptr,false,-1);
+            resolve_master_request(nullptr,nullptr,nullptr,nullptr);
 			g_snap.pawn_valid              = false;
 			g_snap.player_controller_valid = false;
             g_snap.controller_source = 0;
@@ -3295,6 +3496,9 @@ static void snapshot_body()
 		__except (EXCEPTION_EXECUTE_HANDLER)
 		{
             g_snapshot_faults.fetch_add(1, std::memory_order_relaxed);
+            g_master_block.store(static_cast<int>(wouff::session_master_block::unavailable));
+            const int master_request=g_master_mode.load();if(master_request==1||master_request==3)g_master_mode.store(master_request==1?0:2);
+            if(g_section_request.exchange(0))g_section_rejected.store(static_cast<int>(wouff::session_master_block::unavailable));
             g_snap.discord={};
             g_snap.race_height_mode=false;g_snap.race_height_visible=false;g_snap.input_overlay_valid=false;
             g_snap.ghost_eligible=false;g_snap.ghost_projection_count=0;
@@ -4357,8 +4561,10 @@ static void snapshot_body()
     // real work rect for wrapped text/controls. No cached height or hidden
     // child scrollbar: the page owns vertical scrolling, including when a
     // status message, longer label or extra control increases card height.
+    struct studio_card_visual {ImVec2 min{},max{};ImU32 accent=0;bool valid=false;};
     template<class Body>
-    static void studio_card(const char* id,const char* title,ImVec4 accent,float width,Body body){
+    static studio_card_visual studio_card(const char* id,const char* title,ImVec4 accent,float width,Body body){
+        studio_card_visual result;
         ImGui::PushID(id);
         ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{15.f,12.f});
         ImGui::PushStyleColor(ImGuiCol_TableBorderStrong,ImVec4(.24f,.26f,.34f,1.f));
@@ -4375,8 +4581,27 @@ static void snapshot_body()
             ImGui::EndTable();
             const auto p=ImGui::GetItemRectMin(),end=ImGui::GetItemRectMax();
             if(end.y>p.y+6.f)ImGui::GetWindowDrawList()->AddRectFilled({p.x+1.f,p.y+3.f},{p.x+5.f,end.y-3.f},ImGui::GetColorU32(accent),2.f);
+            result={p,end,ImGui::GetColorU32(accent),end.y>p.y+6.f&&end.x>p.x+6.f};
         }
-        ImGui::PopStyleColor();ImGui::PopStyleVar();ImGui::PopID();
+        ImGui::PopStyleColor();ImGui::PopStyleVar();ImGui::PopID();return result;
+    }
+    static void studio_balance_bottoms(const studio_card_visual& a,const studio_card_visual& b){
+        if(!a.valid||!b.valid)return;
+        const auto& shorter=a.max.y<b.max.y?a:b;
+        const auto& taller=a.max.y<b.max.y?b:a;
+        const float extension=wouff::studio_stack_extension(shorter.max.y,taller.max.y);
+        if(extension<=0.f)return;
+        const float y=shorter.max.y+extension;
+        auto* draw=ImGui::GetWindowDrawList();
+        const auto background=ImGui::GetColorU32(ImVec4(.098f,.110f,.155f,1.f));
+        const auto border=ImGui::GetColorU32(ImVec4(.24f,.26f,.34f,1.f));
+        // Extend just the panel surface within the already allocated row.
+        // Same-frame bounds; no change to any widget position or scroll size.
+        draw->AddRectFilled({shorter.min.x+1.f,shorter.max.y-1.f},{shorter.max.x-1.f,y},background);
+        draw->AddLine({shorter.min.x,shorter.max.y-1.f},{shorter.min.x,y},border);
+        draw->AddLine({shorter.max.x-1.f,shorter.max.y-1.f},{shorter.max.x-1.f,y},border);
+        draw->AddLine({shorter.min.x,y},{shorter.max.x,y},border);
+        draw->AddRectFilled({shorter.min.x+1.f,shorter.max.y-4.f},{shorter.min.x+5.f,y-3.f},shorter.accent,2.f);
     }
     // A configured switch uses green or purple; decorative category
     // accents remain independent. Snapshot each state once per ImGui frame,
@@ -4388,9 +4613,10 @@ static void snapshot_body()
     static void studio_pair(const char* a,const char* b,ImVec4 accent_a,ImVec4 accent_b,A first,B second){
         constexpr float gap=14.f;
         const auto layout=wouff::make_studio_pair(ImGui::GetContentRegionAvail().x,gap);
-        studio_card(a,a,accent_a,layout.card_width,first);
+        const auto first_card=studio_card(a,a,accent_a,layout.card_width,first);
         if(layout.columns==2)ImGui::SameLine(0,gap);
-        studio_card(b,b,accent_b,layout.card_width,second);
+        const auto second_card=studio_card(b,b,accent_b,layout.card_width,second);
+        if(layout.columns==2)studio_balance_bottoms(first_card,second_card);
         ImGui::Spacing();
     }
     template<class A,class B>
@@ -4412,9 +4638,14 @@ static void snapshot_body()
             ImGui::TableSetupColumn("##left",ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("##right",ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableNextRow();
-            if(ImGui::TableSetColumnIndex(0))first();
-            if(ImGui::TableSetColumnIndex(1))second();
-            ImGui::EndTable();
+            studio_card_visual a{},b{};
+            if(ImGui::TableSetColumnIndex(0)){
+                if constexpr(std::is_same_v<decltype(first()),studio_card_visual>)a=first();else first();
+            }
+            if(ImGui::TableSetColumnIndex(1)){
+                if constexpr(std::is_same_v<decltype(second()),studio_card_visual>)b=second();else second();
+            }
+            ImGui::EndTable();studio_balance_bottoms(a,b);
         }
         ImGui::PopStyleVar();
     }
@@ -4426,6 +4657,19 @@ static void snapshot_body()
         ImGui::Dummy({std::min(width,measured.x),std::max(30.f,measured.y+5.f)});
     }
     // Compact status control. The stable ID does not change with the ON/OFF label.
+    // Reserve only the tallest measured message at the current wrap width.
+    // Status changes alter text/color, never the positions of later controls.
+    static void studio_status_row(const char* current,std::initializer_list<const char*> states,
+                                  ImVec4 color=ImVec4(.68f,.70f,.75f,1.f)){
+        const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        auto* font=ImGui::GetFont();const float size=ImGui::GetFontSize();
+        const auto measure=[&](const char* text){return font->CalcTextSizeA(size,std::numeric_limits<float>::max(),width,text).y;};
+        float height=size;
+        for(const auto* alternative:states)height=wouff::studio_status_height(height,measure(alternative));
+        height=wouff::studio_status_height(height,measure(current));
+        ImGui::GetWindowDrawList()->AddText(font,size,ImGui::GetCursorScreenPos(),ImGui::GetColorU32(color),current,nullptr,width);
+        ImGui::Dummy({width,height});
+    }
     static bool studio_toggle(const char* label,bool value){
         ImGui::PushID(label);
         const float height=std::max(28.f,ImGui::GetFrameHeight());
@@ -4538,7 +4782,9 @@ static void snapshot_body()
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.24f,.49f,.39f,1.f));
         }
         if(!control.clickable)ImGui::BeginDisabled();
-        if(ImGui::Button(action,{std::min(190.f,ImGui::GetContentRegionAvail().x),32.f})){
+        const float action_width=std::min(std::max(190.f,ImGui::CalcTextSize("Enable & Start Fly").x+2.f*ImGui::GetStyle().FramePadding.x),ImGui::GetContentRegionAvail().x);
+        studio_center_group(action_width);
+        if(ImGui::Button(action,{action_width,32.f})){
             if(control.action==A::stop)g_wouff_fly_mode_state.store(false);
             else if(control.action==A::start||control.action==A::enable_and_start){
                 wouff::feature_registry::set(wouff::feature_id::fly_mode,true);
@@ -4547,7 +4793,7 @@ static void snapshot_body()
         }
         if(!control.clickable)ImGui::EndDisabled();
         if(green)ImGui::PopStyleColor(2);
-        ImGui::TextWrapped("%s",control.status);
+        studio_status_row(control.status,{"Flight: waiting for player","Flight: host only","Flight: active","Flight: not confirmed","Flight: starting","Flight: stopping","Enter a game to fly.","Only the host can start Fly.","Hold your Fly hotkey.","Enable the Fly hotkey to use Hold mode.","Flight: off"});
     }
     static void draw_fly_speed_controls(){
         float speed=g_fly_speed.load(std::memory_order_relaxed);
@@ -4569,10 +4815,11 @@ static void snapshot_body()
         const float min_preset=ImGui::CalcTextSize("Normal").x+2.f*ImGui::GetStyle().FramePadding.x+2.f;
         const bool inline_presets=preset_region>=3.f*min_preset+2.f*spacing;
         const float w=inline_presets?std::min(104.f,(preset_region-2.f*spacing)/3.f):std::min(104.f,preset_region);
+        studio_center_group(w,inline_presets?3:1);
         if(ImGui::Button("Slow",{w,30}))g_fly_speed.store(300.f);
-        if(inline_presets)ImGui::SameLine();
+        if(inline_presets)ImGui::SameLine();else studio_center_group(w);
         if(ImGui::Button("Normal",{w,30}))g_fly_speed.store(600.f);
-        if(inline_presets)ImGui::SameLine();
+        if(inline_presets)ImGui::SameLine();else studio_center_group(w);
         if(ImGui::Button("Fast",{w,30}))g_fly_speed.store(1800.f);
         ImGui::Spacing();
         const bool scroll=g_fly_scroll_adjust.load(std::memory_order_relaxed);
@@ -4592,6 +4839,23 @@ static void snapshot_body()
         bool auto_record=g_ghost_auto_record_enabled.load();
         bool auto_play=g_ghost_auto_play_enabled.load();
         auto filter=wouff::unpack_ghost_save_filter(g_ghost_save_minimum.load());
+        // Count exactly the rows that the shared filters show (selected SDK
+        // mismatches remain visible). Never switch pages due to a count change.
+        const auto visible_candidate=[](const auto& candidate){
+            return wouff::ghost_archive_row_visible(g_ghost_favorites_only,g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)),
+                g_ghost_compatible_only,candidate.preview.build_key=="SDK_27499314",candidate.selected);
+        };
+        const auto visible_count=[&]{return static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),visible_candidate));};
+        const auto hidden_selected=[&]{return static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[&](const auto& candidate){return candidate.selected&&!visible_candidate(candidate);}));};
+        const auto open_library=[&](size_t visible,bool show_summary=true){
+            if(show_summary){
+                const auto selected=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& item){return item.selected;}));
+                ImGui::TextWrapped("%zu shown | %zu indexed | %zu selected (%zu hidden)",visible,g_ghost_candidates.size(),selected,hidden_selected());
+            }
+            const auto label="Open Ghost Library ("+std::to_string(visible)+")###open_ghost_library";
+            studio_next_button(label.c_str());
+            if(ImGui::Button(label.c_str()))navigation.open(wouff::studio_page::ghost_library);
+        };
         if(!library_only){
             ImGui::TextWrapped("Ghosts work across modes and play only on their exact map or Workshop item.");
             if(snapshot.ghost_eligible&&snapshot.ghost_map[0])ImGui::Text("Current map: %s",wouff::ghost_map_display(snapshot.ghost_map).c_str());
@@ -4600,10 +4864,8 @@ static void snapshot_body()
             const bool armed_record=request==1||g_ghost_auto_record_enabled.load();
             const bool armed_play=request==2||g_ghost_auto_play_enabled.load();
             const char* armed_text=armed_record?(armed_play?"Armed: record + play chosen ghosts":"Armed: record only"):"Armed: play ghosts only";
-            ImGui::TextWrapped("%s",pending?armed_text:ghost_state_name(state));
-            if(!active&&!pending&&(g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load()))
-                ImGui::TextDisabled("Automatic ghost session enabled; waiting for the next native start.");
-            if(g_ghost_missed_start.load())ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Recording did not start: no local pose at GO. Retry on the next run.");
+            const char* ghost_status=g_ghost_missed_start.load()?"Recording missed GO. Retry on the next run.":pending?armed_text:!active&&(auto_record||auto_play)?"Waiting for the next run.":ghost_state_name(state);
+            studio_status_row(ghost_status,{"Recording missed GO. Retry on the next run.","Armed: record + play chosen ghosts","Armed: record only","Armed: play ghosts only","Waiting for the next run.","Cancelled: explicit cancel or strict recording option","Attempt interrupted: valid recorded part retained","No compatible archive within 2 m of this start","Idle"},g_ghost_missed_start.load()?ImVec4(1.f,.62f,.36f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_Text));
             studio_pair("Record Ghost","Play Ghost",studio_feature_accent(auto_record),studio_feature_accent(auto_play),[&]{
                 if(studio_toggle("Record each run",auto_record)){auto_record=!auto_record;g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;}
                 ImGui::TextWrapped("Recordings save when you leave or restart.");
@@ -4615,17 +4877,27 @@ static void snapshot_body()
                 bool filter_changed=ImGui::Combo("##ghost_save_filter",&save_mode,
                     "Save every run (default)\0Minimum height reached\0Minimum duration played\0Either height or duration reached\0Both height and duration reached\0");
                 filter.mode=static_cast<wouff::ghost_save_mode>(save_mode);
-                if(filter.mode==wouff::ghost_save_mode::height||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both){
+                const bool height_filter=filter.mode==wouff::ghost_save_mode::height||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both;
+                const bool duration_filter=filter.mode==wouff::ghost_save_mode::duration||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both;
+                const auto height_input=[&]{
                     ImGui::TextWrapped("Minimum peak height (m)");
+                    if(!height_filter)ImGui::BeginDisabled();
                     ImGui::SetNextItemWidth(std::min(185.f,ImGui::GetContentRegionAvail().x));
                     if(ImGui::InputInt("##minimum_peak_height",&filter.height_m,10,100)){filter.height_m=std::clamp(filter.height_m,1,100000);filter_changed=true;}
-                    ImGui::TextWrapped("Highest height reached above the map floor (or height gained from your start if the map floor is unavailable).");
-                }
-                if(filter.mode==wouff::ghost_save_mode::duration||filter.mode==wouff::ghost_save_mode::either||filter.mode==wouff::ghost_save_mode::both){
-                    ImGui::TextWrapped("Minimum run duration (minutes)");
+                    if(!height_filter)ImGui::EndDisabled();
+                    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Height above map floor, or height gained from your start if the floor is unavailable.");
+                };
+                const auto duration_input=[&]{
+                    ImGui::TextWrapped("Minimum run duration (min)");
+                    if(!duration_filter)ImGui::BeginDisabled();
                     ImGui::SetNextItemWidth(std::min(185.f,ImGui::GetContentRegionAvail().x));
                     if(ImGui::InputInt("##minimum_run_duration",&filter.minutes,1,5)){filter.minutes=std::clamp(filter.minutes,1,120);filter_changed=true;}
-                }
+                    if(!duration_filter)ImGui::EndDisabled();
+                };
+                if(ImGui::GetContentRegionAvail().x>=360.f&&ImGui::BeginTable("##ghost_filter_values",2,ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings)){
+                    ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);height_input();
+                    ImGui::TableSetColumnIndex(1);duration_input();ImGui::EndTable();
+                }else{height_input();duration_input();}
                 if(filter_changed)g_ghost_save_minimum.store(wouff::pack_ghost_save_filter(filter));
                 ImGui::TextWrapped("Only matching attempts save when the run ends. Existing ghosts are not affected.");
                 bool cancel_on_assist=g_ghost_cancel_on_assist.load();
@@ -4645,8 +4917,12 @@ static void snapshot_body()
                 ImGui::TextWrapped("Default: 16. Higher limits may affect performance.");
                 if(studio_toggle("Auto-pick best ghosts",g_ghost_auto_best)){g_ghost_auto_best=!g_ghost_auto_best;selection_changed=true;}
                 ImGui::TextWrapped("Used only when none are selected. Your selections take priority.");
-                if(g_ghost_limit_restage.pending()&&auto_play)ImGui::TextDisabled("Ghost playback selection will refresh after editing.");
+                studio_status_row(g_ghost_limit_restage.pending()&&auto_play?"Playback selection will refresh after editing.":"Playback selection refreshes after editing.",{"Playback selection will refresh after editing."});
                 if(active)ImGui::EndDisabled();
+                ImGui::Spacing();ImGui::SeparatorText("My ghosts");
+                const auto visible=visible_count();
+                if(!wouff::ghost_library_inline(visible))open_library(visible);
+                else ImGui::TextWrapped("%zu ghost(s) shown. Manage them below.",visible);
             });
             ImGui::TextWrapped("Changes during a run apply to the next attempt.");
             // Stop/save and destructive discard stay near the recording switches.
@@ -4681,32 +4957,14 @@ static void snapshot_body()
             const auto discard_result=g_ghost_discard_result.load();
             if(discard_result!=0&&(discard_result==-1||snapshot.ghost_status.attempt==g_ghost_discard_attempt.load()))ImGui::TextWrapped("%s",discard_result==1?"Discard queued.":discard_result==2?"Recording discarded.":"Discard request expired. No recording discarded.");
             for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
-            ImGui::Spacing();ImGui::SeparatorText("My ghosts");
+            if(wouff::ghost_library_inline(visible_count())){ImGui::Spacing();ImGui::SeparatorText("My ghosts");}
         }
 
         if(ghost_import_busy())ImGui::TextWrapped("%s",ghost_import_pending_text());
         else if(!g_ghost_import_status.empty())ImGui::TextWrapped("%s",g_ghost_import_status.c_str());
-        // Count exactly the rows that the shared filters show (selected SDK
-        // mismatches remain visible). Never switch pages due to a count change.
-        const auto visible_candidate=[](const auto& candidate){
-            return wouff::ghost_archive_row_visible(g_ghost_favorites_only,g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)),
-                g_ghost_compatible_only,candidate.preview.build_key=="SDK_27499314",candidate.selected);
-        };
-        const auto visible_count=[&]{return static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),visible_candidate));};
-        const auto hidden_selected=[&]{return static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[&](const auto& candidate){return candidate.selected&&!visible_candidate(candidate);}));};
         static size_t remove_hidden_count=0;
-        const auto open_library=[&](size_t visible,bool show_summary=true){
-            if(show_summary){
-                const auto selected=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& item){return item.selected;}));
-                ImGui::TextWrapped("%zu shown | %zu indexed | %zu selected (%zu hidden)",visible,g_ghost_candidates.size(),selected,hidden_selected());
-            }
-            const auto label="Open Ghost Library ("+std::to_string(visible)+")###open_ghost_library";
-            if(ImGui::Button(label.c_str()))navigation.open(wouff::studio_page::ghost_library);
-        };
         const auto initial_visible=visible_count();
-        if(!library_only&&!wouff::ghost_library_inline(initial_visible)){
-            studio_card("Ghost Library","Ghost Library",ImVec4(.72f,.55f,1.f,1.f),ImGui::GetContentRegionAvail().x,[&]{open_library(initial_visible);});
-        }else{
+        if(library_only||wouff::ghost_library_inline(initial_visible)){
             if(active)ImGui::BeginDisabled();
             const bool import_pending=ghost_import_busy(),import_disabled=import_pending||ghost_export_busy();
             if(import_disabled)ImGui::BeginDisabled();
@@ -4964,7 +5222,7 @@ static void snapshot_body()
         }
         // Separate comparison HUD, not the native player roster. The world
         // markers stay visible when the comparison panel is switched off.
-        if(!g_ghost_height_hud.load()||(snapshot.ghost_status.state!=wouff::ghost_state::running_record&&!(g_gui&&g_gui->is_open()&&g_ghost_pending.load()!=0)))return;
+        if(!section_on(section_id::hud)||!g_ghost_height_hud.load()||(snapshot.ghost_status.state!=wouff::ghost_state::running_record&&!(g_gui&&g_gui->is_open()&&g_ghost_pending.load()!=0)))return;
         const float h=49.f;
         const ImVec2 origin=draggable_hud("##ghost_hud_drag",display,298.f,h,{display.x-318.f,display.y-h-30.f},ghost_hud_placement,&draw);
         if(!draw)return;
@@ -5353,7 +5611,9 @@ static void snapshot_body()
         const auto run_controls=[&]{
         if(studio_toggle("Enable timer",enabled)){enabled=!enabled;g_speedrun_enabled.store(enabled);}
         if(studio_toggle("Enable splits",advanced)){advanced=!advanced;g_speedrun_splits_enabled.store(advanced);}
-        if(studio_toggle("Enable AutoSplit",autosplit)){
+        const bool autosplit_available=wouff::studio_autosplit_available(enabled,advanced);
+        if(!autosplit_available)ImGui::BeginDisabled();
+        if(studio_toggle("Enable AutoSplit",autosplit_available&&autosplit)){
             autosplit=!autosplit;
             g_speedrun_autosplit_enabled.store(autosplit);
             if(!g_mod_profiles.builtin(g_mod_profile_applied)){
@@ -5363,7 +5623,9 @@ static void snapshot_body()
                 }
             }
         }
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Automatically advance splits at configured gates. Manual splitting still works when disabled.");
+        if(!autosplit_available)ImGui::EndDisabled();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",autosplit_available?"Automatically advance splits at configured gates.":autosplit?"Inactive until Timer and Splits are enabled. Saved preference: ON.":"Inactive until Timer and Splits are enabled. Saved preference: OFF.");
+        ImGui::TextWrapped("AutoSplit requires Timer and Splits.");
         ImGui::Spacing();ImGui::SeparatorText("Current run");
         const auto time=wouff::split_time_text(static_cast<int64_t>(clock.elapsed_ms));
         ImGui::TextDisabled("Game Time (IGT)");
@@ -5372,18 +5634,15 @@ static void snapshot_body()
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),32.f,ImGui::GetCursorScreenPos(),speedrun_timer_colour(main_tone),time.c_str());
         ImGui::Dummy({1.f,37.f});
         ImGui::TextDisabled("%s",g_speedrun_action.load()!=0?"Timer action queued":!enabled?"Disabled":basic.completed?"Finished":running?"Running":basic.phase==wouff::basic_timer_phase::stopped?"Stopped":"Ready");
-        if(basic.completed){
-            const auto real=basic.final_rta_ms?wouff::split_time_text(static_cast<int64_t>(*basic.final_rta_ms)):std::string{"N/A"};
-            ImGui::Text("Real Time (RTA): %s",real.c_str());
-        }
-        if(advanced&&comparison.compare_rta&&!basic.completed){
-            ImGui::Text("Real Time (RTA): %s",comparison.rta_elapsed_ms?
-                wouff::split_time_text(*comparison.rta_elapsed_ms).c_str():"N/A");
-        }
+        const std::string rta=basic.completed?(basic.final_rta_ms?wouff::split_time_text(static_cast<int64_t>(*basic.final_rta_ms)):"N/A"):
+            advanced&&comparison.compare_rta&&comparison.rta_elapsed_ms?wouff::split_time_text(*comparison.rta_elapsed_ms):"N/A";
+        const std::string rta_line="Real Time (RTA): "+rta;
+        studio_status_row(rta_line.c_str(),{"Real Time (RTA): 999:59:59.999"},ImGui::GetStyleColorVec4(ImGuiCol_Text));
         const char* domain=comparison.compare_rta?"RTA":"IGT";
-        if(advanced&&!snapshot.run_assists.assisted()&&(live_pace.delta_ms||live_pace.personal_best))
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(split_pace_color(live_pace.tone)),"%s comparison: %s",domain,split_comparison_label(live_pace).c_str());
-        else ImGui::TextDisabled("%s PB comparison: -",domain);
+        const bool comparison_available=enabled&&advanced&&!snapshot.run_assists.assisted()&&(live_pace.delta_ms||live_pace.personal_best);
+        const std::string comparison_line=std::string(domain)+(comparison_available?" comparison: "+split_comparison_label(live_pace):" PB comparison: -");
+        studio_status_row(comparison_line.c_str(),{"RTA comparison: +999:59:59.999","IGT PB comparison: -"},
+            comparison_available?ImGui::ColorConvertU32ToFloat4(split_pace_color(live_pace.tone)):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("Fly used: %u | Teleport used: %u",snapshot.run_assists.fly,snapshot.run_assists.teleport);
         if(basic.observed_countdown_s>=0)ImGui::Text("Race remaining: %d:%02d",basic.observed_countdown_s/60,basic.observed_countdown_s%60);
         else if(basic.observed_igt_s>=0)ImGui::Text("Native game time: %d s",basic.observed_igt_s);
@@ -5467,8 +5726,7 @@ static void snapshot_body()
         plan_matches=view.plan.map==map;
         has_plan=plan_matches&&!view.plan.segments.empty();
         locked=active||file_busy||!plan_matches;
-        if(!advanced)ImGui::TextWrapped("Splits are hidden in the HUD. Plans remain editable.");
-        if(active)ImGui::TextWrapped("Stop or reset the active attempt to edit or import splits.");
+        ImGui::TextWrapped("HUD settings do not change saved plans. Stop or reset an active attempt before editing.");
         if(studio_toggle("Auto-save split times",g_split_auto_save)){
             g_split_auto_save=!g_split_auto_save;
             g_practice_timer.set_auto_save(g_split_auto_save);
@@ -5590,11 +5848,11 @@ static void snapshot_body()
         studio_stacked_pair([&]{
             studio_card("Timer","Timer",studio_feature_accent(enabled),ImGui::GetContentRegionAvail().x,run_controls);
             ImGui::Spacing();
-            studio_card("Split map","Split map & auto-save",ImVec4(.47f,.79f,.95f,1.f),ImGui::GetContentRegionAvail().x,map_settings);
+            return studio_card("Split map","Split map & auto-save",ImVec4(.47f,.79f,.95f,1.f),ImGui::GetContentRegionAvail().x,map_settings);
         },[&]{
             studio_card("Run records",comparison.compare_rta?"Run records (RTA)":"Run records (IGT)",ImVec4(.47f,.79f,.95f,1.f),ImGui::GetContentRegionAvail().x,records);
             ImGui::Spacing();
-            studio_card("Split files","Split plans",ImVec4(.72f,.55f,1.f,1.f),ImGui::GetContentRegionAvail().x,file_controls);
+            return studio_card("Split files","Split plans",ImVec4(.72f,.55f,1.f,1.f),ImGui::GetContentRegionAvail().x,file_controls);
         });
         ImGui::Spacing();
         if(ImGui::CollapsingHeader("Advanced settings")){
@@ -5725,7 +5983,7 @@ static void snapshot_body()
     }
 
     static void draw_speedrun_hud(const game_snapshot_t& snapshot,bool snapshot_valid,bool menu_open){
-        if(!wouff::timer_hud_visible(g_speedrun_enabled.load(),menu_open,snapshot_valid,(snapshot.timer_hud_run_active||snapshot.timer_hud_run_finished),snapshot.pawn_valid))return;
+        if(!wouff::timer_hud_visible(section_on(section_id::speedrun)&&g_speedrun_enabled.load(),menu_open,snapshot_valid,(snapshot.timer_hud_run_active||snapshot.timer_hud_run_finished),snapshot.pawn_valid))return;
         const bool splits_enabled=g_speedrun_splits_enabled.load();
         const auto view=splits_enabled?g_practice_timer.view():wouff::split_view{};
         const auto comparison=wouff::split_comparison_view(view);
@@ -6071,24 +6329,21 @@ static void snapshot_body()
         __except(EXCEPTION_EXECUTE_HANDLER){return false;}
     }
     static wouff::wiki_open_result open_wiki_page(wiki_page page){
-        using result=wouff::wiki_open_result;
-        if(!wouff::wiki_url(page))return result::failed;
-        HMODULE module=nullptr;
-        // GetModuleHandleEx only references a module already loaded in this process.
-        // Balance the temporary reference; never load another library.
-        if(::GetModuleHandleExW(0,L"steam_api64.dll",&module)){
-            const bool requested=try_steam_wiki(module,page);
+        return wouff::request_wiki_link(page,[](wiki_page target){
+            HMODULE module=nullptr;
+            // Reference only the Steam module already loaded by the game.
+            if(!::GetModuleHandleExW(0,L"steam_api64.dll",&module))return false;
+            const bool requested=try_steam_wiki(module,target);
             ::FreeLibrary(module);
-            if(requested)return result::steam_requested;
-        }
-        // Only the two fixed Wiki destinations can be passed to the shell.
-        const wchar_t* url=page==wiki_page::player_guide?
-            L"https://github.com/w0uFF/w0uFF-Together/wiki":L"https://github.com/w0uFF/w0uFF-Together/wiki/Troubleshooting";
-        const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-        if(FAILED(init))return result::failed;
-        struct com_scope{~com_scope(){::CoUninitialize();}} scope;
-        const auto opened=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",url,nullptr,nullptr,SW_SHOWNORMAL));
-        return opened>32?result::browser_requested:result::failed;
+            return requested;
+        },[](const wchar_t* url){
+            // The policy supplies a fixed, approved HTTPS destination.
+            const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+            if(FAILED(init))return false;
+            struct com_scope{~com_scope(){::CoUninitialize();}} scope;
+            const auto opened=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",url,nullptr,nullptr,SW_SHOWNORMAL));
+            return opened>32;
+        });
     }
     static void draw_studio_header(bool player_ready){
         static std::future<wouff::wiki_open_result> guide_request;
@@ -6104,24 +6359,44 @@ static void snapshot_body()
         }
 
         const auto& style=ImGui::GetStyle();
-        const float left=ImGui::GetCursorPosX(),width=ImGui::GetContentRegionAvail().x;
-        const float links_width=ImGui::CalcTextSize("Player Guide").x+ImGui::CalcTextSize("Troubleshooting").x+
-            4.f*style.FramePadding.x+style.ItemSpacing.x;
+        const float width=ImGui::GetContentRegionAvail().x;
+        const float links_width=ImGui::CalcTextSize("Player Guide").x+ImGui::CalcTextSize("Troubleshooting").x+ImGui::CalcTextSize("Speedrun.com").x+
+            6.f*style.FramePadding.x+2.f*style.ItemSpacing.x;
         const float guide_width=std::max({links_width,ImGui::CalcTextSize("Troubleshooting: opening...").x,
             ImGui::CalcTextSize("Troubleshooting: open failed").x,ImGui::CalcTextSize("Troubleshooting: browser requested").x});
         const float title_width=ImGui::CalcTextSize("w0uFF TOGETHER").x*25.f/ImGui::GetFontSize();
         const float info_width=ImGui::CalcTextSize(wouff_display_build).x+style.ItemSpacing.x+
             ImGui::CalcTextSize("LOBBY / WAITING").x;
-        ImGui::BeginGroup();
-        studio_heading("w0uFF TOGETHER");
-        ImGui::TextDisabled("%s",wouff_display_build);
-        studio_next_item(ImGui::CalcTextSize("LOBBY / WAITING").x);
-        ImGui::TextColored(player_ready?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.62f,.70f,.82f,1.f),"%s",player_ready?"IN GAME":"LOBBY / WAITING");
-        ImGui::EndGroup();
-        if(width>=std::max(title_width,info_width)+style.ItemSpacing.x+guide_width){
-            ImGui::SameLine(left+width-guide_width);
-        }
-        ImGui::BeginGroup();
+        ensure_mod_profiles_loaded();
+        static std::string quick_status,quick_detail,new_name,load_target;
+        static bool quick_failed=false;
+        bool request_save=false,request_load=false;
+        const auto title_group=[&]{
+            studio_heading("w0uFF TOGETHER");
+            ImGui::TextDisabled("%s",wouff_display_build);
+            studio_next_item(ImGui::CalcTextSize("LOBBY / WAITING").x);
+            ImGui::TextColored(player_ready?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.62f,.70f,.82f,1.f),"%s",player_ready?"IN GAME":"LOBBY / WAITING");
+        };
+        const auto profile_group=[&]{
+            const bool master_locked=g_master_mode.load(std::memory_order_acquire)!=0||g_section_request.load(std::memory_order_acquire)!=0;
+            ImGui::TextWrapped("Active profile: %s",g_mod_profile_applied.c_str());
+            if(master_locked||!g_mod_profiles_loaded||!g_mod_profiles_writable)ImGui::BeginDisabled();
+            if(ImGui::Button("Save settings"))request_save=true;
+            if(master_locked||!g_mod_profiles_loaded||!g_mod_profiles_writable)ImGui::EndDisabled();
+            studio_next_button("Load profile");
+            if(master_locked||!g_mod_profiles_loaded)ImGui::BeginDisabled();
+            if(ImGui::Button("Load profile"))request_load=true;
+            if(master_locked||!g_mod_profiles_loaded)ImGui::EndDisabled();
+            if(master_locked)ImGui::TextDisabled("Resume session mods to save or load.");
+            else if(!g_mod_profiles_loaded)ImGui::TextDisabled("Profiles loading...");
+            else if(!g_mod_profiles_writable)ImGui::TextWrapped("Saving unavailable. Files preserved.");
+            else if(!quick_status.empty()){
+                const auto color=quick_failed?ImVec4(1.f,.55f,.45f,1.f):ImVec4(.43f,.88f,.67f,1.f);
+                ImGui::TextColored(color,"%s",quick_status.c_str());
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",quick_detail.c_str());
+            }
+        };
+        const auto help_group=[&]{
         ImGui::BeginDisabled(guide_request.valid());
         const auto link=[&](const char* label,wiki_page target){
             if(ImGui::Button(label)&&!guide_request.valid()){
@@ -6143,10 +6418,78 @@ static void snapshot_body()
         link("Player Guide",wiki_page::player_guide);
         studio_next_button("Troubleshooting");
         link("Troubleshooting",wiki_page::troubleshooting);
+        studio_next_button("Speedrun.com");
+        link("Speedrun.com",wiki_page::speedrun);
         ImGui::EndDisabled();
-        if(guide_failed)ImGui::TextColored(ImVec4(1.f,.55f,.45f,1.f),"%s",guide_status.c_str());
-        else ImGui::TextDisabled("%s",guide_status.c_str());
-        ImGui::EndGroup();
+        ImGui::PushStyleColor(ImGuiCol_Text,guide_failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s",guide_status.c_str());ImGui::PopStyleColor();
+        };
+        const float profile_width=ImGui::CalcTextSize("Save settings").x+ImGui::CalcTextSize("Load profile").x+4.f*style.FramePadding.x+style.ItemSpacing.x;
+        const float title_region=std::max(title_width,info_width);
+        const auto layout=wouff::make_studio_header_layout(width,title_region,profile_width,guide_width,style.ItemSpacing.x,style.CellPadding.x);
+        constexpr auto table_flags=ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoPadOuterX|ImGuiTableFlags_NoSavedSettings;
+        if(layout.columns==3){
+            if(ImGui::BeginTable("##studio_header",3,table_flags,{width,0})){
+                ImGui::TableSetupColumn("##identity",ImGuiTableColumnFlags_WidthFixed,title_region);
+                ImGui::TableSetupColumn("##profiles",ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("##guides",ImGuiTableColumnFlags_WidthFixed,guide_width);
+                ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);title_group();
+                ImGui::TableSetColumnIndex(1);profile_group();
+                ImGui::TableSetColumnIndex(2);help_group();ImGui::EndTable();
+            }
+        }else{
+            title_group();
+            if(layout.columns==2){
+                if(ImGui::BeginTable("##studio_header_compact",2,table_flags,{width,0})){
+                    ImGui::TableSetupColumn("##profiles",ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("##guides",ImGuiTableColumnFlags_WidthFixed,guide_width);
+                    ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);profile_group();
+                    ImGui::TableSetColumnIndex(1);help_group();ImGui::EndTable();
+                }
+            }else{profile_group();help_group();}
+        }
+        const auto report=[&](bool success,const char* operation){
+            quick_failed=!success;quick_status=std::string(operation)+(success?" complete":" failed");
+            quick_detail=g_mod_profile_status;
+        };
+        if(request_save){
+            // Deliberately use the loaded profile, never a stale Settings selection.
+            if(g_mod_profiles.find(g_mod_profile_applied))report(save_mod_profile(g_mod_profile_applied),"Save");
+            else{new_name.clear();quick_failed=false;quick_status.clear();quick_detail.clear();ImGui::OpenPopup("Save settings to new profile?");}
+        }
+        if(request_load){
+            quick_failed=false;quick_status.clear();quick_detail.clear();
+            load_target=g_mod_profiles.contains(g_mod_profile_applied)?g_mod_profile_applied:"Default";
+            ImGui::OpenPopup("Load profile##header_load");
+        }
+        if(ImGui::BeginPopupModal("Save settings to new profile?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Save your current settings under a new profile name. Built-in profiles stay unchanged.");
+            ImGui::InputTextWithHint("##header_new_profile","Profile name",&new_name);
+            if(ImGui::Button("Save new profile")){
+                const bool saved=create_mod_profile(new_name);report(saved,"Save");
+                if(saved){new_name.clear();ImGui::CloseCurrentPopup();}
+            }
+            studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            if(quick_failed)ImGui::TextWrapped("%s",quick_detail.c_str());
+            ImGui::EndPopup();
+        }
+        if(ImGui::BeginPopupModal("Load profile##header_load",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Loading a profile replaces current settings. Save changes first if needed.");
+            ImGui::SetNextItemWidth(std::min(300.f,ImGui::GetContentRegionAvail().x));
+            if(ImGui::BeginCombo("##header_profile",load_target.c_str())){
+                const auto add=[&](const char* name){if(ImGui::Selectable(name,load_target==name))load_target=name;};
+                add("Default");add("Speedrun Training");
+                for(size_t n=0;n<g_mod_profiles.entries.size();++n){ImGui::PushID(static_cast<int>(n));add(g_mod_profiles.entries[n].name.c_str());ImGui::PopID();}
+                ImGui::EndCombo();
+            }
+            if(ImGui::Button("Load")){
+                const bool loaded=load_mod_profile(load_target);report(loaded,"Load");
+                if(loaded)ImGui::CloseCurrentPopup();
+            }
+            studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            if(quick_failed)ImGui::TextWrapped("%s",quick_detail.c_str());
+            ImGui::EndPopup();
+        }
         ImGui::Separator();
     }
     static void draw_studio_icon(ImDrawList* draw,wouff::studio_page page,ImVec2 p,ImU32 colour,ImU32 background){
@@ -6177,10 +6520,19 @@ static void snapshot_body()
             default:break;
         }
     }
+    struct dashboard_section_switch{bool present=false,on=false,available=false,pending=false,clicked=false;const char* reason="";};
     static bool draw_studio_tile(wouff::studio_page page,const char* status,const char* description,
-        const std::string& value,const char* action,float width,ImVec4 accent,bool primary=false){
+        const std::string& value,const char* action,float width,ImVec4 accent,bool primary=false,dashboard_section_switch* toggle=nullptr){
         width=std::max(1.f,width);
-        const auto horizontal=wouff::studio_tile_horizontal(width);
+        auto horizontal=wouff::studio_tile_horizontal(width);
+        const bool has_switch=toggle&&toggle->present;
+        constexpr float switch_height=26.f;
+        const auto header_layout=wouff::section_tile_header(width,horizontal.padding,horizontal.content_width,horizontal.badge_x,horizontal.badge_y,horizontal.badge_available);
+        if(has_switch){
+            horizontal.badge_x=header_layout.badge_x;horizontal.badge_y=header_layout.badge_y;horizontal.badge_available=header_layout.badge_available;
+            horizontal.badge_padding=std::min(6.f,horizontal.badge_available*.20f);
+            horizontal.badge_wrap=std::max(1.f,horizontal.badge_available-2.f*horizontal.badge_padding);
+        }
         auto* font=ImGui::GetFont();
         const float font_size=ImGui::GetFontSize();
         const auto measure=[&](const char* text,float size,float wrap){
@@ -6193,8 +6545,25 @@ static void snapshot_body()
         const auto description_size=measure(description,font_size,horizontal.content_width);
         const auto value_size=measure(value.c_str(),font_size,horizontal.content_width);
         const auto action_size=measure(action,font_size,horizontal.footer_wrap);
-        const auto vertical=wouff::studio_tile_vertical(horizontal,badge_size.y,title_size.y,description_size.y,value_size.y,action_size.y);
-        const ImVec4 normal(.098f,.110f,.155f,1.f),hover(.15f,.16f,.23f,1.f),held(.19f,.17f,.29f,1.f);
+        // Reserve the largest label/value used by each section so switching
+        // does not move the body, footer, or neighboring row at any given width.
+        float badge_height=badge_size.y,value_height=value_size.y;
+        const auto reserve_badge=[&](const char* text){badge_height=std::max(badge_height,measure(text,font_size,horizontal.badge_wrap).y);};
+        const auto reserve_value=[&](const char* text){value_height=std::max(value_height,measure(text,font_size,horizontal.content_width).y);};
+        using P=wouff::studio_page;
+        switch(page){
+            case P::training:reserve_badge("0/3 enabled");reserve_badge("1/3 enabled");reserve_badge("2/3 enabled");reserve_badge("3/3 enabled");reserve_badge("Paused");reserve_value("Fly speed: 100000 cm/s");break;
+            case P::race:reserve_badge("Restart required");reserve_badge("Host controls");reserve_badge("Host only");reserve_badge("Paused");reserve_value("Runtime paused; loaded PAK/menu changes remain until restart.");reserve_value("86400 sec race");break;
+            case P::ghosts:reserve_badge("Record & Play");reserve_badge("Record");reserve_badge("Play");reserve_badge("Paused");reserve_badge("Off");reserve_value("Current playback limit: 100");break;
+            case P::speedrun:reserve_badge("Enabled");reserve_badge("Paused");reserve_badge("Off");reserve_value("AutoSplit OFF");reserve_value("Timer OFF");reserve_value("Splits OFF");break;
+            case P::hud:for(int n=0;n<=6;++n){const auto label=std::to_string(n)+" configured";reserve_badge(label.c_str());}reserve_badge("Hidden");reserve_value("HUD hidden; timing and recording continue.");reserve_value("Adjust overlay placement");reserve_value("No overlays");break;
+            default:break;
+        }
+        const auto vertical=wouff::studio_tile_vertical(horizontal,badge_height,title_size.y,description_size.y,value_height,action_size.y);
+        const bool dimmed=has_switch&&!toggle->on;
+        const ImVec4 normal=dimmed?ImVec4(.075f,.080f,.102f,1.f):ImVec4(.098f,.110f,.155f,1.f);
+        const ImVec4 hover=dimmed?ImVec4(.12f,.13f,.16f,1.f):ImVec4(.15f,.16f,.23f,1.f);
+        const ImVec4 held=dimmed?ImVec4(.16f,.17f,.20f,1.f):ImVec4(.19f,.17f,.29f,1.f);
         ImGui::PushID(static_cast<int>(page));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,7.f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,1.f);
@@ -6202,36 +6571,56 @@ static void snapshot_body()
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,hover);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,held);
         ImGui::PushStyleColor(ImGuiCol_Border,ImVec4(.23f,.25f,.31f,1.f));
-        // A single real button owns the whole tile, including the visual footer.
-        // Paint text from the same measured wrap widths used to size the tile.
-        const bool clicked=ImGui::Button("##dashboard_tile",{width,vertical.height});
+        // Non-overlapping items: the header switch owns only its small
+        // rectangle; the title, details and footer are one navigation button.
+        ImGui::BeginGroup();
+        const auto p=ImGui::GetCursorScreenPos();
+        const ImVec2 q{p.x+width,p.y+vertical.height};
+        auto* card_draw=ImGui::GetWindowDrawList();
+        const float header=has_switch?vertical.title_y-5.f:0.f;
+        if(has_switch){
+            card_draw->AddRectFilled(p,q,ImGui::ColorConvertFloat4ToU32(normal),7.f);
+            ImGui::Dummy({width,header}); // layout only, no hit target
+            ImGui::SetCursorScreenPos({p.x+header_layout.switch_x,p.y+header_layout.switch_y});
+            const ImVec4 switch_color=toggle->on?ImVec4(.20f,.47f,.31f,1.f):ImVec4(.25f,.28f,.33f,1.f);
+            ImGui::PushStyleColor(ImGuiCol_Button,switch_color);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,toggle->on?ImVec4(.27f,.57f,.38f,1.f):ImVec4(.34f,.38f,.44f,1.f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,switch_color);
+            ImGui::BeginDisabled(!toggle->available||toggle->pending);
+            toggle->clicked=ImGui::Button(toggle->pending?"...###section_toggle":toggle->on?"ON###section_toggle":"OFF###section_toggle",{header_layout.switch_width,switch_height});
+            ImGui::EndDisabled();
+            if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",toggle->reason);
+            ImGui::PopStyleColor(3);
+            ImGui::SetCursorScreenPos({p.x,p.y+header});
+        }
+        const bool clicked=ImGui::Button("##dashboard_tile",{width,vertical.height-header});
         const bool hovered=ImGui::IsItemHovered();
         const bool active=ImGui::IsItemActive();
         const bool focused=ImGui::IsItemFocused();
-        const auto p=ImGui::GetItemRectMin();
-        const auto q=ImGui::GetItemRectMax();
+        ImGui::EndGroup();
         ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);
         if(hovered)ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         auto* draw=ImGui::GetWindowDrawList();
         const auto col=ImGui::ColorConvertFloat4ToU32(accent);
         const auto background=ImGui::ColorConvertFloat4ToU32(active&&hovered?held:hovered?hover:normal);
         draw->PushClipRect(p,q,true);
-        if(hovered||focused)draw->AddRect({p.x+1,p.y+1},{q.x-1,q.y-1},col,7.f,0,1.8f);
+        draw->AddRect({p.x+1,p.y+1},{q.x-1,q.y-1},hovered||focused?col:IM_COL32(59,64,79,255),7.f,0,hovered||focused?1.8f:1.f);
         draw->AddRectFilled({p.x+1,p.y+8},{p.x+4.f,q.y-8},col,2.f);
         draw_studio_icon(draw,page,{p.x+horizontal.padding,p.y+14},col,background);
         const float badge_width=std::min(horizontal.badge_available,badge_size.x+2.f*horizontal.badge_padding);
         const ImVec2 badge_min{p.x+horizontal.badge_x,p.y+horizontal.badge_y};
         const ImVec2 badge_max{badge_min.x+badge_width,badge_min.y+vertical.badge_height};
         draw->AddRectFilled(badge_min,badge_max,IM_COL32(42,46,62,255),5.f);
-        draw->AddText(font,font_size,{badge_min.x+horizontal.badge_padding,badge_min.y+5.f},col,status,nullptr,horizontal.badge_wrap);
+        const auto badge_color=std::string_view(status)=="Restart required"?IM_COL32(245,191,99,255):col;
+        draw->AddText(font,font_size,{badge_min.x+horizontal.badge_padding,badge_min.y+5.f},badge_color,status,nullptr,horizontal.badge_wrap);
         draw->AddText(font,21.f,{p.x+horizontal.padding,p.y+vertical.title_y},IM_COL32(230,235,245,255),title.c_str(),nullptr,horizontal.content_width);
         draw->AddText(font,font_size,{p.x+horizontal.padding,p.y+vertical.description_y},
             ImGui::GetColorU32(ImGuiCol_TextDisabled),description,nullptr,horizontal.content_width);
         draw->AddText(font,font_size,{p.x+horizontal.padding,p.y+vertical.value_y},
             ImGui::GetColorU32(ImGuiCol_Text),value.c_str(),nullptr,horizontal.content_width);
         const ImVec2 footer_min{p.x+horizontal.padding,p.y+vertical.footer_y},footer_max{q.x-horizontal.padding,q.y-13.f};
-        const auto footer=ImGui::ColorConvertFloat4ToU32(hovered?ImVec4(.48f,.37f,.76f,1.f):
-            primary?ImVec4(.40f,.31f,.66f,1.f):ImVec4(.28f,.19f,.45f,1.f));
+        const auto footer=ImGui::ColorConvertFloat4ToU32(dimmed?(hovered?ImVec4(.34f,.37f,.43f,1.f):ImVec4(.23f,.25f,.30f,1.f)):
+            hovered?ImVec4(.48f,.37f,.76f,1.f):primary?ImVec4(.40f,.31f,.66f,1.f):ImVec4(.28f,.19f,.45f,1.f));
         draw->AddRectFilled(footer_min,footer_max,footer,6.f);
         draw->AddText(font,font_size,{footer_min.x+std::max(0.f,(footer_max.x-footer_min.x-action_size.x)*.5f),
             footer_min.y+(footer_max.y-footer_min.y-action_size.y)*.5f},ImGui::GetColorU32(ImGuiCol_Text),action,nullptr,horizontal.footer_wrap);
@@ -6251,12 +6640,70 @@ static void snapshot_body()
         if(seconds%60==0)return std::to_string(seconds/60)+" min race";
         return std::to_string(seconds)+" sec race";
     }
-    static void draw_studio_dashboard(wouff::studio_navigation& nav,const game_snapshot_t& snapshot,bool valid){
+    static const char* master_block_text(wouff::session_master_block block){
+        using B=wouff::session_master_block;
+        switch(block){
+            case B::active_run:return "Finish or leave the active run first.";
+            case B::active_fly:return "Turn Fly off first.";
+            case B::active_camera:return "Exit Free Camera first.";
+            case B::active_recording:return "Stop recording or playback first.";
+            case B::resetting:return "Wait for the map reload to finish.";
+            case B::pending_action:return "Wait for the current action to finish.";
+            case B::race_countdown:return "Return to the main menu to preserve this Race countdown.";
+            case B::unavailable:return "Available in the main menu or character-selection lobby.";
+            default:return "";
+        }
+    }
+    static std::optional<section_id> dashboard_section(wouff::studio_page p) noexcept{
         using P=wouff::studio_page;
+        switch(p){case P::training:return section_id::training;case P::race:return section_id::race;
+            case P::ghosts:case P::ghost_library:return section_id::ghosts;case P::speedrun:return section_id::speedrun;
+            case P::hud:return section_id::hud;default:return {};}
+    }
+    static bool dashboard_section_configured(section_id section){
+        using F=wouff::feature_id;
+        switch(section){
+            case section_id::training:return wouff::feature_registry::configured(F::fly_mode)||wouff::feature_registry::configured(F::teleport)||wouff::feature_registry::configured(F::free_camera);
+            case section_id::race:return true; // native Race menu support, independently of PAKs
+            case section_id::ghosts:return g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load();
+            case section_id::speedrun:return g_speedrun_enabled.load();
+            case section_id::hud:return g_speedrun_enabled.load()||g_input_overlay_requested.load()||wouff::feature_registry::configured(F::coordinates_hud)||g_race_height_enabled.load()||g_ghost_race_cards.load()||g_ghost_height_hud.load();
+            default:return false;
+        }
+    }
+    static void draw_studio_dashboard(wouff::studio_navigation& nav,const game_snapshot_t& snapshot,bool valid,bool checkpoint_browser_open){
+        using P=wouff::studio_page;
+        using B=wouff::session_master_block;
+        const int mode=g_master_mode.load(std::memory_order_acquire);
+        const bool suspended=mode>=2,pending=mode==1||mode==3,locked=mode!=0;
+        const int section_pending=g_section_request.load(std::memory_order_acquire);
+        const auto block=static_cast<B>(g_master_block.load(std::memory_order_acquire));
+        const bool work_pending=checkpoint_browser_open||!g_mod_profiles_loaded||ghost_import_busy()||ghost_export_busy()||
+            split_import_busy()||split_export_busy()||g_ghost_limit_restage.pending()||
+            !g_ghost_remove_request.empty()||g_ghost_undo_requested||g_ghost_profile_restage.load();
+        const float row_left=ImGui::GetCursorPosX(),row_width=ImGui::GetContentRegionAvail().x;
+        const auto title_size=ImGui::GetFont()->CalcTextSizeA(24.f,1000.f,0.f,"Dashboard",nullptr);
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),24.f,ImGui::GetCursorScreenPos(),IM_COL32(230,235,245,255),"Dashboard");
-        ImGui::Dummy({1.f,27.f});
-        ImGui::TextWrapped("Active profile: %s",g_mod_profile_applied.c_str());
-        if(ImGui::SmallButton("Switch profile"))nav.open(P::profiles);
+        ImGui::Dummy({title_size.x,27.f});
+        const char* master_label=pending?"Switching...":suspended?"Session mods: OFF":"Session mods: ON";
+        const float master_width=ImGui::CalcTextSize(master_label).x+24.f;
+        const float right=row_left+row_width-master_width;
+        const float after_title=row_left+title_size.x+ImGui::GetStyle().ItemSpacing.x;
+        if(right>=after_title){ImGui::SameLine();ImGui::SetCursorPosX(right);}
+        const ImVec4 active_color(.20f,.47f,.31f,1.f),off_color(.30f,.30f,.34f,1.f);
+        ImGui::PushStyleColor(ImGuiCol_Button,suspended?off_color:active_color);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,suspended?ImVec4(.38f,.38f,.42f,1.f):ImVec4(.27f,.57f,.38f,1.f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,suspended?off_color:active_color);
+        ImGui::BeginDisabled(pending||section_pending||work_pending||block!=B::none);
+        if(ImGui::Button(master_label,{master_width,30.f})){
+            int expected=suspended?2:0;g_master_mode.compare_exchange_strong(expected,suspended?3:1);
+        }
+        ImGui::EndDisabled();ImGui::PopStyleColor(3);
+        if(!pending){
+            if(block!=B::none)ImGui::TextDisabled("%s",master_block_text(block));
+            else if(work_pending)ImGui::TextDisabled("Wait for the current action to finish.");
+        }
+        if(const int rejected=g_section_rejected.load();rejected)ImGui::TextWrapped("Section unchanged: %s",master_block_text(static_cast<B>(rejected)));
         std::string enabled;
         const auto add=[&](bool on,const char* label){if(on){if(!enabled.empty())enabled+="  |  ";enabled+=label;}};
         using F=wouff::feature_id;
@@ -6266,52 +6713,102 @@ static void snapshot_body()
         const auto& installed=installed_profile_info();
         add(installed.race_pak||wouff::feature_registry::enabled(F::native_race_unlock),"Race Unlock");
         add(installed.known==1,"GPT Strict Revert B-Hop");add(installed.known==2,"JnkProd B-Hop");
-        add(g_ghost_auto_record_enabled.load(),"Record Ghost");
-        add(g_ghost_auto_play_enabled.load(),"Play Ghost");
-        const bool timer=g_speedrun_enabled.load(),splits=timer&&g_speedrun_splits_enabled.load();
+        add(section_on(section_id::ghosts)&&g_ghost_auto_record_enabled.load(),"Record Ghost");
+        add(section_on(section_id::ghosts)&&g_ghost_auto_play_enabled.load(),"Play Ghost");
+        const bool timer=section_on(section_id::speedrun)&&g_speedrun_enabled.load(),splits=timer&&g_speedrun_splits_enabled.load();
         add(timer,"Timer");add(splits,"Splits");add(splits&&g_speedrun_autosplit_enabled.load(),"AutoSplit");
-        add(g_race_height_enabled.load(),"Height minimap");
-        add(g_input_overlay_requested.load(),"Input overlay");
-        add(wouff::feature_registry::enabled(F::coordinates_hud),"Coordinates");
-        add(g_ghost_race_cards.load(),"Ghost height cards");add(g_ghost_height_hud.load(),"Ghost status");
+        add(section_on(section_id::hud)&&g_race_height_enabled.load(),"Height minimap");
+        add(section_on(section_id::hud)&&g_input_overlay_requested.load(),"Input overlay");
+        add(section_on(section_id::hud)&&wouff::feature_registry::enabled(F::coordinates_hud),"Coordinates");
+        add(section_on(section_id::hud)&&section_on(section_id::ghosts)&&g_ghost_race_cards.load(),"Ghost height cards");add(section_on(section_id::hud)&&section_on(section_id::ghosts)&&g_ghost_height_hud.load(),"Ghost status");
         add(native_full_reset::behavior()!=0,"Full map reload");
         add(startup_intro_state().enabled.value_or(false),"Skip game intro");
         add(g_discord_choice.load()==1,"Discord Rich Presence");
         auto* summary_font=studio_summary_font();
         if(summary_font)ImGui::PushFont(summary_font);
-        ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(.68f,.70f,.75f,1.f));
-        ImGui::TextWrapped("Enabled features: %s",enabled.empty()?"None":enabled.c_str());
-        ImGui::PopStyleColor();
+        const ImVec4 enabled_text(.43f,.88f,.67f,1.f),disabled_text(1.f,.46f,.47f,1.f),warning_text(.96f,.75f,.39f,1.f);
+        const bool pak_remaining=installed.race_pak||installed.known!=0;
+        const auto startup=startup_intro_state().enabled;
+        const bool startup_remaining=!startup.has_value()||*startup;
+        const bool native_race_residual=g_solo_race_option_count.load()!=0||g_native_menu_flag_repairs.load()!=0||snapshot.play_button_forced_frames!=0;
+        if(suspended){
+            const auto ghost_state=snapshot.ghost_status.state;
+            const bool stopping=g_ghost_command.load()!=0||g_ghost_pending.load()!=0||
+                ghost_state==wouff::ghost_state::armed_record||ghost_state==wouff::ghost_state::armed_play;
+            const bool discord_pending=g_discord_presence.status()!=0;
+            const bool all_off=wouff::session_master_fully_off(true,pak_remaining,startup_remaining,native_race_residual,pending||stopping||discord_pending);
+            ImGui::PushStyleColor(ImGuiCol_Text,all_off?disabled_text:warning_text);
+            ImGui::TextWrapped("%s",stopping?"Stopping armed ghost":discord_pending?"Disconnecting Discord":all_off?"Mods off":"Runtime mods suspended");
+            ImGui::PopStyleColor();
+            if(pak_remaining){
+                std::string active;
+                if(installed.race_pak)active="Race Unlock";
+                if(installed.known!=0){if(!active.empty())active+=" | ";active+=installed.known==1?"GPT B-Hop":installed.known==2?"JnkProd B-Hop":"Unverified PAKs";}
+                ImGui::PushStyleColor(ImGuiCol_Text,enabled_text);ImGui::TextWrapped("Still active: %s",active.c_str());ImGui::PopStyleColor();
+                ImGui::TextWrapped("To disable Race/B-Hop, turn them off in the launcher and restart. Keep Wouff Together DLL on to use this menu.");
+            }
+            if(startup_remaining)ImGui::TextWrapped("%s",startup.has_value()?"Skip game intro remains ON for the next launch.":"Skip game intro preference could not be verified.");
+            if(native_race_residual)ImGui::TextWrapped("Native menu changes may remain until restart.");
+            ImGui::TextWrapped("Session only. Resume restores your previous settings; restarting reloads your configured profile.");
+        }else{
+            ImGui::PushStyleColor(ImGuiCol_Text,enabled.empty()?warning_text:enabled_text);
+            ImGui::TextWrapped("%s",enabled.empty()?"No enabled settings":("Enabled features: "+enabled).c_str());
+            ImGui::PopStyleColor();
+        }
         if(summary_font)ImGui::PopFont();
         ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{14.f,14.f});
+        ImGui::BeginDisabled(locked||section_pending);
         const float width=ImGui::GetContentRegionAvail().x;
         const auto grid=wouff::make_studio_grid(width,14.f);
         int index=0;
         const auto tile=[&](P page,const char* state,const char* info,std::string value,const char* action,ImVec4 accent,bool primary=false){
             if(index%grid.columns)ImGui::SameLine();
-            if(draw_studio_tile(page,state,info,value,action,grid.card_width,accent,primary))nav.open(page);
+            dashboard_section_switch control;
+            const auto section=dashboard_section(page);
+            if(section){
+                const bool enabled=section_on(*section),configured=dashboard_section_configured(*section);
+                control.present=true;control.on=enabled&&configured&&!locked;
+                control.pending=std::abs(section_pending)==static_cast<int>(*section)+1;
+                const bool hud=*section==section_id::hud;
+                control.available=!locked&&!section_pending&&wouff::section_can_resume(configured,!enabled)&&(hud||(!work_pending&&block==B::none));
+                control.reason=locked?"Resume session mods first.":!configured&&enabled?"Choose a feature in this category first.":!hud&&block!=B::none?master_block_text(block):
+                    !hud&&work_pending?"Wait for the current action to finish.":enabled?"Pause this section for this session.":"Resume your previously selected settings.";
+                if(!control.on)accent=ImVec4(.58f,.60f,.66f,1.f);
+            }
+            if(draw_studio_tile(page,state,info,value,action,grid.card_width,accent,primary,section?&control:nullptr)&&!section_pending)nav.open(page);
+            if(section&&control.clicked){
+                const bool on=!section_on(*section);
+                g_section_rejected.store(0);
+                if(*section==section_id::hud)wouff::session_sections::set_enabled(*section,on);
+                else{int expected=0;const int command=(static_cast<int>(*section)+1)*(on?1:-1);g_section_request.compare_exchange_strong(expected,command);}
+            }
             ++index;
         };
         const ImVec4 purple(.72f,.55f,1.f,1.f),amber(.96f,.75f,.39f,1.f),green(.43f,.88f,.67f,1.f),cyan(.47f,.79f,.95f,1.f);
         const bool fly=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
         const bool tp=wouff::feature_registry::enabled(wouff::feature_id::teleport);
         const bool free_camera=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
-        tile(P::training,fly||tp||free_camera?"Enabled":"Off","Fly, teleport, checkpoints",
+        const int training_count=static_cast<int>(fly)+static_cast<int>(tp)+static_cast<int>(free_camera);
+        const auto training_status=std::to_string(training_count)+"/3 enabled";
+        tile(P::training,!section_on(section_id::training)?"Paused":training_status.c_str(),"Fly, teleport, checkpoints",
             "Fly speed: "+std::to_string(static_cast<int>(g_fly_speed.load()))+" cm/s","Configure",purple,true);
-        tile(P::race,valid&&snapshot.race_countdown_editable?"Host controls":"Host only","Race duration and height map",studio_race_duration(),"Race settings",amber);
-        const bool record=g_ghost_auto_record_enabled.load(),play=g_ghost_auto_play_enabled.load();
-        tile(P::ghosts,record?(play?"Record & Play":"Record"):play?"Play":"Off","Record, play and manage runs","Current playback limit: "+std::to_string(g_ghost_playback_limit.load()),"My ghosts",green,true);
-        tile(P::speedrun,g_speedrun_enabled.load()?"Enabled":"Off","Timer, splits and personal best",
-            !g_speedrun_enabled.load()?"Timer OFF":g_speedrun_splits_enabled.load()?(g_speedrun_autosplit_enabled.load()?"AutoSplit ON":"AutoSplit OFF"):"Splits OFF","Configure",cyan);
-        const auto hud_status=std::to_string(studio_hud_count())+" enabled";
+        const bool race_on=section_on(section_id::race);
+        const bool race_restart=wouff::section_restart_remaining(installed.race_pak,installed.known!=0,native_race_residual);
+        tile(P::race,!race_on?(race_restart?"Restart required":"Paused"):(valid&&snapshot.race_countdown_editable?"Host controls":"Host only"),"Race duration and native unlock",
+            !race_on&&race_restart?"Runtime paused; loaded PAK/menu changes remain until restart.":studio_race_duration(),"Race settings",amber);
+        const bool record=section_on(section_id::ghosts)&&g_ghost_auto_record_enabled.load(),play=section_on(section_id::ghosts)&&g_ghost_auto_play_enabled.load();
+        tile(P::ghosts,!section_on(section_id::ghosts)?"Paused":record?(play?"Record & Play":"Record"):play?"Play":"Off","Record, play and manage runs","Current playback limit: "+std::to_string(g_ghost_playback_limit.load()),"My ghosts",green,true);
+        tile(P::speedrun,!section_on(section_id::speedrun)?"Paused":timer?"Enabled":"Off","Timer, splits and personal best",
+            !timer?"Timer OFF":g_speedrun_splits_enabled.load()?(g_speedrun_autosplit_enabled.load()?"AutoSplit ON":"AutoSplit OFF"):"Splits OFF","Configure",cyan);
+        const auto hud_status=section_on(section_id::hud)?std::to_string(studio_hud_count())+" configured":std::string{"Hidden"};
         std::string hud_detail;
         const auto add_hud=[&](bool enabled,const char* name){if(enabled){if(!hud_detail.empty())hud_detail+=" / ";hud_detail+=name;}};
         add_hud(g_speedrun_enabled.load(),"Timer");add_hud(g_input_overlay_requested.load(),"Input");add_hud(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),"Coordinates");add_hud(g_race_height_enabled.load(),"Height");add_hud(g_ghost_race_cards.load(),"Ghost cards");add_hud(g_ghost_height_hud.load(),"Ghost status");
-        tile(P::hud,hud_status.c_str(),"Choose on-screen tools",hud_detail.empty()?"No overlays":"Adjust overlay placement","Customize HUD",purple);
+        tile(P::hud,hud_status.c_str(),"Choose on-screen tools",!section_on(section_id::hud)?"HUD hidden; timing and recording continue.":hud_detail.empty()?"No overlays":"Adjust overlay placement","Customize HUD",purple);
         tile(P::profiles,"Settings","Game options, profiles and Discord","Save or switch profiles","Open settings",amber);
-        ImGui::PopStyleVar();
-        ImGui::Separator();ImGui::TextDisabled("Choose a category to configure your next run.");
+        ImGui::EndDisabled();ImGui::PopStyleVar();
+        ImGui::Separator();ImGui::TextDisabled(locked?"Resume session mods to configure your settings.":"Choose a category to configure your next run.");
     }
     static void draw_quick_training(const game_snapshot_t& snapshot,bool valid,bool& browser_open){
         const bool tp=wouff::feature_registry::enabled(wouff::feature_id::teleport);
@@ -6320,7 +6817,9 @@ static void snapshot_body()
         studio_stacked_pair([&]{
             studio_card("Checkpoints","Checkpoints",studio_feature_accent(tp),ImGui::GetContentRegionAvail().x,[&]{
                 ImGui::TextWrapped("Save positions and practice difficult sections.");
-                if(ImGui::Button("Open Checkpoint Browser",{-1,38.f})){browser_open=true;g_checkpoint_scan_requested.fetch_add(1);}
+                const float browser_width=std::min(ImGui::GetContentRegionAvail().x,std::max(220.f,ImGui::CalcTextSize("Open Checkpoint Browser").x+2.f*ImGui::GetStyle().FramePadding.x));
+                studio_center_group(browser_width);
+                if(ImGui::Button("Open Checkpoint Browser",{browser_width,38.f})){browser_open=true;g_checkpoint_scan_requested.fetch_add(1);}
                 ImGui::Spacing();
                 if(studio_toggle("Checkpoint shortcuts",tp))wouff::feature_registry::set(wouff::feature_id::teleport,!tp);
                 ImGui::SeparatorText("Shortcuts");
@@ -6328,13 +6827,12 @@ static void snapshot_body()
                 ImGui::Hotkey("Recall last position",g_wouff_tp_to_latest_saved_position);
                 const int state=g_tp_runtime_status.load();
                 const char* status[]={"No teleport requested","Position reached","Blocked: private host required or shortcuts disabled","Character not ready","Teleport did not reach target"};
-                if(!valid||!snapshot.pawn_valid)ImGui::TextWrapped("Enter a game to use checkpoints.");
-                else if(!tp)ImGui::TextWrapped("Enable shortcuts to save or recall positions.");
-                else if(state>0&&state<=4)ImGui::TextWrapped("Last teleport: %s",status[state]);
+                const std::string checkpoint_status=!valid||!snapshot.pawn_valid?"Enter a game to use checkpoints.":!tp?"Enable shortcuts to save or recall positions.":state>0&&state<=4?std::string("Last teleport: ")+status[state]:"Shortcuts ready.";
+                studio_status_row(checkpoint_status.c_str(),{"Enter a game to use checkpoints.","Enable shortcuts to save or recall positions.","Last teleport: Blocked: private host required or shortcuts disabled","Last teleport: Teleport did not reach target","Shortcuts ready."});
                 ImGui::TextWrapped("Teleports affect your character only. Private host practice.");
             });
             ImGui::Spacing();
-            studio_card("Free Camera","Free Camera",studio_feature_accent(freecam),ImGui::GetContentRegionAvail().x,[&]{
+            return studio_card("Free Camera","Free Camera",studio_feature_accent(freecam),ImGui::GetContentRegionAvail().x,[&]{
                 ImGui::TextWrapped("Move the camera without moving your character.");
                 bool freecam_enabled=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
                 if(studio_toggle("Enable Free Camera",freecam_enabled)){
@@ -6342,24 +6840,21 @@ static void snapshot_body()
                     wouff::feature_registry::set(wouff::feature_id::free_camera,freecam_enabled);
                 }
                 ImGui::Hotkey("Free Camera hotkey",g_wouff_freecam_hotkey);
-                if(freecam_enabled){
                     const bool pending=g_freecam_request.load();
-                    if(pending)ImGui::BeginDisabled();
+                    if(pending||!freecam_enabled)ImGui::BeginDisabled();
                     if(ImGui::Button("Toggle Free Camera")){
                         g_freecam_request_status.store(1);
                         g_freecam_request.store(true);
                     }
-                    if(pending)ImGui::EndDisabled();
+                    if(pending||!freecam_enabled)ImGui::EndDisabled();
                     const int camera_status=g_freecam_request_status.load();
-                    if(g_freecam_request.load()||camera_status==1)ImGui::TextWrapped("Camera request queued.");
-                    else if(camera_status==2)ImGui::TextWrapped("Native camera toggle requested.");
-                    else if(camera_status<0)ImGui::TextWrapped("Camera unavailable. Enter a game and retry.");
+                    const char* camera_text=!freecam_enabled?"Free Camera off.":g_freecam_request.load()||camera_status==1?"Camera request queued.":camera_status==2?"Native camera toggle requested.":camera_status<0?"Camera unavailable. Enter a game and retry.":"Ready.";
+                    studio_status_row(camera_text,{"Free Camera off.","Camera request queued.","Native camera toggle requested.","Camera unavailable. Enter a game and retry.","Ready."});
                     if(g_wouff_freecam_hotkey.get_vk_value()==g_wouff_fly_mode.get_vk_value())
                         ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict: choose a different Free Camera key.");
-                }
             });
         },[&]{
-            studio_card("Flight","Flight",studio_feature_accent(fly),ImGui::GetContentRegionAvail().x,[&]{
+            return studio_card("Flight","Flight",studio_feature_accent(fly),ImGui::GetContentRegionAvail().x,[&]{
                 draw_fly_activation_controls(valid&&snapshot.pawn_valid);
                 ImGui::Spacing();ImGui::SeparatorText("Controls");
             bool hold=g_fly_hold_mode.load();
@@ -6409,8 +6904,7 @@ static void snapshot_body()
         }
         studio_next_button("Maximum duration");
         if(ImGui::Button("Maximum duration")){g_requested_race_seconds.store(wouff::race_duration_max_seconds);status_for=wouff::race_duration_max_seconds;status="Maximum duration selected.";}
-        ImGui::TextWrapped("Whole minutes; out-of-range values are adjusted automatically.");
-        if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
+        studio_status_row(status.empty()?"Whole minutes; out-of-range values are adjusted automatically.":status.c_str(),{"Whole minutes; out-of-range values are adjusted automatically.","Enter a whole number. Previous setting kept.","Maximum duration selected.","Duration set to 999999 minutes."});
     }
     static void draw_quick_race(const game_snapshot_t& snapshot,bool valid){
         const bool edit=valid&&snapshot.race_countdown_editable;
@@ -6425,7 +6919,7 @@ static void snapshot_body()
             const auto presets=wouff::make_studio_preset_grid(ImGui::GetContentRegionAvail().x,ImGui::GetStyle().ItemSpacing.x,min_button);
             int index=0;
             for(const auto& preset:wouff::studio_race_presets){
-                if(index++%presets.columns)ImGui::SameLine();
+                if(index++%presets.columns)ImGui::SameLine();else studio_center_group(presets.card_width,presets.columns);
                 const bool selected=g_requested_race_seconds.load()==preset.seconds||
                     (preset.seconds==0&&g_requested_race_seconds.load()==1800);
                 if(selected)ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.40f,.31f,.66f,1.f));
@@ -6454,9 +6948,14 @@ static void snapshot_body()
                     if(remaining>=0)ImGui::Text("Remaining: %d:%02d",remaining/60,remaining%60);
                 }
             }else ImGui::TextDisabled("No native Race active.");
-            ImGui::Spacing();ImGui::SeparatorText("Minimap placement");
-            draw_hud_placement_controls("Customize placement",race_hud_placement);
             ImGui::TextWrapped("Drag the minimap while the mod menu is open.");
+        });
+        // Placement is a separate logical full-width block; advanced sliders
+        // no longer stretch only the right column and leave a large left hole.
+        studio_card("Race minimap placement","Minimap placement",studio_feature_accent(height),ImGui::GetContentRegionAvail().x,[&]{
+            ImGui::PushItemWidth(std::min(340.f,std::max(1.f,ImGui::GetContentRegionAvail().x-95.f)));
+            draw_hud_placement_controls("Customize placement",race_hud_placement);
+            ImGui::PopItemWidth();
         });
     }
     static void draw_quick_hud(){
@@ -6584,13 +7083,14 @@ static void snapshot_body()
         }
         if(s_snap_valid){
             save_completed_ghost(s_snap.ghost_status.completion);
-            restore_ghost_profile_choices(s_snap);
-            process_ghost_library_edits(s_snap);
-            process_ghost_trash(s_snap);
-            process_ghost_auto_cleanup(s_snap);
+            if(!master_runtime_suspended()){
+                restore_ghost_profile_choices(s_snap);
+                process_ghost_library_edits(s_snap);
+                if(section_on(section_id::ghosts)){process_ghost_trash(s_snap);process_ghost_auto_cleanup(s_snap);}
+            }
             static uint64_t restaged_completion=0;
             const auto completion=s_snap.ghost_status.completion;
-            if(completion&&restaged_completion!=completion&&g_ghost_auto_play_enabled.load()&&!g_ghost_native_live.load()&&
+            if(section_on(section_id::ghosts)&&completion&&restaged_completion!=completion&&g_ghost_auto_play_enabled.load()&&!g_ghost_native_live.load()&&
                 (s_snap.ghost_status.state==wouff::ghost_state::saved||s_snap.ghost_status.state==wouff::ghost_state::saved_prefix||s_snap.ghost_status.state==wouff::ghost_state::stopped)){
                 restaged_completion=completion;
                 // Manual mode pins the chosen file(s); automatic mode re-ranks after saving.
@@ -6693,11 +7193,25 @@ static void snapshot_body()
                         }else if(ImGui::Button("< Dashboard",{-1,32.f}))studio.back();
                     }
                     ImGui::PushID(static_cast<int>(studio.page));
-                    const auto centered=wouff::make_studio_content_region(ImGui::GetContentRegionAvail().x);
-                    ImGui::SetCursorPosX(ImGui::GetCursorPosX()+centered.offset);
-                    if(ImGui::BeginChild("##studio_content",ImVec2(centered.width,0),false)){
+                    // The single Studio scroll region fills the menu. Only compact control groups center within their own cards.
+                    if(ImGui::BeginChild("##studio_content",ImVec2(0,0),false)){
                     if(studio.page==P::dashboard){
-                        draw_studio_dashboard(studio,s_snap,s_snap_valid);
+                        draw_studio_dashboard(studio,s_snap,s_snap_valid,checkpoint_browser_open);
+                    }else if(const auto section=dashboard_section(studio.page);section&&!section_on(*section)){
+                        studio_heading(studio_page_name(studio.page));
+                        ImGui::TextWrapped("This section is paused for this session. Resume it to edit its settings.");
+                        const auto reason=static_cast<wouff::session_master_block>(g_master_block.load());
+                        const bool waiting=g_section_request.load()!=0;
+                        const bool can_resume=*section==section_id::hud||reason==wouff::session_master_block::none;
+                        ImGui::BeginDisabled(waiting||!can_resume||g_master_mode.load()!=0);
+                        if(ImGui::Button(waiting?"Resuming...###resume_section":"Resume section###resume_section")){
+                            g_section_rejected.store(0);
+                            if(*section==section_id::hud)wouff::session_sections::set_enabled(*section,true);
+                            else{int expected=0;g_section_request.compare_exchange_strong(expected,static_cast<int>(*section)+1);}
+                        }
+                        ImGui::EndDisabled();
+                        if(!can_resume)ImGui::TextWrapped("%s",master_block_text(reason));
+                        if(*section==section_id::race)ImGui::TextWrapped("To disable loaded Race/B-Hop PAKs, turn them off in the launcher and restart. Keep the Wouff Together DLL on to use this menu.");
                     }else{
                     studio_heading(studio_page_name(studio.page));
                     switch(studio.page){
@@ -6712,20 +7226,20 @@ static void snapshot_body()
                             studio_stacked_pair([&]{
                                 studio_card("Profiles","Profiles",settings_accent,ImGui::GetContentRegionAvail().x,[&]{draw_mod_profiles();});
                                 ImGui::Spacing();
-                                studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});
+                                return studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});
                             },[&]{
                                 // Feature state uses the same green ON / purple OFF accent as other cards.
                                 studio_card("Full map reload","Full map reload",studio_feature_accent(native_full_reset::behavior()!=0),ImGui::GetContentRegionAvail().x,[]{native_full_reset::draw_settings();});
                                 ImGui::Spacing();
                                 bool share=g_discord_choice.load()==1;
-                                studio_card("Discord Rich Presence","Discord Rich Presence",studio_feature_accent(share),ImGui::GetContentRegionAvail().x,[&]{
+                                return studio_card("Discord Rich Presence","Discord Rich Presence",studio_feature_accent(share),ImGui::GetContentRegionAvail().x,[&]{
                                     if(studio_toggle("Enable Rich Presence",share)){
                                         share=!share;g_discord_choice.store(share?1:0);
                                         m_table.insert_or_assign("discord_presence_choice",share?1:0);save_pref();
                                         if(!share)g_discord_presence.publish(false,{});
                                     }
                                     const auto connection=g_discord_presence.status();
-                                    ImGui::TextWrapped("%s",!share?"Off":connection==2?"Activity acknowledged by Discord":connection==3?"Discord unavailable; retrying":"Waiting for Discord");
+                                    studio_status_row(!share?"Off":connection==2?"Activity acknowledged by Discord":connection==3?"Discord unavailable; retrying":"Waiting for Discord",{"Off","Activity acknowledged by Discord","Discord unavailable; retrying","Waiting for Discord"});
                                 });
                             });
                             break;
@@ -7472,7 +7986,8 @@ static void snapshot_body()
         // Archive reads and validation are expensive. Do not repeat them on
         // every slider movement. A pending edit survives tab/menu closure
         // and waits until native gameplay and interaction have both ended.
-        if(!g_ghost_auto_play_enabled.load())g_ghost_limit_restage.clear();
+        if(master_runtime_suspended()||!section_on(section_id::ghosts)){} // retain selected ghost configuration
+        else if(!g_ghost_auto_play_enabled.load())g_ghost_limit_restage.clear();
         else if(s_snap_valid&&g_ghost_limit_restage.pending()&&
             g_ghost_limit_restage.take(ImGui::IsAnyItemActive()||ImGui::IsMouseDown(ImGuiMouseButton_Left),
                 ghost_edit_idle()&&g_ghost_remove_request.empty()&&!g_ghost_undo_requested&&!g_ghost_profile_restage.load())){
@@ -7481,10 +7996,10 @@ static void snapshot_body()
         // HUD windows are submitted after the studio menu so placement
         // previews are available as independent, focusable windows.
         g_frame_hud_layout.clear();
-        draw_race_height_hud(s_snap);draw_local_input_overlay();
-        if(s_snap_valid){draw_practice_ghosts(s_snap);draw_race_ghost_cards(s_snap);}
-        draw_speedrun_hud(s_snap,s_snap_valid,m_is_open);
-        if(wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)&&((s_snap_valid&&s_snap.pawn_valid)||m_is_open)){
+        const bool hud_visible=section_on(section_id::hud)&&!master_runtime_suspended();
+        if(hud_visible){draw_race_height_hud(s_snap);draw_local_input_overlay();draw_speedrun_hud(s_snap,s_snap_valid,m_is_open);}
+        if(s_snap_valid&&!master_runtime_suspended()&&section_on(section_id::ghosts)){draw_practice_ghosts(s_snap);if(hud_visible)draw_race_ghost_cards(s_snap);}
+        if(hud_visible&&wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)&&((s_snap_valid&&s_snap.pawn_valid)||m_is_open)){
             const auto display=ImGui::GetIO().DisplaySize;
             ImDrawList* draw=nullptr;
             const auto origin=draggable_hud("##coordinates_hud_drag",display,330.f,56.f,{16.f,48.f},coordinates_hud_placement,&draw);
@@ -7555,7 +8070,7 @@ static void snapshot_body()
 			LOG(DEBUG) << "w0uFF menu toggled: " << (m_is_open ? "visible" : "hidden");
 		}
 
-        if(msg==WM_KEYUP&&!m_is_open&&g_speedrun_enabled.load()&&!split_key_conflicts(static_cast<unsigned>(wparam),g_gui_toggle.get_vk_value())){
+        if(msg==WM_KEYUP&&!m_is_open&&section_on(section_id::speedrun)&&g_speedrun_enabled.load()&&!split_key_conflicts(static_cast<unsigned>(wparam),g_gui_toggle.get_vk_value())){
             if(wparam==g_split_action_hotkey.get_vk_value())g_speedrun_action.store(1);
             if(wparam==g_split_reset_hotkey.get_vk_value())g_speedrun_action.store(3);
         }

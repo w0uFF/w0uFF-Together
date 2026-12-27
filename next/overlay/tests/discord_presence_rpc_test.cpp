@@ -25,7 +25,7 @@ struct discord_presence_fixture {
             assert(discord_presence_client::receive(server,op,data)&&op==1);
             const auto activity=json::parse(data);assert(activity["cmd"]=="SET_ACTIVITY"&&activity["args"]["pid"]==1234);
             assert(activity["args"]["activity"]["details"]=="Hell To Heaven");
-            assert(activity["args"]["activity"]["state"]=="Race | 4 players | 842 m | Run peak: 910 m | Time left: 01:39");
+            assert(activity["args"]["activity"]["state"]=="Race \xC2\xB7 4 players | 842m (Peak 910m) | Time left 01:39");
             assert(activity["args"]["activity"]["timestamps"]["end"]==2000);
             assert(discord_presence_client::send(server,3,R"({"nonce":"ping"})"));
             assert(discord_presence_client::receive(server,op,data)&&op==4&&data==R"({"nonce":"ping"})");

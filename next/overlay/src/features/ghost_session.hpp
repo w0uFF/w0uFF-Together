@@ -224,6 +224,27 @@ public:
         std::lock_guard lock(mutex_);
         interrupt_recording();
     }
+    // The native clock identifies this as the same attempt, despite a
+    // short rescue / attachment gap. Retain the playback bank and start time;
+    // never synthesize pose samples during the gap. A confirmed assist marks
+    // a recording and the next sample is a hard cut, not an interpolation.
+    ghost_frame hold_native_gap(int world,int mode,uint64_t now_ms,bool confirmed_teleport,bool cancel_on_assist){
+        std::lock_guard lock(mutex_);
+        if(!active(state_)||identity_.world!=world||identity_.mode!=mode)return frame();
+        if(confirmed_teleport&&cancel_on_assist&&(state_==ghost_state::armed_record||state_==ghost_state::running_record)){
+            clear_active(ghost_state::cancelled);return frame();
+        }
+        if(state_==ghost_state::running_record||state_==ghost_state::running_play){
+            if(now_ms>=start_ms_&&now_ms-start_ms_>=last_elapsed_)
+                last_elapsed_=std::min<uint64_t>(now_ms-start_ms_,ghost_max_duration_ms);
+            if(current_){
+                pending_cut_=true;
+                if(confirmed_teleport&&!assisted_ghost_label(current_->label))
+                    current_->label="Assisted_"+current_->label.substr(0,87);
+            }
+        }
+        return frame();
+    }
     bool context_changed(const ghost_context& observed) const {
         std::lock_guard lock(mutex_);return active(state_)&&!same(observed,identity_);
     }

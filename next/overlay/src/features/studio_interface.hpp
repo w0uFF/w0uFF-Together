@@ -23,12 +23,27 @@ inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorit
     return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
 }
 struct studio_grid {int columns=1;float card_width=1.f;};
-struct studio_content_region {float width,offset;};
-inline constexpr studio_content_region make_studio_content_region(float available) noexcept {
-    available=std::max(1.f,available);
-    constexpr float max_readable_width=1280.f;
-    const float width=std::min(max_readable_width,available);
-    return {width,(available-width)*.5f};
+inline constexpr float studio_status_height(float a,float b) noexcept{return std::max(a,b);}
+inline constexpr bool studio_autosplit_available(bool timer,bool splits) noexcept{return timer&&splits;}
+// Only modest, same-frame differences are filled. Major content differences
+// use their own logical sections instead of empty stretched panels.
+inline constexpr float studio_stack_extension(float own_bottom,float peer_bottom) noexcept{
+    const float gap=peer_bottom-own_bottom;return gap>1.f&&gap<=96.f?gap:0.f;
+}
+// Center only a compact control group inside its card, never the Studio page.
+inline constexpr float studio_group_offset(float available,float item_width,int count,float gap=0.f) noexcept {
+    available=std::max(0.f,available);item_width=std::max(0.f,item_width);gap=std::max(0.f,gap);
+    count=std::max(1,count);
+    return std::max(0.f,(available-(count*item_width+(count-1)*gap))*.5f);
+}
+struct studio_header_layout {int columns;};
+// Reserve extra room for two ImGui table cell gutters and rounding. Narrow
+// headers put the identity first and then wrap the action groups.
+inline constexpr studio_header_layout make_studio_header_layout(float available,float title,float profiles,float guides,float gap,float cell_padding) noexcept {
+    const float reserve=2.f*std::max(0.f,gap)+6.f*std::max(0.f,cell_padding)+4.f;
+    if(available>=title+profiles+guides+reserve)return {3};
+    if(available>=profiles+guides+reserve)return {2};
+    return {1};
 }
 inline studio_grid make_studio_grid(float width,float gap=14.f){
     width=std::max(1.f,width);gap=std::max(0.f,gap);
