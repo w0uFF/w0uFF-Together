@@ -1,0 +1,6 @@
+# Startup intro proof (not a release)
+Run `Test-Skip-Intro.bat` on Windows. The game must close first. The script starts Steam normally, records only whether the startup flag reached the shipping process and whether the known launcher markers match, then waits for a normal game exit to restore the temporary configuration change. No full command line is printed.
+
+The test appends an owned block to the user-local `%LOCALAPPDATA%\ChainedTogether\Saved\Config\Windows\Game.ini`: only the native MoviePlayer startup movie array is cleared. The exact original bytes are backed up. No changes are made to the game installation, gameplay cutscenes, or Steam launch options. No read-only flag is used. If a config rewrite changes unrelated values, only the exact owned block or known empty test keys are removed. Ambiguous changes stop restoration and leave the backup. If interrupted, close the game and run the same BAT again to recover.
+
+This is a runtime compatibility proof for build 27499314, not a validated skip method. Observe the actual startup screen and reply whether the logos were skipped, with the short diagnostic line. The official UE config format supports clearing arrays; the game-specific effect is not confirmed until this test runs. No new release.

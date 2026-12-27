@@ -1,0 +1,20 @@
+name: Intro config proof fixture
+on:
+  push:
+    branches: ['dev/skip-intro-config-proof']
+    paths: ['tools/intro-config-proof/**','.github/workflows/intro-config-proof-fixture.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test exact downloadable BAT script
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $raw=[IO.File]::ReadAllText((Resolve-Path 'tools/intro-config-proof/Test-Skip-Intro.bat'))
+          $m=[regex]::Match($raw,'(?m)^:WOUFF_POWERSHELL_BEGIN\r?$')
+          if(-not $m.Success){throw 'Missing test script.'}
+          & ([ScriptBlock]::Create($raw.Substring($m.Index+$m.Length))) -SelfTest
