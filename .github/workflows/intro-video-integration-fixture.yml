@@ -13,5 +13,5 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Add-Type -Path @(Get-ChildItem 'next/overlay/installer/v4/*.cs' | ForEach-Object FullName) -OutputAssembly (Join-Path (Get-Location) 'dist/WouffSetupStub.exe') -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll'
+          Add-Type -Path @('next/overlay/installer/v4/Setup.cs','next/overlay/installer/v4/SteamVdf.cs') -OutputAssembly (Join-Path (Get-Location) 'dist/WouffSetupStub.exe') -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll'
           & 'tests/profile_v4_fixture.ps1'
