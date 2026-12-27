@@ -6497,8 +6497,9 @@ static void snapshot_body()
         studio_next_button("Speedrun.com");
         link("Speedrun.com",wiki_page::speedrun);
         ImGui::EndDisabled();
-        ImGui::PushStyleColor(ImGuiCol_Text,guide_failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s",guide_status.c_str());ImGui::PopStyleColor();
+        const auto color=guide_failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+        const char* compact=guide_failed?"Open failed":guide_request.valid()?"Opening...":"Guide";
+        dashboard_profile_line({guide_status,compact},color,guide_status); // no extra row on pending/result
         };
         const float profile_width=ImGui::CalcTextSize("Save settings").x+ImGui::CalcTextSize("Load profile").x+4.f*style.FramePadding.x+style.ItemSpacing.x;
         const float title_region=std::max(title_width,info_width);
