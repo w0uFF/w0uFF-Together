@@ -3,6 +3,10 @@
 #include <cstddef>
 #include <span>
 namespace wouff {
+struct dashboard_back_geometry{float width,height;};
+inline constexpr dashboard_back_geometry dashboard_back_slot(float available,float requested_width,float frame_height) noexcept{
+    return {std::clamp(requested_width,1.f,std::max(1.f,available)),std::max(1.f,frame_height)};
+}
 struct dashboard_master_header_geometry{float button_x,button_y,button_width,height;bool inline_button;};
 inline constexpr dashboard_master_header_geometry dashboard_master_header(float width,float title_width,float title_height,float max_button_width,float button_height,float gap_x,float gap_y) noexcept{
     width=std::max(1.f,width);const float button=std::clamp(max_button_width,1.f,width);
