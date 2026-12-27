@@ -6968,7 +6968,18 @@ static void snapshot_body()
                         draw_studio_dashboard(studio,s_snap,s_snap_valid,checkpoint_browser_open);
                     }else if(const auto section=dashboard_section(studio.page);section&&!section_on(*section)){
                         studio_heading(studio_page_name(studio.page));
-                        ImGui::TextWrapped("This section is paused for this session. Resume it from the Dashboard to edit its settings.");
+                        ImGui::TextWrapped("This section is paused for this session. Resume it to edit its settings.");
+                        const auto reason=static_cast<wouff::session_master_block>(g_master_block.load());
+                        const bool waiting=g_section_request.load()!=0;
+                        const bool can_resume=*section==section_id::hud||reason==wouff::session_master_block::none;
+                        ImGui::BeginDisabled(waiting||!can_resume||g_master_mode.load()!=0);
+                        if(ImGui::Button(waiting?"Resuming...###resume_section":"Resume section###resume_section")){
+                            g_section_rejected.store(0);
+                            if(*section==section_id::hud)wouff::session_sections::set_enabled(*section,true);
+                            else{int expected=0;g_section_request.compare_exchange_strong(expected,static_cast<int>(*section)+1);}
+                        }
+                        ImGui::EndDisabled();
+                        if(!can_resume)ImGui::TextWrapped("%s",master_block_text(reason));
                         if(*section==section_id::race)ImGui::TextWrapped("To disable loaded Race/B-Hop PAKs, turn them off in the launcher and restart. Keep the Wouff Together DLL on to use this menu.");
                     }else{
                     studio_heading(studio_page_name(studio.page));
