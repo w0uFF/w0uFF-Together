@@ -24,7 +24,7 @@ Open **Settings → Full map reload** (Dev beta.18 onward) or **Training → Ful
 With Full map reload enabled:
 
 - Solo / Online: Reset Game uses Full map reload.
-- Race: Restart Race uses Full map reload and keeps your custom race duration.
+- Added Restart Race Button To Race Mode With Full map reload
 - Lava: Retry (Game Over) uses Full map reload.
 - Local Co-op: Reset Game keeps the original game reset.
 
@@ -46,7 +46,7 @@ The default configuration records ghosts; ghost playback and gameplay-assist mod
 
 ## Startup
 
-**Dev beta.22:** **Settings → Startup → Skip game intro** is ON by default. On Steam build **27499314**, the full Wouff launcher temporarily substitutes the two verified startup logo videos. It restores the original files after exit, or on the next launch if interrupted. OFF and **Vanilla (all off)** use the originals. The standalone method was validated; the integrated game launch still needs live verification.
+**Dev beta.23:** **Settings → Startup → Skip game intro** is ON by default. On Steam build **27499314**, the full Wouff launcher temporarily substitutes the two verified startup logo videos. It restores the original files after exit, or on the next launch if interrupted. OFF and **Vanilla (all off)** use the originals. The standalone method was validated; the integrated game launch still needs live verification.
 
 ## Discord Rich Presence
 

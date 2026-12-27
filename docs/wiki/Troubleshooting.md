@@ -5,7 +5,7 @@
 | Problem | What to check |
 | --- | --- |
 | Launcher does not open | Close the game and rerun the recommended setup's **Install / Update**. Launch Chained Together through Steam. |
-| Startup logos still play | In Dev beta.22, check **Settings → Startup → Skip game intro**, use the full Wouff launcher and verify Steam build 27499314. OFF and Vanilla use original videos. Integrated launch verification is pending. |
+| Startup logos still play | In Dev beta.23, check **Settings → Startup → Skip game intro**, use the full Wouff launcher and verify Steam build 27499314. OFF and Vanilla use original videos. Integrated launch verification is pending. |
 | Insert does not open the menu | Ensure the DLL is enabled in the startup launcher. Manual DLL installations need the `-dx12` launch option. Check whether the GUI shortcut was changed. |
 | No update found | Check your selected Public/Dev channel and installed game build. A compatible build may not yet be available. Do not use a DLL from another game patch. |
 | Fly or teleport unavailable | Enter solo practice or a private host session. Enable the relevant controls; guest clients cannot use host-only actions. Choose a valid rescue destination for teleport. |
