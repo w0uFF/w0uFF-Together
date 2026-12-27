@@ -34,7 +34,6 @@ internal static class SteamProfileLauncher
     // Global startup preference, independent of DLL/PAK selection.
     // Missing preference uses the requested default ON. Invalid or unsafe data
     // fails closed and never prevents the game from launching normally.
-    const string SkipIntroFlag="-NoStartupMovies";
     static bool ReadSkipIntro(string win64){
         var path=Path.Combine(win64,"WouffSkipIntro.txt");
         try {
@@ -45,14 +44,171 @@ internal static class SteamProfileLauncher
             }
         }catch(FileNotFoundException){return true;}catch{return false;}
     }
-    static string BuildGameArguments(string[] args,int start,bool skipIntro){
-        var command=Join(args,start);
-        if(!skipIntro)return command;
-        for(int i=start;i<args.Length;i++)
-            if(String.Equals(args[i],SkipIntroFlag,StringComparison.OrdinalIgnoreCase))return command;
-        // Fixed no-space flag: forward unquoted so UE's raw FParse sees it.
-        return command+(command.Length==0?"":" ")+SkipIntroFlag;
+
+    static bool GameRunning(){
+        foreach(var name in new[]{"ChainedTogether","ChainedTogether-Win64-Shipping"}){
+            var ps=Process.GetProcessesByName(name);
+            try{if(ps.Length!=0)return true;}finally{foreach(var p in ps)p.Dispose();}
+        }
+        return false;
     }
+    static void RequireGameClosed(){if(GameRunning())throw new IOException("Close Chained Together before restoring or moving intro videos.");}
+    sealed class IntroSession : IDisposable {
+        internal static readonly string[] Names={"Lab42_ident_Palette_B.mp4","SM_Ident_4K_2024_update.mp4"};
+        const string StateName="WouffIntroVideoSession-v1";
+        readonly string content, movies, state, journal;
+        readonly System.Threading.Mutex mutex=new System.Threading.Mutex(false,@"Local\WouffIntroVideoProbe2567870");
+        bool locked;
+        internal IntroSession(string root){
+            content=Path.GetFullPath(Path.Combine(root,"ChainedTogether","Content"));
+            movies=Path.Combine(content,"Movies");state=Path.Combine(content,StateName);journal=Path.Combine(state,"state.txt");
+            try{try{locked=mutex.WaitOne(0);}catch(System.Threading.AbandonedMutexException){locked=true;}
+                if(!locked)throw new IOException("Another Wouff Together launch or intro recovery is active.");
+            }catch{mutex.Dispose();throw;}
+        }
+        static FileAttributes? Attr(string p){
+            try{return File.GetAttributes(p);}catch(FileNotFoundException){return null;}catch(DirectoryNotFoundException){return null;}
+        }
+        static bool Regular(string p){var a=Attr(p);return a.HasValue&&(a.Value&(FileAttributes.Directory|FileAttributes.ReparsePoint))==0;}
+        static void PlainDirectory(string path){
+            for(var d=new DirectoryInfo(path);d!=null;d=d.Parent){
+                var a=Attr(d.FullName);if(!a.HasValue||(a.Value&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=FileAttributes.Directory)
+                    throw new IOException("Unsafe or missing intro video folder.");
+            }
+        }
+        string Src(int i){return Path.Combine(movies,Names[i]);}
+        string Saved(int i){return Path.Combine(state,Names[i]);}
+        static string CheckedHash(string p){
+            if(!Regular(p))throw new IOException("Expected a regular intro video: "+Path.GetFileName(p));
+            return Hash(p);
+        }
+        internal void Recover(){
+            RequireGameClosed();
+            if(!Attr(state).HasValue){if(Attr(Path.Combine(content,"WouffIntroVideoProbe-v1")).HasValue)throw new IOException("Previous standalone intro test needs recovery. Run its BAT before launching.");return;}
+            PlainDirectory(state);PlainDirectory(movies);
+            if(!Attr(journal).HasValue){
+                // No movie can move until its complete journal is committed.
+                var entries=Directory.GetFileSystemEntries(state);
+                var pending=Path.Combine(state,"pending.txt");
+                if(entries.Length==0){Directory.Delete(state);return;}
+                if(entries.Length==1&&Regular(pending)&&Regular(Src(0))&&Regular(Src(1))){File.Delete(pending);Directory.Delete(state);return;}
+                throw new IOException("Incomplete intro recovery journal. Original files retained: "+state);
+            }
+            if(!Regular(journal)||new FileInfo(journal).Length>1024)throw new IOException("Invalid intro recovery journal. Original files retained: "+state);
+            var lines=File.ReadAllLines(journal);
+            if(lines.Length!=3||lines[0]!="WOUFF_INTRO_VIDEO_SESSION_V1"||!IsHash(lines[1])||!IsHash(lines[2]))
+                throw new IOException("Invalid intro recovery journal. Original files retained: "+state);
+            var errors=new List<string>();
+            for(int i=0;i<2;i++){
+                try{
+                    RequireGameClosed();
+                    if(Attr(Saved(i)).HasValue){
+                        if(CheckedHash(Saved(i))!=lines[i+1])throw new IOException("Backup hash changed.");
+                        if(Attr(Src(i)).HasValue)throw new IOException("Steam or another app supplied a file; existing file NOT overwritten.");
+                        File.Move(Saved(i),Src(i));
+                    }
+                    if(CheckedHash(Src(i))!=lines[i+1])throw new IOException("Original hash mismatch.");
+                }catch(Exception e){errors.Add(Names[i]+": "+e.Message);}
+            }
+            if(errors.Count!=0)throw new IOException("Intro recovery needs attention. Originals retained in "+state+"\n"+String.Join("\n",errors.ToArray()));
+            if(Directory.GetFileSystemEntries(state).Length!=1)throw new IOException("Unexpected recovery files retained in "+state);
+            File.Delete(journal);Directory.Delete(state);
+        }
+        internal void Prepare(bool interruptFixture){
+            RequireGameClosed();PlainDirectory(movies);
+            if(Attr(state).HasValue)throw new IOException("Previous intro recovery must finish first.");
+            if(Attr(Path.Combine(content,"WouffIntroVideoProbe-v1")).HasValue)
+                throw new IOException("Previous standalone intro test backup exists. Run its recovery before using Skip game intro.");
+            var hashes=new[]{CheckedHash(Src(0)),CheckedHash(Src(1))};
+            Directory.CreateDirectory(state);PlainDirectory(state);
+            // Commit the durable journal before a single original video moves.
+            var stage=Path.Combine(state,"pending.txt");
+            using(var f=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                var bytes=Encoding.ASCII.GetBytes("WOUFF_INTRO_VIDEO_SESSION_V1\n"+hashes[0]+"\n"+hashes[1]+"\n");
+                f.Write(bytes,0,bytes.Length);f.Flush(true);
+            }
+            File.Move(stage,journal);
+            for(int i=0;i<2;i++){
+                RequireGameClosed();
+                if(CheckedHash(Src(i))!=hashes[i]||Attr(Saved(i)).HasValue)throw new IOException("Intro video changed before move.");
+                File.Move(Src(i),Saved(i));
+                if(Attr(Src(i)).HasValue||CheckedHash(Saved(i))!=hashes[i])throw new IOException("Intro video changed during move.");
+                if(interruptFixture)throw new IOException("Fixture interruption.");
+            }
+        }
+        internal bool Exists {get{return Attr(state).HasValue;}}
+        public void Dispose(){if(locked)mutex.ReleaseMutex();mutex.Dispose();}
+    }
+    static bool IntroEnabled(string win64){
+        // Profile preparation has already applied the deliberate DLL On/Off choice.
+        // PAK-only/vanilla launches must not alter any videos.
+        return File.Exists(Path.Combine(win64,"d3d12.dll"))&&ReadSkipIntro(win64);
+    }
+    static bool IntroSupported(string root){
+        if(ReadBuild(root)!="27499314")return false;
+        try{
+            var steamApps=Directory.GetParent(Directory.GetParent(root).FullName).FullName;
+            var text=File.ReadAllText(Path.Combine(steamApps,"appmanifest_2567870.acf"));
+            return Regex.IsMatch(text,"(?im)^[ \\t]*\"StateFlags\"[ \\t]+\"4\"[ \\t]*\\r?$");
+        }catch{return false;}
+    }
+    static int RunPrepared(string root,string win64,string exe,string command,IntroSession intro){
+        intro.Recover();
+        bool moved=false;
+        if(IntroEnabled(win64)){
+            if(!IntroSupported(root)){
+                MessageBox.Show("Skip game intro is unavailable for this Steam build. Launching with the original intro.","Wouff Together",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            }else{
+                try{intro.Prepare(false);moved=true;}
+                catch(Exception e){
+                    // Recover all successfully moved files before falling back.
+                    intro.Recover();
+                    MessageBox.Show("Skip game intro could not be applied. Launching normally.\n"+e.Message,"Wouff Together",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                }
+            }
+        }
+        try{
+            var si=new ProcessStartInfo(exe,command){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)};
+            using(var p=Process.Start(si)){
+                if(p==null)throw new IOException("Unable to start game.");
+                // Wait for the real shipping process, not merely the bootstrapper.
+                // The bootstrap may exit as soon as the shipping process is spawned.
+                p.WaitForExit();int code=p.ExitCode;
+                while(GameRunning())System.Threading.Thread.Sleep(250);
+                return code;
+            }
+        }finally{
+            if(moved&&intro.Exists)intro.Recover();
+        }
+    }
+    internal static int TestIntroVideos(){
+        string root=Path.Combine(Path.GetTempPath(),"wouff-intro-"+Guid.NewGuid().ToString("N"));
+        string content=Path.Combine(root,"ChainedTogether","Content"),movies=Path.Combine(content,"Movies");
+        Directory.CreateDirectory(movies);
+        string a=Path.Combine(movies,IntroSession.Names[0]),b=Path.Combine(movies,IntroSession.Names[1]),other=Path.Combine(movies,"Other.mp4");
+        try{
+            File.WriteAllText(a,"A");File.WriteAllText(b,"B");File.WriteAllText(other,"other");
+            using(var intro=new IntroSession(root)){
+                intro.Prepare(false);
+                if(File.Exists(a)||File.Exists(b)||File.ReadAllText(other)!="other")return 31;
+                intro.Recover();
+                if(File.ReadAllText(a)!="A"||File.ReadAllText(b)!="B"||intro.Exists)return 32;
+                try{intro.Prepare(true);return 33;}catch(IOException){}
+            }
+            using(var intro=new IntroSession(root)){
+                if(File.Exists(a)||!File.Exists(b))return 34;
+                intro.Recover();
+                if(File.ReadAllText(a)!="A"||File.ReadAllText(b)!="B")return 35;
+                intro.Prepare(false);File.WriteAllText(a,"update");
+                try{intro.Recover();return 36;}catch(IOException){}
+                if(File.ReadAllText(a)!="update"||File.ReadAllText(b)!="B"||!intro.Exists)return 37;
+                File.Delete(a);intro.Recover();
+                if(File.ReadAllText(a)!="A"||intro.Exists)return 38;
+            }
+            return 0;
+        }finally{Directory.Delete(root,true);}
+    }
+
     static int Run(string filename,string args,string directory)
     {
         var si=new ProcessStartInfo(filename,args){UseShellExecute=false,WorkingDirectory=directory,CreateNoWindow=String.Equals(Path.GetFileName(filename),"powershell.exe",StringComparison.OrdinalIgnoreCase)};
@@ -341,14 +497,7 @@ internal static class SteamProfileLauncher
         if(SelectForInstalled(records,semUpdate,"100")!=null)return 19;
         // A newer approved public release can update a recognized Dev binary.
         if(SelectForInstalled(semRecords,records[1],"100")!=semUpdate)return 20;
-        var gameArgs=new string[]{"game.exe","-dx12","argument with spaces"};
-        if(BuildGameArguments(gameArgs,1,false)!=Join(gameArgs,1))return 21;
-        if(BuildGameArguments(gameArgs,1,true)!=Join(gameArgs,1)+" "+SkipIntroFlag)return 22;
-        var existingArgs=new string[]{"game.exe","-dx12","-nostartupmovies"};
-        if(BuildGameArguments(existingArgs,1,true)!=Join(existingArgs,1))return 23;
-        if(BuildGameArguments(existingArgs,1,false)!=Join(existingArgs,1))return 24;
-        if(BuildGameArguments(new string[]{"game.exe"},1,true)!=SkipIntroFlag)return 25;
-        return 0;
+        return TestIntroVideos();
     }
     // Check button re-enters the wrapper without applying or saving the current
     // profile. Pass the transient choices back to the next chooser only.
@@ -371,17 +520,24 @@ internal static class SteamProfileLauncher
     public static int Main(string[] args)
     {
         if(args.Length==1&&args[0]=="--test-update-protocol")return TestUpdates();
+        if(args.Length==1&&args[0]=="--test-intro-video")return TestIntroVideos();
+        if(args.Length==2&&args[0]=="--recover-intro"){try{using(var intro=new IntroSession(Path.GetFullPath(args[1])))intro.Recover();return 0;}catch(Exception e){MessageBox.Show(e.Message,"Wouff Together",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}}
         try {
             var dir=Path.GetDirectoryName(typeof(SteamProfileLauncher).Assembly.Location);
             var win64=Directory.GetParent(Directory.GetParent(dir).FullName).FullName;
             var root=Directory.GetParent(Directory.GetParent(Directory.GetParent(win64).FullName).FullName).FullName;
-            if(args.Length<1)throw new ArgumentException("Steam did not supply the game command. Restore the original Steam launch options if necessary.");
-            var exe=Path.GetFullPath(args[0]);
+            bool prepared=args.Length>0&&args[0]=="--launch-prepared";
+            int start=prepared?1:0;
+            if(args.Length<=start)throw new ArgumentException("Steam did not supply the game command. Restore the original Steam launch options if necessary.");
+            var exe=Path.GetFullPath(args[start]);
             var rootExe=Path.Combine(root,"ChainedTogether.exe");
             var shipping=Path.Combine(win64,"ChainedTogether-Win64-Shipping.exe");
             if(!String.Equals(exe,rootExe,StringComparison.OrdinalIgnoreCase)&&!String.Equals(exe,shipping,StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Unexpected Steam executable; the game has not been started.");
             if(!File.Exists(exe))throw new FileNotFoundException("Game executable not found.",exe);
+            using(var intro=new IntroSession(root)){
+            intro.Recover();
+            if(prepared)return RunPrepared(root,win64,exe,Join(args,start+1),intro);
             string status;if(MaybeUpdate(root,win64,false,out status))return 0;
             var power=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
             var script=Path.Combine(dir,"Start-Wouff-Profile.ps1");
@@ -393,7 +549,8 @@ internal static class SteamProfileLauncher
             }
             if(result==3)return 0; // user cancelled chooser
             if(result!=0){MessageBox.Show("The profile could not be applied. Your game was not started.","w0uFF Together",MessageBoxButtons.OK,MessageBoxIcon.Error);return result;}
-            return Run(exe,BuildGameArguments(args,1,ReadSkipIntro(win64)),Path.GetDirectoryName(exe));
+            return RunPrepared(root,win64,exe,Join(args,start+1),intro);
+            }
         }catch(Exception e){MessageBox.Show(e.Message,"w0uFF Together",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}
     }
 }
