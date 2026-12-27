@@ -19,6 +19,7 @@ struct discord_run_sample {
     bool live=false,resetting=false,finished=false,flying=false,teleported=false;
     std::optional<double> height;
     int64_t unix_seconds=0;
+    std::optional<bool> gameplay_wings; // locally controlled pawn's actual HasWings; absent if unavailable
 };
 struct discord_activity {
     std::string details,state;
@@ -55,10 +56,10 @@ inline std::string discord_clock_text(int seconds,bool race){
 class discord_run_tracker {
     int world_=-1,mode_=-1,previous_seconds_=-1;
     std::string map_;
-    bool running_=false,assisted_=false,have_peak_=false;
+    bool running_=false,assisted_=false,have_peak_=false,wings_=false;
     double peak_=0;
     int64_t timestamp_=0;
-    void reset_run(){running_=false;assisted_=false;have_peak_=false;peak_=0;timestamp_=0;previous_seconds_=-1;}
+    void reset_run(){running_=false;assisted_=false;have_peak_=false;wings_=false;peak_=0;timestamp_=0;previous_seconds_=-1;}
 public:
     void update(const discord_run_sample& x){
         if(x.world<0){world_=-1;mode_=-1;map_.clear();reset_run();return;}
@@ -81,6 +82,7 @@ public:
                 previous_seconds_=x.seconds;
             }
         }else running_=false;
+        if(x.gameplay_wings.has_value())wings_=*x.gameplay_wings;
     }
     discord_activity format(const discord_run_sample& x)const{
         if(x.world<0)return {"Main menu","",0,0};
@@ -97,6 +99,7 @@ public:
         const auto append=[&](std::string value){if(!value.empty())a.state+=" | "+value;};
         if(x.flying)group("[FLYING]");
         else if(assisted_)group("[Training]");
+        if(wings_)group("[Wings]");
         group(discord_mode_name(x.mode));
         group(discord_group_name(x.mode,x.players));
         if(x.resetting){append("Resetting run");return a;}
