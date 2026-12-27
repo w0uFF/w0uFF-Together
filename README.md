@@ -230,7 +230,7 @@ Open the properties of **Game Capture** and enable **Capture third-party overlay
 
 ## Support
 
-Found a bug? [Open an issue](https://github.com/w0uFF/w0uFF-Together/issues) with the mod version shown in the menu, your game build, game mode, steps to reproduce and a screenshot or relevant log. The [development history](docs/DEVELOPMENT_HISTORY.md) contains technical checks and release notes.
+Found a bug? [Open an issue](https://github.com/w0uFF/w0uFF-Together/issues) with the mod version shown in the menu, your game build, game mode, steps to reproduce and a screenshot or relevant log. Or contact w0uff on Discord. The [development history](docs/DEVELOPMENT_HISTORY.md) contains technical checks and release notes.
 
 The separate [Godot Practice Lab](https://github.com/w0uFF/w0uFF-Together/tree/dev/godot-practice-simulator/godot) is a paused research project and is not required for this mod.
 
