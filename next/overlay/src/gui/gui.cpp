@@ -7652,7 +7652,12 @@ static void snapshot_body()
             ImGui::OpenPopup("Session mod details##dashboard");
         ImGui::EndGroup();
         if(summary_font)ImGui::PopFont();
-        if(begin_profile_modal("Session mod details##dashboard",true)){
+        static wouff::studio_information_dismiss details_dismiss;
+        const bool details_open=begin_profile_modal("Session mod details##dashboard",true);
+        if(details_open){
+            const auto mouse=ImGui::GetMousePos(),pos=ImGui::GetWindowPos(),size=ImGui::GetWindowSize();
+            const bool inside=mouse.x>=pos.x&&mouse.y>=pos.y&&mouse.x<pos.x+size.x&&mouse.y<pos.y+size.y;
+            const bool outside_release=details_dismiss.observe(ImGui::IsWindowAppearing(),ImGui::IsMouseClicked(ImGuiMouseButton_Left),ImGui::IsMouseDown(ImGuiMouseButton_Left),inside);
             ImGui::PushStyleColor(ImGuiCol_Text,status_color);ImGui::TextWrapped("%s",full_status.c_str());ImGui::PopStyleColor();
             if(!block_reason.empty())ImGui::TextWrapped("%s",block_reason.c_str());
             if(!rejected_reason.empty())ImGui::TextWrapped("%s",rejected_reason.c_str());
@@ -7669,12 +7674,12 @@ static void snapshot_body()
             ImGui::Spacing();
             const auto close_width=std::min(ImGui::GetContentRegionAvail().x,std::max(100.f,ImGui::CalcTextSize("Close").x+2.f*ImGui::GetStyle().FramePadding.x));
             ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-close_width));
-            if(ImGui::Button("Close",{close_width,0.f}))ImGui::CloseCurrentPopup();
+            if(ImGui::Button("Close",{close_width,0.f})||outside_release)ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
         ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{14.f,14.f});
-        ImGui::BeginDisabled(locked||section_pending);
+        ImGui::BeginDisabled(locked||section_pending||details_open);
         const float width=ImGui::GetContentRegionAvail().x;
         const auto grid=wouff::make_studio_grid(width,14.f);
         int index=0;
@@ -7752,7 +7757,7 @@ static void snapshot_body()
             {"Profile: "+g_mod_profile_applied,false,true}
         }},"Open settings",amber);
         ImGui::EndDisabled();ImGui::PopStyleVar();
-        ImGui::Spacing();draw_leaderboards_dashboard(nav);
+        ImGui::Spacing();ImGui::BeginDisabled(details_open);draw_leaderboards_dashboard(nav);ImGui::EndDisabled();
         ImGui::Separator();ImGui::TextDisabled(locked?"Resume session mods to configure your settings.":"Choose a category to configure your next run.");
     }
     static void draw_quick_training(const game_snapshot_t& snapshot,bool valid,bool& browser_open){
