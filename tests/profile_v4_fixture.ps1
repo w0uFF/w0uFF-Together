@@ -1,6 +1,6 @@
 $ErrorActionPreference='Stop'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('wouff-profile-v4-fixture-'+[guid]::NewGuid().ToString('N'))
-$kit=Join-Path $root 'kit';$profiles=Join-Path $kit 'PakProfiles';$game=Join-Path $root 'game'
+$kit=Join-Path $root 'kit';$profiles=Join-Path $kit 'PakProfiles';$game=Join-Path $root 'steamapps/common/game'
 $win=Join-Path $game 'ChainedTogether/Binaries/Win64';$paks=Join-Path $game 'ChainedTogether/Content/Paks'
 $source=Join-Path $PSScriptRoot '../next/overlay/profile/v4'
 $checks=0
@@ -107,18 +107,45 @@ try {
     $protocol=Start-Process -FilePath $wrapper -ArgumentList '--test-update-protocol' -Wait -PassThru
     Check ($protocol.ExitCode -eq 0) 'update protocol rejects incompatible patches, unknown installs and malformed metadata'
 
+    $movies=Join-Path $game 'ChainedTogether/Content/Movies'
+    New-Item -ItemType Directory -Force $movies|Out-Null
+    $movie1=Join-Path $movies 'Lab42_ident_Palette_B.mp4';$movie2=Join-Path $movies 'SM_Ident_4K_2024_update.mp4'
+    [IO.File]::WriteAllText($movie1,'original A');[IO.File]::WriteAllText($movie2,'original B')
+    $hash1=Hash $movie1;$hash2=Hash $movie2
+    $manifest=Join-Path $root 'steamapps/appmanifest_2567870.acf'
+    [IO.File]::WriteAllLines($manifest,@('"AppState"','{',' "appid" "2567870"',' "installdir" "game"',' "StateFlags" "4"',' "buildid" "27499314"','}'))
     $fakeSource=@'
 using System;
 using System.IO;
 public static class FakeChainedTogether {
  public static int Main(string[] args) {
-   File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"fixture-argv.txt"),String.Join("|",args));
+   var root=AppDomain.CurrentDomain.BaseDirectory;
+   File.WriteAllText(Path.Combine(root,"fixture-argv.txt"),String.Join("|",args));
+   var m=Path.Combine(root,"ChainedTogether","Content","Movies");
+   File.WriteAllText(Path.Combine(root,"fixture-movies.txt"),(File.Exists(Path.Combine(m,"Lab42_ident_Palette_B.mp4"))?"1":"0")+(File.Exists(Path.Combine(m,"SM_Ident_4K_2024_update.mp4"))?"1":"0"));
+   System.Diagnostics.Process.Start(Path.Combine(root,"ChainedTogether","Binaries","Win64","ChainedTogether-Win64-Shipping.exe"));
    return 0;
  }
 }
 '@
     $fake=Join-Path $game 'ChainedTogether.exe'
     Add-Type -TypeDefinition $fakeSource -OutputAssembly $fake -OutputType ConsoleApplication
+    $shippingFixture=Join-Path $win 'ChainedTogether-Win64-Shipping.exe'
+    Remove-Item -LiteralPath $shippingFixture
+    $shippingSource=@'
+using System;
+using System.IO;
+public static class FakeShipping {
+ public static int Main(){
+   System.Threading.Thread.Sleep(1200);
+   string root=Directory.GetParent(Directory.GetParent(Directory.GetParent(AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)).FullName).FullName).FullName;
+   string m=Path.Combine(root,"ChainedTogether","Content","Movies");
+   File.WriteAllText(Path.Combine(root,"fixture-shipping-movies.txt"),(File.Exists(Path.Combine(m,"Lab42_ident_Palette_B.mp4"))?"1":"0")+(File.Exists(Path.Combine(m,"SM_Ident_4K_2024_update.mp4"))?"1":"0"));
+   return 0;
+ }
+}
+'@
+    Add-Type -TypeDefinition $shippingSource -OutputAssembly $shippingFixture -OutputType ConsoleApplication
     # Simulate the chooser ONLY in this installed synthetic fixture, preserving
     # the production decision logic and running the real Steam wrapper.
     $actualScript=[IO.File]::ReadAllText($registered)
@@ -134,15 +161,18 @@ public static class FakeChainedTogether {
 
     $introPreference=Join-Path $win 'WouffSkipIntro.txt'
     $argvMarker=Join-Path $game 'fixture-argv.txt'
-    Check ((Get-Content -Raw $argvMarker) -ceq '-dx12|argument with spaces|-NoStartupMovies') 'missing Skip intro preference defaults ON; original args retained'
+    $movieMarker=Join-Path $game 'fixture-movies.txt'
+    Check ((Get-Content -Raw $argvMarker) -ceq '-dx12|argument with spaces' -and (Get-Content -Raw $movieMarker) -ceq '00') 'default ON removes only startup movies while game is running; original args retained'
+    Check ((Get-Content -Raw (Join-Path $game 'fixture-shipping-movies.txt')) -ceq '00') 'movies remain absent until real Shipping child exits after bootstrapper'
+    Check ((Hash $movie1)-eq$hash1 -and (Hash $movie2)-eq$hash2) 'wrapper restored exact movies on game exit'
     Check (-not(Test-Path $introPreference)) 'default ON does not create or mutate an unrelated preference'
     [IO.File]::WriteAllText($introPreference,'0')
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 "argument with spaces"') -Wait -PassThru
-    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12|argument with spaces') 'explicit OFF preserves native game arguments'
+    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12|argument with spaces' -and (Get-Content -Raw $movieMarker) -ceq '11') 'explicit OFF preserves native game arguments'
     Check ((Get-Content -Raw $introPreference) -ceq '0') 'OFF persists across chooser and profile staging'
     [IO.File]::WriteAllText($introPreference,'1')
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12 -nostartupmovies') -Wait -PassThru
-    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12|-nostartupmovies') 'ON does not duplicate a user supplied startup flag'
+    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12|-nostartupmovies') 'ON preserves user supplied args unchanged'
     [IO.File]::WriteAllText($introPreference,'invalid')
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
     Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $argvMarker) -ceq '-dx12') 'malformed preference fails closed without blocking launch'
@@ -152,7 +182,11 @@ public static class FakeChainedTogether {
     Check ((Get-Content -Raw $argvMarker) -ceq '-dx12') 'direct wrapper explicit OFF preserves native args'
     [IO.File]::WriteAllText($introPreference,'1')
     & $registered -GameRoot $game -Selection '1 1 0' -SteamWrappedExe $fake -SteamWrappedArguments '-dx12'
-    Check ((Get-Content -Raw $argvMarker) -ceq '-dx12|-NoStartupMovies') 'direct wrapper ON forwards the startup-only request'
+    Check ((Get-Content -Raw $argvMarker) -ceq '-dx12' -and (Get-Content -Raw $movieMarker) -ceq '00') 'direct wrapper ON moves only startup videos'
+    Check ((Hash $movie1)-eq$hash1 -and (Hash $movie2)-eq$hash2) 'direct wrapper restores exact videos'
+    & $registered -GameRoot $game -Selection '0 0 0' -DisableMod -SteamWrappedExe $fake -SteamWrappedArguments '-dx12'
+    Check ((Get-Content -Raw $movieMarker) -ceq '11') 'Vanilla with default intro preference does not touch videos'
+    & $registered -GameRoot $game -PrepareLaunch -Selection '1 1 0'
     [IO.File]::WriteAllText($introPreference,'0')
     Remove-Item $argvMarker,(Join-Path $game 'fixture-chooser.txt')
     $cancelled=$actualScript.Replace($signature,($signature+"`n"+'  [IO.File]::WriteAllText((Join-Path $GameRoot "fixture-chooser.txt"),$Initial)'+"`n"+'  return $null'+"`n"))
