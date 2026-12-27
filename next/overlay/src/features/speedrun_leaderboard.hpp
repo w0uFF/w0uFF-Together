@@ -167,7 +167,8 @@ inline std::optional<board> parse_board(filter f,std::string_view body) noexcept
                 auto rel=player.at("rel").get<std::string>();
                 if(rel=="user"){
                     const auto id=player.at("id").get<std::string>();const auto found=names.find(id);
-                    if(found==names.end())return {};row.names.push_back(found->second);
+                    if(found==names.end())return {};
+                    row.names.push_back(found->second);
                 }else if(rel=="guest"){
                     auto name=player.at("name").get<std::string>();if(!valid_name(name))return {};row.names.push_back(std::move(name));
                 }else return {};
