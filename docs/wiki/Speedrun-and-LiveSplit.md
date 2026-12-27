@@ -28,9 +28,9 @@ Both final times freeze at completion in Public beta.17. RTA is unavailable if t
 1. In **Splits & history**, choose **Hell To Heaven** or **The Corporate Ladder** in the lobby.
 2. Choose **Load map reference gates** or **Import LiveSplit (.lss)**.
 3. Enable **Match automatic gates on import** if you want matching imported split names to use the map's built-in gates.
-4. Start your run. Use manual splits for unmapped gates or if a finish trigger fails.
+4. Start your run. Use manual splits for unmapped gates.
 
-The Corporate Ladder includes 11 native checkpoint rules (with bypass detection) and an experimental finish trigger, **Lightbringer**. ASL scripts are not executed.
+The Corporate Ladder includes 11 native checkpoint rules with bypass detection. **Lightbringer** auto-splits at the game's native finish signal when AutoSplit is enabled and all preceding splits are complete. ASL scripts are not executed.
 
 Manage individual gates under **Advanced settings → Edit split route**. Use the correct map's plan; the two official maps have separate plans and records.
 

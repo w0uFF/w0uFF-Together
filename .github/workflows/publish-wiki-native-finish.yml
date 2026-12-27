@@ -1,0 +1,129 @@
+name: Clarify Wiki native finish AutoSplit
+
+on:
+  push:
+    branches:
+      - docs/player-wiki
+    paths:
+      - '.github/workflows/publish-wiki-native-finish.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-player-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Publish only approved native finish wording
+        env:
+          GH_WIKI_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY,,}" = "w0uff/w0uff-together"
+          unset GIT_TRACE GIT_TRACE_PACKET GIT_TRACE_CURL GIT_CURL_VERBOSE
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import tempfile
+
+          url = "https://github.com/w0uFF/w0uFF-Together.wiki.git"
+          hashes = json.loads("{\"Speedrun-and-LiveSplit.md\":[\"5ac149327d69ff6c5fa8ad18c57be40bf0f5b026dd8587f70bfd575b168486e5\",\"5f3704af963744e89a131438ccaf9a9efa52eb1fbea53006169f925f34d4f637\",\"6065dda1ad1083bb752d99065e74167568fecd869aadf76edb3321cba06cca98\"],\"Troubleshooting.md\":[\"02c42ae8d0688f8beb612e73e90a70c90591e5e449d1016da0828eda5a47493e\",\"4f1213362c5787f7a5535d0a95744d76ac5324a075106f8f248ad9f7720bcb25\",\"fdca8ed68c0beb1d21e4129dcb82a6698e3753509a0abb329a4c034b4e13c970\"]}")
+          names = ["Home", "Installation-and-Updates", "Training-and-Flight",
+                   "Race-and-B-Hop", "Ghosts", "Speedrun-and-LiveSplit",
+                   "HUD-Profiles-and-Discord", "Troubleshooting", "_Sidebar", "_Footer"]
+          expr = re.compile(r"\]\((" + "|".join(re.escape(n) for n in names) + r")\.md(?=[#)])")
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+          approved = {}
+          source = pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "docs" / "wiki"
+          for file, (_, new_hash, source_hash) in hashes.items():
+              raw = (source / file).read_bytes()
+              if digest(raw) != source_hash:
+                  raise RuntimeError("Canonical source changed: " + file)
+              text = expr.sub(r"](\1", raw.decode("utf-8"))
+              expected = (text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n") + "\n").encode()
+              if digest(expected) != new_hash:
+                  raise RuntimeError("Canonical source does not match approval: " + file)
+              approved[file] = expected
+
+          token = os.environ.pop("GH_WIKI_TOKEN")
+          encoded = base64.b64encode(("x-access-token:" + token).encode()).decode()
+          print("::add-mask::" + encoded, flush=True)
+          auth = os.environ.copy()
+          auth.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
+                       "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                       "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + encoded})
+          anonymous = os.environ.copy()
+          anonymous.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "0"})
+          del token, encoded
+
+          def git(*args, cwd=None, env=auth, capture=False):
+              result = subprocess.run(["git", *args], cwd=cwd, env=env, check=True, text=True,
+                                      stdout=subprocess.PIPE if capture else None)
+              return result.stdout.strip() if capture else None
+
+          with tempfile.TemporaryDirectory(prefix="wouff-wiki-native-finish-") as work:
+              target = pathlib.Path(work) / "wiki"
+              git("clone", "--no-tags", url, str(target))
+              if git("remote", "get-url", "origin", cwd=target, capture=True) != url:
+                  raise RuntimeError("Unexpected wiki remote")
+              branch = git("symbolic-ref", "--short", "HEAD", cwd=target, capture=True)
+              base = git("rev-parse", "HEAD", cwd=target, capture=True)
+              if git("status", "--porcelain", cwd=target, capture=True):
+                  raise RuntimeError("Unexpected initial Wiki changes")
+              plan = {}
+              for file, body in approved.items():
+                  page = target / file
+                  if page.is_symlink() or not page.is_file():
+                      raise RuntimeError("Unexpected Wiki target: " + file)
+                  prior = page.read_bytes()
+                  if prior == body:
+                      continue
+                  if digest(prior) != hashes[file][0]:
+                      raise RuntimeError("Wiki page edited independently: " + file)
+                  plan[file] = body
+
+              if plan:
+                  for file, body in plan.items():
+                      (target / file).write_bytes(body)
+                  git("add", "--", *plan, cwd=target)
+                  if set(git("diff", "--cached", "--name-only", cwd=target, capture=True).splitlines()) != set(plan):
+                      raise RuntimeError("Unexpected staged paths")
+                  git("diff", "--cached", "--check", cwd=target)
+                  git("-c", "user.name=github-actions[bot]", "-c",
+                      "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                      "commit", "-m", "Clarify The Corporate Ladder native finish AutoSplit", cwd=target)
+                  if git("rev-parse", "HEAD~1", cwd=target, capture=True) != base:
+                      raise RuntimeError("Unexpected Wiki parent")
+                  published = git("rev-parse", "HEAD", cwd=target, capture=True)
+                  git("push", "origin", "HEAD:refs/heads/" + branch, cwd=target)
+              else:
+                  published = base
+                  print("Approved native finish wording already present.")
+
+              check = pathlib.Path(work) / "verify"
+              git("clone", "--no-tags", "--branch", branch, url, str(check), env=anonymous)
+              if git("rev-parse", "HEAD", cwd=check, env=anonymous, capture=True) != published:
+                  raise RuntimeError("Public Wiki ref changed during verification")
+              for file, body in approved.items():
+                  if (check / file).read_bytes() != body:
+                      raise RuntimeError("Public Wiki content mismatch: " + file)
+              print("Verified exact public Wiki native finish correction:", published)
+          PY
