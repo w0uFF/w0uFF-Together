@@ -33,6 +33,6 @@ For reset behavior, see [Full map reload](HUD-Profiles-and-Discord.md#full-map-r
 
 Open **Training → Advanced settings → Character logs**. Enable **Detailed physics (recommended)** and export the capture to CSV to study position and movement. Recording is opt-in.
 
-**Dev beta.18 onward:** the Fly controls have been simplified. The Public guide above matches beta.17.
+**Dev beta.18 onward:** Flight has **Enable Fly hotkey**, a speed slider, **Custom speed** and **Mouse wheel adjusts speed**. Advanced Flight settings contain the hotkey, activation mode, camera pitch and Free Camera.
 
 [Next: Race and B-Hop →](Race-and-B-Hop.md)

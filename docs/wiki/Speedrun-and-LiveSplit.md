@@ -18,10 +18,14 @@ Available actions in the menu include **Start**, **Split**, **Stop** and **Reset
 
 | Clock | Meaning |
 | --- | --- |
-| Game Time (IGT) | Native game time; used for the live timer and split history |
+| Game Time (IGT) | Native game time; always the main timer |
 | Real Time (RTA) | Elapsed real-world time, including Alt-Tab time; measured from the observed native start |
 
-Both final times freeze at completion in Public beta.17. RTA is unavailable if the native start was missed. IGT records remain separate from old RTA records.
+Both final times freeze at completion. RTA is unavailable if the native start was missed.
+
+**Public beta.17:** split history uses IGT only; older RTA records remain separate.
+
+**Dev beta.20:** IGT and RTA values are tracked separately in the new timing archive. A complete IGT PB takes priority; otherwise a complete RTA PB or RTA-only history can be used. A live RTA delta requires the native start (GO) to have been observed. IGT and RTA values are never mixed. Previous IGT and RTA archive files remain untouched.
 
 ## Split plans
 
@@ -47,14 +51,17 @@ The HUD includes previous segment, sum of best segments and best possible time w
 
 ## Import and export LiveSplit files
 
-Import `.lss` files through **Import LiveSplit (.lss)**. Only Game Time values are used for IGT comparisons. An RTA-only file can import its split names and route, but its old RTA times are not converted into IGT records.
+Import `.lss` files through **Import LiveSplit (.lss)**.
 
-**Export LiveSplit (.lss)** saves the plan to a filename and location you choose. A linked external file stays read-only. You do not need to enable the HUD to manage plans in the lobby.
+- **Public beta.17:** RTA-only files import their split names and route, not IGT records.
+- **Dev beta.20:** Game Time and Real Time PBs and best segments import separately. RTA-only PBs are available as RTA comparisons, not converted into IGT.
+
+**Export LiveSplit (.lss)** saves the plan to a filename and location you choose. Dev beta.20 exports both Game Time and Real Time values when present. A linked external file stays read-only. The HUD does not need to be enabled to manage plans.
 
 ## Save or clear records
 
 **Auto-save split times** is on by default. Records are saved even when the HUD is hidden or the timer is reset. Disable automatic saving if you prefer **Save local plan**.
 
-**Clear timing history** offers Hell To Heaven, The Corporate Ladder or both. It requires confirmation and backs up the old plan. Routes, checkpoints and linked `.lss` files stay intact.
+**Clear timing history** offers Hell To Heaven, The Corporate Ladder or both. It requires confirmation and backs up the old plan. Dev beta.20 clears both clocks for the selected map(s). Routes, checkpoints, linked `.lss` files and older archives stay intact.
 
 [Next: HUD and Settings →](HUD-Profiles-and-Discord.md)

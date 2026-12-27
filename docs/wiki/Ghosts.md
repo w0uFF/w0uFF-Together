@@ -14,7 +14,7 @@ If a local player pose was missing at GO, recording cannot start for that attemp
 ## Play your recordings
 
 1. Enable **Play selected ghosts**.
-2. Select your recordings under **My ghosts** before GO.
+2. Select your recordings under **My ghosts** before GO. In Dev beta.20, use **Open Ghost Library** when the list is on a separate page.
 3. Start a new run. Recording and playback can both be enabled.
 
 **Max simultaneous ghosts** controls how many selected recordings play at once: 1–100, default 16. With more than the limit selected, only the first eligible selection up to the limit plays. Higher limits are experimental and may affect performance and memory.
@@ -29,7 +29,9 @@ Under **Ghosts → Advanced settings → Recording & appearance**, use **Ghost d
 
 ## Library
 
-- **Import Ghost**: open a shared `.wghost` file.
+**Dev beta.20:** when more than five recordings are shown, **Open Ghost Library** opens a dedicated page with its own scroll. Use **< Ghosts** to return.
+
+- **Import Ghost**: open a shared `.wghost` file. In Dev beta.20, **Importing...** appears while the file picker and import run in the background.
 - **Export selected ghosts**: select the original files in Windows Explorer for sharing; it does not create duplicate files.
 - **Refresh archive list**: rescan the library when outside an active recording or playback session.
 - **Open archive folder**: find the files on your PC.

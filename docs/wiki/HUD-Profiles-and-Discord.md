@@ -44,9 +44,15 @@ Existing configurations migrate automatically; original files are kept. Close th
 
 The default configuration records ghosts; ghost playback and gameplay-assist modules remain off until enabled.
 
+## Startup
+
+**Dev beta.20:** **Settings → Startup → Skip game intro** is ON by default. The Wouff launcher requests skipping startup videos on the next launch. Turn it OFF for normal startup. The game's response still needs live verification; no original game assets are modified.
+
 ## Discord Rich Presence
 
 Enabled by default. To turn it off, open **Settings → Discord Rich Presence → Enable Rich Presence** (Dev beta.18 onward) or **Profiles → Discord Rich Presence → Share live run activity on Discord** (Public beta.17). It shows the map, game mode, player count, current height, peak height, run time and FLYING status through the local Discord client. Previously disabled settings stay off.
+
+**Dev beta.20:** the map name has its own line. Mode, party and run status share the next line; compact Discord cards may hide later statistics.
 
 No extra account login is required. Player names are not included.
 
