@@ -2957,7 +2957,6 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;
             g_master_run_gate.observe(attempt_identity,clock_reset);
             const bool retaining=master_runtime_suspended()&&g_master_run_gate.retain(attempt_identity);
-            g_master_retaining_timer.store(retaining);
             const bool enabled=section_on(section_id::speedrun)&&(g_speedrun_enabled.load()||(retaining&&g_master_saved.timer));
             const bool splits=section_on(section_id::speedrun)&&g_master_run_gate.allow_splits(attempt_identity)&&(g_speedrun_splits_enabled.load()||(retaining&&g_master_saved.splits));
             const bool autosplit=g_speedrun_autosplit_enabled.load();
@@ -2979,6 +2978,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const bool native_running=has_game&&(raw_running||preserve_run);
             g_snap.split_native_running=native_running&&!finished;
             g_snap.timer_hud_run_active=native_running&&!finished;
+            g_master_retaining_timer.store(retaining&&g_snap.timer_hud_run_active);
             if(clock_reset)g_run_assist_counter={};
             g_snap.run_assists=g_run_assist_counter.observe(attempt_identity,g_snap.timer_hud_run_active,
                 pawn&&pawn->IsLocallyControlled()?std::optional<bool>{pawn->FlyMode}:std::nullopt,manual_tp_count,finished);
@@ -7038,7 +7038,7 @@ static void snapshot_body()
             if(startup_remaining){context+=startup.has_value()?" | Skip intro ON next launch":" | Skip intro unverified";compact_context=startup.has_value()?"PAKs: restart | Intro ON next launch":"PAKs: restart | Intro unverified";}
             context_color=warning_text;
         }else if(suspended&&native_race_residual){
-            context="Native menu changes - restart required";compact_context="Restart required";context_color=warning_text;
+            context=active_race_countdown?"Current Race countdown retained":"Native menu changes - restart required";compact_context=active_race_countdown?"Race countdown retained":"Restart required";context_color=warning_text;
         }else if(suspended&&startup_remaining){
             context=startup.has_value()?"Skip game intro: ON next launch":"Skip game intro: preference unverified";
             compact_context=startup.has_value()?"Skip intro ON next launch":"Skip intro unverified";context_color=warning_text;
@@ -7073,7 +7073,7 @@ static void snapshot_body()
                 ImGui::TextWrapped("To disable Race/B-Hop, turn them off in the launcher and restart. Keep Wouff Together DLL on to use this menu.");
             }
             if(startup_remaining)ImGui::TextWrapped("%s",startup.has_value()?"Skip game intro remains ON for the next launch.":"Skip game intro preference could not be verified.");
-            if(native_race_residual)ImGui::TextWrapped("Native menu changes may remain until restart.");
+            if(native_race_residual&&!active_race_countdown)ImGui::TextWrapped("Native menu changes may remain until restart.");
             ImGui::TextWrapped("Current run timing continues invisibly if already running. New split attempts are not started while paused. Partial recordings use your save filter and are not automatic best ghosts.");
             if(active_race_countdown)ImGui::TextWrapped("Current Race countdown is unchanged.");
             ImGui::TextWrapped("Session only. Resume restores your previous settings; restarting reloads your configured profile.");
