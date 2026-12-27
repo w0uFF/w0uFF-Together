@@ -7854,12 +7854,27 @@ static void snapshot_body()
         const bool edit=valid&&snapshot.race_countdown_editable;
         const bool in_race=valid&&snapshot.race_height_mode;
         studio_card("Race duration","Race duration",ImVec4(.96f,.75f,.39f,1.f),ImGui::GetContentRegionAvail().x,[&]{
-            ImGui::TextWrapped("Configured duration: %s",studio_race_duration().c_str());
-            if(!edit)ImGui::BeginDisabled();
+            const auto& style=ImGui::GetStyle();
             float min_button=0.f;
             for(const auto& preset:wouff::studio_race_presets)
-                min_button=std::max(min_button,ImGui::CalcTextSize(preset.label).x+2.f*ImGui::GetStyle().FramePadding.x+2.f);
-            const auto presets=wouff::make_studio_preset_grid(ImGui::GetContentRegionAvail().x,ImGui::GetStyle().ItemSpacing.x,min_button);
+                min_button=std::max(min_button,ImGui::CalcTextSize(preset.label).x+2.f*style.FramePadding.x+2.f);
+            const float preset_width=4.f*std::max(100.f,min_button)+3.f*style.ItemSpacing.x;
+            const float custom_width=260.f+ImGui::CalcTextSize("Maximum duration").x+2.f*style.FramePadding.x+style.ItemSpacing.x;
+            float text_width=0.f;
+            for(const char* line:{"Configured duration: 86400 sec race","Whole minutes; out-of-range values are adjusted automatically.",
+                "Select Race in Training Solo or host a private Race lobby to change duration.","Race already started. Changes apply to the next Race.",
+                "Native duration: 86400 s | Remaining: 1440:00","B-Hop profiles are local to each player."})
+                text_width=std::max(text_width,ImGui::CalcTextSize(line).x+2.f);
+            const auto group=wouff::make_studio_race_controls(ImGui::GetContentRegionAvail().x,preset_width,custom_width,text_width);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX()+group.offset);
+            ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{0.f,0.f});
+            constexpr auto flags=ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoPadOuterX|ImGuiTableFlags_NoSavedSettings;
+            if(ImGui::BeginTable("##race_controls_center",1,flags,{group.width,0.f})){
+            ImGui::TableSetupColumn("##controls",ImGuiTableColumnFlags_WidthFixed,group.width);
+            ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
+            ImGui::TextWrapped("Configured duration: %s",studio_race_duration().c_str());
+            if(!edit)ImGui::BeginDisabled();
+            const auto presets=wouff::make_studio_preset_grid(ImGui::GetContentRegionAvail().x,style.ItemSpacing.x,min_button);
             int index=0;
             for(const auto& preset:wouff::studio_race_presets){
                 if(index++%presets.columns)ImGui::SameLine();
@@ -7897,6 +7912,9 @@ static void snapshot_body()
                     snapshot.active_player_states,snapshot.gamestate_player_states,snapshot.race_countdown_no_remote?"yes":"no");
             }
             ImGui::TextWrapped("B-Hop profiles are local to each player.");
+            ImGui::EndTable();
+            }
+            ImGui::PopStyleVar();
         });
     }
     static void draw_enabled_hud_placement(){
