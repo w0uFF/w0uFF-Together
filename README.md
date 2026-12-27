@@ -49,6 +49,8 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ## Features
 
+**Dev beta: [0.9.2-beta.18](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-96).** Compact ON/OFF controls, enabled-feature summary, Fly speed slider and custom value, 15/30/60/120-minute Race presets and a Settings tile for Full map reload. Ghost Trash keeps deleted files for 24 hours; Empty Trash requires confirmation. Public remains beta.17.
+
 Click any dashboard tile to open its settings. Each category shows its main controls first, with **Advanced settings** for more options. The Windows build and installer passed automated tests; in-game verification of the new timer and dashboard is pending.
 
 | Area | Features |
