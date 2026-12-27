@@ -29,8 +29,8 @@ Both final times freeze at completion. RTA is unavailable if the native start wa
 
 ## Split plans
 
-1. In **Splits & history**, choose **Hell To Heaven** or **The Corporate Ladder** in the lobby.
-2. Choose **Load map reference gates** or **Import LiveSplit (.lss)**.
+1. In **Splits & history** (Public beta.17) or **Split map & auto-save** (Dev beta.21), choose **Hell To Heaven** or **The Corporate Ladder** in the lobby.
+2. Choose **Load map reference gates** or **Import LiveSplit (.lss)**. In Dev beta.21 these actions are under **Split plans**.
 3. Enable **Match automatic gates on import** if you want matching imported split names to use the map's built-in gates.
 4. Start your run. Use manual splits for unmapped gates.
 

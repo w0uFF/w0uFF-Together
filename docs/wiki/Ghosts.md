@@ -19,13 +19,13 @@ If a local player pose was missing at GO, recording cannot start for that attemp
 
 **Max simultaneous ghosts** controls how many selected recordings play at once: 1–100, default 16. With more than the limit selected, only the first eligible selection up to the limit plays. Higher limits are experimental and may affect performance and memory.
 
-**Auto-pick best ghosts only when none are selected** is optional. Your checked selections take priority.
+Automatic best selection is optional. **Auto-pick best ghosts** (Dev beta.21) is in Play Ghost alongside **Max simultaneous ghosts**. Public beta.17 labels it **Auto-pick best ghosts only when none are selected**. Your selected ghosts always take priority.
 
 Ghosts must match the exact map, game version and starting position. Official maps and individual Steam Workshop maps remain separate. Unknown Workshop maps cannot play ghosts safely.
 
 ## Appearance and live comparison
 
-Under **Ghosts → Advanced settings → Recording & appearance**, use **Ghost display** to choose a 3D character or simplified marker, and **Ghost appearance** to choose translucent or solid. **Show ghost height cards** shows the live height difference (green ahead, red behind); up to 16 cards are displayed. **Show ghost session status** displays recording/playback state.
+Under **Ghosts → Advanced settings → Recording & appearance** (Public beta.17) or **Ghost appearance** (Dev beta.21), use **Ghost display** to choose a 3D character or simplified marker, and **Ghost appearance** to choose translucent or solid. **Show ghost height cards** shows the live height difference (green ahead, red behind); up to 16 cards are displayed. **Show ghost session status** displays recording/playback state.
 
 ## Library
 
@@ -40,11 +40,11 @@ Under **Ghosts → Advanced settings → Recording & appearance**, use **Ghost d
 - Star a recording to protect it from automatic cleanup. **Show favorites only** filters the list; it does not change the protected status.
 - **Current SDK only** filters recordings from incompatible game versions.
 
-The library displays the run's player, map, peak height, time and RACE/WINGS tags when applicable. Assisted recordings are kept by default and labelled Assisted. They are excluded from automatic best selection. Enable **Cancel recording on Fly / manual teleport** if you prefer not to record assisted runs.
+The library displays the run's player, map, peak height, time and RACE/WINGS tags when applicable. Assisted recordings are kept by default and labelled Assisted. They are excluded from automatic best selection. Enable **Cancel recording on Fly / manual teleport** (Public beta.17) or **Cancel on Fly / manual teleport** in Record Ghost (Dev beta.21) if you prefer not to record assisted runs.
 
 ## Save only useful recordings
 
-Open **Advanced settings → Recording & appearance → Save recordings only if**. Options include saving every run (default), a minimum peak height, a minimum duration, either condition or both.
+Open **Save recordings only if** in **Advanced settings → Recording & appearance** (Public beta.17) or in **Record Ghost** (Dev beta.21). Options include saving every run (default), a minimum peak height, a minimum duration, either condition or both.
 
 The filter is checked when the run ends; a fall does not erase the peak height. If map-floor information is unavailable, the filter uses gained height instead.
 

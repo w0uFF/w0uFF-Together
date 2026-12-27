@@ -46,7 +46,7 @@ The default configuration records ghosts; ghost playback and gameplay-assist mod
 
 ## Startup
 
-**Dev beta.20:** **Settings → Startup → Skip game intro** is ON by default. The Wouff launcher requests skipping startup videos on the next launch. Turn it OFF for normal startup. The game's response still needs live verification; no original game assets are modified.
+**Dev beta.21:** **Settings → Startup → Skip game intro** is ON by default. On Steam build **27499314**, the full Wouff launcher temporarily substitutes the two verified startup logo videos. It restores the original files after exit, or on the next launch if interrupted. OFF and **Vanilla (all off)** use the originals. The standalone method was validated; the integrated game launch still needs live verification.
 
 ## Discord Rich Presence
 

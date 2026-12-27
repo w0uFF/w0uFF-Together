@@ -29,6 +29,6 @@ Neither restored profile guarantees faster movement on every surface. The game u
 
 Install only one B-Hop profile at a time. Race Unlock is independent and can be used alongside either profile. Changing a B-Hop profile requires a restart.
 
-**Dev beta.18:** presets are 15, 30 (default), 60 and 120 minutes, with a custom option. Public beta.17 uses the controls described above.
+**Dev beta.18 onward:** presets are 15, 30 (default), 60 and 120 minutes, with a custom option. In Dev beta.21, **Minimap placement** is in the Race HUD card. B-Hop settings are in Training Advanced, not Race.
 
 [Next: Ghosts →](Ghosts.md)
