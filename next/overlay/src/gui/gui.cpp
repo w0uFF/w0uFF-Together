@@ -690,6 +690,47 @@ namespace big
     static void studio_next_checkbox(const char* label){
         studio_next_item(ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize(label,nullptr,true).x);
     }
+    // A wrapped auto-resizing popup otherwise derives its initial width from
+    // a tiny widget, then wraps its own text around that width forever.
+    static bool begin_profile_modal(const char* name){
+        if(!ImGui::IsPopupOpen(name))return false;
+        const auto* viewport=ImGui::GetMainViewport();
+        const auto size=viewport->WorkSize;
+        const float scale=ImGui::GetFontSize()/18.f;
+        const auto layout=wouff::make_profile_dialog(size.x,size.y,scale);
+        ImGui::SetNextWindowSizeConstraints({layout.width,0.f},{layout.width,layout.max_height});
+        ImGui::SetNextWindowSize({layout.width,0.f},ImGuiCond_Appearing);
+        ImGui::SetNextWindowPos(viewport->GetWorkCenter(),ImGuiCond_Appearing,{.5f,.5f});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{layout.padding,layout.padding});
+        const bool open=ImGui::BeginPopupModal(name,nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove);
+        ImGui::PopStyleVar();
+        return open;
+    }
+    enum class profile_dialog_action {none,cancel,confirm};
+    static profile_dialog_action profile_modal_buttons(const char* primary,bool destructive=false){
+        ImGui::Spacing();
+        const auto& style=ImGui::GetStyle();
+        const float scale=ImGui::GetFontSize()/18.f;
+        const float cancel_width=std::max(92.f*scale,ImGui::CalcTextSize("Cancel").x+2.f*style.FramePadding.x);
+        const float primary_width=std::max(92.f*scale,ImGui::CalcTextSize(primary).x+2.f*style.FramePadding.x);
+        const auto layout=wouff::make_profile_action_layout(ImGui::GetContentRegionAvail().x,cancel_width,primary_width,style.ItemSpacing.x);
+        if(layout.same_row)ImGui::SetCursorPosX(ImGui::GetCursorPosX()+layout.offset);
+        ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.25f,.28f,.33f,1.f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.34f,.38f,.44f,1.f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImVec4(.20f,.22f,.27f,1.f));
+        const bool cancel=ImGui::Button("Cancel",{layout.cancel_width,32.f*scale});
+        ImGui::PopStyleColor(3);
+        if(destructive&&ImGui::IsWindowAppearing())ImGui::SetItemDefaultFocus();
+        if(layout.same_row)ImGui::SameLine();
+        if(destructive){
+            ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.47f,.19f,.22f,1.f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.58f,.25f,.28f,1.f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImVec4(.39f,.15f,.18f,1.f));
+        }
+        const bool confirm=ImGui::Button(primary,{layout.primary_width,32.f*scale});
+        if(destructive)ImGui::PopStyleColor(3);
+        return cancel?profile_dialog_action::cancel:confirm?profile_dialog_action::confirm:profile_dialog_action::none;
+    }
     static bool save_mod_profile(const std::string& target){
         auto next=g_mod_profiles;
         if(next.builtin(target)||!next.find(target)||!next.upsert(target,capture_mod_settings(),true)){
@@ -785,14 +826,18 @@ namespace big
         if(ImGui::Button("Load")){
             load_mod_profile(g_mod_profile_selected);
         }
-        if(ImGui::BeginPopupModal("Rename profile",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+        if(begin_profile_modal("Rename profile")){
             ImGui::TextWrapped("Rename %s",rename_target.c_str());
+            ImGui::TextUnformatted("New profile name");
+            if(ImGui::IsWindowAppearing())ImGui::SetKeyboardFocusHere();
+            ImGui::SetNextItemWidth(-1.f);
             ImGui::InputTextWithHint("##rename_name","New name",&rename_name);
-            if(ImGui::Button("Rename")){
+            const auto response=profile_modal_buttons("Rename");
+            if(response==profile_dialog_action::confirm){
                 if(rename_mod_profile(rename_target,rename_name)){rename_target.clear();rename_error.clear();ImGui::CloseCurrentPopup();}
                 else rename_error=g_mod_profile_status;
             }
-            studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            if(response==profile_dialog_action::cancel)ImGui::CloseCurrentPopup();
             if(!rename_error.empty())ImGui::TextWrapped("%s",rename_error.c_str());
             ImGui::EndPopup();
         }
@@ -812,10 +857,11 @@ namespace big
                 else{overwrite_target=g_mod_profile_selected;ImGui::OpenPopup("Overwrite selected profile?");}
             }
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Save current mod settings to the selected profile, replacing its previous settings.");
-            if(ImGui::BeginPopupModal("Overwrite selected profile?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            if(begin_profile_modal("Overwrite selected profile?")){
                 ImGui::TextWrapped("Replace the saved settings in %s with your current settings? Loaded profile: %s.",overwrite_target.c_str(),g_mod_profile_applied.c_str());
-                if(ImGui::Button("Overwrite profile")){save_mod_profile(overwrite_target);overwrite_target.clear();ImGui::CloseCurrentPopup();}
-                studio_next_button("Cancel");if(ImGui::Button("Cancel")){overwrite_target.clear();ImGui::CloseCurrentPopup();}ImGui::EndPopup();
+                const auto response=profile_modal_buttons("Overwrite profile",true);
+                if(response==profile_dialog_action::confirm){save_mod_profile(overwrite_target);overwrite_target.clear();ImGui::CloseCurrentPopup();}
+                if(response==profile_dialog_action::cancel){overwrite_target.clear();ImGui::CloseCurrentPopup();}ImGui::EndPopup();
             }
             studio_next_button("Delete profile");
             const auto delete_button=[](const char* label){
@@ -825,9 +871,10 @@ namespace big
                 const bool clicked=ImGui::Button(label);ImGui::PopStyleColor(3);return clicked;
             };
             if(delete_button("Delete profile"))ImGui::OpenPopup("Delete settings profile?");
-            if(ImGui::BeginPopupModal("Delete settings profile?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            if(begin_profile_modal("Delete settings profile?")){
                 ImGui::TextWrapped("Delete %s? Current settings will remain as they are.",g_mod_profile_selected.c_str());
-                if(delete_button("Delete")){
+                const auto response=profile_modal_buttons("Delete",true);
+                if(response==profile_dialog_action::confirm){
                     auto next=g_mod_profiles;
                     if(!next.remove(g_mod_profile_selected))g_mod_profile_status="Could not remove the selected profile.";
                     else if(persist_mod_profiles(next)){
@@ -837,7 +884,7 @@ namespace big
                     }
                     ImGui::CloseCurrentPopup();
                 }
-                studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+                if(response==profile_dialog_action::cancel)ImGui::CloseCurrentPopup();ImGui::EndPopup();
             }
         }else{
             studio_next_item(ImGui::CalcTextSize("Built-in profile").x);
@@ -5708,7 +5755,7 @@ static void snapshot_body()
         bool plan_matches=view.plan.map==map;
         bool has_plan=plan_matches&&!view.plan.segments.empty();
         bool locked=active||file_busy||!plan_matches;
-        const auto map_settings=[&]{
+        const auto map_selection=[&]{
         if(active||file_busy||map_detected)ImGui::BeginDisabled();
         ImGui::TextUnformatted("Map");
         ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x,370.f));
@@ -5728,6 +5775,8 @@ static void snapshot_body()
         plan_matches=view.plan.map==map;
         has_plan=plan_matches&&!view.plan.segments.empty();
         locked=active||file_busy||!plan_matches;
+        };
+        const auto autosave_settings=[&]{
         ImGui::TextWrapped("HUD settings do not change saved plans. Stop or reset an active attempt before editing.");
         if(studio_toggle("Auto-save split times",g_split_auto_save)){
             g_split_auto_save=!g_split_auto_save;
@@ -5741,6 +5790,12 @@ static void snapshot_body()
         }
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Automatically save imported plans, attempts, best segments and PBs. Disable to save manually.");
 
+        };
+        const auto map_settings=[&]{
+            if(ImGui::GetContentRegionAvail().x>=580.f&&ImGui::BeginTable("##map_autosave",2,ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings)){
+                ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);map_selection();
+                ImGui::TableSetColumnIndex(1);autosave_settings();ImGui::EndTable();
+            }else{map_selection();ImGui::Spacing();autosave_settings();}
         };
         const auto file_controls=[&]{
         // Common file operations are always visible, independent of HUD
@@ -5847,10 +5902,15 @@ static void snapshot_body()
         if(!g_split_file_status.empty())ImGui::TextWrapped("%s",g_split_file_status.c_str());
 
         };
+        // Map selection belongs before file/record controls and occupies a
+        // compact independent full-width row. The remaining unequal stacks
+        // no longer acquire the extra height of a second left-hand card.
+        studio_card("Split map","Split map & auto-save",ImVec4(.47f,.79f,.95f,1.f),ImGui::GetContentRegionAvail().x,map_settings);
+        comparison=wouff::split_comparison_view(view);
+        comparison_elapsed=comparison.compare_rta?comparison.rta_elapsed_ms.value_or(-1):static_cast<int64_t>(clock.elapsed_ms);
+        ImGui::Spacing();
         studio_stacked_pair([&]{
-            studio_card("Timer","Timer",studio_feature_accent(enabled),ImGui::GetContentRegionAvail().x,run_controls);
-            ImGui::Spacing();
-            return studio_card("Split map","Split map & auto-save",ImVec4(.47f,.79f,.95f,1.f),ImGui::GetContentRegionAvail().x,map_settings);
+            return studio_card("Timer","Timer",studio_feature_accent(enabled),ImGui::GetContentRegionAvail().x,run_controls);
         },[&]{
             studio_card("Run records",comparison.compare_rta?"Run records (RTA)":"Run records (IGT)",ImVec4(.47f,.79f,.95f,1.f),ImGui::GetContentRegionAvail().x,records);
             ImGui::Spacing();
@@ -6358,7 +6418,7 @@ static void snapshot_body()
             try{outcome=guide_request.get();}catch(...){}
             guide_failed=outcome==wouff::wiki_open_result::failed;
             guide_status=std::string(selected_link)+(guide_failed?": open failed":
-                outcome==wouff::wiki_open_result::steam_requested?": Steam requested":": browser requested");
+                outcome==wouff::wiki_open_result::steam_requested?": Steam Overlay requested":": Browser requested");
         }
 
         const auto& style=ImGui::GetStyle();
@@ -6366,7 +6426,7 @@ static void snapshot_body()
         const float links_width=ImGui::CalcTextSize("Player Guide").x+ImGui::CalcTextSize("Troubleshooting").x+ImGui::CalcTextSize("Speedrun.com").x+
             6.f*style.FramePadding.x+2.f*style.ItemSpacing.x;
         const float guide_width=std::max({links_width,ImGui::CalcTextSize("Troubleshooting: opening...").x,
-            ImGui::CalcTextSize("Troubleshooting: open failed").x,ImGui::CalcTextSize("Troubleshooting: browser requested").x});
+            ImGui::CalcTextSize("Troubleshooting: open failed").x,ImGui::CalcTextSize("Troubleshooting: Browser requested").x,ImGui::CalcTextSize("Troubleshooting: Steam Overlay requested").x});
         const float title_width=ImGui::CalcTextSize("w0uFF TOGETHER").x*25.f/ImGui::GetFontSize();
         const float info_width=ImGui::CalcTextSize(wouff_display_build).x+style.ItemSpacing.x+
             ImGui::CalcTextSize("LOBBY / WAITING").x;
@@ -6465,31 +6525,38 @@ static void snapshot_body()
             load_target=g_mod_profiles.contains(g_mod_profile_applied)?g_mod_profile_applied:"Default";
             ImGui::OpenPopup("Load profile##header_load");
         }
-        if(ImGui::BeginPopupModal("Save settings to new profile?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-            ImGui::TextWrapped("Save your current settings under a new profile name. Built-in profiles stay unchanged.");
+        if(begin_profile_modal("Save settings to new profile?")){
+            ImGui::TextWrapped("Save your current settings as a new profile. Built-in profiles stay unchanged.");
+            ImGui::TextUnformatted("Profile name");
+            if(ImGui::IsWindowAppearing())ImGui::SetKeyboardFocusHere();
+            ImGui::SetNextItemWidth(-1.f);
             ImGui::InputTextWithHint("##header_new_profile","Profile name",&new_name);
-            if(ImGui::Button("Save new profile")){
+            const auto response=profile_modal_buttons("Save new profile");
+            if(response==profile_dialog_action::confirm){
                 const bool saved=create_mod_profile(new_name);report(saved,"Save");
                 if(saved){new_name.clear();ImGui::CloseCurrentPopup();}
             }
-            studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            if(response==profile_dialog_action::cancel)ImGui::CloseCurrentPopup();
             if(quick_failed)ImGui::TextWrapped("%s",quick_detail.c_str());
             ImGui::EndPopup();
         }
-        if(ImGui::BeginPopupModal("Load profile##header_load",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-            ImGui::TextWrapped("Loading a profile replaces current settings. Save changes first if needed.");
-            ImGui::SetNextItemWidth(std::min(300.f,ImGui::GetContentRegionAvail().x));
+        if(begin_profile_modal("Load profile##header_load")){
+            ImGui::TextWrapped("Loading replaces your current settings. Save changes first if needed.");
+            ImGui::TextUnformatted("Profile");
+            if(ImGui::IsWindowAppearing())ImGui::SetKeyboardFocusHere();
+            ImGui::SetNextItemWidth(-1.f);
             if(ImGui::BeginCombo("##header_profile",load_target.c_str())){
                 const auto add=[&](const char* name){if(ImGui::Selectable(name,load_target==name))load_target=name;};
                 add("Default");add("Speedrun Training");
                 for(size_t n=0;n<g_mod_profiles.entries.size();++n){ImGui::PushID(static_cast<int>(n));add(g_mod_profiles.entries[n].name.c_str());ImGui::PopID();}
                 ImGui::EndCombo();
             }
-            if(ImGui::Button("Load")){
+            const auto response=profile_modal_buttons("Load");
+            if(response==profile_dialog_action::confirm){
                 const bool loaded=load_mod_profile(load_target);report(loaded,"Load");
                 if(loaded)ImGui::CloseCurrentPopup();
             }
-            studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            if(response==profile_dialog_action::cancel)ImGui::CloseCurrentPopup();
             if(quick_failed)ImGui::TextWrapped("%s",quick_detail.c_str());
             ImGui::EndPopup();
         }
@@ -7455,9 +7522,7 @@ static void snapshot_body()
                         case P::profiles:{
                             const ImVec4 settings_accent(.96f,.75f,.39f,1.f);
                             studio_stacked_pair([&]{
-                                studio_card("Profiles","Profiles",settings_accent,ImGui::GetContentRegionAvail().x,[&]{draw_mod_profiles();});
-                                ImGui::Spacing();
-                                return studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});
+                                return studio_card("Profiles","Profiles",settings_accent,ImGui::GetContentRegionAvail().x,[&]{draw_mod_profiles();});
                             },[&]{
                                 // Feature state uses the same green ON / purple OFF accent as other cards.
                                 studio_card("Full map reload","Full map reload",studio_feature_accent(native_full_reset::behavior()!=0),ImGui::GetContentRegionAvail().x,[]{native_full_reset::draw_settings();});
@@ -7473,6 +7538,8 @@ static void snapshot_body()
                                     studio_status_row(!share?"Off":connection==2?"Activity acknowledged by Discord":connection==3?"Discord unavailable; retrying":"Waiting for Discord",{"Off","Activity acknowledged by Discord","Discord unavailable; retrying","Waiting for Discord"});
                                 });
                             });
+                            ImGui::Spacing();
+                            studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});
                             break;
                         }
                         default:break;

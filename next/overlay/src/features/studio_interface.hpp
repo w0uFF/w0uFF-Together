@@ -23,6 +23,21 @@ inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorit
     return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
 }
 struct studio_grid {int columns=1;float card_width=1.f;};
+struct profile_dialog_layout {float width,max_height,padding;};
+inline constexpr profile_dialog_layout make_profile_dialog(float viewport_width,float viewport_height,float scale=1.f)noexcept{
+    scale=std::clamp(scale,.75f,1.6f);
+    const float safe=12.f*scale;
+    const float width=std::max(1.f,std::min(420.f*scale,viewport_width-2.f*safe));
+    const float max_height=std::max(1.f,viewport_height-2.f*safe);
+    return {width,max_height,std::min(18.f*scale,width*.08f)};
+}
+struct profile_action_layout {bool same_row;float cancel_width,primary_width,offset;};
+inline constexpr profile_action_layout make_profile_action_layout(float available,float cancel,float primary,float gap)noexcept{
+    available=std::max(1.f,available);gap=std::max(0.f,gap);
+    cancel=std::clamp(cancel,1.f,available);primary=std::clamp(primary,1.f,available);
+    const bool same=cancel+primary+gap<=available;
+    return {same,same?cancel:available,same?primary:available,same?available-cancel-primary-gap:0.f};
+}
 inline constexpr float studio_status_height(float a,float b) noexcept{return std::max(a,b);}
 inline constexpr bool studio_autosplit_available(bool timer,bool splits) noexcept{return timer&&splits;}
 // Only modest, same-frame differences are filled. Major content differences

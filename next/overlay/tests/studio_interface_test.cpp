@@ -30,6 +30,19 @@ int main(){
     assert(studio_stack_extension(400.f,590.f)==0.f);
     assert(studio_stack_extension(400.f,400.f)==0.f);
     assert(studio_stack_extension(440.f,400.f)==0.f);
+    for(float width:{180.f,220.f,320.f,420.f,730.f,1542.f,2560.f}){
+        const auto dialog=make_profile_dialog(width,400.f,1.f);
+        assert(dialog.width>0&&dialog.width<=width-24.f&&dialog.max_height<=376.f);
+        assert(dialog.width==std::min(420.f,width-24.f));
+        const float content=dialog.width-2.f*dialog.padding;
+        const auto buttons=make_profile_action_layout(content,92.f,140.f,12.f);
+        if(buttons.same_row)assert(std::abs(buttons.offset+buttons.cancel_width+buttons.primary_width+12.f-content)<.01f);
+        else assert(buttons.cancel_width==content&&buttons.primary_width==content);
+    }
+    assert(make_profile_dialog(1542,850,1).width==420);
+    assert(make_profile_dialog(1542,850,1.25f).width==525);
+    assert(make_profile_action_layout(380,92,140,12).same_row);
+    assert(!make_profile_action_layout(170,92,140,12).same_row);
     studio_navigation nav;
     assert(nav.page==studio_page::dashboard);
     for(auto page:{studio_page::training,studio_page::race,studio_page::ghosts,studio_page::speedrun,studio_page::hud,studio_page::profiles}){
