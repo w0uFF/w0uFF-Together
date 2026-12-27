@@ -658,6 +658,11 @@ namespace big
         }catch(...){g_mod_profiles_writable=false;g_mod_profile_status="Could not load profiles; defaults retained.";}
     }
     // Place a following button beside the preceding one only if its full label fits.
+    static void studio_center_group(float width,int count=1){
+        const float gap=ImGui::GetStyle().ItemSpacing.x;
+        const float offset=wouff::studio_group_offset(ImGui::GetContentRegionAvail().x,width,count,gap);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX()+offset);
+    }
     static void studio_next_item(float item_width){
         const auto& style=ImGui::GetStyle();
         const float right=ImGui::GetCursorScreenPos().x+ImGui::GetContentRegionAvail().x;
@@ -4538,7 +4543,9 @@ static void snapshot_body()
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.24f,.49f,.39f,1.f));
         }
         if(!control.clickable)ImGui::BeginDisabled();
-        if(ImGui::Button(action,{std::min(190.f,ImGui::GetContentRegionAvail().x),32.f})){
+        const float action_width=std::min(std::max(190.f,ImGui::CalcTextSize(action,nullptr,true).x+2.f*ImGui::GetStyle().FramePadding.x),ImGui::GetContentRegionAvail().x);
+        studio_center_group(action_width);
+        if(ImGui::Button(action,{action_width,32.f})){
             if(control.action==A::stop)g_wouff_fly_mode_state.store(false);
             else if(control.action==A::start||control.action==A::enable_and_start){
                 wouff::feature_registry::set(wouff::feature_id::fly_mode,true);
@@ -4569,10 +4576,11 @@ static void snapshot_body()
         const float min_preset=ImGui::CalcTextSize("Normal").x+2.f*ImGui::GetStyle().FramePadding.x+2.f;
         const bool inline_presets=preset_region>=3.f*min_preset+2.f*spacing;
         const float w=inline_presets?std::min(104.f,(preset_region-2.f*spacing)/3.f):std::min(104.f,preset_region);
+        studio_center_group(w,inline_presets?3:1);
         if(ImGui::Button("Slow",{w,30}))g_fly_speed.store(300.f);
-        if(inline_presets)ImGui::SameLine();
+        if(inline_presets)ImGui::SameLine();else studio_center_group(w);
         if(ImGui::Button("Normal",{w,30}))g_fly_speed.store(600.f);
-        if(inline_presets)ImGui::SameLine();
+        if(inline_presets)ImGui::SameLine();else studio_center_group(w);
         if(ImGui::Button("Fast",{w,30}))g_fly_speed.store(1800.f);
         ImGui::Spacing();
         const bool scroll=g_fly_scroll_adjust.load(std::memory_order_relaxed);
@@ -4701,6 +4709,7 @@ static void snapshot_body()
                 ImGui::TextWrapped("%zu shown | %zu indexed | %zu selected (%zu hidden)",visible,g_ghost_candidates.size(),selected,hidden_selected());
             }
             const auto label="Open Ghost Library ("+std::to_string(visible)+")###open_ghost_library";
+            studio_next_button(label.c_str());
             if(ImGui::Button(label.c_str()))navigation.open(wouff::studio_page::ghost_library);
         };
         const auto initial_visible=visible_count();
@@ -6320,7 +6329,9 @@ static void snapshot_body()
         studio_stacked_pair([&]{
             studio_card("Checkpoints","Checkpoints",studio_feature_accent(tp),ImGui::GetContentRegionAvail().x,[&]{
                 ImGui::TextWrapped("Save positions and practice difficult sections.");
-                if(ImGui::Button("Open Checkpoint Browser",{-1,38.f})){browser_open=true;g_checkpoint_scan_requested.fetch_add(1);}
+                const float browser_width=std::min(ImGui::GetContentRegionAvail().x,std::max(220.f,ImGui::CalcTextSize("Open Checkpoint Browser").x+2.f*ImGui::GetStyle().FramePadding.x));
+                studio_center_group(browser_width);
+                if(ImGui::Button("Open Checkpoint Browser",{browser_width,38.f})){browser_open=true;g_checkpoint_scan_requested.fetch_add(1);}
                 ImGui::Spacing();
                 if(studio_toggle("Checkpoint shortcuts",tp))wouff::feature_registry::set(wouff::feature_id::teleport,!tp);
                 ImGui::SeparatorText("Shortcuts");
@@ -6425,7 +6436,7 @@ static void snapshot_body()
             const auto presets=wouff::make_studio_preset_grid(ImGui::GetContentRegionAvail().x,ImGui::GetStyle().ItemSpacing.x,min_button);
             int index=0;
             for(const auto& preset:wouff::studio_race_presets){
-                if(index++%presets.columns)ImGui::SameLine();
+                if(index++%presets.columns)ImGui::SameLine();else studio_center_group(presets.card_width,presets.columns);
                 const bool selected=g_requested_race_seconds.load()==preset.seconds||
                     (preset.seconds==0&&g_requested_race_seconds.load()==1800);
                 if(selected)ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.40f,.31f,.66f,1.f));
@@ -6693,9 +6704,8 @@ static void snapshot_body()
                         }else if(ImGui::Button("< Dashboard",{-1,32.f}))studio.back();
                     }
                     ImGui::PushID(static_cast<int>(studio.page));
-                    const auto centered=wouff::make_studio_content_region(ImGui::GetContentRegionAvail().x);
-                    ImGui::SetCursorPosX(ImGui::GetCursorPosX()+centered.offset);
-                    if(ImGui::BeginChild("##studio_content",ImVec2(centered.width,0),false)){
+                    // The single Studio scroll region fills the menu. Only compact control groups center within their own cards.
+                    if(ImGui::BeginChild("##studio_content",ImVec2(0,0),false)){
                     if(studio.page==P::dashboard){
                         draw_studio_dashboard(studio,s_snap,s_snap_valid);
                     }else{

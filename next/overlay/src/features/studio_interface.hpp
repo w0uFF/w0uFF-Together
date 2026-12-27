@@ -23,12 +23,11 @@ inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorit
     return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
 }
 struct studio_grid {int columns=1;float card_width=1.f;};
-struct studio_content_region {float width,offset;};
-inline constexpr studio_content_region make_studio_content_region(float available) noexcept {
-    available=std::max(1.f,available);
-    constexpr float max_readable_width=1280.f;
-    const float width=std::min(max_readable_width,available);
-    return {width,(available-width)*.5f};
+// Center only a compact control group inside its card, never the Studio page.
+inline constexpr float studio_group_offset(float available,float item_width,int count,float gap=0.f) noexcept {
+    available=std::max(0.f,available);item_width=std::max(0.f,item_width);gap=std::max(0.f,gap);
+    count=std::max(1,count);
+    return std::max(0.f,(available-(count*item_width+(count-1)*gap))*.5f);
 }
 inline studio_grid make_studio_grid(float width,float gap=14.f){
     width=std::max(1.f,width);gap=std::max(0.f,gap);

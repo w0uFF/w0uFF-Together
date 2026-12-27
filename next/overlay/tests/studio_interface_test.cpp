@@ -22,11 +22,18 @@ int main(){
     assert(studio_input_action_width(388.f,130.f,8.f)==248.f);
     assert(studio_input_action_width(240.f,100.f,8.f)==240.f);
     assert(studio_input_action_width(0.f,50.f,8.f)==1.f);
+    // At every viewport, the grid uses the whole supplied content width.
+    // Compact rows alone are centered, leaving equal on-card margins.
     for(const float width:{40.f,320.f,730.f,1280.f,1542.f,1920.f,2560.f}){
-        const auto region=make_studio_content_region(width);
-        assert(region.width==std::min(width,1280.f));
-        assert(region.offset>=0.f&&region.width+2.f*region.offset==width);
-        assert(make_studio_grid(region.width).columns==make_studio_grid(width).columns);
+        const auto grid=make_studio_grid(width);
+        assert(std::abs(grid.card_width*grid.columns+14.f*(grid.columns-1)-width)<.01f);
+        const auto pair=make_studio_pair(width);
+        assert(std::abs(pair.card_width*pair.columns+14.f*(pair.columns-1)-width)<.01f);
+        const float button=std::min(width,190.f),offset=studio_group_offset(width,button,1);
+        assert(offset>=0.f&&std::abs(2.f*offset+button-width)<.01f);
+        const auto preset=make_studio_preset_grid(width,8.f,80.f);
+        const float group=preset.columns*preset.card_width+(preset.columns-1)*8.f;
+        assert(std::abs(2.f*studio_group_offset(width,preset.card_width,preset.columns,8.f)+group-width)<.01f);
     }
     for(const float width:{40.f,180.f,210.f,320.f,344.f,388.f,730.f,1542.f}){
         const auto presets=make_studio_preset_grid(width,8.f,80.f);
