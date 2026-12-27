@@ -15,6 +15,7 @@ For installation, supported game versions, feature guides and approved Public do
 - Save settings and Load profile are available in the header. Rename a custom profile with the pencil next to its name.
 - Session mods can be switched off in the main menu or character-selection lobby and switched back on with your previous settings. Individual dashboard sections can be paused too. Hiding HUDs does not stop timers or recordings. Race/B-Hop PAKs require a restart; the launcher and startup preference remain unchanged.
 - Discord shows the map on its own line, then mode, party, current height (run peak), and native game time.
+- Leaderboards shows verified Speedrun.com records for both maps. The dashboard lists Solo and Duo world record holders for Any% Restricted / Main / v1.7.3+. The dedicated page supports category filters, verified rankings, background refresh and cached data. Source: Speedrun.com (CC BY-NC 4.0); no native game records are mixed in.
 - Ghost lists with up to 5 matching entries appear inline; larger lists open in Ghost Library. The checkpoint browser and library use a single scroll region.
 - Speedrun controls wrap when needed; Advanced settings appear before the long split list.
 - Open Practice Studio captures mouse clicks, scrolling and raw mouse input; closing the menu restores normal game input. Actual game verification is required.

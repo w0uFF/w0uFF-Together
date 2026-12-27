@@ -3,7 +3,7 @@
 #include <cstddef>
 
 namespace wouff {
-enum class studio_page { dashboard, training, race, ghosts, speedrun, hud, profiles, ghost_library };
+enum class studio_page { dashboard, training, race, ghosts, speedrun, hud, profiles, ghost_library, leaderboards };
 inline constexpr int studio_advanced_tab(studio_page page){
     switch(page){
         case studio_page::training:return 0;

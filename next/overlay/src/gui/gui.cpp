@@ -30,6 +30,8 @@
 #include "features/hud_snapshot_mailbox.hpp"
 #include "features/discord_presence_rpc.hpp"
 #include "features/wiki_link_policy.hpp"
+#include "gui/speedrun_leaderboard_winhttp.hpp"
+#include "features/speedrun_leaderboard_ui_model.hpp"
 #include <ctime>
 
 //Include just the files needed for faster compilation
@@ -103,8 +105,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-36-102";
-    static constexpr char wouff_display_build[]="0.9.2-beta.24";
+    static constexpr char wouff_build_id[]="DEV-36-103";
+    static constexpr char wouff_display_build[]="0.9.2-beta.25";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -6306,6 +6308,7 @@ static void snapshot_body()
             case P::speedrun:return "Speedrun";
             case P::hud:return "HUD";
             case P::profiles:return "Settings";
+            case P::leaderboards:return "Leaderboards";
             default:return "Dashboard";
         }
     }
@@ -6671,6 +6674,212 @@ static void snapshot_body()
             default:return false;
         }
     }
+    namespace lb=wouff::speedrun_leaderboard;
+    // The renderer is explicitly destroyed by the main worker after hook
+    // disable, before FreeLibrary. Avoid a client static destructor joining
+    // threads under the loader lock during process termination.
+    static std::mutex g_lb_owner_mutex;
+    static lb::cache_client* g_lb_client=nullptr;
+    static std::future<wouff::wiki_open_result>* g_lb_link_request=nullptr;
+    static bool g_lb_stopping=false;
+    static lb::filter g_lb_filter{lb::map_id::hell,1,lb::category::any_restricted,lb::device::main,lb::major::current,50};
+    void stop_leaderboard_client()noexcept{
+        lb::cache_client* client=nullptr;
+        std::future<wouff::wiki_open_result>* link=nullptr;
+        {
+            std::lock_guard lock(g_lb_owner_mutex);g_lb_stopping=true;
+            client=g_lb_client;g_lb_client=nullptr;link=g_lb_link_request;g_lb_link_request=nullptr;
+        }
+        // An in-flight synchronous WinHTTP operation is bounded by the
+        // transport's phase timeouts. Never wait here from DllMain.
+        if(client){client->shutdown();delete client;}
+        if(link)delete link;
+    }
+    static lb::cached_view leaderboard_view(lb::filter filter,bool manual=false)noexcept{
+        try{
+            std::lock_guard lock(g_lb_owner_mutex);
+            if(g_lb_stopping)return {lb::view_state::unavailable,{},lb::failure::cancelled};
+            if(!g_lb_client)g_lb_client=new lb::cache_client(lb::fetch_winhttp);
+            return g_lb_client->view(filter,manual);
+        }catch(...){return {lb::view_state::unavailable,{},lb::failure::offline};}
+    }
+    static void leaderboard_compact_text(std::string_view text,ImVec4 color){
+        const float width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const auto measure=[](std::string_view value){
+            return ImGui::CalcTextSize(value.data(),value.data()+value.size()).x;
+        };
+        const auto fitted=lb::fit_compact_text(text,width,measure);
+        ImGui::PushStyleColor(ImGuiCol_Text,color);
+        // Keep a text line even at the narrowest possible width.
+        ImGui::TextUnformatted(fitted.empty()?" ":fitted.c_str());
+        ImGui::PopStyleColor();
+        if(fitted!=text&&ImGui::IsItemHovered())ImGui::SetTooltip("%.*s",static_cast<int>(text.size()),text.data());
+    }
+    static void leaderboard_open_source_button(){
+        static const char* status="Opens official game page";
+        static bool failed=false;
+        std::lock_guard lock(g_lb_owner_mutex);
+        if(g_lb_link_request&&g_lb_link_request->wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+            auto out=wouff::wiki_open_result::failed;
+            try{out=g_lb_link_request->get();}catch(...){}
+            delete g_lb_link_request;g_lb_link_request=nullptr;
+            failed=out==wouff::wiki_open_result::failed;
+            status=failed?"Could not open Speedrun.com":out==wouff::wiki_open_result::steam_requested?"Steam Overlay requested":"Browser requested";
+        }
+        const bool disabled=g_lb_link_request||g_lb_stopping;
+        if(disabled)ImGui::BeginDisabled();
+        if(ImGui::Button("Open Speedrun.com")&&!disabled){
+            try{
+                g_lb_link_request=new std::future<wouff::wiki_open_result>(std::async(std::launch::async,open_wiki_page,wiki_page::speedrun));
+                status="Opening...";failed=false;
+            }catch(...){status="Could not open Speedrun.com";failed=true;}
+        }
+        if(disabled)ImGui::EndDisabled();
+        studio_next_item(ImGui::CalcTextSize(status).x);
+        leaderboard_compact_text(status,failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    }
+    static void draw_leaderboards_dashboard(wouff::studio_navigation& nav){
+        const ImVec4 accent(.47f,.79f,.95f,1.f),muted(.68f,.70f,.75f,1.f),text_color=ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        studio_card("Leaderboards overview","Leaderboards",accent,ImGui::GetContentRegionAvail().x,[&]{
+            ImGui::TextWrapped("Official world records - Any%% Restricted / Main / v1.7.3+");
+            const int columns=ImGui::GetContentRegionAvail().x>=660.f?2:1;
+            const auto render_map=[&](unsigned map_index){
+                ImGui::PushID(static_cast<int>(map_index));
+                ImGui::TextWrapped("%s",lb::map_names[map_index].data());
+                for(unsigned team=0;team<2;++team){
+                    const auto filter=lb::dashboard_filters[map_index*2+team];
+                    const auto view=leaderboard_view(filter);
+                    const auto summary=lb::summarize_wr(view,filter);
+                    ImGui::PushID(static_cast<int>(team));
+                    const float available=ImGui::GetContentRegionAvail().x;
+                    const float label_width=std::max(ImGui::CalcTextSize("Solo").x,ImGui::CalcTextSize("Duo").x)+2.f*ImGui::GetStyle().FramePadding.x+4.f;
+                    const auto content=[&]{
+                        const bool stale=summary.state==lb::ui_board_state::stale||summary.state==lb::ui_board_state::stale_empty;
+                        const bool has_run=summary.state==lb::ui_board_state::fresh||summary.state==lb::ui_board_state::stale;
+                        std::string timing="IGT: "+summary.time;
+                        if(summary.ties)timing+=" (+"+std::to_string(summary.ties)+" tied)";
+                        timing+=" | "+lb::board_status(view,filter);
+                        leaderboard_compact_text(timing,stale?ImVec4(.96f,.75f,.39f,1.f):muted);
+                        if(ImGui::IsItemHovered()&&view.last_error!=lb::failure::none)
+                            ImGui::SetTooltip("%s",lb::failure_label(view.last_error));
+                        for(unsigned n=0;n<filter.players;++n)
+                            leaderboard_compact_text(summary.names[n],has_run?text_color:muted);
+                    };
+                    const auto action=[&]{
+                        if(ImGui::Button(lb::team_names[team].data(),{label_width,0})){
+                            g_lb_filter=filter;g_lb_filter.top=50;nav.open(wouff::studio_page::leaderboards);
+                        }
+                        if(ImGui::IsItemHovered())ImGui::SetTooltip("View this official leaderboard.");
+                    };
+                    if(available>=label_width+130.f&&ImGui::BeginTable("##wr_row",2,ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoPadOuterX|ImGuiTableFlags_NoSavedSettings)){
+                        ImGui::TableSetupColumn("##team",ImGuiTableColumnFlags_WidthFixed,label_width);
+                        ImGui::TableSetupColumn("##record",ImGuiTableColumnFlags_WidthStretch);
+                        ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);action();ImGui::TableSetColumnIndex(1);content();ImGui::EndTable();
+                    }else{action();content();}
+                    ImGui::PopID();
+                }
+                ImGui::PopID();
+            };
+            if(ImGui::BeginTable("##official_wr_maps",columns,ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings)){
+                for(unsigned m=0;m<2;++m){
+                    if(m%columns==0)ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(m%columns);render_map(m);
+                }
+                ImGui::EndTable();
+            }
+            ImGui::Separator();
+            if(ImGui::Button("View leaderboards"))nav.open(wouff::studio_page::leaderboards);
+            studio_next_item(ImGui::CalcTextSize(lb::source_label.data()).x);
+            ImGui::TextWrapped("%s",lb::source_label.data());
+        });
+    }
+    static void draw_leaderboards_page(){
+        // All choices are compile-time validated filter labels/IDs. These
+        // are read-only official runs, unrelated to the player's local times.
+        auto& f=g_lb_filter;
+        if(!lb::valid(f))f={lb::map_id::hell,1,lb::category::any_restricted,lb::device::main,lb::major::current,50};
+        f.top=50;
+        ImGui::TextWrapped("Official verified rankings. Game Time (IGT). Local split records are not uploaded.");
+        const auto combo=[&](const char* title,const char* id,int selected,int count,auto label,auto change){
+            ImGui::TextWrapped("%s",title);
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            if(ImGui::BeginCombo(id,label(selected))){
+                for(int n=0;n<count;++n){
+                    if(ImGui::Selectable(label(n),selected==n))change(n);
+                    if(selected==n)ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+        };
+        const int columns=ImGui::GetContentRegionAvail().x>=780.f?3:ImGui::GetContentRegionAvail().x>=480.f?2:1;
+        if(ImGui::BeginTable("##leaderboard_filters",columns,ImGuiTableFlags_NoSavedSettings|ImGuiTableFlags_SizingStretchSame)){
+            for(int i=0;i<5;++i){
+                if(i%columns==0)ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(i%columns);
+                switch(i){
+                    case 0:combo("Map","##lb_map",static_cast<int>(f.map),static_cast<int>(lb::map_names.size()),[](int n){return lb::map_names[n].data();},[&](int n){f.map=static_cast<lb::map_id>(n);});break;
+                    case 1:combo("Players","##lb_team",static_cast<int>(f.players)-1,static_cast<int>(lb::team_names.size()),[](int n){return lb::team_names[n].data();},[&](int n){f.players=static_cast<unsigned>(n+1);});break;
+                    case 2:combo("Category","##lb_category",static_cast<int>(f.mode),static_cast<int>(lb::categories.size()),[](int n){return lb::categories[n].label.data();},[&](int n){f.mode=static_cast<lb::category>(n);});break;
+                    case 3:combo("Device","##lb_device",static_cast<int>(f.input),static_cast<int>(lb::device_names.size()),[](int n){return lb::device_names[n].data();},[&](int n){f.input=static_cast<lb::device>(n);});break;
+                    case 4:combo("Game version","##lb_version",static_cast<int>(f.version),static_cast<int>(lb::version_names.size()),[](int n){return lb::version_names[n].data();},[&](int n){f.version=static_cast<lb::major>(n);});break;
+                }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        auto view=leaderboard_view(f);
+        const bool can_refresh=view.manual_allowed;
+        if(!can_refresh)ImGui::BeginDisabled();
+        if(ImGui::Button("Refresh"))view=leaderboard_view(f,true);
+        if(!can_refresh)ImGui::EndDisabled();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Automatic refresh every 15 minutes. Manual refresh is rate-limited to once a minute.");
+        studio_next_button("Open Speedrun.com");leaderboard_open_source_button();
+        static std::string copied_link_status;
+        const bool can_copy=view.data&&view.data->selection==f&&lb::valid_board_link(view.data->official_url);
+        if(!can_copy)ImGui::BeginDisabled();
+        if(ImGui::Button("Copy exact board link")){
+            ImGui::SetClipboardText(view.data->official_url.c_str());
+            const char* copied=ImGui::GetClipboardText();
+            copied_link_status=copied&&view.data->official_url==copied?"Board link copied.":"Clipboard copy could not be verified.";
+        }
+        if(!can_copy)ImGui::EndDisabled();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Copy the currently selected official filtered board URL.");
+        if(!copied_link_status.empty()){studio_next_item(ImGui::CalcTextSize(copied_link_status.c_str()).x);ImGui::TextWrapped("%s",copied_link_status.c_str());}
+        ImGui::TextWrapped("%s",lb::source_label.data());
+        const auto state=lb::presentation_state(view,f);
+        const auto status=lb::board_status(view,f);
+        const bool cached=state==lb::ui_board_state::stale||state==lb::ui_board_state::stale_empty;
+        const bool unavailable=state==lb::ui_board_state::unavailable;
+        studio_status_row(status.c_str(),{"Loading official results...","Official results unavailable","Retrying official request...","Cached (999 d old) - refreshing","Updated 999 d ago","Busy - waiting for a request slot"},cached||unavailable?ImVec4(.96f,.75f,.39f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        if((cached||unavailable)&&view.last_error!=lb::failure::none)ImGui::TextWrapped("%s",lb::failure_label(view.last_error));
+        ImGui::SeparatorText("Rankings (top 50 ranks)");
+        if(state==lb::ui_board_state::fresh_empty)ImGui::TextWrapped("No verified run yet for this selection.");
+        else if(state==lb::ui_board_state::stale_empty)ImGui::TextWrapped("The last cached board was empty. Current results have not been verified.");
+        else if(state==lb::ui_board_state::loading||state==lb::ui_board_state::busy)ImGui::TextWrapped("Waiting for the official leaderboard.");
+        else if(unavailable)ImGui::TextWrapped("Could not retrieve this leaderboard. Try again when refresh is available.");
+        else if(view.data&&view.data->selection==f){
+            const auto width=ImGui::GetContentRegionAvail().x;
+            const bool compact=width<300.f;
+            const float rank_width=std::max(38.f,ImGui::CalcTextSize("Rank").x+6.f);
+            const float time_width=ImGui::CalcTextSize("8760:59:59.999").x+6.f;
+            const auto flags=ImGuiTableFlags_BordersInnerH|ImGuiTableFlags_RowBg|ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings;
+            if(ImGui::BeginTable("##official_rankings",compact?2:3,flags)){
+                ImGui::TableSetupColumn("Rank",ImGuiTableColumnFlags_WidthFixed,rank_width);
+                ImGui::TableSetupColumn(compact?"Runners / IGT":"Runners",ImGuiTableColumnFlags_WidthStretch);
+                if(!compact)ImGui::TableSetupColumn("IGT",ImGuiTableColumnFlags_WidthFixed,time_width);
+                ImGui::TableHeadersRow();
+                for(const auto& record:view.data->records){
+                    ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);ImGui::Text("%u",record.rank);
+                    ImGui::TableSetColumnIndex(1);
+                    for(const auto& name:record.names)ImGui::TextWrapped("%s",name.c_str());
+                    if(!compact)ImGui::TableSetColumnIndex(2);
+                    ImGui::TextWrapped("%s",lb::igt_text(record.igt_ms).c_str());
+                }
+                ImGui::EndTable();
+            }
+        }
+        ImGui::TextWrapped("Updates every 15 minutes. Speedrun.com is the authoritative source.");
+    }
     static void draw_studio_dashboard(wouff::studio_navigation& nav,const game_snapshot_t& snapshot,bool valid,bool checkpoint_browser_open){
         using P=wouff::studio_page;
         using B=wouff::session_master_block;
@@ -6808,6 +7017,7 @@ static void snapshot_body()
         tile(P::hud,hud_status.c_str(),"Choose on-screen tools",!section_on(section_id::hud)?"HUD hidden; timing and recording continue.":hud_detail.empty()?"No overlays":"Adjust overlay placement","Customize HUD",purple);
         tile(P::profiles,"Settings","Game options, profiles and Discord","Save or switch profiles","Open settings",amber);
         ImGui::EndDisabled();ImGui::PopStyleVar();
+        ImGui::Spacing();draw_leaderboards_dashboard(nav);
         ImGui::Separator();ImGui::TextDisabled(locked?"Resume session mods to configure your settings.":"Choose a category to configure your next run.");
     }
     static void draw_quick_training(const game_snapshot_t& snapshot,bool valid,bool& browser_open){
@@ -7221,6 +7431,7 @@ static void snapshot_body()
                         case P::ghost_library:draw_ghost_controls(s_snap,studio,true);break;
                         case P::speedrun:draw_speedrun_controls(s_snap,g_gui_toggle.get_vk_value(),g_renderer->m_window_handle);break;
                         case P::hud:draw_quick_hud();break;
+                        case P::leaderboards:draw_leaderboards_page();break;
                         case P::profiles:{
                             const ImVec4 settings_accent(.96f,.75f,.39f,1.f);
                             studio_stacked_pair([&]{
@@ -7246,7 +7457,7 @@ static void snapshot_body()
                         }
                         default:break;
                     }
-                    if(studio.page!=P::ghosts&&studio.page!=P::ghost_library&&studio.page!=P::speedrun&&ImGui::CollapsingHeader("Advanced settings")){
+                    if(studio.page!=P::ghosts&&studio.page!=P::ghost_library&&studio.page!=P::speedrun&&studio.page!=P::leaderboards&&ImGui::CollapsingHeader("Advanced settings")){
                     ImGui::PushID("advanced_details");
                     int selected_tab=wouff::studio_advanced_tab(studio.page);
                     static int training_detail=0;
