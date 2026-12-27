@@ -91,8 +91,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
-    static constexpr char wouff_build_id[]="DEV-36-94";
-    static constexpr char wouff_display_build[]="0.9.2-beta.16";
+    static constexpr char wouff_build_id[]="DEV-36-95";
+    static constexpr char wouff_display_build[]="0.9.2-beta.17";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -285,6 +285,7 @@ namespace big
     static void save_completed_ghost(uint64_t completion,bool retry);
     static wouff::practice_timer g_practice_timer;
     static wouff::native_practice_timer g_basic_timer;
+    static wouff::native_run_wall_timer g_real_timer;
     static wouff::run_assist_counter g_run_assist_counter;
     static std::atomic_bool g_speedrun_splits_enabled{false};
     static std::atomic_bool g_speedrun_autosplit_enabled{true};
@@ -354,7 +355,7 @@ namespace big
         wouff::basic_timer_view basic_timer{};
         std::uint64_t basic_timer_sample_ms=0;
         char split_map[97]{};
-        bool split_native_running=false,timer_hud_run_active=false;
+        bool split_native_running=false,timer_hud_run_active=false,timer_hud_run_finished=false;
         wouff::run_assist_counts run_assists{};
         bool ghost_eligible=false;
         bool ghost_floor_valid=false,ghost_race=false;double ghost_floor_cm=0;
@@ -2752,7 +2753,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             SDK::ABP_Character_C* pawn,SDK::APlayerController* controller,bool discontinuity,int attempt_identity,unsigned manual_tp_count=0){
         try{
             const int action=g_speedrun_action.exchange(0);
-            g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;
+            g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;
             const bool enabled=g_speedrun_enabled.load();
             const bool splits=g_speedrun_splits_enabled.load();
             const bool autosplit=g_speedrun_autosplit_enabled.load();
@@ -2764,20 +2765,35 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const bool race=mode==5;
             const int native_s=has_game&&!race?game->Timer:-1;
             const int countdown_s=has_game&&race?game->Timer:-1;
-            const bool finished=has_game&&race&&game->IsRaceScoreFinalised;
-            const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished,game->IsResetting);
-            g_snap.split_native_running=native_running;
-            g_snap.timer_hud_run_active=native_running&&(race||(!game->bHasPassedEndCinematic&&!game->EndCinematicAlreadyLaunched));
-            g_snap.run_assists=g_run_assist_counter.observe(attempt_identity,g_snap.timer_hud_run_active,pawn&&pawn->IsLocallyControlled()?std::optional<bool>{pawn->FlyMode}:std::nullopt,manual_tp_count);
+            const bool resetting=has_game&&game->IsResetting;
+            const auto prior_timer=g_basic_timer.view();
+            const bool finished=has_game&&!resetting&&(race?
+                (game->IsRaceScoreFinalised||(countdown_s==0&&game->CharactersAreAttached&&
+                    (prior_timer.phase==wouff::basic_timer_phase::running||prior_timer.completed))):
+                (game->bHasPassedEndCinematic||game->EndCinematicAlreadyLaunched));
+            const bool native_running=has_game&&wouff::practice_native_running(mode,game->GameBegun,game->CharactersAreAttached,game->Timer,finished,resetting);
+            g_snap.split_native_running=native_running&&!finished;
+            g_snap.timer_hud_run_active=native_running&&!finished;
+            g_snap.run_assists=g_run_assist_counter.observe(attempt_identity,g_snap.timer_hud_run_active,
+                pawn&&pawn->IsLocallyControlled()?std::optional<bool>{pawn->FlyMode}:std::nullopt,manual_tp_count,finished);
             const auto now=::GetTickCount64();
+            // The normal native start is begun + attached, even while Timer is
+            // still zero. Race starts when its positive countdown is live.
+            const bool real_begun=has_game&&!resetting&&game->CharactersAreAttached&&
+                (race?countdown_s>0:game->GameBegun);
+            const auto real_elapsed=g_real_timer.observe(has_game?attempt_identity:-1,real_begun,finished,resetting,now);
             // 1 is the existing Page Up start/split (or stopwatch toggle),
             // 4 explicit Stop, 5 explicit Start, 6 explicit Split.
             const bool split_action=splits&&(action==6||(action==1&&g_basic_timer.view().phase==wouff::basic_timer_phase::running));
             const double world_seconds=enabled&&has_game?SDK::UGameplayStatics::GetTimeSeconds(world):0.;
             const int race_initial=has_game&&race?game->InitialCountdown:-1;
             const bool started=g_basic_timer.observe(enabled,has_game?attempt_identity:-1,native_running,
-                finished,native_s,world_seconds,split_action?0:action,countdown_s,has_game&&game->IsResetting,race_initial);
+                finished,native_s,world_seconds,split_action?0:action,countdown_s,resetting,race_initial);
+            if(finished&&prior_timer.phase==wouff::basic_timer_phase::running&&
+                g_basic_timer.view().phase==wouff::basic_timer_phase::stopped&&action!=2&&action!=3&&action!=4)
+                g_basic_timer.finish_at(g_basic_timer.view().elapsed_ms,real_elapsed);
             g_snap.basic_timer=g_basic_timer.view();g_snap.basic_timer_sample_ms=now;
+            g_snap.timer_hud_run_finished=finished&&g_snap.basic_timer.completed;
             const auto split_clock=g_snap.basic_timer.elapsed_ms+1; // logical origin is 1, elapsed is always native IGT
             if(!enabled&&!menu_open){g_practice_timer.cancel();return;}
             wouff::split_context ctx;
@@ -2809,10 +2825,17 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 if(g_practice_timer.start_from_native(ctx,split_clock,g_snap.basic_timer.elapsed_ms,now))pending_start=false;
             }
             if(!native_running||finished){
-                if(ctx.allowed&&game&&!game->IsResetting&&g_practice_timer.observe_native_finish(ctx,split_clock,discontinuity,autosplit,now)){
+                if(ctx.allowed&&game&&!resetting){
+                    // Preserve a positional final gate when its crossing and
+                    // the native finish arrive together on the classic map.
+                    if(finished&&native_running&&ctx.map=="L_Game02"&&g_practice_timer.view().state==wouff::split_state::running)
+                        g_practice_timer.observe(ctx,split_clock,false,split_action&&!started,discontinuity,autosplit,now);
+                    else
+                        g_practice_timer.observe_native_finish(ctx,split_clock,discontinuity,autosplit,now);
                     if(const auto elapsed=g_practice_timer.completed_elapsed()){
-                        g_basic_timer.finish_at(*elapsed);g_snap.basic_timer=g_basic_timer.view();
-                    }
+                        g_basic_timer.finish_at(*elapsed,real_elapsed);g_snap.basic_timer=g_basic_timer.view();
+                        g_snap.timer_hud_run_finished=finished&&g_snap.basic_timer.completed;
+                    }else g_practice_timer.cancel();
                 }else g_practice_timer.cancel();
                 return;
             }
@@ -2824,9 +2847,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 g_practice_timer.start_from_native(ctx,split_clock,g_snap.basic_timer.elapsed_ms,now);
             }else g_practice_timer.observe(ctx,split_clock,false,split_action&&!started,discontinuity,autosplit,now);
             if(const auto elapsed=g_practice_timer.completed_elapsed()){
-                g_basic_timer.finish_at(*elapsed);g_snap.basic_timer=g_basic_timer.view();
+                g_basic_timer.finish_at(*elapsed,real_elapsed);g_snap.basic_timer=g_basic_timer.view();
+                g_snap.timer_hud_run_finished=finished&&g_snap.basic_timer.completed;
             }
-        }catch(...){g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;}
+        }catch(...){g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;}
     }
 
 static void snapshot_body()
@@ -2847,7 +2871,7 @@ static void snapshot_body()
         g_snap.input_overlay_valid=false;
         g_snap.ghost_eligible=false;
         g_snap.ghost_projection_count=0;
-        g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;
+        g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;
         if(!World)g_snap.race_height_count=0;
         g_snap.world_valid = World != nullptr;
         g_snap.level_valid = Level != nullptr;
@@ -3169,7 +3193,7 @@ static void snapshot_body()
                 g_ghost_session.interrupt();
             }
             g_snap.ghost_status=g_ghost_session.status();
-            g_speedrun_action.store(0);g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;
+            g_speedrun_action.store(0);g_practice_timer.cancel();g_snap.split_eligible=false;g_snap.split_map[0]='\0';g_snap.split_native_running=false;g_snap.timer_hud_run_active=false;g_snap.timer_hud_run_finished=false;
             g_snap.basic_timer={};g_snap.basic_timer_sample_ms=0;g_snap.run_assists={};
 			g_pawn              = nullptr;
 			g_player_controller = nullptr;
@@ -4858,7 +4882,12 @@ static void snapshot_body()
         const auto main_tone=snapshot.run_assists.assisted()?wouff::split_timer_hud_tone::neutral:advanced?wouff::timer_hud_tone(view,live_pace,running,clock.stale):running&&!clock.stale?wouff::split_timer_hud_tone::ahead:wouff::split_timer_hud_tone::neutral;
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),32.f,ImGui::GetCursorScreenPos(),speedrun_timer_colour(main_tone),time.c_str());
         ImGui::Dummy({1.f,37.f});
-        ImGui::TextDisabled("%s",!enabled?"Disabled":running?"Running":basic.phase==wouff::basic_timer_phase::stopped?"Stopped":"Ready");
+        ImGui::TextDisabled("%s",!enabled?"Disabled":basic.completed?"Finished":running?"Running":basic.phase==wouff::basic_timer_phase::stopped?"Stopped":"Ready");
+        if(basic.completed){
+            ImGui::Text("Game Time (IGT): %s",time.c_str());
+            const auto real=basic.final_rta_ms?wouff::split_time_text(static_cast<int64_t>(*basic.final_rta_ms)):std::string{"N/A"};
+            ImGui::Text("Real Time (RTA): %s",real.c_str());
+        }
         if(advanced&&(live_pace.delta_ms||live_pace.personal_best))ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(split_pace_color(live_pace.tone)),"%s",split_comparison_label(live_pace).c_str());
         else ImGui::TextDisabled("PB comparison: -");
         ImGui::TextWrapped("Fly used: %u | Teleport used: %u",snapshot.run_assists.fly,snapshot.run_assists.teleport);
@@ -4894,7 +4923,7 @@ static void snapshot_body()
             ImGui::Spacing();ImGui::TextDisabled("Best possible time");
             ImGui::TextUnformatted(wouff::split_time_text(summary.best_possible_ms.value_or(-1)).c_str());
         };
-        studio_pair("Timer","Run records",ImVec4(.47f,.79f,.95f,1.f),360.f,run_controls,records);
+        studio_pair("Timer","Run records",ImVec4(.47f,.79f,.95f,1.f),420.f,run_controls,records);
         ImGui::SeparatorText("Splits & history");
         ImGui::TextWrapped("Game Time (IGT) history. Previous Real Time (RTA) files are preserved separately.");
         const bool active=split_running(view.state)||running||(snapshot.split_native_running&&!snapshot.split_eligible);
@@ -5130,7 +5159,7 @@ static void snapshot_body()
     }
 
     static void draw_speedrun_hud(const game_snapshot_t& snapshot,bool snapshot_valid,bool menu_open){
-        if(!wouff::timer_hud_visible(g_speedrun_enabled.load(),menu_open,snapshot_valid,snapshot.timer_hud_run_active,snapshot.pawn_valid))return;
+        if(!wouff::timer_hud_visible(g_speedrun_enabled.load(),menu_open,snapshot_valid,(snapshot.timer_hud_run_active||snapshot.timer_hud_run_finished),snapshot.pawn_valid))return;
         const bool splits_enabled=g_speedrun_splits_enabled.load();
         const auto view=splits_enabled?g_practice_timer.view():wouff::split_view{};
         const auto display=ImGui::GetIO().DisplaySize;
@@ -5138,7 +5167,9 @@ static void snapshot_body()
         const bool show_splits=splits_enabled&&!view.plan.segments.empty()&&
             ((snapshot.split_map[0]&&view.plan.map==snapshot.split_map)||(menu_open&&!snapshot.timer_hud_run_active));
         constexpr float title_height=29.f,column_height=30.f,timer_height=58.f,stats_height=72.f,assist_height=27.f,status_height=29.f;
-        constexpr float fixed_height=title_height+column_height+timer_height+stats_height+assist_height+status_height;
+        const bool final_result=snapshot.basic_timer.completed;
+        const float result_height=final_result?52.f:0.f;
+        const float fixed_height=title_height+column_height+timer_height+stats_height+assist_height+status_height+result_height;
         const auto rows=show_splits?wouff::make_split_hud_rows(view.plan.segments.size(),view.current.size(),display.y-40.f-fixed_height):wouff::split_hud_rows{};
         const auto window=rows.window;
         static uint64_t measured_revision=~uint64_t{0};
@@ -5152,7 +5183,7 @@ static void snapshot_body()
         const float width=show_splits?columns.width:310.f;
         const float rows_y=title_height+column_height;
         const float timer_y=show_splits?rows_y+rows.height():title_height;
-        const float h=timer_y+timer_height+assist_height+status_height+(show_splits?stats_height:0.f);
+        const float h=timer_y+timer_height+assist_height+status_height+result_height+(show_splits?stats_height:0.f);
         ImDrawList* draw=nullptr;
         const ImVec2 origin=draggable_hud("##timer_hud_drag",display,width,h,{20.f,155.f},timer_hud_placement,&draw),bottom{origin.x+width,origin.y+h};
         if(!draw)return;
@@ -5212,6 +5243,18 @@ static void snapshot_body()
         const float scaled_font=font*text_scale;
         draw->AddText(ImGui::GetFont(),scaled_font,{bottom.x-12-text_size.x*text_scale,origin.y+timer_y+8},speedrun_timer_colour(tone),current.c_str());
         float footer_y=timer_y+timer_height;
+        if(final_result){
+            divider(footer_y);
+            const auto final_line=[&](float y,const char* label,const std::string& value){
+                const float left=width-12-ImGui::CalcTextSize(value.c_str()).x-8.f;
+                left_text(12,origin.y+y,left,muted,label);
+                right_text(width-12,origin.y+y,white,value,left);
+            };
+            final_line(footer_y+4,"Game Time (IGT)",current);
+            final_line(footer_y+28,"Real Time (RTA)",snapshot.basic_timer.final_rta_ms?
+                wouff::split_time_text(static_cast<int64_t>(*snapshot.basic_timer.final_rta_ms)):"N/A");
+            footer_y+=result_height;
+        }
         if(show_splits){
             divider(footer_y);
             const auto stat=[&](float y,const char* label,const std::string& value,ImU32 color){
@@ -5233,6 +5276,7 @@ static void snapshot_body()
         divider(footer_y);
         char igt[96]{};
         if(clock.stale)std::snprintf(igt,sizeof(igt),"Game data delayed");
+        else if(final_result)std::snprintf(igt,sizeof(igt),"Finished");
         else if(snapshot.basic_timer.observed_countdown_s>=0&&snapshot.basic_timer.phase!=wouff::basic_timer_phase::waiting)
             std::snprintf(igt,sizeof(igt),"Race remaining %d:%02d",snapshot.basic_timer.observed_countdown_s/60,snapshot.basic_timer.observed_countdown_s%60);
         else if(snapshot.basic_timer.observed_igt_s>=0&&snapshot.basic_timer.matched_native_start)

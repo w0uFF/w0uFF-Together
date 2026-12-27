@@ -39,6 +39,38 @@ int main(){
      race.observe(true,2,false,true,-1,900.,0,0,false,900);
      assert(race.view().elapsed_ms==900000&&race.view().phase==basic_timer_phase::stopped);
     }
+    {native_run_wall_timer wall;
+     assert(!wall.observe(1,false,false,false,1000));
+     assert(wall.observe(1,true,false,false,2000)==0);
+     assert(wall.observe(1,true,false,false,52000)==50000);
+     native_practice_timer timer;
+     timer.observe(true,1,false,false,0,0.);
+     assert(timer.observe(true,1,true,false,1,1.));
+     timer.observe(true,1,true,false,40,40.);
+     const auto end=wall.observe(1,true,true,false,52000);
+     timer.observe(true,1,true,true,40,40.);
+     timer.finish_at(timer.view().elapsed_ms,end);
+     assert(timer.view().completed&&timer.view().elapsed_ms==40000&&timer.view().final_rta_ms==50000);
+     assert(wall.observe(1,true,true,false,62000)==50000);
+     timer.finish_at(42000,60000);
+     assert(timer.view().elapsed_ms==40000&&timer.view().final_rta_ms==50000);
+     timer.observe(true,1,false,false,0,0.,0,-1,true);
+     assert(!timer.view().completed&&!timer.view().final_rta_ms);
+     assert(!wall.observe(1,false,false,true,63000));
+     assert(wall.observe(1,true,false,false,64000)==0);
+     assert(wall.observe(1,true,true,false,65000)==1000);
+     assert(!wall.observe(2,true,false,false,66000)); // joined after GO
+     assert(!wall.observe(2,true,true,false,67000)); // never invent RTA
+     assert(!wall.observe(3,false,false,false,68000));
+     assert(wall.observe(3,true,false,false,69000)==0);
+     assert(!wall.observe(-1,false,false,false,70000));
+     assert(!wall.observe(3,true,false,false,71000)); // missing origin after lost identity
+     timer.observe(true,3,false,false,0,0.);
+     assert(timer.observe(true,3,true,false,1,1.));
+     timer.observe(true,3,false,true,11,11.);
+     timer.finish_at(timer.view().elapsed_ms,{});
+     assert(timer.view().completed&&timer.view().elapsed_ms==11000&&!timer.view().final_rta_ms);
+    }
     {practice_timer timer;split_context ctx{1,1,0,1,"Map",true,{0,0,0}};
      assert(timer.add_segment("Map",{"First",split_gate::manual,{},500}));
      assert(timer.add_segment("Map",{"Finish",split_gate::manual,{},500}));
@@ -67,6 +99,9 @@ int main(){
      assert(!c.observe(1,false,false).assisted());
      assert(!c.observe(1,true,false).assisted());
      assert(c.observe(2,true,true,1).fly==1);
+     x=c.observe(2,false,false,0,true);assert(x.fly==1&&x.teleport==1);
+     x=c.observe(2,false,true,2,true);assert(x.fly==1&&x.teleport==1);
+     assert(!c.observe(2,false,false).assisted());
     }
 
     {wouff::practice_timer imported;auto first=wouff::classic_reference_plan();assert(imported.replace_plan(first));

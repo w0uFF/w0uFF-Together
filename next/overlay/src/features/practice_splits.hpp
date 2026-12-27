@@ -680,6 +680,8 @@ struct basic_timer_view {
     int observed_igt_s=-1;
     int observed_countdown_s=-1;
     bool native_igt_locked=false;
+    bool completed=false;
+    std::optional<uint64_t> final_rta_ms;
 };
 // Only the visual RTA readout extrapolates briefly between confirmed monotonic
 // samples. Split times, native IGT/countdown and final elapsed are never altered.
@@ -769,18 +771,55 @@ public:
 // has not reported. Subseconds are estimates; native whole seconds are exact.
 struct run_assist_counts {unsigned fly=0,teleport=0;bool assisted()const noexcept{return fly||teleport;}};
 class run_assist_counter{
-    int world_=-1;bool live_=false,fly_=false;
+    int world_=-1;bool live_=false,fly_=false,finished_=false;
     run_assist_counts counts_{};
 public:
-    run_assist_counts observe(int world,bool live,std::optional<bool> flying,unsigned successful_manual_tp=0)noexcept{
-        if(world<0||!live){world_=world;live_=false;fly_=false;counts_={};return counts_;}
-        if(world!=world_||!live_){world_=world;live_=true;fly_=false;counts_={};}
+    run_assist_counts observe(int world,bool live,std::optional<bool> flying,unsigned successful_manual_tp=0,bool finished=false)noexcept{
+        if(world<0||(!live&&!finished)){world_=world;live_=false;fly_=false;finished_=false;counts_={};return counts_;}
+        if(world!=world_||!live_){world_=world;live_=true;fly_=false;finished_=false;counts_={};if(finished){finished_=true;return counts_;}}
+        if(finished_)return counts_;
         if(flying){
             if(*flying&&!fly_&&counts_.fly<999999)++counts_.fly;
             fly_=*flying;
         }
         counts_.teleport+=std::min(successful_manual_tp,999999u-counts_.teleport);
+        finished_=finished;
         return counts_;
+    }
+};
+// Real Time uses the monotonic wall clock, independently of native IGT.
+// A run observed only after GO has no reliable RTA origin.
+class native_run_wall_timer {
+    int world_=-1;
+    bool waiting_=false,active_=false,completed_=false;
+    uint64_t start_=0,last_=0;
+    std::optional<uint64_t> result_;
+public:
+    std::optional<uint64_t> observe(int world,bool begun,bool finished,bool resetting,uint64_t now)noexcept{
+        if(world<0){*this=native_run_wall_timer{};return {};}
+        if(world!=world_||resetting){
+            *this=native_run_wall_timer{};world_=world;
+            if(resetting){waiting_=true;return {};}
+        }
+        if(completed_){
+            if(finished||begun)return result_;
+            waiting_=true;active_=false;completed_=false;result_.reset();return {};
+        }
+        if(finished){
+            completed_=true;
+            if(active_&&now>=last_)result_=now-start_;
+            active_=false;return result_;
+        }
+        if(!begun){
+            waiting_=true;active_=false;result_.reset();return {};
+        }
+        if(!active_){
+            if(!waiting_)return {};
+            start_=last_=now;active_=true;waiting_=false;
+        }
+        if(now<last_){active_=false;return {};}
+        last_=now;
+        return now-start_;
     }
 };
 class native_igt_sampler {
@@ -808,8 +847,11 @@ class native_practice_timer {
     void reset_clock()noexcept{clock_={};race_base_=-1;}
 public:
     basic_timer_view view()const noexcept{return state_;}
-    void finish_at(uint64_t elapsed)noexcept{
-        if(state_.phase!=basic_timer_phase::waiting){state_.elapsed_ms=elapsed;state_.phase=basic_timer_phase::stopped;}
+    void finish_at(uint64_t elapsed,std::optional<uint64_t> rta={})noexcept{
+        if(state_.phase!=basic_timer_phase::waiting&&!state_.completed){
+            state_.elapsed_ms=elapsed;state_.phase=basic_timer_phase::stopped;
+            state_.completed=true;state_.final_rta_ms=rta;
+        }
     }
     bool observe(bool enabled,int world,bool begun,bool finished,int native_s,
                  double world_seconds,int action=0,int countdown_s=-1,bool resetting=false,int race_initial=-1)noexcept{
@@ -828,17 +870,19 @@ public:
         }
         state_.native_igt_locked=true;state_.observed_igt_s=native_s;state_.observed_countdown_s=countdown_s;
         if(resetting){state_.phase=basic_timer_phase::waiting;state_.elapsed_ms=0;
-            state_.matched_native_start=false;seen_wait_=true;previous_begun_=false;reset_clock();return false;}
+            state_.matched_native_start=false;state_.completed=false;state_.final_rta_ms.reset();seen_wait_=true;previous_begun_=false;reset_clock();return false;}
         if(action==2||action==3){state_.phase=basic_timer_phase::waiting;state_.elapsed_ms=0;
-            state_.matched_native_start=false;previous_begun_=begun;reset_clock();return false;}
+            state_.matched_native_start=false;state_.completed=false;state_.final_rta_ms.reset();previous_begun_=begun;reset_clock();return false;}
         const bool start_edge=begun&&!previous_begun_&&seen_wait_&&!finished;
         previous_begun_=begun;
         if(!begun){
             seen_wait_=true;
             // Race completes at native zero. Preserve the final exact elapsed.
             if(state_.phase==basic_timer_phase::running){
-                if(finished&&countdown_s==0&&race_base_>=0)
-                    if(auto end=clock_.observe(race_base_,world_seconds))state_.elapsed_ms=*end;
+                if(finished){
+                    const int end_seconds=countdown_s==0&&race_base_>=0?race_base_:native_s;
+                    if(auto end=clock_.observe(end_seconds,world_seconds))state_.elapsed_ms=*end;
+                }
                 state_.phase=basic_timer_phase::stopped;
             }
             return false;
@@ -858,7 +902,7 @@ public:
         const auto elapsed=clock_.observe(elapsed_seconds,world_seconds);
         if(!elapsed){state_.phase=basic_timer_phase::stopped;return false;}
         state_.elapsed_ms=*elapsed;
-        if(start){state_.phase=basic_timer_phase::running;state_.matched_native_start=start_edge;seen_wait_=false;return true;}
+        if(start){state_.phase=basic_timer_phase::running;state_.matched_native_start=start_edge;state_.completed=false;state_.final_rta_ms.reset();seen_wait_=false;return true;}
         if(finished||action==1||action==4)state_.phase=basic_timer_phase::stopped;
         return false;
     }
