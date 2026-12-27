@@ -1,0 +1,27 @@
+name: Launcher compact intro and UI fixture
+on:
+  push:
+    branches:
+      - dev/launcher-intro-label-only
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Compile setup stub and run exact wrapper fixture
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Add-Type -Path @('next/overlay/installer/v4/Setup.cs','next/overlay/installer/v4/SteamVdf.cs') -OutputAssembly (Join-Path (Get-Location) 'dist/WouffSetupStub.exe') -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll'
+          & 'tests/profile_v4_fixture.ps1'
+      - name: Verify unchanged summary layout and violet profile styling
+        shell: powershell
+        run: |
+          $gui=Get-Content -Raw 'next/overlay/src/gui/gui.cpp'
+          if(-not $gui.Contains('{"Profile: "+g_mod_profile_applied,false,true}') -or -not $gui.Contains('summary[n].profile_accent?IM_COL32(184,140,255,255)')){throw 'Profile accent not explicit'}
+          cl /EHsc /std:c++20 /W4 /WX /I next\overlay\src next\overlay\tests\dashboard_tile_summary_test.cpp /Fe:tile_summary_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tile_summary_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
