@@ -1,5 +1,6 @@
 import unittest
-from release_retention import plan, parse_manifest, prove_legacy_selection, verify_row
+from unittest.mock import patch, MagicMock
+from release_retention import plan, parse_manifest, prove_legacy_selection, verify_row, verified_asset, stable_release, upload_verified, legacy_selector_verified, rewrite_history, LEGACY_SELECTORS, ARCHIVE_URL
 
 def tag(n): return "dev-36-"+str(n)
 def row(n,steam=1):
@@ -53,6 +54,64 @@ class Retention(unittest.TestCase):
         with self.assertRaises(ValueError): prove_legacy_selection(records,{tag(5)})
     def test_manifest_duplicate_invalid(self):
         with self.assertRaises(ValueError): parse_manifest(manifest(row(1),row(1)))
+    def test_verified_asset_hash_and_size(self):
+        path=MagicMock()
+        path.is_file.return_value=True
+        path.stat.return_value.st_size=10
+        asset=dict(name="rebuilt-source.zip",size=10,digest="sha256:"+"a"*64)
+        with patch("release_retention.hash_file",return_value="a"*64):
+            verified_asset(path,asset)
+        with patch("release_retention.hash_file",return_value="b"*64):
+            with self.assertRaises(ValueError): verified_asset(path,asset)
+        asset["size"]=11
+        with patch("release_retention.hash_file",return_value="a"*64):
+            with self.assertRaises(ValueError): verified_asset(path,asset)
+    def test_archive_conflict_never_overwrites(self):
+        path=MagicMock(); path.name="dev-36-1-rebuilt-source.zip"
+        path.stat.return_value.st_size=10
+        existing=dict(name=path.name,size=10,digest="sha256:"+"b"*64)
+        with patch("release_retention.hash_file",return_value="a"*64), patch("release_retention.api",return_value={"assets":[existing]}), patch("release_retention.gh") as gh:
+            with self.assertRaises(ValueError): upload_verified(path,MagicMock(),{"id":1})
+            gh.assert_not_called()
+    def test_existing_matching_archive_is_read_back(self):
+        path=MagicMock(); path.name="dev-36-1-rebuilt-source.zip"
+        path.stat.return_value.st_size=10
+        existing=dict(name=path.name,size=10,digest="sha256:"+"a"*64)
+        with patch("release_retention.hash_file",return_value="a"*64), patch("release_retention.api",return_value={"assets":[existing]}), patch("release_retention.gh") as gh, patch("release_retention.download",return_value=path) as readback:
+            upload_verified(path,MagicMock(),{"id":1})
+            gh.assert_not_called()
+            readback.assert_called_once()
+    def test_archive_metadata_ignores_download_counter_only(self):
+        self.releases[0]["assets"][0]["download_count"]=1
+        snapshot=stable_release(self.releases[0])
+        self.releases[0]["assets"][0]["download_count"]=2
+        self.assertEqual(stable_release(self.releases[0]),snapshot)
+        self.releases[0]["assets"][0]["size"]=1
+        self.assertNotEqual(stable_release(self.releases[0]),snapshot)
+    def test_legacy_selector_models(self):
+        # C# code fragments use the exact audited policy tokens. Actual nine
+        # distinct source blobs were separately checked on all 50 tags.
+        asset='internal string AssetUrl { get { return "https://github.com/w0uFF/w0uFF-Together/releases/download/"+Version.ToLowerInvariant()+"/WouffTogether-Setup-"+Version+".exe"; } }'
+        for i, policy in enumerate(LEGACY_SELECTORS):
+            policy=policy.replace("staticboolNewer","static bool Newer")
+            prefix=asset+' const string ManifestUrl="https://raw.githubusercontent.com/w0uFF/w0uFF-Together/'
+            suffix='"; release=SelectUpdate(records,installed,build);'
+            if i:
+                prefix+='release/public/downloads/updates-v1.tsv"; const string DevManifestUrl="https://raw.githubusercontent.com/w0uFF/w0uFF-Together/release/dev/downloads/updates-v1.tsv'
+                suffix='"; static Release Identify(List<Release> records,string hash){foreach(var r in records)if(r.DllHash==hash)return r;return null;} release=SelectForInstalled(records,installedRelease,build);'
+            else:
+                prefix+='main/downloads/updates-v1.tsv'
+            code=prefix+suffix+policy+' static string ReadBuild'
+            self.assertTrue(legacy_selector_verified(code))
+            self.assertFalse(legacy_selector_verified(code.replace("Newer(r,best)","!Newer(r,best)")))
+    def test_history_rewrite_exact_tag_only(self):
+        source="[one](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-1) [ten](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-10) [asset](https://github.com/w0uFF/w0uFF-Together/releases/download/dev-36-1/file.exe)"
+        updated=rewrite_history(source,{tag(1)})
+        self.assertIn(ARCHIVE_URL+tag(1)+"-metadata.json",updated)
+        self.assertIn("/releases/tag/dev-36-10",updated)
+        self.assertIn("/releases/download/dev-36-1/file.exe",updated)
+    def test_manifest_line_limit(self):
+        with self.assertRaises(ValueError): parse_manifest(manifest(row(1))+"# historical\n"*257)
     def test_draft_never_archived(self):
         self.releases[1]["draft"]=True
         p=plan(self.releases,self.refs,self.manifests,set())

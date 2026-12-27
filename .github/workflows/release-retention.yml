@@ -1,25 +1,35 @@
-name: Release retention review
+name: Release retention
 on:
   workflow_dispatch:
     inputs:
+      apply:
+        description: "Apply retention after archive and publication-gate checks (false = plan only)"
+        type: boolean
+        default: false
       archive_tags:
-        description: "Optional specific managed tags to archive (space separated). Empty = read-only plan."
+        description: "Optional specific tags to archive without deletion (space separated)"
         required: false
         default: ""
+  workflow_run:
+    workflows: ["Package verified Wouff Dev candidate", "Synchronize Public release metadata"]
+    types: [completed]
+    branches: [main, 'release/dev']
   schedule:
     - cron: '15 5 * * 1'
 permissions:
   contents: read
+  actions: read
 concurrency:
-  # Publisher and Public promotion must use the same group before any destructive cleanup is enabled.
   group: wouff-release-maintenance
   cancel-in-progress: false
 jobs:
   plan:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           persist-credentials: false
       - name: Retention regression tests
         run: python3 -m unittest discover -s scripts -p test_release_retention.py -v
@@ -28,14 +38,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release_retention.py
   archive:
-    if: github.event_name == 'workflow_dispatch' && inputs.archive_tags != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.archive_tags != '' && !inputs.apply
     needs: plan
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           persist-credentials: false
       - name: Archive explicitly selected releases and prove byte identity
         env:
@@ -48,3 +60,21 @@ jobs:
           args=()
           for tag in "${tags[@]}"; do args+=(--archive-tag "$tag"); done
           python3 scripts/release_retention.py "${args[@]}"
+  retire:
+    # Enable automatic cleanup only after coordinated publication gate rollout.
+    if: vars.WOUFF_RELEASE_RETENTION_ENABLED == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.apply && inputs.archive_tags == '') || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Archive, independently verify and retire
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_retention.py --apply-retention

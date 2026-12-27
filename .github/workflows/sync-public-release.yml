@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: public-release-metadata
+  group: wouff-release-maintenance
   cancel-in-progress: false
 jobs:
   sync:
