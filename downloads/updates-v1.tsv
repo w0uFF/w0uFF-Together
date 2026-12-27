@@ -119,3 +119,6 @@ DEV-36-103	27499314	63e3eda49b1e85e404a76b1f86fe93387cead6b9fe1d33ca95788c070f89
 # WOUFF_PUBLIC_VERSION	DEV-36-104	0.9.2-beta.26
 # WOUFF_UPDATE_SUMMARY	DEV-36-104	Refined menus, compact Back, tile summaries and stable feedback. | Session controls during runs; Ghost library redesign. | Live input bindings and Pull; Skip game intro in launcher.
 DEV-36-104	27499314	1ac414e599a5249a6d5df6f1ef7f24910a1638706f26793b01ce0405f60ecc8e	5df53ca4b4a1815b5bb511062c202dc85d4a519633235f7d51d610c9bb92929a	3046051
+# WOUFF_PUBLIC_VERSION	DEV-36-105	0.9.2-beta.27
+# WOUFF_UPDATE_SUMMARY	DEV-36-105	RTA or IGT with separate history and dual saving; stable timer digits. | Top 3 and clickable run videos; link preferences. | Compact Ghosts, HUD placement and native teleport confirmation.
+DEV-36-105	27499314	13a25268c11d6a9d399e594aefde582b9059e0dbf31420de056fe5ffd5bcb078	b823c6a5249d80883cd155bb3d3cc0f2fceb0cf98c4dfb30ed52191447b231aa	3076661

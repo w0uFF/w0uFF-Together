@@ -49,7 +49,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
 
 ## Features
 
-**Dev beta: [0.9.2-beta.26](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-104).** Compact navigation, consistent tile switches and summaries, stable profile dialogs and Ghost library. Session controls work during runs; the Input HUD follows actual bindings, and Skip game intro is available in the launcher. Includes Speedrun.com Leaderboards. Automated checks passed; in-game verification is still required. Public remains beta.17.
+**Dev beta: [0.9.2-beta.27](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-105).** Choose RTA or IGT with separate timing history and optional dual saving; both times appear at the finish. Includes responsive menus, compact Ghost library, live input bindings, clickable Speedrun.com run videos, link preferences and native teleport confirmation. Automated checks passed; in-game verification is still required. Public remains beta.17.
 
 Click any dashboard tile to open its settings. Each category shows its main controls first, with **Advanced settings** for more options. The Windows build and installer passed automated tests; in-game verification of the new timer and dashboard is pending.
 
