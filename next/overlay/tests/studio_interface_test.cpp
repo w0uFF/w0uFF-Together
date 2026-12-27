@@ -2,6 +2,12 @@
 #include <cassert>
 #include <cmath>
 using namespace wouff;
+static_assert(make_studio_pair(849.f).columns==1);
+static_assert(make_studio_pair(850.f).card_width==418.f);
+static_assert(studio_item_fits(100.f,300.f,180.f,20.f));
+static_assert(!studio_item_fits(100.f,299.f,180.f,20.f));
+static_assert(studio_wide_split_table(600.f,105.f,130.f,4.f));
+static_assert(!studio_wide_split_table(593.f,105.f,130.f,4.f));
 int main(){
     studio_navigation nav;
     assert(nav.page==studio_page::dashboard);
@@ -21,6 +27,18 @@ int main(){
     assert(make_studio_grid(940.f).columns==3);
     assert(make_studio_grid(600.f).columns==2);
     assert(make_studio_grid(450.f).columns==1);
+    for(const float width:{320.f,480.f,600.f,849.f,850.f,940.f,1410.f}){
+        const auto pair=make_studio_pair(width);
+        assert(pair.columns==(width>=850.f?2:1));
+        assert(pair.card_width*pair.columns+14.f*(pair.columns-1)<=width+.01f);
+        if(pair.columns==2)assert(pair.card_width>=418.f);
+    }
+    assert(studio_item_fits(100.f,300.f,180.f,20.f));
+    assert(!studio_item_fits(100.f,299.f,180.f,20.f));
+    assert(studio_wide_split_table(600.f,105.f,130.f,4.f));
+    assert(!studio_wide_split_table(593.f,105.f,130.f,4.f));
+    assert(!studio_wide_split_table(600.f,140.f,130.f,8.f));
+    assert(studio_wide_split_table(800.f,140.f,130.f,8.f));
     assert(make_studio_fly_ui(false,false,0,false,true,true).action==studio_fly_action::enable_and_start);
     assert(make_studio_fly_ui(false,false,0,false,true,true).clickable);
     assert(make_studio_fly_ui(true,false,0,false,true,true).action==studio_fly_action::start);

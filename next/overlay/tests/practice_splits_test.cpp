@@ -416,6 +416,43 @@ int main(){
     assert(!route.route(false,false,ui_input_edge::pointer_up,2));
     assert(route.route(false,false,ui_input_edge::focus));
     assert(route.route(false,false,ui_input_edge::key_up));
+    // Native pointer events go to exactly one owner; keyboard/focus stay separate.
+    for(unsigned bit:{1u,2u,4u,8u,16u}){
+        native_pointer_input native;
+        assert(!native.route_buttons(false,bit,0)); // Passive HUD: native down.
+        assert(!native.route_buttons(false,0,bit));
+        assert(native.route_buttons(true,bit,0));
+        assert(native.route_motion(true));
+        assert(native.route_scroll(true));
+        assert(native.route_motion(false,bit)); // Drag continues across close.
+        assert(!native.route_motion(false,0)); // Lost capture must not freeze movement.
+        assert(native.route_buttons(false,0,bit)); // No unmatched native up.
+        assert(!native.route_motion(false));
+        assert(!native.route_scroll(false));
+        assert(!native.route_buttons(false,bit,0));
+        assert(!native.route_buttons(true,0,bit)); // Open during game-owned press.
+        assert(native.route_buttons(true,bit,0));
+        assert(native.route_buttons(true,0,bit));
+        assert(native.route_buttons(true,bit,0));
+        native.focus_lost();
+        assert(!native.route_motion(false));
+        assert(!native.route_buttons(false,bit,0));
+        assert(!native.route_buttons(false,0,bit));
+    }
+    native_pointer_input mouse, raw;
+    assert(mouse.route_buttons(true,1,0));
+    assert(!raw.route_buttons(false,1,0)); // Independent raw/legacy streams.
+    assert(mouse.route_buttons(false,0,1));
+    assert(!raw.route_buttons(true,0,1));
+    // Raw packets are indivisible. A forwarded game release with another down
+    // must keep that new press game-owned to avoid leaving it stuck.
+    assert(!raw.route_buttons(false,1,0));
+    assert(!raw.route_buttons(true,2,1));
+    assert(!raw.route_buttons(true,0,2));
+    assert(raw.route_buttons(true,4,0));
+    assert(raw.route_buttons(false,8,4));
+    assert(raw.route_buttons(false,0,8));
+    assert(!raw.route_motion(false));
     settings_profiles profiles;
     assert(profiles.choose("Default").feature_mask==0&&!profiles.choose("Default").timer);
     assert(profiles.choose("Speedrun Training").input&&profiles.choose("Speedrun Training").timer);
