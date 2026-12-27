@@ -706,7 +706,7 @@ namespace big
     }
     // A wrapped auto-resizing popup otherwise derives its initial width from
     // a tiny widget, then wraps its own text around that width forever.
-    static bool begin_profile_modal(const char* name){
+    static bool begin_profile_modal(const char* name,bool keep_centered=false){
         if(!ImGui::IsPopupOpen(name))return false;
         const auto* viewport=ImGui::GetMainViewport();
         const auto size=viewport->WorkSize;
@@ -714,7 +714,7 @@ namespace big
         const auto layout=wouff::make_profile_dialog(size.x,size.y,scale);
         ImGui::SetNextWindowSizeConstraints({layout.width,0.f},{layout.width,layout.max_height});
         ImGui::SetNextWindowSize({layout.width,0.f},ImGuiCond_Appearing);
-        ImGui::SetNextWindowPos(viewport->GetWorkCenter(),ImGuiCond_Appearing,{.5f,.5f});
+        ImGui::SetNextWindowPos(viewport->GetWorkCenter(),keep_centered?ImGuiCond_Always:ImGuiCond_Appearing,{.5f,.5f});
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{layout.padding,layout.padding});
         const bool open=ImGui::BeginPopupModal(name,nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove);
         ImGui::PopStyleVar();
@@ -7312,23 +7312,27 @@ static void snapshot_body()
         if(ImGui::Button("Details###master_details",{summary.details_width,std::max(line_height,details_height)}))
             ImGui::OpenPopup("Session mod details##dashboard");
         ImGui::EndGroup();
-        if(ImGui::BeginPopup("Session mod details##dashboard")){
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+std::max(100.f,std::min(440.f,ImGui::GetIO().DisplaySize.x-40.f)));
+        if(summary_font)ImGui::PopFont();
+        if(begin_profile_modal("Session mod details##dashboard",true)){
             ImGui::PushStyleColor(ImGuiCol_Text,status_color);ImGui::TextWrapped("%s",full_status.c_str());ImGui::PopStyleColor();
             if(!block_reason.empty())ImGui::TextWrapped("%s",block_reason.c_str());
             if(!rejected_reason.empty())ImGui::TextWrapped("%s",rejected_reason.c_str());
             if(pak_remaining){
-                ImGui::TextColored(enabled_text,"Loaded PAKs: %s",active_paks.c_str());
-                ImGui::TextWrapped("To disable Race/B-Hop, turn them off in the launcher and restart. Keep Wouff Together DLL on to use this menu.");
+                ImGui::TextWrapped("Loaded PAKs: %s",active_paks.c_str());
+                ImGui::TextWrapped("Disable Race/B-Hop in the launcher and restart. Keep the DLL on for this menu.");
             }
-            if(startup_remaining)ImGui::TextWrapped("%s",startup.has_value()?"Skip game intro remains ON for the next launch.":"Skip game intro preference could not be verified.");
-            if(native_race_residual&&!active_race_countdown)ImGui::TextWrapped("Native menu changes may remain until restart.");
-            ImGui::TextWrapped("Current run timing continues invisibly if already running. New split attempts are not started while paused. Partial recordings use your save filter and are not automatic best ghosts.");
+            if(startup_remaining)ImGui::TextWrapped("%s",startup.has_value()?"Skip game intro: ON next launch.":"Skip game intro: unverified.");
+            if(native_race_residual&&!active_race_countdown)ImGui::TextWrapped("Native menu changes: restart required.");
             if(active_race_countdown)ImGui::TextWrapped("Current Race countdown is unchanged.");
-            ImGui::TextWrapped("Session only. Resume restores your previous settings; restarting reloads your configured profile.");
-            ImGui::PopTextWrapPos();ImGui::EndPopup();
+            ImGui::TextWrapped("When paused, current timing stays hidden; no new split attempts start.");
+            ImGui::TextWrapped("Partial ghosts use your save filter and are not automatic best ghosts.");
+            ImGui::TextDisabled("Session only. Resume restores your settings.");
+            ImGui::Spacing();
+            const auto close_width=std::min(ImGui::GetContentRegionAvail().x,std::max(100.f,ImGui::CalcTextSize("Close").x+2.f*ImGui::GetStyle().FramePadding.x));
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-close_width));
+            if(ImGui::Button("Close",{close_width,0.f}))ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
         }
-        if(summary_font)ImGui::PopFont();
         ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{14.f,14.f});
         ImGui::BeginDisabled(locked||section_pending);
