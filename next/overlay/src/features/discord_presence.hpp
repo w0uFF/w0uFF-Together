@@ -111,7 +111,9 @@ public:
         if(x.height&&std::isfinite(*x.height)&&std::abs(*x.height)<=1000000.&&have_peak_){
             append(std::to_string(std::llround(*x.height))+"m (Peak "+std::to_string(std::llround(peak_))+"m)");
         }else append("Height unavailable");
-        append(discord_clock_text(x.seconds,race));
+        // Normal runs already expose the green elapsed timestamp; avoid a
+        // duplicate IGT string. Race keeps its existing remaining-time text.
+        if(race)append(discord_clock_text(x.seconds,true));
         if(race)a.end=timestamp_;else a.start=timestamp_;
         return a;
     }
