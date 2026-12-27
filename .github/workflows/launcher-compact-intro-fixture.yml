@@ -31,6 +31,7 @@ jobs:
         run: |
           $gui=Get-Content -Raw 'next/overlay/src/gui/gui.cpp'
           if(-not $gui.Contains('begin_profile_modal("Session mod details##dashboard",true)') -or -not $gui.Contains('keep_centered?ImGuiCond_Always:ImGuiCond_Appearing')){throw 'Details is not responsive centered modal'}
+          if(-not $gui.Contains('studio_toggle("Auto-save split times",g_split_auto_save,compact_width)') -or $gui.Contains('HUD settings do not change saved plans. Stop or reset an active attempt before editing.')){throw 'Auto-save row or hint is not compact'}
           if($gui.Contains('studio_center_group(action_width);') -or $gui.Contains('studio_center_group(browser_width);')){throw 'Training actions still centered'}
           if(-not $gui.Contains('{"Profile: "+g_mod_profile_applied,false,true}') -or -not $gui.Contains('summary[n].profile_accent?IM_COL32(184,140,255,255)')){throw 'Profile accent not explicit'}
           cl /EHsc /std:c++20 /W4 /WX /I next\overlay\src next\overlay\tests\dashboard_tile_summary_test.cpp /Fe:tile_summary_test.exe
