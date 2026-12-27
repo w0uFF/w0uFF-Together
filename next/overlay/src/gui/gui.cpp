@@ -5758,6 +5758,28 @@ static void snapshot_body()
         if(tone==T::behind)return IM_COL32(255,99,110,255);
         return IM_COL32(230,235,245,255);
     }
+    static void draw_main_speedrun_clock(ImDrawList* draw,ImFont* font,float base_size,ImVec2 origin,float available,ImU32 color,const std::string& text,bool align_right){
+        available=std::max(1.f,available);
+        const auto measure=[&](char c){
+            const char glyph[]={c,'\0'};
+            return font->CalcTextSizeA(base_size,std::numeric_limits<float>::max(),0.f,glyph).x;
+        };
+        float digit=0.f;for(char c='0';c<='9';++c)digit=std::max(digit,measure(c));
+        const auto cells=wouff::split_main_clock_cells(available,digit,measure(':'),measure('.'),wouff::split_main_clock_hours_digits(text));
+        const bool has_hours=text.size()>9;
+        float x=wouff::split_main_clock_start(cells,origin.x,available,align_right,has_hours);
+        for(char c:text){
+            const char glyph[]={c,'\0'};
+            const float advance=cells.advance(c);
+            const float glyph_width=measure(c)*cells.scale;
+            // Each glyph is centered on its stable cell, not on the current
+            // string extent. Milliseconds changing every frame cannot move
+            // the hour/minute/second cells or change the clock font size.
+            const float gx=std::floor(x+(advance-glyph_width)*.5f+.5f);
+            draw->AddText(font,base_size*cells.scale,{gx,std::floor(origin.y+.5f)},color,glyph);
+            x+=advance;
+        }
+    }
     static void draw_speedrun_controls(const game_snapshot_t& snapshot,unsigned menu_key,HWND owner){
         bool enabled=g_speedrun_enabled.load();
         bool advanced=g_speedrun_splits_enabled.load();
@@ -5792,10 +5814,8 @@ static void snapshot_body()
         ImGui::TextDisabled("Game Time (IGT)");
         live_pace=advanced?wouff::live_split_comparison(comparison,comparison_elapsed,running&&!clock.stale):wouff::split_live_comparison{};
         const auto main_tone=snapshot.run_assists.assisted()||comparison.compare_rta?wouff::split_timer_hud_tone::neutral:advanced?wouff::timer_hud_tone(view,live_pace,running,clock.stale):running&&!clock.stale?wouff::split_timer_hud_tone::ahead:wouff::split_timer_hud_tone::neutral;
-        const float main_width=std::max(1.f,ImGui::GetContentRegionAvail().x);
-        const float main_text_width=ImGui::GetFont()->CalcTextSizeA(32.f,std::numeric_limits<float>::max(),0.f,time.c_str()).x;
-        const float main_font=32.f*std::min(1.f,main_width/std::max(1.f,main_text_width));
-        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),main_font,ImGui::GetCursorScreenPos(),speedrun_timer_colour(main_tone),time.c_str());
+        draw_main_speedrun_clock(ImGui::GetWindowDrawList(),ImGui::GetFont(),32.f,ImGui::GetCursorScreenPos(),
+            ImGui::GetContentRegionAvail().x,speedrun_timer_colour(main_tone),time,false);
         ImGui::Dummy({1.f,37.f});
         ImGui::TextDisabled("%s",g_speedrun_action.load()!=0?"Timer action queued":!enabled?"Disabled":basic.completed?"Finished":running?"Running":basic.phase==wouff::basic_timer_phase::stopped?"Stopped":snapshot.split_native_running?"Auto-start next run":"Ready");
         const std::string rta=basic.completed?(basic.final_rta_ms?wouff::split_time_text(static_cast<int64_t>(*basic.final_rta_ms)):"N/A"):
@@ -6243,17 +6263,13 @@ static void snapshot_body()
         }else left_text(12,origin.y+7,width-12,white,"PRACTICE TIMER / IGT");
         divider(timer_y);
         const auto current=wouff::split_main_timer_text(elapsed);
-        const float font=38.f;
-        const auto text_size=ImGui::GetFont()->CalcTextSizeA(font,1000000.f,0.f,current.c_str());
-        const float text_scale=std::min(1.f,(width-24.f)/std::max(1.f,text_size.x));
-        const float scaled_font=font*text_scale;
         if(timing_label_height>0){
             const auto real=std::string("RTA: ")+(comparison.rta_elapsed_ms?wouff::split_time_text(*comparison.rta_elapsed_ms):"N/A");
             const float boundary=width-12-ImGui::CalcTextSize(real.c_str()).x-8.f;
             left_text(12,origin.y+timer_y+3,boundary,muted,"Game Time (IGT)");
             right_text(width-12,origin.y+timer_y+3,muted,real,boundary);
         }
-        draw->AddText(ImGui::GetFont(),scaled_font,{bottom.x-12-text_size.x*text_scale,origin.y+timer_y+timing_label_height+8},speedrun_timer_colour(tone),current.c_str());
+        draw_main_speedrun_clock(draw,ImGui::GetFont(),38.f,{origin.x+12.f,origin.y+timer_y+timing_label_height+8},width-24.f,speedrun_timer_colour(tone),current,true);
         float footer_y=timer_y+timer_height;
         if(final_result){
             divider(footer_y);
