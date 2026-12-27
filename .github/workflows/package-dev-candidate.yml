@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
       CANDIDATE_SHA: 9534fbcfa0f209fb5c0bcfb50f13233c29c67336
     steps:
       - uses: actions/checkout@v4
