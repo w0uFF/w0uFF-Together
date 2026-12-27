@@ -2,7 +2,7 @@ name: Intro video proof fixture
 on:
   push:
     branches:
-      - dev/skip-intro-video-proof
+      - dev/skip-intro-video-proof-discovery
 jobs:
   test:
     runs-on: windows-latest
