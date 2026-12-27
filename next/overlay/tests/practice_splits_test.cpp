@@ -7,6 +7,73 @@
 #include <sstream>
 using namespace wouff;
 int main(){
+    { // Selected display and saving policy are latched at actual attempt start.
+     native_practice_timer timer;native_run_wall_timer wall;
+     auto tick=[&](bool begun,bool finished,int native_s,double world,uint64_t now,bool requested_rta,bool both,int action=0){
+         const bool was_running=timer.view().phase==basic_timer_phase::running;
+         auto wall_sample=wall.observe(8,begun,finished,false,now);
+         const bool started=timer.observe(true,8,begun,finished,native_s,world,action);
+         timer.observe_timing_preferences(requested_rta,both,wall_sample,started,was_running);
+         if(finished&&was_running)timer.finish_at(timer.view().elapsed_ms,timer.view().rta_elapsed_ms);
+         return timer.view();
+     };
+     tick(false,false,0,0.,1000,true,true);
+     assert(tick(true,false,1,1.,2000,true,true).timing_rta);
+     auto v=tick(true,false,40,40.,52000,false,false);
+     assert(v.timing_rta&&v.save_both_timing_methods&&v.elapsed_ms==40000&&v.rta_elapsed_ms==50000);
+     assert(selected_timer_display(v,52000,52100).elapsed_ms==50100);
+     auto stale=selected_timer_display(v,52000,60000);assert(stale.stale&&stale.elapsed_ms==50000);
+     v=tick(true,false,40,40.5,72000,false,false); // Alt-Tab time counted, IGT still follows native
+     assert(v.rta_elapsed_ms==70000&&v.elapsed_ms==40500&&selected_timer_display(v,72000,72000).elapsed_ms==70000);
+     v=tick(true,true,42,42.,73000,false,false);
+     assert(v.completed&&v.timing_rta&&v.final_rta_ms==71000&&v.elapsed_ms==42000);
+     assert(selected_timer_display(v,73000,74000).elapsed_ms==71000);
+     v.timing_rta=false;assert(selected_timer_display(v,73000,74000).elapsed_ms==42000);
+     // A lost origin cannot switch to a new wall start mid-run.
+     native_practice_timer lost;lost.observe(true,9,false,false,0,0.);
+     auto started=lost.observe(true,9,true,false,1,1.);lost.observe_timing_preferences(true,true,1000,started,false);
+     lost.observe(true,9,true,false,2,2.);lost.observe_timing_preferences(true,true,{},false,true);
+     lost.observe(true,9,true,false,3,3.);lost.observe_timing_preferences(true,true,100,false,true);
+     assert(!selected_timer_display(lost.view(),5000,5100).elapsed_ms);
+     lost.observe(true,9,true,false,4,4.,4);lost.observe_timing_preferences(true,true,{},false,true);
+     assert(!lost.view().rta_elapsed_ms&&lost.view().elapsed_ms==4000);
+     // User Stop freezes RTA: later game ticks do not move the stopped view.
+     native_practice_timer stopped;stopped.observe(true,10,false,false,0,0.);
+     started=stopped.observe(true,10,true,false,1,1.);stopped.observe_timing_preferences(true,true,1000,started,false);
+     stopped.observe(true,10,true,false,2,2.,4);stopped.observe_timing_preferences(true,true,3000,false,true);
+     stopped.observe(true,10,true,false,10,10.);stopped.observe_timing_preferences(true,true,11000,false,false);
+     assert(stopped.view().rta_elapsed_ms==3000&&selected_timer_display(stopped.view(),10000,11000).elapsed_ms==3000);
+    }
+    { // Both clocks stay separate and the save policy cannot change mid-run.
+     split_plan p{"L_Game02",{{"First",split_gate::manual,{},500,30000,30000,40000,40000},{"Finish",split_gate::manual,{},500,60000,30000,80000,40000}},4,false,6};
+     practice_timer t;split_context ctx{1,1,0,0,"L_Game02",true,{}};
+     assert(t.replace_plan(p));t.set_timing_preferences(true,false);
+     assert(t.start_from_native(ctx,1,0,1000,0));
+     t.set_timing_preferences(false,true);assert(t.view().compare_rta); // active RTA remains
+     t.observe(ctx,10001,false,true,false,true,13000,12000);
+     t.observe(ctx,20001,false,true,false,true,26000,25000);
+     auto v=t.view();
+     assert(v.state==split_state::complete&&v.compare_rta&&v.plan.attempts==4&&v.plan.rta_attempts==7);
+     assert(v.plan.segments.back().pb_ms==60000&&v.plan.segments[0].best_ms==30000);
+     assert(v.plan.segments.back().rta_pb_ms==25000&&v.plan.segments[0].rta_best_ms==12000);
+     t.reset();t.set_timing_preferences(false,false);
+     assert(t.start_from_native(ctx,1,0,30000,0));
+     t.observe(ctx,5001,false,true,false,true,36000,6000);
+     t.observe(ctx,10001,false,true,false,true,43000,13000);
+     v=t.view();assert(v.plan.attempts==5&&v.plan.rta_attempts==7);
+     assert(v.plan.segments.back().pb_ms==10000&&v.plan.segments.back().rta_pb_ms==25000);
+     assert(v.plan.segments[0].rta_best_ms==12000);
+     t.reset();t.set_timing_preferences(true,true);
+     assert(t.start_from_native(ctx,1,0,50000,0));
+     t.observe(ctx,2001,false,true,false,true,53000,3000);
+     t.observe(ctx,4001,false,true,false,true,57000,7000);
+     v=t.view();assert(v.plan.attempts==6&&v.plan.rta_attempts==8&&v.plan.segments.back().pb_ms==4000&&v.plan.segments.back().rta_pb_ms==7000);
+     t.reset();t.set_timing_preferences(true,false);
+     assert(t.start_from_native(ctx,1,0,60000)); // no observed GO, no RTA record
+     t.observe(ctx,1001,false,true,false,true,61000,1000);t.observe(ctx,2001,false,true,false,true,62000,2000);
+     v=t.view();assert(v.plan.attempts==6&&v.plan.rta_attempts==8&&v.plan.segments.back().pb_ms==4000&&v.plan.segments.back().rta_pb_ms==7000);
+    }
+
     {
         // Section resumed after native GO: no automatic start or invented PB.
         native_practice_timer timer;
@@ -150,7 +217,7 @@ int main(){
      std::stringstream lss;assert(export_practice_lss(lss,old,true));
      assert(lss.str().find("<GameTime>")!=std::string::npos&&lss.str().find("<RealTime>")==std::string::npos);
     }
-    { // RTA fallback uses only the independently observed elapsed wall time.
+    { // Explicit RTA uses only the independently observed elapsed wall time.
      split_plan old{"L_Game02",{{"First",split_gate::manual,{},500,30000,30000},{"Finish",split_gate::manual,{},500,70000,40000}},17};
      auto rta=migrate_rta_route_to_igt(old);
      assert(valid_split_plan(rta)&&prefer_rta(rta)&&!has_igt_comparisons(rta)&&has_rta_comparisons(rta));
@@ -173,7 +240,8 @@ int main(){
      v=t.view();assert(v.state==split_state::complete&&v.compare_rta&&t.completed_elapsed()==42000);
      assert(v.plan.segments.back().pb_ms==42000&&v.plan.segments.back().rta_pb_ms==70000);
      assert(split_comparison_view(v).current.back()==71000&&!live_split_comparison(split_comparison_view(v),71000,false).personal_best);
-     t.reset();assert(!t.view().compare_rta); // New attempts prefer the newly recorded IGT PB.
+     t.reset();assert(t.view().compare_rta); // Default RTA stays selected even with IGT history.
+     t.set_timing_preferences(false,true);assert(!t.view().compare_rta);
      assert(t.start_from_native(ctx,1,0,80000,0));
      t.observe(ctx,10001,false,true,false,true,90000,10000);
      t.observe(ctx,20001,false,true,false,true,100000,20000);
