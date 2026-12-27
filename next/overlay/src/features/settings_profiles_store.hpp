@@ -49,11 +49,12 @@ inline std::string profile_unique_suffix(){
     static std::atomic_uint64_t seq{0};
     return std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+"-"+std::to_string(++seq);
 }
-inline bool atomic_profile_json_write(const fs::path& target,const profile_json& json){
+inline bool atomic_profile_json_write(const fs::path& target,const profile_json& json,bool create_only=false){
     fs::path tmp;
     try{
         const auto kind=profile_path_type(target);
         if(kind!=profile_path_kind::regular&&kind!=profile_path_kind::missing)return false;
+        if(create_only&&kind!=profile_path_kind::missing)return false;
         if(profile_path_type(target.parent_path())!=profile_path_kind::directory)return false;
         tmp=target;tmp+="."+profile_unique_suffix()+".tmp";
         if(profile_path_type(tmp)!=profile_path_kind::missing)return false;
@@ -73,7 +74,9 @@ inline bool atomic_profile_json_write(const fs::path& target,const profile_json&
                ::ReplaceFileW(target.c_str(),tmp.c_str(),nullptr,0,nullptr,nullptr)!=FALSE:
                ::MoveFileExW(tmp.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
 #else
-            std::error_code ec;fs::rename(tmp,target,ec);ok=!ec;
+            std::error_code ec;
+            if(create_only){fs::create_hard_link(tmp,target,ec);ok=!ec;if(ok){std::error_code cleanup;fs::remove(tmp,cleanup);}}
+            else{fs::rename(tmp,target,ec);ok=!ec;}
 #endif
         }
         if(!ok){std::error_code ec;fs::remove(tmp,ec);}
@@ -184,6 +187,49 @@ public:
         if(!merged->contains(merged->startup))merged->startup="Default";
         if(!write_startup(*merged))return {};
         return merged;
+    }
+    // Rename is a recoverable multi-file transaction: publish a new file
+    // without replacement, retarget startup, then archive the original.
+    // The old JSON remains recoverable even if a process crashes mid-rename.
+    bool rename_entry(const settings_profiles& before,const settings_profiles& after,
+        const std::string& old_name,const std::string& new_name)const{
+        try{
+            auto expected=before;
+            if(!expected.rename(old_name,new_name)||expected!=after)return false;
+            const auto old=std::find_if(before.entries.begin(),before.entries.end(),[&](const auto& p){return profile_key(p.name)==profile_key(old_name);});
+            if(old==before.entries.end())return false;
+            const auto source=entry_path(old->name),target=entry_path(new_name);
+            if(profile_key(source.filename().string())==profile_key(target.filename().string())||
+                profile_path_type(target)!=profile_path_kind::missing)return false;
+            const auto actual=load();if(!actual||actual->startup!=before.startup||actual->contains(new_name))return false;
+            const auto original=read_json_profile_file(source);
+            const auto decoded=original?deserialize_profile_json(*original):std::nullopt;
+            if(!decoded||*decoded!=*old)return false;
+            auto renamed=*original;renamed["name"]=new_name;
+            const auto verified=deserialize_profile_json(renamed);
+            if(!verified||verified->name!=new_name||verified->settings!=old->settings)return false;
+            if(!atomic_profile_json_write(target,renamed,true))return false;
+            const auto remove_own_target=[&]{
+                // Never delete a replacement edited by another process.
+                if(read_json_profile_file(target)==std::optional<profile_json>{renamed}){
+                    std::error_code ec;fs::remove(target,ec);return !ec;
+                }
+                return false;
+            };
+            const bool startup_changed=before.startup!=after.startup;
+            if(startup_changed&&!write_startup(after)){remove_own_target();return false;}
+            const auto rollback=[&]{
+                // If startup cannot be restored, keep both profile files so
+                // the saved startup reference still resolves on restart.
+                if(!startup_changed||write_startup(before))remove_own_target();
+            };
+            if(read_json_profile_file(source)!=original){rollback();return false;}
+            fs::path backup=source;backup+=".renamed-"+profile_unique_suffix()+".bak";
+            if(profile_path_type(backup)!=profile_path_kind::missing){rollback();return false;}
+            std::error_code ec;fs::rename(source,backup,ec);
+            if(ec){rollback();return false;}
+            return true;
+        }catch(...){return false;}
     }
     // A named profile can be changed, created, or removed by a single UI
     // action. Do not rewrite unrelated named JSON files.

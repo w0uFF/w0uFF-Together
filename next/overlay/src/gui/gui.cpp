@@ -698,6 +698,24 @@ namespace big
         g_mod_profile_applied=target;g_mod_profile_selected=target;
         g_mod_profile_status="Loaded: "+target+".";return true;
     }
+    static bool rename_mod_profile(const std::string& old_name,const std::string& new_name){
+        auto next=g_mod_profiles;
+        if(!g_mod_profiles_writable){g_mod_profile_status="Saving unavailable. Files preserved.";return false;}
+        if(next.builtin(old_name)){g_mod_profile_status="Built-in profiles cannot be renamed.";return false;}
+        if(!wouff::valid_profile_name(new_name)){g_mod_profile_status="Enter a valid profile name without surrounding spaces.";return false;}
+        if(wouff::profile_key(old_name)==wouff::profile_key(new_name)){
+            g_mod_profile_status=old_name==new_name?"Enter a different name.":"Case-only renames are not supported.";return false;
+        }
+        if(next.contains(new_name)){g_mod_profile_status="That profile name is already in use.";return false;}
+        if(!next.rename(old_name,new_name)){g_mod_profile_status="The selected profile is unavailable.";return false;}
+        if(!mod_profile_store().rename_entry(g_mod_profiles,next,old_name,new_name)){
+            g_mod_profile_status="Could not rename profile. Original settings are preserved; restart before retrying.";return false;
+        }
+        g_mod_profiles=next;
+        wouff::retarget_profile_reference(g_mod_profile_applied,old_name,new_name);
+        wouff::retarget_profile_reference(g_mod_profile_selected,old_name,new_name);
+        g_mod_profile_status="Renamed: "+new_name+".";return true;
+    }
     static void draw_mod_profiles(){
         ensure_mod_profiles_loaded();
         ImGui::TextWrapped("Loaded: %s | Startup: %s",g_mod_profile_applied.c_str(),g_mod_profiles.startup.c_str());
@@ -712,7 +730,10 @@ namespace big
             return wouff::studio_input_action_width(available,action_width,style.ItemSpacing.x);
         };
         ImGui::TextUnformatted("Selected profile");
-        ImGui::SetNextItemWidth(field_width("Load"));
+        const auto& style=ImGui::GetStyle();
+        const float pencil_width=ImGui::GetFrameHeight();
+        const float load_width=ImGui::CalcTextSize("Load").x+2.f*style.FramePadding.x;
+        ImGui::SetNextItemWidth(wouff::studio_input_action_width(ImGui::GetContentRegionAvail().x,pencil_width+load_width+style.ItemSpacing.x,style.ItemSpacing.x));
         if(ImGui::BeginCombo("##profile",g_mod_profile_selected.c_str())){
             const auto add=[](const char* name){
                 if(ImGui::Selectable(name,g_mod_profile_selected==name)){
@@ -725,9 +746,39 @@ namespace big
             ImGui::EndCombo();
         }
         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",g_mod_profile_selected.c_str());
+        static std::string rename_target,rename_name,rename_error;
+        const bool can_rename=g_mod_profiles_writable&&!g_mod_profiles.builtin(g_mod_profile_selected)&&g_mod_profiles.find(g_mod_profile_selected);
+        studio_next_item(pencil_width);
+        if(!can_rename)ImGui::BeginDisabled();
+        const bool rename_clicked=ImGui::Button("##rename_profile",{pencil_width,pencil_width});
+        const auto p=ImGui::GetItemRectMin();
+        const float u=pencil_width/20.f;
+        auto* draw=ImGui::GetWindowDrawList();
+        const auto color=ImGui::GetColorU32(can_rename?ImGuiCol_Text:ImGuiCol_TextDisabled);
+        draw->AddLine({p.x+6*u,p.y+14*u},{p.x+14*u,p.y+6*u},color,2.4f*u);
+        draw->AddTriangleFilled({p.x+4*u,p.y+16*u},{p.x+5*u,p.y+11*u},{p.x+9*u,p.y+15*u},color);
+        draw->AddLine({p.x+13*u,p.y+5*u},{p.x+15*u,p.y+7*u},color,2.f*u);
+        if(!can_rename)ImGui::EndDisabled();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
+            ImGui::SetTooltip("%s",can_rename?"Rename profile":"Built-in profiles are read-only, or saving is unavailable.");
+        }
+        if(rename_clicked&&can_rename){
+            rename_target=g_mod_profile_selected;rename_name=rename_target;rename_error.clear();ImGui::OpenPopup("Rename profile");
+        }
         studio_next_button("Load");
         if(ImGui::Button("Load")){
             load_mod_profile(g_mod_profile_selected);
+        }
+        if(ImGui::BeginPopupModal("Rename profile",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Rename %s",rename_target.c_str());
+            ImGui::InputTextWithHint("##rename_name","New name",&rename_name);
+            if(ImGui::Button("Rename")){
+                if(rename_mod_profile(rename_target,rename_name)){rename_target.clear();rename_error.clear();ImGui::CloseCurrentPopup();}
+                else rename_error=g_mod_profile_status;
+            }
+            studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            if(!rename_error.empty())ImGui::TextWrapped("%s",rename_error.c_str());
+            ImGui::EndPopup();
         }
         if(ImGui::Button("Set as startup")){
             if(g_mod_profiles.startup==g_mod_profile_selected)g_mod_profile_status="Already set as startup profile.";
