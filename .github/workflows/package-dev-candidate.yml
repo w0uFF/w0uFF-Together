@@ -18,7 +18,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      CANDIDATE_SHA: c837e72fa7c7392d1612d0d5ae9bb6c5ab3df860
+      CANDIDATE_SHA: de53471df3e0b2757345c1f3e26bd14d9b98fb16
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +39,7 @@ jobs:
               return subprocess.check_output(["gh",*args],text=True)
           
           expected = os.environ["CANDIDATE_SHA"]
-          ids = {"native":"52172866552","profile":"52172866557","installer":"52172866584","livesplit":"52172866560"}
+          ids = {"native":"52173617646","profile":"52173617633","installer":"52173617743","livesplit":"52173617659"}
           deadline=time.monotonic()+1200
           while True:
               waiting=[]
