@@ -201,6 +201,8 @@ public static class FakeShipping {
     Check ($p.ExitCode -eq 0 -and (Test-Path (Join-Path $game 'fixture-chooser.txt'))) 'every next launch opens chooser'
     Check (-not(Test-Path (Join-Path $game 'fixture-argv.txt'))) 'cancelled chooser never launches game'
     Check ((Hash $movie1)-eq$hash1 -and (Hash $movie2)-eq$hash2 -and -not(Test-Path $pending)) 'previous interrupted intro restored before cancelled chooser'
+    # The update protocol fixture intentionally uses an unavailable build.
+    Remove-Item -LiteralPath $manifest
     # Simulated real Check for updates button: preserve transient choices, never start game.
     $beforeCheck=Hash $prefPath
     $checkBody=@'
