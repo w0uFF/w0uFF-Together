@@ -18,6 +18,18 @@ int main(){
     assert(make_studio_header_layout(586,260,230,300,8,6).columns==2);
     assert(make_studio_header_layout(585,260,230,300,8,6).columns==1);
     assert(make_studio_header_layout(320,260,230,300,8,6).columns==1);
+    assert(studio_status_height(18.f,36.f)==36.f&&studio_status_height(36.f,18.f)==36.f);
+    static_assert(studio_autosplit_available(true,true));
+    static_assert(!studio_autosplit_available(false,true));
+    static_assert(!studio_autosplit_available(true,false));
+    static_assert(!studio_autosplit_available(false,false));
+    assert(studio_stack_extension(400.f,440.f)==40.f);
+    assert(studio_stack_extension(400.f,475.f)==75.f);
+    assert(studio_stack_extension(400.f,496.f)==96.f);
+    assert(studio_stack_extension(400.f,570.f)==0.f); // reorganize larger differences
+    assert(studio_stack_extension(400.f,590.f)==0.f);
+    assert(studio_stack_extension(400.f,400.f)==0.f);
+    assert(studio_stack_extension(440.f,400.f)==0.f);
     studio_navigation nav;
     assert(nav.page==studio_page::dashboard);
     for(auto page:{studio_page::training,studio_page::race,studio_page::ghosts,studio_page::speedrun,studio_page::hud,studio_page::profiles}){

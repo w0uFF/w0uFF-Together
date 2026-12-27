@@ -23,6 +23,13 @@ inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorit
     return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
 }
 struct studio_grid {int columns=1;float card_width=1.f;};
+inline constexpr float studio_status_height(float a,float b) noexcept{return std::max(a,b);}
+inline constexpr bool studio_autosplit_available(bool timer,bool splits) noexcept{return timer&&splits;}
+// Only modest, same-frame differences are filled. Major content differences
+// use their own logical sections instead of empty stretched panels.
+inline constexpr float studio_stack_extension(float own_bottom,float peer_bottom) noexcept{
+    const float gap=peer_bottom-own_bottom;return gap>1.f&&gap<=96.f?gap:0.f;
+}
 // Center only a compact control group inside its card, never the Studio page.
 inline constexpr float studio_group_offset(float available,float item_width,int count,float gap=0.f) noexcept {
     available=std::max(0.f,available);item_width=std::max(0.f,item_width);gap=std::max(0.f,gap);
