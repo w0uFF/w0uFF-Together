@@ -1,7 +1,7 @@
 name: Wouff Together - current SDK compatibility
 on:
   push:
-    branches: ['dev/current-sdk-race-controls','dev/full-reset-lifecycle']
+    branches: ['dev/current-sdk-race-controls','dev/full-reset-lifecycle','dev/sdk-update-pipeline']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,10 @@ jobs:
           for script in instrument_player_resolver_v044 resolve_reference_world_v045 patch_gobjects_v046 polish_hud_console_v047 integrate_duel_lobby_v048 improve_fly_teleport_v049 unlock_native_race_v050 harden_native_race_unlock_v051; do python scripts/$script.py; done
           if ! command -v zstd >/dev/null; then sudo apt-get update && sudo apt-get install -y zstd; fi
           python scripts/prepare_current_sdk.py
+          if [[ -e next/sdk-incoming/CppSDK.zip || -e next/sdk-incoming/candidate.json ]]; then
+            touch w0uFF-Together/.sdk-candidate-staging
+            python tools/sdk-update/sdk_update.py stage --bundle next/sdk-incoming --root w0uFF-Together
+          fi
       - name: Portable tests
         run: |
           set -euo pipefail
@@ -104,7 +108,42 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cmake -S w0uFF-Together -B check-deps -DWOUFF_VALIDATE_DEPS_ONLY=ON -DWOUFF_USE_VENDORED_DEPS=ON
           if ($LASTEXITCODE -ne 0) { throw 'Dependency check failed' }
-          cmake -S w0uFF-Together -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFINAL=YES -DWOUFF_USE_VENDORED_DEPS=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DLUA_USE_LUAJIT=OFF
+          $steamBuild='27499314'
+          if(Test-Path -LiteralPath 'w0uFF-Together/sdk-candidate-build.txt'){$steamBuild=(Get-Content -LiteralPath 'w0uFF-Together/sdk-candidate-build.txt' -Raw).Trim()}
+          if($steamBuild -notmatch '^[1-9][0-9]{0,14} -DWOUFF_USE_VENDORED_DEPS=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DLUA_USE_LUAJIT=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build build --config RelWithDebInfo --target w0uFFTogether
+          if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
+      - name: Verify PE and package candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll='build/d3d12_.dll'
+          if (!(Test-Path $dll)) { throw 'Missing DLL' }
+          $exports=(& dumpbin /exports $dll | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $exports -notmatch 'D3D12CreateDevice') { throw 'Invalid proxy' }
+          $gui = Get-Content -Raw -LiteralPath 'next/overlay/src/gui/gui.cpp'
+          $expected = [regex]::Match($gui, 'wouff_build_id\[\]="(DEV-[0-9]+-[0-9]+)"').Groups[1].Value
+          $display = [regex]::Match($gui, 'wouff_display_build\[\]="(Beta [0-9]+-[0-9]+|[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?)"').Groups[1].Value
+          if (!$expected -or !$display) { throw 'Expected build labels not found in source' }
+          $binaryText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll).Path))
+          if (!$binaryText.Contains($expected) -or !$binaryText.Contains($display)) { throw "Compiled DLL does not contain expected labels: $expected / $display" }
+          $steamBuild="27499314"
+          if(Test-Path -LiteralPath "w0uFF-Together/sdk-candidate-build.txt"){$steamBuild=(Get-Content -LiteralPath "w0uFF-Together/sdk-candidate-build.txt" -Raw).Trim()}
+          if(!$binaryText.Contains("SDK_$steamBuild")){throw "DLL does not contain expected SDK identity"}
+          Write-Host "VERIFIED_NATIVE_VERSION $expected / $display / Steam $steamBuild"
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item $dll dist/d3d12.dll
+          Copy-Item rebuilt-source.zip dist/rebuilt-source.zip
+          if(Test-Path -LiteralPath 'w0uFF-Together/sdk-candidate-build.txt'){Copy-Item 'w0uFF-Together/sdk-candidate-build.txt' dist/sdk-candidate-build.txt}
+          Get-FileHash dist/d3d12.dll -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          path: dist/
+          if-no-files-found: error
+){throw 'Invalid SDK build ID'}
+          cmake -S w0uFF-Together -B build -G Ninja "-DWOUFF_STEAM_BUILD_ID=$steamBuild" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFINAL=YES -DWOUFF_USE_VENDORED_DEPS=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DLUA_USE_LUAJIT=OFF
           if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
           cmake --build build --config RelWithDebInfo --target w0uFFTogether
           if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }

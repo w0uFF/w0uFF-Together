@@ -86,6 +86,12 @@ target_precompile_headers(w0uFFTogether PRIVATE "${SRC_DIR}/common.hpp")
 
 target_link_libraries(w0uFFTogether PRIVATE ReturnOfModdingBase comctl32)
 
+set(WOUFF_STEAM_BUILD_ID "27499314" CACHE STRING "Verified installed Steam build ID")
+if(NOT WOUFF_STEAM_BUILD_ID MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "Invalid WOUFF_STEAM_BUILD_ID")
+endif()
+target_compile_definitions(w0uFFTogether PRIVATE WOUFF_STEAM_BUILD_ID="${WOUFF_STEAM_BUILD_ID}")
+
 # Warnings as errors
 #set_property(TARGET w0uFFTogether PROPERTY COMPILE_WARNING_AS_ERROR ON)
 

@@ -1,6 +1,7 @@
 #include "gui.hpp"
 #include "gui/native_full_reset.hpp"
 #include "features/feature_registry.hpp"
+#include "features/sdk_build_identity.hpp"
 #include "features/studio_interface.hpp"
 #include "features/chain_probe.hpp"
 #include "features/practice_checkpoints.hpp"
@@ -1323,7 +1324,7 @@ namespace big
         {
             auto* base = reinterpret_cast<unsigned char*>(::GetModuleHandleW(nullptr));
             if (!base) return;
-            const int num = *reinterpret_cast<const int*>(base + SDK::Offsets::GObjects + 0x14);
+            const int num = *reinterpret_cast<const int*>(base + SDK::Offsets::GObjects + offsetof(SDK::TUObjectArray, NumElements));
             g_reference_object_count.store(num > 0 && num < 4000000 ? num : -2, std::memory_order_relaxed);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -2599,7 +2600,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     static_cast<SDK::UCustomGI_C*>(world->OwningGameInstance):nullptr;
                 ctx.map=wouff::ghost_map_identity(map,game->InMod,bounded_id(game->SteamUGC_ID),
                     gi&&gi->InMod,gi?bounded_id(gi->UGC_ID):std::string{});
-                ctx.build="SDK_27499314";ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();ctx.has_gameplay_wings=pawn->HasWings;
+                ctx.build=wouff::sdk_build_key;ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();ctx.has_gameplay_wings=pawn->HasWings;
                 const auto where=g_snap.pawn_location;
                 double yaw=0,pitch=0;
                 if(command||active||g_ghost_prearm.pending()){
@@ -3640,7 +3641,7 @@ static void snapshot_body()
     }
     static bool preview_matches_start(const ghost_candidate_t& candidate,const game_snapshot_t& snapshot){
         return snapshot.ghost_eligible&&wouff::ghost_preview_compatible(candidate.preview,snapshot.ghost_map,
-            "SDK_27499314",ghost_start_pose(snapshot));
+            wouff::sdk_build_key,ghost_start_pose(snapshot));
     }
     static bool prepare_ghost_bank(const game_snapshot_t&,bool recording,bool rescan=true){
         const size_t previously_selected=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),
@@ -3664,7 +3665,7 @@ static void snapshot_body()
             std::unordered_map<std::string,size_t> map_counts;std::size_t selected_memory=0;bool memory_limited=false;
             for(const auto& candidate:g_ghost_candidates){
                 if(!wouff::include_ghost_candidate(policy,candidate.selected))continue;
-                if(candidate.preview.build_key!="SDK_27499314"){
+                if(candidate.preview.build_key!=wouff::sdk_build_key){
                     continue; // can still export archives built for other versions
 
                 }
@@ -3846,7 +3847,7 @@ static void snapshot_body()
         try{
             auto path=choose_ghost_file(owner,false);if(!path)return;
             const auto bytes=read_ghost_transfer_bytes(*path);if(!bytes){g_ghost_archive_status="Ghost file is unreadable or larger than 32 MiB.";return;}
-            auto run=wouff::parse_ghost_transfer(*bytes,"SDK_27499314");
+            auto run=wouff::parse_ghost_transfer(*bytes,wouff::sdk_build_key);
             if(!run){g_ghost_archive_status="Invalid ghost data or different SDK. No file imported.";return;}
             const auto directory=ghost_directory();std::filesystem::create_directories(directory);
             const auto attr=::GetFileAttributesW(directory.c_str());
@@ -4393,7 +4394,7 @@ static void snapshot_body()
         ImGui::SameLine();
         if(ImGui::Button("Select all")){
             for(auto& candidate:g_ghost_candidates){
-                if(!candidate.selected&&(!g_ghost_favorites_only||g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)))&&(!g_ghost_compatible_only||candidate.preview.build_key=="SDK_27499314")){candidate.selected=true;++count;selection_changed=true;}
+                if(!candidate.selected&&(!g_ghost_favorites_only||g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)))&&(!g_ghost_compatible_only||candidate.preview.build_key==wouff::sdk_build_key)){candidate.selected=true;++count;selection_changed=true;}
             }
         }
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Select all indexed ghosts matching the current filters. Playback uses the first selections up to your simultaneous limit.");
@@ -4404,7 +4405,7 @@ static void snapshot_body()
                 const auto id=wouff::ghost_identity(candidate.preview);
                 const bool favorite=g_ghost_library_policy.is_favorite(id);
                 if(g_ghost_favorites_only&&!favorite)continue;
-                const bool matches=candidate.preview.build_key=="SDK_27499314";
+                const bool matches=candidate.preview.build_key==wouff::sdk_build_key;
                 const bool other_map=snapshot.ghost_eligible&&candidate.preview.map_key!=snapshot.ghost_map;
                 if(g_ghost_compatible_only&&!matches&&!candidate.selected)continue;
                 ImGui::PushID(static_cast<int>(i));

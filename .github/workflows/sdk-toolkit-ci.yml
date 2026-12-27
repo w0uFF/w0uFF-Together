@@ -1,0 +1,49 @@
+name: Chained Together SDK updater
+on:
+  push:
+    branches: ['dev/sdk-update-pipeline']
+    paths:
+      - 'tools/sdk-update/**'
+      - '.github/workflows/sdk-toolkit-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate deterministic candidate and fail-closed fixtures
+        working-directory: tools/sdk-update
+        run: python -m unittest -v test_sdk_update.py
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse PowerShell and compile the local game-specific loader
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          Get-ChildItem tools/sdk-update -Filter '*.ps1' | ForEach-Object {
+            $tokens=$null; $errors=$null
+            [void][Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
+            if($errors.Count){$errors|Write-Host;throw "PowerShell parsing failed: $($_.Name)"}
+          }
+          Add-Type -Path tools/sdk-update/ChainedTogetherDumperLoader.cs
+          Write-Host "Dedicated loader compiles; no target game or load operation in CI."
+      - name: Build pinned dedicated Dumper-7 locally on runner
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $dll=& ./tools/sdk-update/Build-Dumper.ps1 -WorkRoot (Join-Path $env:RUNNER_TEMP 'sdk-updater') -Force
+          if(!(Test-Path -LiteralPath $dll -PathType Leaf)){throw 'Missing compiled dumper'}
+          $bytes=[IO.File]::ReadAllBytes($dll)
+          if($bytes[0] -ne 0x4d -or $bytes[1] -ne 0x5a){throw 'Dumper not a PE DLL'}
+          $pe=[BitConverter]::ToInt32($bytes,60)
+          if([BitConverter]::ToUInt16($bytes,$pe+4) -ne 0x8664){throw 'Dumper not x64'}
+          Get-FileHash -LiteralPath $dll -Algorithm SHA256
+          Write-Host 'Dedicated Dumper built; no binary uploaded or distributed.'
