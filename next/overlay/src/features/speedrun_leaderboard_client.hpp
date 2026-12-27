@@ -1,5 +1,6 @@
 #pragma once
 #include "speedrun_leaderboard.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -49,7 +50,7 @@ private:
     std::uint64_t sequence_=0;
     time_point global_next_{};
     bool worker_failed_=false;
-    bool outdated(const entry& e,time_point now)const noexcept{return !e.data||now-e.success>=timing_.refresh;}
+    bool outdated(const entry& e,time_point now)const noexcept{return !e.data||e.error!=failure::none||now-e.success>=timing_.refresh;}
     static bool is_default(filter f) noexcept{
         for(auto item:dashboard_filters)if(item==f)return true;
         return false;
@@ -118,7 +119,8 @@ public:
     ~cache_client(){shutdown();}
     // Safe to call once per visible UI frame. Short lock and immutable shared
     // snapshot only; no HTTP, parse, file reads, waits, or joins on this path.
-    cached_view view(filter f,bool manual=false){
+    cached_view view(filter f,bool manual=false) noexcept{
+        try{
         if(!valid(f))return {view_state::unavailable,{},failure::malformed};
         std::lock_guard lock(mutex_);const auto now=clock::now();
         auto it=entries_.find(f);
@@ -146,6 +148,7 @@ public:
             out.state=outdated(e,now)||out.last_error!=failure::none?view_state::stale:view_state::fresh;
         }else out.state=out.last_error==failure::none?view_state::loading:view_state::unavailable;
         return out;
+        }catch(...){return {view_state::unavailable,{},failure::offline};}
     }
     void shutdown() noexcept{
         stop_.store(true,std::memory_order_release);cv_.notify_all();
