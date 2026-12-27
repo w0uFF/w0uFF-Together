@@ -29,5 +29,24 @@ int main(){
     a=tracker.observe(x);
     assert(a.state=="[FLYING] \xC2\xB7 Race | Waiting to start");
     x.flying=false;a=tracker.observe(x);assert(a.state=="Race | Waiting to start");
+    // Actual HasWings is independent of Training/Flying and mode.
+    discord_run_tracker wing_tracker;
+    discord_run_sample w;w.world=10;w.mode=1;w.players=1;w.map="L_Game02";
+    w.live=true;w.seconds=20;w.unix_seconds=1000;w.height=100.;
+    auto wing=wing_tracker.observe(w);
+    assert(wing.state=="Beginner \xC2\xB7 Solo | 100m (Peak 100m) | IGT 00:20");
+    w.gameplay_wings=true;wing=wing_tracker.observe(w);
+    assert(wing.state=="[Wings] \xC2\xB7 Beginner \xC2\xB7 Solo | 100m (Peak 100m) | IGT 00:20");
+    w.teleported=true;wing=wing_tracker.observe(w);
+    assert(wing.state.starts_with("[Training] \xC2\xB7 [Wings] \xC2\xB7 Beginner \xC2\xB7 Solo"));
+    w.teleported=false;w.flying=true;wing=wing_tracker.observe(w);
+    assert(wing.state.starts_with("[FLYING] \xC2\xB7 [Wings] \xC2\xB7 Beginner \xC2\xB7 Solo"));
+    w.flying=false;w.gameplay_wings.reset();wing=wing_tracker.observe(w);
+    assert(wing.state.starts_with("[Training] \xC2\xB7 [Wings]")); // same verified run, transient pawn gap
+    w.gameplay_wings=false;wing=wing_tracker.observe(w);
+    assert(wing.state.starts_with("[Training] \xC2\xB7 Beginner")&&wing.state.find("[Wings]")==std::string::npos);
+    w.gameplay_wings=true;wing_tracker.observe(w);
+    w.world=11;w.gameplay_wings.reset();wing=wing_tracker.observe(w);
+    assert(wing.state.starts_with("Beginner")&&wing.state.find("[Wings]")==std::string::npos);
     std::cout<<"DISCORD_PRESENCE_ORDER_PASS\n";
 }
