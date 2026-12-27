@@ -123,7 +123,7 @@ External installers can configure the named profile JSON with top-level keys, fo
 
 Add these fields to an existing profile. Use `L_Game02` for Hell To Heaven or `L_ReturnToHell_P` for The Corporate Ladder. Set `splits_match_legacy` to true to match original-map gates; `splits_match_corporate` defaults to true. Linked files load on the matching map and retain comparisons when segment names match.
 
-**The Corporate Ladder:** 11 native checkpoint rules, including bypass detection, plus an experimental finish trigger (Lightbringer). Import the matching .lss or use **Load map reference gates**. If the finish trigger fails, split manually. ASL scripts are not executed; timing uses Game Time (IGT).
+**The Corporate Ladder:** 11 native checkpoint rules with bypass detection. **Lightbringer** auto-splits at the game's native finish signal when AutoSplit is enabled and all preceding splits are complete. Import the matching .lss or use **Load map reference gates**. ASL scripts are not executed; timing uses Game Time (IGT).
 
 ### Settings profiles
 
