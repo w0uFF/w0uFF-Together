@@ -6839,13 +6839,15 @@ static void snapshot_body()
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,hover);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,held);
         ImGui::PushStyleColor(ImGuiCol_Border,ImVec4(.23f,.25f,.31f,1.f));
-        // Non-overlapping items: the header switch owns only its small
-        // rectangle; the title, details and footer are one navigation button.
+        // The entire card navigates except its independent toggle rectangle.
+        // Header strips are pointer-only; body remains the keyboard navigation button.
         ImGui::BeginGroup();
         const auto p=ImGui::GetCursorScreenPos();
         const ImVec2 q{p.x+width,p.y+vertical.height};
         auto* card_draw=ImGui::GetWindowDrawList();
         const float header=has_switch?vertical.title_y-5.f:0.f;
+        bool header_clicked=false,header_hovered=false,header_active=false;
+        std::array<wouff::dashboard_hit_rect,4> nav_rects{};
         if(has_switch){
             card_draw->AddRectFilled(p,q,ImGui::ColorConvertFloat4ToU32(normal),7.f);
             ImGui::Dummy({width,header}); // layout only, no hit target
@@ -6879,11 +6881,23 @@ static void snapshot_body()
                 ImGui::SetTooltip("%s %s\n%s",toggle->pending?"Switching":toggle->on?"Disable":"Enable",studio_page_name(page),toggle->reason);
             }
             ImGui::PopStyleColor(3);
+            nav_rects=wouff::dashboard_header_navigation(width,header,switch_min.x-p.x,switch_min.y-p.y,switch_max.x-switch_min.x,switch_max.y-switch_min.y);
+            for(std::size_t n=0;n<nav_rects.size();++n){
+                const auto& rect=nav_rects[n];if(rect.width<=0.f||rect.height<=0.f)continue;
+                ImGui::PushID(static_cast<int>(n));
+                ImGui::SetCursorScreenPos({p.x+rect.x,p.y+rect.y});
+                // Default InvisibleButton is not a keyboard tab stop. The visible
+                // body button keeps its original keyboard focus/activation.
+                header_clicked=ImGui::InvisibleButton("##tile_header_nav",{rect.width,rect.height})||header_clicked;
+                header_hovered=ImGui::IsItemHovered()||header_hovered;
+                header_active=ImGui::IsItemActive()||header_active;
+                ImGui::PopID();
+            }
             ImGui::SetCursorScreenPos({p.x,p.y+header});
         }
-        const bool clicked=ImGui::Button("##dashboard_tile",{width,vertical.height-header});
-        const bool hovered=ImGui::IsItemHovered();
-        const bool active=ImGui::IsItemActive();
+        const bool clicked=ImGui::Button("##dashboard_tile",{width,vertical.height-header})||header_clicked;
+        const bool hovered=ImGui::IsItemHovered()||header_hovered;
+        const bool active=ImGui::IsItemActive()||header_active;
         const bool focused=ImGui::IsItemFocused();
         ImGui::EndGroup();
         ImGui::PopStyleColor(4);ImGui::PopStyleVar(2);
@@ -6896,6 +6910,14 @@ static void snapshot_body()
         const auto col=ImGui::ColorConvertFloat4ToU32(accent);
         const auto background=ImGui::ColorConvertFloat4ToU32(active&&hovered?held:hovered?hover:normal);
         draw->PushClipRect(p,q,true);
+        if(has_switch&&hovered){
+            // Highlight every navigation region as one card, but never paint over
+            // (or intercept input at) the independent section toggle.
+            const ImU32 wash=IM_COL32(133,128,180,18);
+            for(const auto& rect:nav_rects)if(rect.width>0.f&&rect.height>0.f)
+                draw->AddRectFilled({p.x+rect.x,p.y+rect.y},{p.x+rect.x+rect.width,p.y+rect.y+rect.height},wash);
+            if(header_hovered)draw->AddRectFilled({p.x,p.y+header},q,wash,7.f);
+        }
         draw->AddRect({p.x+1,p.y+1},{q.x-1,q.y-1},hovered||focused?col:IM_COL32(59,64,79,255),7.f,0,hovered||focused?1.8f:1.f);
         draw->AddRectFilled({p.x+1,p.y+8},{p.x+4.f,q.y-8},col,2.f);
         draw_studio_icon(draw,page,{p.x+horizontal.padding,p.y+14},col,background);
