@@ -2,6 +2,8 @@
 
 For installation, supported game versions, feature guides and approved Public downloads, see the [main README](https://github.com/w0uFF/w0uFF-Together#readme).
 
+**Need help?** Read the [Player Guide (Wiki)](https://github.com/w0uFF/w0uFF-Together/wiki). You can also open it from the Player Guide button at the top of the mod menu.
+
 ## Current candidate
 
 - Speedrun uses Game Time (IGT). The native clock supplies seconds; subseconds are estimated from game world time and cannot run ahead of the native second.

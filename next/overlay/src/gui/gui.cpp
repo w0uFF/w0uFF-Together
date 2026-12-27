@@ -5711,11 +5711,64 @@ static void snapshot_body()
             default:return "Dashboard";
         }
     }
+    // One fixed destination, opened by Windows on a shell worker.
+    // Success means the browser launch request was accepted, not that the site loaded.
+    static bool open_player_guide(){
+        const HRESULT init=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+        if(FAILED(init))return false;
+        struct com_scope{~com_scope(){::CoUninitialize();}} scope;
+        const auto result=reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr,L"open",
+            L"https://github.com/w0uFF/w0uFF-Together/wiki",nullptr,nullptr,SW_SHOWNORMAL));
+        return result>32;
+    }
     static void draw_studio_header(bool player_ready){
+        static std::future<bool> guide_request;
+        static const char* guide_status="Opens in browser";
+        static bool guide_failed=false;
+        if(guide_request.valid()&&guide_request.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+            try{guide_failed=!guide_request.get();}
+            catch(...){guide_failed=true;}
+            guide_status=guide_failed?"Could not open guide":"Browser request sent";
+        }
+
+        const auto& style=ImGui::GetStyle();
+        const float left=ImGui::GetCursorPosX(),width=ImGui::GetContentRegionAvail().x;
+        const float guide_width=std::max({ImGui::CalcTextSize("Player Guide").x+2.f*style.FramePadding.x,
+            ImGui::CalcTextSize("Opens in browser").x,ImGui::CalcTextSize("Opening guide...").x,
+            ImGui::CalcTextSize("Could not open guide").x,ImGui::CalcTextSize("Browser request sent").x});
+        const float title_width=ImGui::CalcTextSize("w0uFF TOGETHER").x*25.f/ImGui::GetFontSize();
+        const float info_width=ImGui::CalcTextSize(wouff_display_build).x+style.ItemSpacing.x+
+            ImGui::CalcTextSize("LOBBY / WAITING").x;
+        ImGui::BeginGroup();
         studio_heading("w0uFF TOGETHER");
         ImGui::TextDisabled("%s",wouff_display_build);
-        ImGui::SameLine();
+        studio_next_item(ImGui::CalcTextSize("LOBBY / WAITING").x);
         ImGui::TextColored(player_ready?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.62f,.70f,.82f,1.f),"%s",player_ready?"IN GAME":"LOBBY / WAITING");
+        ImGui::EndGroup();
+        if(width>=std::max(title_width,info_width)+style.ItemSpacing.x+guide_width){
+            ImGui::SameLine(left+width-guide_width);
+        }
+        ImGui::BeginGroup();
+        const bool busy=guide_request.valid();
+        ImGui::BeginDisabled(busy);
+        if(ImGui::Button("Player Guide")){
+            try{
+                guide_request=std::async(std::launch::async,open_player_guide);
+                guide_failed=false;
+                guide_status="Opening guide...";
+            }catch(...){
+                guide_failed=true;
+                guide_status="Could not open guide";
+            }
+        }
+        if(ImGui::IsItemHovered()){
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("Open the official Wiki in your default browser.");
+        }
+        ImGui::EndDisabled();
+        if(guide_failed)ImGui::TextColored(ImVec4(1.f,.55f,.45f,1.f),"%s",guide_status);
+        else ImGui::TextDisabled("%s",guide_status);
+        ImGui::EndGroup();
         ImGui::Separator();
     }
     static void draw_studio_icon(ImDrawList* draw,wouff::studio_page page,ImVec2 p,ImU32 colour,ImU32 background){
