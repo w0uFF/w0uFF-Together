@@ -8,6 +8,18 @@
 using namespace wouff;
 int main(){
     {
+        // Section resumed after native GO: no automatic start or invented PB.
+        native_practice_timer timer;
+        assert(!timer.observe(false,9,true,false,120,120.));
+        assert(!timer.observe(true,9,true,false,121,121.));
+        assert(timer.view().phase==basic_timer_phase::waiting&&!timer.view().matched_native_start);
+        assert(!timer.observe(true,9,true,false,122,122.));
+        assert(!timer.observe(true,9,false,false,0,123.,0,-1,true));
+        assert(timer.observe(true,9,true,false,1,124.));
+        assert(timer.view().matched_native_start);
+    }
+
+    {
         native_run_continuity continuity;run_assist_counter assists;
         native_practice_timer timer;native_run_wall_timer wall;
         native_rescue_assist rescue;

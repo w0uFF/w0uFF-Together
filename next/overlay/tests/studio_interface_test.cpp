@@ -30,6 +30,19 @@ int main(){
     assert(studio_stack_extension(400.f,590.f)==0.f);
     assert(studio_stack_extension(400.f,400.f)==0.f);
     assert(studio_stack_extension(440.f,400.f)==0.f);
+    for(float width:{180.f,220.f,320.f,420.f,730.f,1542.f,2560.f}){
+        const auto dialog=make_profile_dialog(width,400.f,1.f);
+        assert(dialog.width>0&&dialog.width<=width-24.f&&dialog.max_height<=376.f);
+        assert(dialog.width==std::min(420.f,width-24.f));
+        const float content=dialog.width-2.f*dialog.padding;
+        const auto buttons=make_profile_action_layout(content,92.f,140.f,12.f);
+        if(buttons.same_row)assert(std::abs(buttons.offset+buttons.cancel_width+buttons.primary_width+12.f-content)<.01f);
+        else assert(buttons.cancel_width==content&&buttons.primary_width==content);
+    }
+    assert(make_profile_dialog(1542,850,1).width==420);
+    assert(make_profile_dialog(1542,850,1.25f).width==525);
+    assert(make_profile_action_layout(380,92,140,12).same_row);
+    assert(!make_profile_action_layout(170,92,140,12).same_row);
     studio_navigation nav;
     assert(nav.page==studio_page::dashboard);
     for(auto page:{studio_page::training,studio_page::race,studio_page::ghosts,studio_page::speedrun,studio_page::hud,studio_page::profiles}){
@@ -96,6 +109,20 @@ int main(){
     const auto tiny_toggle=make_studio_toggle_row(40.f);
     assert(!tiny_toggle.inline_label&&tiny_toggle.button_width==40.f&&tiny_toggle.button_offset==0.f);
     assert(ghost_library_inline(0)&&ghost_library_inline(5)&&!ghost_library_inline(6)&&!ghost_library_inline(1000));
+    // Ghost controls occupy a smaller column; the bounded preview never
+    // creates a nested scroller and can open the dedicated library.
+    for(float width:{240.f,600.f,849.f,850.f,1000.f,1600.f}){
+        const auto layout=make_ghost_page_layout(width,600.f,18.f);
+        assert(layout.preview_rows>=1&&layout.preview_rows<=5);
+        if(width<850.f)assert(layout.columns==1&&layout.left_width==width&&layout.right_width==width);
+        else assert(layout.columns==2&&layout.left_width>=310.f&&layout.right_width>layout.left_width&&
+                    std::abs(layout.left_width+layout.right_width+14.f-width)<.01f);
+    }
+    assert(make_ghost_page_layout(1000.f,330.f,18.f).preview_rows==1);
+    assert(make_ghost_page_layout(1000.f,402.f,18.f).preview_rows==2);
+    assert(make_ghost_page_layout(1000.f,1000.f,18.f).preview_rows==5);
+    assert(make_ghost_page_layout(1000.f,450.f,28.f).preview_rows==2);
+
     assert(ghost_archive_row_visible(false,false,false,false,false));
     assert(!ghost_archive_row_visible(true,false,false,true,true));
     assert(ghost_archive_row_visible(true,true,true,true,false));

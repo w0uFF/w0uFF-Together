@@ -450,6 +450,10 @@ inline std::optional<ghost_run> read_ghost_archive(std::istream& in){
 // to avoid collisions with personal runs; they are selectable explicitly.
 inline constexpr std::size_t ghost_transfer_max_bytes=32ull*1024*1024;
 // An assisted recording is intentionally still an ordinary pose archive.
+inline bool partial_ghost_label(std::string_view label) noexcept {
+    const auto at=label.find("_Partial");
+    return at!=std::string_view::npos&&(at+8==label.size()||label[at+8]=='_');
+}
 inline bool assisted_ghost_label(std::string_view label) noexcept {
     while(label.starts_with("Imported_")||label.starts_with("WINGS_"))
         label.remove_prefix(label.starts_with("Imported_")?9:6);

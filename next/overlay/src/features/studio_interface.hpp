@@ -19,10 +19,37 @@ struct studio_navigation {
     void back(){page=page==studio_page::ghost_library?studio_page::ghosts:studio_page::dashboard;}
 };
 inline constexpr bool ghost_library_inline(std::size_t visible_count) noexcept {return visible_count<=5;}
+// Keep the controls together on the left, while granting the list a
+// wider work rectangle. Preview count depends on the stable viewport,
+// not the parent's scroll position or the preceding frame's card height.
+struct ghost_page_layout {int columns;float left_width,right_width;std::size_t preview_rows;};
+inline constexpr ghost_page_layout make_ghost_page_layout(float width,float viewport_height,float line_height) noexcept {
+    width=std::max(1.f,width);line_height=std::max(1.f,line_height);
+    constexpr float gap=14.f;
+    const auto rows=static_cast<std::size_t>(std::clamp((viewport_height-330.f)/(2.f*line_height),1.f,5.f));
+    if(width<850.f)return {1,width,width,rows};
+    const float left=std::clamp((width-gap)*.38f,310.f,480.f);
+    return {2,left,width-gap-left,rows};
+}
 inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorite,bool sdk_only,bool sdk_matches,bool selected) noexcept {
     return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
 }
 struct studio_grid {int columns=1;float card_width=1.f;};
+struct profile_dialog_layout {float width,max_height,padding;};
+inline constexpr profile_dialog_layout make_profile_dialog(float viewport_width,float viewport_height,float scale=1.f)noexcept{
+    scale=std::clamp(scale,.75f,1.6f);
+    const float safe=12.f*scale;
+    const float width=std::max(1.f,std::min(420.f*scale,viewport_width-2.f*safe));
+    const float max_height=std::max(1.f,viewport_height-2.f*safe);
+    return {width,max_height,std::min(18.f*scale,width*.08f)};
+}
+struct profile_action_layout {bool same_row;float cancel_width,primary_width,offset;};
+inline constexpr profile_action_layout make_profile_action_layout(float available,float cancel,float primary,float gap)noexcept{
+    available=std::max(1.f,available);gap=std::max(0.f,gap);
+    cancel=std::clamp(cancel,1.f,available);primary=std::clamp(primary,1.f,available);
+    const bool same=cancel+primary+gap<=available;
+    return {same,same?cancel:available,same?primary:available,same?available-cancel-primary-gap:0.f};
+}
 inline constexpr float studio_status_height(float a,float b) noexcept{return std::max(a,b);}
 inline constexpr bool studio_autosplit_available(bool timer,bool splits) noexcept{return timer&&splits;}
 // Only modest, same-frame differences are filled. Major content differences

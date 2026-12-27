@@ -504,13 +504,13 @@ internal static class SteamProfileLauncher
     static int RunChooser(string power,string script,string root,string dir,string status,ref string draft){
         var win64=Directory.GetParent(Directory.GetParent(dir).FullName).FullName;
         var args="-NoLogo -NoProfile -File "+Quote(script)+" -GameRoot "+Quote(root)+" -PrepareLaunch -UpdateStatus "+Quote(status)+" -UpdateChannel "+Quote(ReadChannel(win64));
-        if(Regex.IsMatch(draft??"",@"^[01] [012] 0 [01]$"))args+=" -DraftChoice "+Quote(draft);
+        if(Regex.IsMatch(draft??"",@"^[01] [012] 0 [01](?: [01])?$"))args+=" -DraftChoice "+Quote(draft);
         var si=new ProcessStartInfo(power,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=dir,RedirectStandardOutput=true};
         using(var p=Process.Start(si)){
             if(p==null)throw new IOException("Unable to start launcher.");
             var output=p.StandardOutput.ReadToEnd();p.WaitForExit();
             if(p.ExitCode==4){
-                var match=Regex.Match(output,@"(?m)^WOUFF_UPDATE_DRAFT ([01] [012] 0 [01])\s*$");
+                var match=Regex.Match(output,@"(?m)^WOUFF_UPDATE_DRAFT ([01] [012] 0 [01](?: [01])?)\s*$");
                 draft=match.Success?match.Groups[1].Value:"";
             }
             return p.ExitCode;

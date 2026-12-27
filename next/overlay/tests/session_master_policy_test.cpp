@@ -15,6 +15,27 @@ int main(){
     c.pending=true;assert(session_master_permission(c)==B::pending_action);c.pending=false;
     c.race_countdown=true;assert(session_master_permission(c)==B::race_countdown);c.race_countdown=false;
     assert(session_master_permission(c)==B::none);
+    // Global controls deliberately accept an active run while section controls
+    // retain their stricter domain-specific safety checks.
+    assert(session_master_transition_permission(true,false,false,false,false,false)==B::none);
+    assert(session_master_transition_permission(true,true,false,false,true,true)==B::none);
+    assert(session_master_transition_permission(true,false,false,false,true,false)==B::active_fly);
+    assert(session_master_transition_permission(true,false,false,false,false,true)==B::active_camera);
+    assert(session_master_transition_permission(true,false,true,false,false,false)==B::resetting);
+    assert(session_master_transition_permission(true,true,false,true,false,false)==B::pending_action);
+    assert(session_master_transition_permission(false,false,false,false,false,false)==B::unavailable);
+    session_master_run_gate gate;
+    gate.suspend(7,true);assert(gate.retain(7)&&gate.retain(-1));
+    gate.observe(-1,false);assert(gate.retain(7));
+    gate.resume(7,true,true);assert(!gate.retain(7)&&gate.allow_splits(7));
+    gate.suspend(7,true);gate.observe(8,false);assert(!gate.retain(8));
+    gate.resume(8,true,true);assert(!gate.allow_splits(8));
+    gate.observe(8,false);assert(!gate.allow_splits(8));
+    gate.observe(8,true);assert(gate.allow_splits(8));
+    gate.suspend(9,false);gate.resume(9,true,true);assert(!gate.allow_splits(9));
+    gate.observe(10,false);assert(gate.allow_splits(10));
+    gate.suspend(10,true);gate.skip_splits_attempt=10;gate.resume(10,true,true);
+    assert(!gate.allow_splits(10)); // uncertain samples cannot produce a clean PB
     const session_master_flags configured{0x15,true,false,true,true,true,false,true,false,true,true,7200,2,1};
     const session_master_flags saved=configured;
     const session_master_flags suspended{};
