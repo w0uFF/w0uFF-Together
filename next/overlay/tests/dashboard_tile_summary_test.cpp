@@ -50,5 +50,11 @@ int main(){
         assert((width-modal.width)*.5f>=0.f&&(height-modal.max_height)*.5f>=0.f);
         assert(modal.padding*2.f<modal.width);
     }
+    // Auto-save's measured label + 12px gap + fixed 66px button
+    // remains a bounded row even when the parent column is very wide.
+    for(float label:{120.f,170.f,220.f}){
+        const auto row=make_studio_toggle_row(label+78.f);
+        assert(row.inline_label&&row.label_width==label&&row.button_offset==label+12.f&&row.button_width==66.f);
+    }
     std::cout<<"DASHBOARD_TILE_SUMMARY_PASS\n";
 }
