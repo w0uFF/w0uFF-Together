@@ -305,6 +305,14 @@ inline std::optional<split_plan> read_split_plan(std::istream& in){
     normalize_corporate_split_names(p);
     return p;
 }
+// Presentation only: the large current timer uses whole seconds. Split,
+ // PB, delta and serialized times continue using millisecond precision.
+inline std::string split_main_timer_text(int64_t ms){
+    if(ms<0)return "-";
+    const auto h=ms/3600000,m=(ms/60000)%60,sec=(ms/1000)%60;
+    std::ostringstream out;out.imbue(std::locale::classic());out<<std::setfill('0')<<std::setw(2)<<h<<':'<<std::setw(2)<<m<<':'<<std::setw(2)<<sec;
+    return out.str();
+}
 inline std::string split_time_text(int64_t ms,bool xml=false){
     if(ms<0)return "-";
     const auto h=ms/3600000,m=(ms/60000)%60,sec=(ms/1000)%60,frac=ms%1000;
