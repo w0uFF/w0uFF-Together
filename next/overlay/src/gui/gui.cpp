@@ -6292,10 +6292,10 @@ static void snapshot_body()
         width=std::max(1.f,width);
         auto horizontal=wouff::studio_tile_horizontal(width);
         const bool has_switch=toggle&&toggle->present;
-        constexpr float switch_width=52.f,switch_height=26.f,switch_gap=8.f;
-        if(has_switch&&horizontal.badge_y<40.f){
-            if(horizontal.badge_available-switch_width-switch_gap>=60.f)horizontal.badge_available-=switch_width+switch_gap;
-            else{horizontal.badge_y=56.f;horizontal.badge_x=horizontal.padding;horizontal.badge_available=horizontal.content_width;}
+        constexpr float switch_height=26.f;
+        const auto header_layout=wouff::section_tile_header(width,horizontal.padding,horizontal.content_width,horizontal.badge_x,horizontal.badge_y,horizontal.badge_available);
+        if(has_switch){
+            horizontal.badge_x=header_layout.badge_x;horizontal.badge_y=header_layout.badge_y;horizontal.badge_available=header_layout.badge_available;
             horizontal.badge_padding=std::min(6.f,horizontal.badge_available*.20f);
             horizontal.badge_wrap=std::max(1.f,horizontal.badge_available-2.f*horizontal.badge_padding);
         }
@@ -6311,7 +6311,21 @@ static void snapshot_body()
         const auto description_size=measure(description,font_size,horizontal.content_width);
         const auto value_size=measure(value.c_str(),font_size,horizontal.content_width);
         const auto action_size=measure(action,font_size,horizontal.footer_wrap);
-        const auto vertical=wouff::studio_tile_vertical(horizontal,badge_size.y,title_size.y,description_size.y,value_size.y,action_size.y);
+        // Reserve the largest label/value used by each section so switching
+        // does not move the body, footer, or neighboring row at any given width.
+        float badge_height=badge_size.y,value_height=value_size.y;
+        const auto reserve_badge=[&](const char* text){badge_height=std::max(badge_height,measure(text,font_size,horizontal.badge_wrap).y);};
+        const auto reserve_value=[&](const char* text){value_height=std::max(value_height,measure(text,font_size,horizontal.content_width).y);};
+        using P=wouff::studio_page;
+        switch(page){
+            case P::training:reserve_badge("0/3 enabled");reserve_badge("1/3 enabled");reserve_badge("2/3 enabled");reserve_badge("3/3 enabled");reserve_badge("Paused");reserve_value("Fly speed: 100000 cm/s");break;
+            case P::race:reserve_badge("Restart required");reserve_badge("Host controls");reserve_badge("Host only");reserve_badge("Paused");reserve_value("Runtime paused; loaded PAK/menu changes remain until restart.");reserve_value("86400 sec race");break;
+            case P::ghosts:reserve_badge("Record & Play");reserve_badge("Record");reserve_badge("Play");reserve_badge("Paused");reserve_badge("Off");reserve_value("Current playback limit: 100");break;
+            case P::speedrun:reserve_badge("Enabled");reserve_badge("Paused");reserve_badge("Off");reserve_value("AutoSplit OFF");reserve_value("Timer OFF");reserve_value("Splits OFF");break;
+            case P::hud:for(int n=0;n<=6;++n){const auto label=std::to_string(n)+" configured";reserve_badge(label.c_str());}reserve_badge("Hidden");reserve_value("HUD hidden; timing and recording continue.");reserve_value("Adjust overlay placement");reserve_value("No overlays");break;
+            default:break;
+        }
+        const auto vertical=wouff::studio_tile_vertical(horizontal,badge_height,title_size.y,description_size.y,value_height,action_size.y);
         const bool dimmed=has_switch&&!toggle->on;
         const ImVec4 normal=dimmed?ImVec4(.075f,.080f,.102f,1.f):ImVec4(.098f,.110f,.155f,1.f);
         const ImVec4 hover=dimmed?ImVec4(.12f,.13f,.16f,1.f):ImVec4(.15f,.16f,.23f,1.f);
@@ -6333,13 +6347,13 @@ static void snapshot_body()
         if(has_switch){
             card_draw->AddRectFilled(p,q,ImGui::ColorConvertFloat4ToU32(normal),7.f);
             ImGui::Dummy({width,header}); // layout only, no hit target
-            ImGui::SetCursorScreenPos({q.x-horizontal.padding-switch_width,p.y+14.f});
+            ImGui::SetCursorScreenPos({p.x+header_layout.switch_x,p.y+header_layout.switch_y});
             const ImVec4 switch_color=toggle->on?ImVec4(.20f,.47f,.31f,1.f):ImVec4(.25f,.28f,.33f,1.f);
             ImGui::PushStyleColor(ImGuiCol_Button,switch_color);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,toggle->on?ImVec4(.27f,.57f,.38f,1.f):ImVec4(.34f,.38f,.44f,1.f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive,switch_color);
             ImGui::BeginDisabled(!toggle->available||toggle->pending);
-            toggle->clicked=ImGui::Button(toggle->pending?"...###section_toggle":toggle->on?"ON###section_toggle":"OFF###section_toggle",{switch_width,switch_height});
+            toggle->clicked=ImGui::Button(toggle->pending?"...###section_toggle":toggle->on?"ON###section_toggle":"OFF###section_toggle",{header_layout.switch_width,switch_height});
             ImGui::EndDisabled();
             if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",toggle->reason);
             ImGui::PopStyleColor(3);
