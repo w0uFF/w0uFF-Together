@@ -5788,11 +5788,14 @@ static void snapshot_body()
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",autosplit_available?"Automatically advance splits at configured gates.":autosplit?"Inactive until Timer and Splits are enabled. Saved preference: ON.":"Inactive until Timer and Splits are enabled. Saved preference: OFF.");
         ImGui::TextWrapped("AutoSplit requires Timer and Splits.");
         ImGui::Spacing();ImGui::SeparatorText("Current run");
-        const auto time=wouff::split_time_text(static_cast<int64_t>(clock.elapsed_ms));
+        const auto time=wouff::split_main_timer_text(static_cast<int64_t>(clock.elapsed_ms));
         ImGui::TextDisabled("Game Time (IGT)");
         live_pace=advanced?wouff::live_split_comparison(comparison,comparison_elapsed,running&&!clock.stale):wouff::split_live_comparison{};
         const auto main_tone=snapshot.run_assists.assisted()||comparison.compare_rta?wouff::split_timer_hud_tone::neutral:advanced?wouff::timer_hud_tone(view,live_pace,running,clock.stale):running&&!clock.stale?wouff::split_timer_hud_tone::ahead:wouff::split_timer_hud_tone::neutral;
-        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),32.f,ImGui::GetCursorScreenPos(),speedrun_timer_colour(main_tone),time.c_str());
+        const float main_width=std::max(1.f,ImGui::GetContentRegionAvail().x);
+        const float main_text_width=ImGui::GetFont()->CalcTextSizeA(32.f,std::numeric_limits<float>::max(),0.f,time.c_str()).x;
+        const float main_font=32.f*std::min(1.f,main_width/std::max(1.f,main_text_width));
+        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),main_font,ImGui::GetCursorScreenPos(),speedrun_timer_colour(main_tone),time.c_str());
         ImGui::Dummy({1.f,37.f});
         ImGui::TextDisabled("%s",g_speedrun_action.load()!=0?"Timer action queued":!enabled?"Disabled":basic.completed?"Finished":running?"Running":basic.phase==wouff::basic_timer_phase::stopped?"Stopped":snapshot.split_native_running?"Auto-start next run":"Ready");
         const std::string rta=basic.completed?(basic.final_rta_ms?wouff::split_time_text(static_cast<int64_t>(*basic.final_rta_ms)):"N/A"):
@@ -6239,7 +6242,7 @@ static void snapshot_body()
             }
         }else left_text(12,origin.y+7,width-12,white,"PRACTICE TIMER / IGT");
         divider(timer_y);
-        const auto current=wouff::split_time_text(elapsed);
+        const auto current=wouff::split_main_timer_text(elapsed);
         const float font=38.f;
         const auto text_size=ImGui::GetFont()->CalcTextSizeA(font,1000000.f,0.f,current.c_str());
         const float text_scale=std::min(1.f,(width-24.f)/std::max(1.f,text_size.x));
@@ -6259,7 +6262,7 @@ static void snapshot_body()
                 left_text(12,origin.y+y,left,muted,label);
                 right_text(width-12,origin.y+y,white,value,left);
             };
-            final_line(footer_y+4,"Game Time (IGT)",current);
+            final_line(footer_y+4,"Game Time (IGT)",wouff::split_time_text(elapsed));
             final_line(footer_y+28,"Real Time (RTA)",snapshot.basic_timer.final_rta_ms?
                 wouff::split_time_text(static_cast<int64_t>(*snapshot.basic_timer.final_rta_ms)):"N/A");
             footer_y+=result_height;
