@@ -94,6 +94,7 @@ constexpr auto M_PI = 3.14159265358979323846;
 
 namespace big
 {
+    ImFont* studio_summary_font() noexcept;
     static constexpr char wouff_build_id[]="DEV-36-98";
     static constexpr char wouff_display_build[]="0.9.2-beta.20";
     static wouff::hud_layout_settings g_hud_layout;
@@ -4315,14 +4316,24 @@ static void snapshot_body()
         }
         ImGui::PopStyleColor();ImGui::PopStyleVar();ImGui::PopID();
     }
+    // A configured switch uses green or neutral gray; decorative category
+    // accents remain independent. Snapshot each state once per ImGui frame,
+    // so the title, stripe and native toggle always agree.
+    static ImVec4 studio_feature_accent(bool enabled){
+        return enabled?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.68f,.70f,.75f,1.f);
+    }
     template<class A,class B>
-    static void studio_pair(const char* a,const char* b,ImVec4 accent,A first,B second){
+    static void studio_pair(const char* a,const char* b,ImVec4 accent_a,ImVec4 accent_b,A first,B second){
         constexpr float gap=14.f;
         const auto layout=wouff::make_studio_pair(ImGui::GetContentRegionAvail().x,gap);
-        studio_card(a,a,accent,layout.card_width,first);
+        studio_card(a,a,accent_a,layout.card_width,first);
         if(layout.columns==2)ImGui::SameLine(0,gap);
-        studio_card(b,b,accent,layout.card_width,second);
+        studio_card(b,b,accent_b,layout.card_width,second);
         ImGui::Spacing();
+    }
+    template<class A,class B>
+    static void studio_pair(const char* a,const char* b,ImVec4 accent,A first,B second){
+        studio_pair(a,b,accent,accent,first,second);
     }
     static void studio_heading(const char* title){
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),25.f,ImGui::GetCursorScreenPos(),IM_COL32(232,236,248,255),title);
@@ -4495,7 +4506,7 @@ static void snapshot_body()
         bool selection_changed=false;
         bool auto_record=g_ghost_auto_record_enabled.load();
         bool auto_play=g_ghost_auto_play_enabled.load();
-        studio_pair("Record Ghost","Play Ghost",ImVec4(.43f,.88f,.67f,1.f),[&]{
+        studio_pair("Record Ghost","Play Ghost",studio_feature_accent(auto_record),studio_feature_accent(auto_play),[&]{
             if(studio_toggle("Record each run",auto_record)){auto_record=!auto_record;g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;}
             ImGui::TextWrapped("Recordings save when you leave or restart.");
         },[&]{
@@ -5900,7 +5911,9 @@ static void snapshot_body()
         const auto line=[&](float x,float y,float a,float b){draw->AddLine(point(x,y),point(a,b),colour,2.4f);};
         switch(page){
             case P::training:
-                line(1,29,25,5);line(9,5,25,5);line(25,5,25,21);line(7,29,31,5);break;
+                draw->AddCircle(point(17,17),14.f,colour,32,2.4f);
+                draw->AddCircle(point(17,17),8.f,colour,24,2.4f);
+                draw->AddCircleFilled(point(17,17),2.8f,colour,16);break;
             case P::race:
                 line(3,2,3,33);draw->AddRect(point(3,3),point(32,23),colour,1.f,0,2.f);
                 for(int y=0;y<2;++y)for(int x=0;x<3;++x)if((x+y)%2==0)
@@ -6014,7 +6027,12 @@ static void snapshot_body()
         add(native_full_reset::behavior()!=0,"Full map reload");
         add(startup_intro_state().enabled.value_or(false),"Skip game intro");
         add(g_discord_choice.load()==1,"Discord Rich Presence");
+        auto* summary_font=studio_summary_font();
+        if(summary_font)ImGui::PushFont(summary_font);
+        ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(.68f,.70f,.75f,1.f));
         ImGui::TextWrapped("Enabled features: %s",enabled.empty()?"None":enabled.c_str());
+        ImGui::PopStyleColor();
+        if(summary_font)ImGui::PopFont();
         ImGui::Spacing();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{14.f,14.f});
         const float width=ImGui::GetContentRegionAvail().x;
@@ -6078,7 +6096,8 @@ static void snapshot_body()
     }
     static void draw_quick_race(const game_snapshot_t& snapshot,bool valid){
         const bool edit=valid&&snapshot.race_countdown_editable;
-        studio_pair("Race duration","Race HUD",ImVec4(.96f,.75f,.39f,1.f),[&]{
+        const bool height=g_race_height_enabled.load();
+        studio_pair("Race duration","Race HUD",ImVec4(.96f,.75f,.39f,1.f),studio_feature_accent(height),[&]{
             ImGui::TextWrapped("Current setting: %s",studio_race_duration().c_str());
             if(!edit)ImGui::BeginDisabled();
             const float w=std::min(170.f,std::max(1.f,(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)/2.f));
@@ -6095,7 +6114,6 @@ static void snapshot_body()
             if(!edit)ImGui::EndDisabled();
             ImGui::TextWrapped(!edit?"Select Race in Training Solo or host a private Race lobby to change duration.":"Changes apply before the race begins or in the next lobby.");
         },[&]{
-            bool height=g_race_height_enabled.load();
             if(studio_toggle("Height minimap",height))g_race_height_enabled.store(!height);
             ImGui::TextWrapped("Shows each player's height during Race.");
             ImGui::Spacing();
@@ -6106,11 +6124,10 @@ static void snapshot_body()
     }
     static void draw_quick_hud(){
         const auto grid=wouff::make_studio_grid(ImGui::GetContentRegionAvail().x,14.f);
-        const ImVec4 purple(.72f,.55f,1.f,1.f);
         int index=0;
         const auto tile=[&](const char* title,const char* desc,bool value,auto setter){
             if(index++%grid.columns)ImGui::SameLine(0,14.f);
-            studio_card(title,title,purple,grid.card_width,[&]{
+            studio_card(title,title,studio_feature_accent(value),grid.card_width,[&]{
                 if(studio_toggle(desc,value))setter(!value);
             });
         };
@@ -6345,9 +6362,10 @@ static void snapshot_body()
                         case P::speedrun:draw_speedrun_controls(s_snap,g_gui_toggle.get_vk_value(),g_renderer->m_window_handle);break;
                         case P::hud:draw_quick_hud();break;
                         case P::profiles:{
-                            studio_pair("Full map reload","Startup",ImVec4(.96f,.75f,.39f,1.f),[]{native_full_reset::draw_settings();},[]{draw_startup_intro_settings();});
-                            studio_pair("Profiles","Discord Rich Presence",ImVec4(.96f,.75f,.39f,1.f),[&]{draw_mod_profiles();},[&]{
-                                bool share=g_discord_choice.load()==1;
+                            const ImVec4 settings_accent(.96f,.75f,.39f,1.f);
+                            studio_pair("Full map reload","Startup",settings_accent,studio_feature_accent(startup_intro_state().enabled.value_or(false)),[]{native_full_reset::draw_settings();},[]{draw_startup_intro_settings();});
+                            bool share=g_discord_choice.load()==1;
+                            studio_pair("Profiles","Discord Rich Presence",settings_accent,studio_feature_accent(share),[&]{draw_mod_profiles();},[&]{
                                 if(studio_toggle("Enable Rich Presence",share)){
                                     share=!share;g_discord_choice.store(share?1:0);
                                     m_table.insert_or_assign("discord_presence_choice",share?1:0);save_pref();

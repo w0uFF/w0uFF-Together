@@ -324,6 +324,37 @@ IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARA
 
 namespace big
 {
+    // Secondary dashboard text uses the installed Windows italic face.
+    // No font files are copied into or redistributed with the mod.
+    static ImFont* g_studio_summary_font=nullptr;
+    ImFont* studio_summary_font() noexcept { return g_studio_summary_font; }
+
+    static ImFont* load_studio_summary_font(ImFontAtlas* atlas){
+        try{
+            wchar_t windows_dir[4096]{};
+            const auto count=::GetWindowsDirectoryW(windows_dir,4096);
+            if(!count||count>=4096)return nullptr;
+            const auto path=std::filesystem::path(windows_dir)/L"Fonts"/L"segoeuii.ttf";
+            std::ifstream file(path,std::ios::binary|std::ios::ate);
+            if(!file)return nullptr;
+            const auto length=file.tellg();
+            if(length<1024||length>8*1024*1024)return nullptr;
+            const auto size=static_cast<int>(length);
+            std::unique_ptr<void,decltype(&ImGui::MemFree)> data(ImGui::MemAlloc(size),&ImGui::MemFree);
+            if(!data)return nullptr;
+            file.seekg(0);
+            if(!file.read(static_cast<char*>(data.get()),size))return nullptr;
+            const auto* signature=static_cast<const unsigned char*>(data.get());
+            if(!(signature[0]==0&&signature[1]==1&&signature[2]==0&&signature[3]==0))return nullptr;
+            ImFontConfig config{};
+            config.FontDataOwnedByAtlas=true;
+            std::strcpy(config.Name,"StudioSummaryItalic17px");
+            auto* font=atlas->AddFontFromMemoryTTF(data.get(),size,17.f,&config,atlas->GetGlyphRangesDefault());
+            if(font)data.release(); // ImGui owns the font bytes for later atlas builds.
+            return font;
+        }catch(...){return nullptr;}
+    }
+
     // The game can receive both Win32 mouse messages and raw mouse packets.
     // Track their edges separately (the same physical click can generate both).
     static bool capture_native_mouse(bool open, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -849,6 +880,11 @@ namespace big
 			io.Fonts->AddFontFromMemoryTTF(font_data.get(), font_data_size, 18.f, &fnt_cfg, ImGui::GetIO().Fonts->GetGlyphRangesCyrillic());
 			io.Fonts->Build();
 		}
+
+        // Add this face once during atlas initialization, never in the render loop.
+        g_studio_summary_font=load_studio_summary_font(io.Fonts);
+        if(g_studio_summary_font)io.Fonts->Build();
+        else g_studio_summary_font=font_small; // Compact regular face if the OS italic is unavailable.
 
 		{
 			ImFontConfig font_icons_cfg{};
