@@ -1,0 +1,135 @@
+name: Publish player wiki
+
+on:
+  push:
+    branches:
+      - docs/player-wiki
+    paths:
+      - '.github/workflows/publish-player-wiki.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-player-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out approved player guide
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: f694d87df3a2138048217d7b4bb829020cfb3a71
+          persist-credentials: false
+
+      - name: Publish only approved pages to the native wiki
+        env:
+          GH_WIKI_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY,,}" = "w0uff/w0uff-together"
+          unset GIT_TRACE GIT_TRACE_PACKET GIT_TRACE_CURL GIT_CURL_VERBOSE
+          python3 - <<'PY'
+          import base64
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import tempfile
+
+          url = "https://github.com/w0uFF/w0uFF-Together.wiki.git"
+          source = pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "docs" / "wiki"
+          names = ["Home", "Installation-and-Updates", "Training-and-Flight",
+                   "Race-and-B-Hop", "Ghosts", "Speedrun-and-LiveSplit",
+                   "HUD-Profiles-and-Discord", "Troubleshooting", "_Sidebar", "_Footer"]
+          placeholder = "<!-- WOUFF-WIKI-INITIAL-PAGE -->"
+          default_home = "Welcome to the w0uFF-Together wiki!"
+          token = os.environ.pop("GH_WIKI_TOKEN")
+          encoded = base64.b64encode(("x-access-token:" + token).encode()).decode()
+          print("::add-mask::" + encoded, flush=True)
+          auth = os.environ.copy()
+          auth.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
+                       "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                       "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + encoded})
+          anonymous = os.environ.copy()
+          anonymous.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "0"})
+          del token, encoded
+
+          def git(*args, cwd=None, env=auth, capture=False):
+              # Never print environment variables, credentials or command traces.
+              kwargs = dict(cwd=cwd, env=env, check=True, text=True)
+              if capture:
+                  kwargs["stdout"] = subprocess.PIPE
+              result = subprocess.run(["git", *args], **kwargs)
+              return result.stdout.strip() if capture else None
+
+          def canonical(body):
+              return body.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n") + "\n"
+
+          expr = re.compile(r"\]\((" + "|".join(re.escape(n) for n in names) + r")\.md(?=[#)])")
+          approved = {name + ".md": canonical(expr.sub(r"](\1", (source / (name + ".md")).read_text(encoding="utf-8")))
+                      for name in names}
+          for text in approved.values():
+              if expr.search(text):
+                  raise RuntimeError("Unconverted internal wiki link")
+
+          with tempfile.TemporaryDirectory(prefix="wouff-wiki-") as work:
+              target = pathlib.Path(work) / "wiki"
+              git("clone", "--no-tags", url, str(target))
+              if git("remote", "get-url", "origin", cwd=target, capture=True) != url:
+                  raise RuntimeError("Unexpected wiki remote")
+              branch = git("symbolic-ref", "--short", "HEAD", cwd=target, capture=True)
+              base = git("rev-parse", "HEAD", cwd=target, capture=True)
+              if git("status", "--porcelain", cwd=target, capture=True):
+                  raise RuntimeError("Unexpected initial wiki changes")
+              files = list(target.iterdir())
+              plan = {}
+              for filename, body in approved.items():
+                  dest = target / filename
+                  if any(p.stem.casefold() == dest.stem.casefold() and p.name != filename for p in files):
+                      raise RuntimeError("Existing filename conflict: " + filename)
+                  if os.path.lexists(dest):
+                      if dest.is_symlink() or not dest.is_file():
+                          raise RuntimeError("Unexpected Wiki destination: " + filename)
+                      old = canonical(dest.read_text(encoding="utf-8"))
+                      if old == body:
+                          continue
+                      if filename != "Home.md" or old not in {canonical(default_home), canonical(placeholder), "\n"}:
+                          raise RuntimeError("Existing Wiki page differs: " + filename)
+                  plan[filename] = body
+
+              if plan:
+                  for filename, body in plan.items():
+                      (target / filename).write_text(body, encoding="utf-8", newline="\n")
+                  git("add", "--", *plan, cwd=target)
+                  staged = git("diff", "--cached", "--name-only", cwd=target, capture=True).splitlines()
+                  if set(staged) != set(plan):
+                      raise RuntimeError("Unexpected staged files")
+                  git("diff", "--cached", "--check", cwd=target)
+                  git("-c", "user.name=github-actions[bot]", "-c",
+                      "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                      "commit", "-m", "Publish w0uFF Together player wiki (Public beta.17)", cwd=target)
+                  if git("rev-parse", "HEAD~1", cwd=target, capture=True) != base:
+                      raise RuntimeError("Unexpected Wiki parent")
+                  published = git("rev-parse", "HEAD", cwd=target, capture=True)
+                  git("push", "origin", "HEAD:refs/heads/" + branch, cwd=target)
+              else:
+                  published = base
+                  print("Wiki pages already match approved source.")
+
+              # Independent public checkout confirms exact contents; no token used.
+              check = pathlib.Path(work) / "verify"
+              git("clone", "--no-tags", "--branch", branch, url, str(check), env=anonymous)
+              observed = git("rev-parse", "HEAD", cwd=check, env=anonymous, capture=True)
+              if observed != published:
+                  raise RuntimeError("Public Wiki ref changed during verification")
+              for filename, body in approved.items():
+                  if canonical((check / filename).read_text(encoding="utf-8")) != body:
+                      raise RuntimeError("Public Wiki content mismatch: " + filename)
+              print("Verified public Wiki commit:", observed)
+              print("https://github.com/w0uFF/w0uFF-Together/wiki")
+          PY

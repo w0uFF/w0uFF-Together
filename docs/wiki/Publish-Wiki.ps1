@@ -7,6 +7,7 @@ $Wiki = 'https://github.com/w0uFF/w0uFF-Together.wiki.git'
 $SourceBranch = 'docs/player-wiki'
 $SourceCommit = 'f694d87df3a2138048217d7b4bb829020cfb3a71'
 $Placeholder = '<!-- WOUFF-WIKI-INITIAL-PAGE -->'
+$DefaultHome = 'Welcome to the w0uFF-Together wiki!'
 $Pages = @('Home','Installation-and-Updates','Training-and-Flight','Race-and-B-Hop','Ghosts','Speedrun-and-LiveSplit','HUD-Profiles-and-Discord','Troubleshooting','_Sidebar','_Footer')
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 $Temp = Join-Path ([System.IO.Path]::GetTempPath()) ('wouff-wiki-' + [Guid]::NewGuid().ToString('N'))
@@ -66,7 +67,7 @@ try {
             }
             $Current = Normalize ([IO.File]::ReadAllText($Dest))
             if ($Current -ceq $Body) { Write-Host "Unchanged: $File"; continue }
-            if ($Page -ceq 'Home' -and ($Current.Trim() -ceq $Placeholder -or $Current.Trim() -ceq '')) {
+            if ($Page -ceq 'Home' -and ($Current.TrimEnd("`n") -ceq $Placeholder -or $Current.TrimEnd("`n") -ceq $DefaultHome -or $Current.Trim() -ceq '')) {
                 $ReplaceHome = $true
             } else {
                 throw "Existing Wiki page differs: $File. Review manually; nothing was published."
@@ -81,7 +82,7 @@ try {
         Write-Host "New or replaced pages ($($Plan.Count)):"
         $Plan | ForEach-Object { Write-Host "  $($_.File)" }
         if ($ReplaceHome) {
-            Write-Host 'The existing Home page is empty or contains the approved placeholder only.'
+            Write-Host 'The existing Home page contains only the default welcome text or an approved placeholder.'
             $Expected = 'REPLACE HOME AND PUBLISH'
         } else {
             $Expected = 'PUBLISH'
