@@ -19,7 +19,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
   <a href="#installation"><img src="docs/installation-guide.svg" alt="Open the installation guide" width="250"></a>
 </p>
 
-[**Manual downloads**](#downloads) · [**Features**](#features) · [**Quick start**](#quick-start) · [**Support**](#support)
+[**Player Guide**](https://github.com/w0uFF/w0uFF-Together/wiki) · [**Manual downloads**](#downloads) · [**Features**](#features) · [**Quick start**](#quick-start) · [**Support**](#support)
 
 </div>
 
@@ -191,6 +191,8 @@ The distinction is verified from the two published PAKs' Blueprint logic. Neithe
 With the full installer, select your preferred B-Hop profile before launching the game. With standalone PAKs, keep exactly one B-Hop variant installed and restart the game when switching. Race Unlock is independent and can be used alongside either profile. Use modified gameplay in private practice and follow the relevant speedrun category rules.
 
 ## Quick start
+
+See the [Player Guide](https://github.com/w0uFF/w0uFF-Together/wiki) for controls, settings and troubleshooting.
 
 | I want to… | Where to go |
 | :--- | :--- |
