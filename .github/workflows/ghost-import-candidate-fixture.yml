@@ -1,0 +1,60 @@
+name: Ghost import Windows fixture
+on:
+  push:
+    branches: ['dev/ghost-import-async-ci']
+    paths: ['.github/workflows/ghost-import-candidate-fixture.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Compile real Windows import worker and test file ownership
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $test=@'
+          #include "gui/ghost_import_windows.hpp"
+          #include "features/ghost_import_job.hpp"
+          #include <cassert>
+          #include <iostream>
+          using namespace wouff;
+          int main(){
+              const auto folder=std::filesystem::temp_directory_path()/("wouff-import-test-"+std::to_string(GetCurrentProcessId()));
+              assert(std::filesystem::create_directory(folder));
+              const auto path=folder/"test.wghost";
+              ghost_run run{"Classic","SDK_27499314","Owner",false,{{0,0,0,3000,0},{50,10,0,3100,20}}};
+              std::ostringstream out;assert(write_ghost_archive(out,run));
+              const auto data=out.str();
+              ghost_import_context context;
+              assert(create_new_ghost_file(path,data,context));
+              auto bytes=read_ghost_transfer_bytes(path,context);
+              assert(bytes&&*bytes==data);
+              assert(parse_ghost_transfer(*bytes,"SDK_27499314"));
+              assert(!create_new_ghost_file(path,"replacement",context));
+              assert(read_ghost_transfer_bytes(path,context)==bytes);
+              assert(!read_ghost_transfer_bytes(folder/"does-not-exist.wghost",context));
+              assert(!read_ghost_transfer_bytes(folder,context));
+              context.cancel();
+              assert(!read_ghost_transfer_bytes(path,context));
+              assert(!create_new_ghost_file(folder/"cancelled.wghost",data,context));
+              assert(!std::filesystem::exists(folder/"cancelled.wghost"));
+              auto cancelled=run_ghost_import(nullptr,folder,"Default","test",context);
+              assert(cancelled.destination.empty()&&cancelled.status=="Ghost import cancelled.");
+              std::filesystem::remove_all(folder);
+              std::cout<<"GHOST_IMPORT_WINDOWS_FILE_FIXTURE_PASS\n";
+          }
+          '@
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP/ghost-import-test.cpp",$test)
+          cl.exe /nologo /std:c++20 /EHsc /utf-8 /I next/overlay/src "$env:RUNNER_TEMP/ghost-import-test.cpp" /Fe:ghost-import-test.exe /link comdlg32.lib ole32.lib user32.lib
+          if($LASTEXITCODE){throw 'Windows worker compilation failed'}
+          & ./ghost-import-test.exe
+          if($LASTEXITCODE){throw 'Windows import file test failed'}
+          cl.exe /nologo /std:c++20 /EHsc /I next/overlay/src next/overlay/tests/ghost_import_job_test.cpp /Fe:ghost-import-job-test.exe
+          if($LASTEXITCODE){throw 'Windows job compilation failed'}
+          & ./ghost-import-job-test.exe
+          if($LASTEXITCODE){throw 'Windows import lifecycle test failed'}
