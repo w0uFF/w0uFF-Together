@@ -1,0 +1,117 @@
+#include "features/speedrun_leaderboard_client.hpp"
+#ifdef _WIN32
+#include "gui/speedrun_leaderboard_winhttp.hpp"
+#endif
+#include <cassert>
+#include <iostream>
+using namespace wouff::speedrun_leaderboard;
+using nlohmann::json;
+using namespace std::chrono_literals;
+json fixture(filter f,bool empty=false){
+    const auto& c=categories[static_cast<unsigned>(f.mode)];
+    json vals=variables(f);
+    json d={{"game",game_id},{"category",c.id},{"level",nullptr},{"timing","ingame"},{"values",vals},
+        {"weblink","https://www.speedrun.com/Chained_Together?h=fixture"},{"runs",json::array()},{"players",{{"data",json::array()}}}};
+    if(!empty){
+        json players=json::array();
+        for(unsigned i=0;i<f.players;++i){
+            const auto id=std::string("user000")+std::to_string(i);
+            players.push_back({{"rel","user"},{"id",id}});
+            d["players"]["data"].push_back({{"rel","user"},{"id",id},{"names",{{"international","Fixture Player "+std::to_string(i+1)}}}});
+        }
+        auto run_vals=vals;run_vals["5lyvvkjl"]="1dkdo9gl";
+        json run={{"id","run00001"},{"game",game_id},{"category",c.id},{"level",nullptr},{"values",run_vals},
+            {"status",{{"status","verified"}}},{"times",{{"ingame","PT42M1.25S"},{"ingame_t",2521.25}}},
+            {"players",players},{"date","2026-01-01"}};
+        d["runs"].push_back({{"place",1},{"run",run}});
+    }
+    return {{"data",d}};
+}
+template<class Pred> cached_view wait_view(cache_client& c,filter f,Pred pred){
+    const auto deadline=std::chrono::steady_clock::now()+3s;
+    do{
+        auto v=c.view(f);if(pred(v))return v;
+        std::this_thread::sleep_for(2ms);
+    }while(std::chrono::steady_clock::now()<deadline);
+    assert(false&&"cache state did not arrive");return {};
+}
+int main(int argc,char** argv){
+#ifdef _WIN32
+    if(argc==2&&std::string_view(argv[1])=="--live"){
+        std::atomic_bool stop{false};
+        const auto f=dashboard_filters[0];
+        auto response=fetch_winhttp(request_path(f),stop);
+        if(response.error!=failure::none){std::cerr<<"LIVE_TRANSPORT_UNAVAILABLE "<<static_cast<int>(response.error)<<"\n";return 2;}
+        const auto b=parse_board(f,response.body);
+        if(!b){std::cerr<<"LIVE_PARSE_REJECTED\n";return 3;}
+        std::cout<<"LIVE_TRANSPORT_PASS "<<b->records.size()<<" verified ranks\n";return 0;
+    }
+    std::atomic_bool cancel{true};
+    assert(fetch_winhttp(request_path(dashboard_filters[0]),cancel).error==failure::cancelled);
+    cancel.store(false);
+    assert(fetch_winhttp("https://example.com/",cancel).error==failure::malformed);
+#else
+    (void)argc;(void)argv;
+#endif
+    const auto f=dashboard_filters[1];
+    const auto path=request_path(f);
+    assert(path.starts_with("/api/v1/leaderboards/46wrw771/category/q2563nyk?"));
+    for(auto fragment:{"top=1","embed=players","timing=ingame","var-68k3mr4n=qj7kz5oq","var-9l7yyj9l=lr3764wl","var-r8rrrvw8=q657gknl","var-38d99rxl=qzn4y8kq","var-jlzpp4xn=qke8609q"})assert(path.find(fragment)!=std::string::npos);
+    filter invalid=f;invalid.players=0;assert(request_path(invalid).empty());
+    auto good=fixture(f);auto parsed=parse_board(f,good.dump());assert(parsed&&parsed->records.size()==1);
+    assert(parsed->records[0].names.size()==2&&parsed->records[0].names[1]=="Fixture Player 2"&&parsed->records[0].igt_ms==2521250);
+    assert(run_link("run00001")=="https://www.speedrun.com/Chained_Together/runs/run00001");
+    assert(run_link("../bad").empty());
+    auto empty=fixture(f,true);parsed=parse_board(f,empty.dump());assert(parsed&&parsed->records.empty());
+    auto reject=[&](json j){assert(!parse_board(f,j.dump()));};
+    auto bad=good;bad["data"]["values"]["68k3mr4n"]="q6564jol";reject(bad);
+    bad=good;bad["data"]["values"]["unexpected"]="invalid";reject(bad);
+    bad=good;bad["data"]["game"]="other";reject(bad);
+    bad=good;bad["data"]["timing"]="realtime";reject(bad);
+    bad=good;bad["data"]["runs"][0]["run"]["status"]["status"]="new";reject(bad);
+    bad=good;bad["data"]["runs"][0]["run"]["values"]["9l7yyj9l"]="qzn4yekq";reject(bad);
+    bad=good;bad["data"]["runs"][0]["run"]["players"].erase(1);reject(bad);
+    bad=good;bad["data"]["players"]["data"].erase(1);reject(bad);
+    bad=good;bad["data"]["players"]["data"][0]["names"]["international"]="bad\nname";reject(bad);
+    bad=good;bad["data"]["runs"][0]["run"]["times"]["ingame_t"]=-1;reject(bad);
+    bad=good;bad["data"]["weblink"]="https://example.com/Chained_Together";reject(bad);
+    bad=good;bad["data"]["runs"][0]["place"]=2;reject(bad);
+    assert(!parse_board(f,"{invalid json"));
+    assert(!parse_board(f,std::string(response_limit+1,' ')));
+    assert(!parse_board(f,std::string(40,'[')+std::string(40,']')));
+    filter other=f;other.mode=category::wings_unrestricted;
+    assert(request_path(other).find("category/7kjwg5nd")!=std::string::npos);
+    assert(variables(other).size()==4);
+    assert(parse_board(other,fixture(other).dump()));
+    std::cout<<"PARSE_FIXTURE_PASS\n";
+    std::atomic<unsigned> calls{0};std::atomic<int> stage{0};
+    const auto caller=std::this_thread::get_id();
+    cache_timing timing;timing.refresh=1s;timing.manual_cooldown=30ms;timing.spacing=5ms;timing.rate_pause=100ms;timing.wake=2ms;
+    cache_client cache([&](const std::string& p,const std::atomic_bool& stop){
+        assert(std::this_thread::get_id()!=caller&&p==path);
+        ++calls;std::this_thread::sleep_for(12ms);
+        if(stop.load())return response{failure::cancelled,{}};
+        if(stage.load()==1)return response{failure::rate_limited,{}};
+        if(stage.load()==2)return response{failure::none,empty.dump()};
+        return response{failure::none,good.dump()};
+    },timing);
+    auto first=cache.view(f);assert(!first.data&&first.refreshing);
+    for(int i=0;i<20;++i)cache.view(f);
+    auto fresh=wait_view(cache,f,[](const cached_view& v){return v.state==view_state::fresh;});
+    assert(calls==1&&fresh.data&&fresh.last_success_unix>0&&!fresh.manual_allowed);
+    stage.store(1);
+    std::this_thread::sleep_for(35ms);
+    cache.view(f,true);
+    auto stale=wait_view(cache,f,[](const cached_view& v){return v.last_error==failure::rate_limited;});
+    assert(stale.state==view_state::stale&&stale.data&&stale.data->records.size()==1&&calls==2);
+    stage.store(2);
+    std::this_thread::sleep_for(50ms);cache.view(f,true);assert(calls==2);
+    auto recovered=wait_view(cache,f,[](const cached_view& v){return v.state==view_state::fresh&&v.data&&v.data->records.empty();});
+    assert(calls==3&&recovered.last_error==failure::none);
+    cache.shutdown();
+    cache_client offline([](const std::string&,const std::atomic_bool&){return response{failure::offline,{}};},timing);
+    auto absent=wait_view(offline,f,[](const cached_view& v){return v.state==view_state::unavailable;});
+    assert(!absent.data&&absent.last_error==failure::offline);
+    offline.shutdown();
+    std::cout<<"CACHE_FIXTURE_PASS\n";
+}
