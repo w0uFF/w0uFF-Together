@@ -19,7 +19,7 @@ Record, share and compete against up to 100 configurable 3D ghosts (16 by defaul
   <a href="#installation"><img src="docs/installation-guide.svg" alt="Open the installation guide" width="250"></a>
 </p>
 
-[**Player Guide**](https://github.com/w0uFF/w0uFF-Together/wiki) · [**Manual downloads**](#downloads) · [**Features**](#features) · [**Quick start**](#quick-start) · [**Support**](#support)
+[**Player Guide**](https://github.com/w0uFF/w0uFF-Together/wiki) · [**Troubleshooting**](https://github.com/w0uFF/w0uFF-Together/wiki/Troubleshooting) · [**Manual downloads**](#downloads) · [**Features**](#features) · [**Quick start**](#quick-start) · [**Support**](#support)
 
 </div>
 
