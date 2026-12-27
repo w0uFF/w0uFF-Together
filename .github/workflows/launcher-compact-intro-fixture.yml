@@ -20,7 +20,7 @@ jobs:
         shell: powershell
         run: |
           $gui=Get-Content -Raw 'next/overlay/src/gui/gui.cpp'
-          $raceStart=$gui.IndexOf('static void draw_quick_race(');$hudStart=$gui.IndexOf('static void draw_quick_hud(',$raceStart)
+          $raceStart=$gui.IndexOf('static void draw_quick_race(');$hudStart=$gui.IndexOf('static void draw_enabled_hud_placement(',$raceStart)
           $race=$gui.Substring($raceStart,$hudStart-$raceStart)
           if($race.Contains('race_hud_placement') -or $race.Contains('g_race_height_enabled') -or $race.Contains('studio_pair(')){throw 'Race still contains HUD controls or redundant paired panel'}
           if(-not $race.Contains('draw_race_custom_minutes()') -or -not $race.Contains('studio_race_presets') -or -not $race.Contains('Race rules: private host')){throw 'Race duration or rules lost'}
@@ -30,6 +30,8 @@ jobs:
         shell: powershell
         run: |
           $gui=Get-Content -Raw 'next/overlay/src/gui/gui.cpp'
+          if(-not $gui.Contains('begin_profile_modal("Session mod details##dashboard",true)') -or -not $gui.Contains('keep_centered?ImGuiCond_Always:ImGuiCond_Appearing')){throw 'Details is not responsive centered modal'}
+          if($gui.Contains('studio_center_group(action_width);') -or $gui.Contains('studio_center_group(browser_width);')){throw 'Training actions still centered'}
           if(-not $gui.Contains('{"Profile: "+g_mod_profile_applied,false,true}') -or -not $gui.Contains('summary[n].profile_accent?IM_COL32(184,140,255,255)')){throw 'Profile accent not explicit'}
           cl /EHsc /std:c++20 /W4 /WX /I next\overlay\src next\overlay\tests\dashboard_tile_summary_test.cpp /Fe:tile_summary_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
