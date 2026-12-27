@@ -1,0 +1,29 @@
+name: Fixed master dashboard layout fixture
+on:
+  push:
+    branches:
+      - dev/stable-master-dashboard-layout
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile exact dashboard geometry regression
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force layout-fixture | Out-Null
+          @'
+          cmake_minimum_required(VERSION 3.24)
+          project(dashboard_fixture LANGUAGES CXX)
+          enable_testing()
+          add_executable(dashboard_fixed_layout_test ../next/overlay/tests/dashboard_fixed_layout_test.cpp)
+          target_include_directories(dashboard_fixed_layout_test PRIVATE ../next/overlay/src)
+          target_compile_features(dashboard_fixed_layout_test PRIVATE cxx_std_20)
+          add_test(NAME dashboard_fixed_layout_test COMMAND dashboard_fixed_layout_test)
+          '@ | Set-Content -LiteralPath layout-fixture/CMakeLists.txt -Encoding Ascii
+          cmake -S layout-fixture -B layout-test
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build layout-test --config Debug
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          ctest --test-dir layout-test -C Debug --no-tests=error --output-on-failure -V
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture failed' }
