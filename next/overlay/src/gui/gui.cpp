@@ -4548,25 +4548,33 @@ static void snapshot_body()
     }
     static void draw_fly_speed_controls(){
         float speed=g_fly_speed.load(std::memory_order_relaxed);
-        ImGui::Text("Fly speed: %.0f cm/s",speed);
-        ImGui::SetNextItemWidth(std::min(370.f,ImGui::GetContentRegionAvail().x));
+        ImGui::SeparatorText("Speed (cm/s)");
+        const float available=ImGui::GetContentRegionAvail().x;
+        const auto row=wouff::make_studio_speed_row(available,ImGui::GetStyle().ItemSpacing.x);
+        ImGui::SetNextItemWidth(row.slider_width);
         if(ImGui::SliderFloat("##fly_speed_slider",&speed,kFlyMinSpeed,kFlyMaxSpeed,"%.0f",
                 ImGuiSliderFlags_Logarithmic|ImGuiSliderFlags_AlwaysClamp))
             g_fly_speed.store(speed,std::memory_order_relaxed);
-        const float input_region=ImGui::GetContentRegionAvail().x;
-        const float label_width=ImGui::CalcTextSize("Custom speed").x+ImGui::GetStyle().ItemInnerSpacing.x;
-        const bool inline_speed=input_region>=110.f+label_width;
-        if(!inline_speed)ImGui::TextUnformatted("Custom speed");
-        ImGui::SetNextItemWidth(std::max(1.f,std::min(185.f,input_region-(inline_speed?label_width:0.f))));
-        if(ImGui::InputFloat(inline_speed?"Custom speed###custom_fly_speed":"###custom_fly_speed",&speed,100.f,1000.f,"%.0f")&&std::isfinite(speed))
+        if(row.inline_value)ImGui::SameLine();
+        else ImGui::TextUnformatted("Custom speed");
+        ImGui::SetNextItemWidth(row.value_width);
+        if(ImGui::InputFloat("##custom_fly_speed",&speed,100.f,1000.f,"%.0f")&&std::isfinite(speed))
             g_fly_speed.store(std::clamp(speed,kFlyMinSpeed,kFlyMaxSpeed),std::memory_order_relaxed);
-        const float w=std::min(104.f,std::max(1.f,(ImGui::GetContentRegionAvail().x-2*ImGui::GetStyle().ItemSpacing.x)/3));
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Enter a custom speed in cm/s.");
+        const float preset_region=ImGui::GetContentRegionAvail().x;
+        const float spacing=ImGui::GetStyle().ItemSpacing.x;
+        const float min_preset=ImGui::CalcTextSize("Normal").x+2.f*ImGui::GetStyle().FramePadding.x+2.f;
+        const bool inline_presets=preset_region>=3.f*min_preset+2.f*spacing;
+        const float w=inline_presets?std::min(104.f,(preset_region-2.f*spacing)/3.f):std::min(104.f,preset_region);
         if(ImGui::Button("Slow",{w,30}))g_fly_speed.store(300.f);
-        ImGui::SameLine();if(ImGui::Button("Normal",{w,30}))g_fly_speed.store(600.f);
-        ImGui::SameLine();if(ImGui::Button("Fast",{w,30}))g_fly_speed.store(1800.f);
+        if(inline_presets)ImGui::SameLine();
+        if(ImGui::Button("Normal",{w,30}))g_fly_speed.store(600.f);
+        if(inline_presets)ImGui::SameLine();
+        if(ImGui::Button("Fast",{w,30}))g_fly_speed.store(1800.f);
+        ImGui::Spacing();
         const bool scroll=g_fly_scroll_adjust.load(std::memory_order_relaxed);
         if(studio_toggle("Mouse wheel adjusts speed",scroll))g_fly_scroll_adjust.store(!scroll,std::memory_order_relaxed);
-        ImGui::TextWrapped("When ON: scroll up to fly faster, down to slow down (menu closed).");
+        ImGui::TextWrapped("Scroll up to fly faster, down to slow down (menu closed).");
     }
     static void draw_ghost_controls(const game_snapshot_t& snapshot,wouff::studio_navigation& navigation,bool library_only=false){
         if(!g_ghost_loaded)scan_ghost_candidates(g_ghost_archive_status.empty());
@@ -6237,16 +6245,70 @@ static void snapshot_body()
     static void draw_quick_training(const game_snapshot_t& snapshot,bool valid,bool& browser_open){
         const bool tp=wouff::feature_registry::enabled(wouff::feature_id::teleport);
         const bool fly=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
-        studio_pair("Checkpoints","Flight",studio_feature_accent(tp),studio_feature_accent(fly),[&]{
-            ImGui::TextWrapped("Save positions and practice difficult sections.");
-            if(ImGui::Button("Open Checkpoint Browser",{-1,38.f})){browser_open=true;g_checkpoint_scan_requested.fetch_add(1);}
-            if(studio_toggle("Checkpoint shortcuts",tp))wouff::feature_registry::set(wouff::feature_id::teleport,!tp);
-            ImGui::TextWrapped(!valid||!snapshot.pawn_valid?"Enter a game to use checkpoints.":"Teleport requires private host authority.");
-        },[&]{
-            draw_fly_activation_controls(valid&&snapshot.pawn_valid);
+        const bool freecam=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
+        studio_stacked_pair([&]{
+            studio_card("Checkpoints","Checkpoints",studio_feature_accent(tp),ImGui::GetContentRegionAvail().x,[&]{
+                ImGui::TextWrapped("Save positions and practice difficult sections.");
+                if(ImGui::Button("Open Checkpoint Browser",{-1,38.f})){browser_open=true;g_checkpoint_scan_requested.fetch_add(1);}
+                ImGui::Spacing();
+                if(studio_toggle("Checkpoint shortcuts",tp))wouff::feature_registry::set(wouff::feature_id::teleport,!tp);
+                ImGui::SeparatorText("Shortcuts");
+                ImGui::Hotkey("Save current position",g_wouff_save_current_position);
+                ImGui::Hotkey("Recall last position",g_wouff_tp_to_latest_saved_position);
+                const int state=g_tp_runtime_status.load();
+                const char* status[]={"No teleport requested","Position reached","Blocked: private host required or shortcuts disabled","Character not ready","Teleport did not reach target"};
+                if(!valid||!snapshot.pawn_valid)ImGui::TextWrapped("Enter a game to use checkpoints.");
+                else if(!tp)ImGui::TextWrapped("Enable shortcuts to save or recall positions.");
+                else if(state>0&&state<=4)ImGui::TextWrapped("Last teleport: %s",status[state]);
+                ImGui::TextWrapped("Teleports affect your character only. Private host practice.");
+            });
             ImGui::Spacing();
-            draw_fly_speed_controls();
+            studio_card("Free Camera","Free Camera",studio_feature_accent(freecam),ImGui::GetContentRegionAvail().x,[&]{
+                ImGui::TextWrapped("Move the camera without moving your character.");
+                bool freecam_enabled=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
+                if(studio_toggle("Enable Free Camera",freecam_enabled)){
+                    freecam_enabled=!freecam_enabled;
+                    wouff::feature_registry::set(wouff::feature_id::free_camera,freecam_enabled);
+                }
+                ImGui::Hotkey("Free Camera hotkey",g_wouff_freecam_hotkey);
+                if(freecam_enabled){
+                    const bool pending=g_freecam_request.load();
+                    if(pending)ImGui::BeginDisabled();
+                    if(ImGui::Button("Toggle Free Camera")){
+                        g_freecam_request_status.store(1);
+                        g_freecam_request.store(true);
+                    }
+                    if(pending)ImGui::EndDisabled();
+                    const int camera_status=g_freecam_request_status.load();
+                    if(g_freecam_request.load()||camera_status==1)ImGui::TextWrapped("Camera request queued.");
+                    else if(camera_status==2)ImGui::TextWrapped("Native camera toggle requested.");
+                    else if(camera_status<0)ImGui::TextWrapped("Camera unavailable. Enter a game and retry.");
+                    if(g_wouff_freecam_hotkey.get_vk_value()==g_wouff_fly_mode.get_vk_value())
+                        ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict: choose a different Free Camera key.");
+                }
+            });
+        },[&]{
+            studio_card("Flight","Flight",studio_feature_accent(fly),ImGui::GetContentRegionAvail().x,[&]{
+                draw_fly_activation_controls(valid&&snapshot.pawn_valid);
+                ImGui::Spacing();ImGui::SeparatorText("Controls");
+            bool hold=g_fly_hold_mode.load();
+            const char* fly_mode_labels[]={"Toggle","Hold"};
+            int activation=hold?1:0;
+            ImGui::TextUnformatted("Activation mode");
+            ImGui::SetNextItemWidth(std::min(160.f,ImGui::GetContentRegionAvail().x));
+            if(ImGui::Combo("##flight_activation",&activation,fly_mode_labels,2)){
+                g_fly_hold_mode.store(activation==1);
+                g_wouff_fly_mode_state.store(false);
+            }
+            ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
+            bool use_pitch=g_fly_camera_pitch.load();
+            if(studio_toggle("Follow camera pitch",use_pitch))g_fly_camera_pitch.store(!use_pitch);
+            ImGui::TextWrapped("W/A/S/D: move | Space/Ctrl: altitude | Shift: boost");
+                ImGui::Spacing();
+                draw_fly_speed_controls();
+            });
         });
+        ImGui::Spacing();
     }
     static void draw_race_custom_minutes(){
         static std::string text;
@@ -6588,14 +6650,12 @@ static void snapshot_body()
                     if(studio.page!=P::ghosts&&studio.page!=P::ghost_library&&studio.page!=P::speedrun&&ImGui::CollapsingHeader("Advanced settings")){
                     ImGui::PushID("advanced_details");
                     int selected_tab=wouff::studio_advanced_tab(studio.page);
-                    static int training_detail=0,race_detail=0;
+                    static int training_detail=0;
                     if(studio.page==P::training){
-                        const char* labels[]={"Checkpoints","Flight","B-Hop","Character logs"};
-                        ImGui::Combo("Tools",&training_detail,labels,4);
-                        const int tabs[]={0,1,7,4};selected_tab=tabs[std::clamp(training_detail,0,3)];
-                    }else if(studio.page==P::race){
-                        const char* labels[]={"Race rules","B-Hop"};
-                        ImGui::Combo("Tools",&race_detail,labels,2);selected_tab=race_detail==1?7:5;
+                        const char* labels[]={"Cuts & saved positions","B-Hop","Character logs"};
+                        training_detail=std::clamp(training_detail,0,2);
+                        ImGui::Combo("Tools",&training_detail,labels,3);
+                        const int tabs[]={0,7,4};selected_tab=tabs[training_detail];
                     }
                     const auto tick_calls = g_tick_calls.load(std::memory_order_relaxed);
                     if (selected_tab==5)
@@ -6875,57 +6935,13 @@ static void snapshot_body()
                     }
                     else if (selected_tab==1)
                     {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "FLIGHT / FREE CAMERA");
-                        ImGui::TextDisabled("Fly: local host only, for private practice (including Race practice).");
-                        ImGui::Text("Game mode: %d | Host authority: %s",g_fly_observed_mode.load(),g_fly_host_authority.load()?"Yes":"No");
-                        if(g_fly_runtime_status.load()==1)
-                            ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"FLY ACTIVE — PRACTICE ONLY");
-                        bool hold=g_fly_hold_mode.load();
-                        const char* fly_mode_labels[]={"Toggle","Hold"};
-                        int activation=hold?1:0;
-                        if(ImGui::Combo("Activation mode",&activation,fly_mode_labels,2)){
-                            g_fly_hold_mode.store(activation==1);
-                            g_wouff_fly_mode_state.store(false);
-                        }
-                        ImGui::Hotkey("Fly hotkey", g_wouff_fly_mode);
-                        bool use_pitch=g_fly_camera_pitch.load();
-                        if(ImGui::Checkbox("Follow camera pitch when flying forward",&use_pitch))g_fly_camera_pitch.store(use_pitch);
-                        ImGui::TextWrapped("Default flight controls: W/A/S/D move, Space/Ctrl change altitude, Shift boosts speed.");
-                        ImGui::SeparatorText("FREE CAMERA");
-                        ImGui::TextDisabled("Camera only; does not move your character. F7 by default.");
-                        bool freecam_enabled=wouff::feature_registry::enabled(wouff::feature_id::free_camera);
-                        if(ImGui::Checkbox("Enable Free Camera",&freecam_enabled))
-                            wouff::feature_registry::set(wouff::feature_id::free_camera,freecam_enabled);
-                        ImGui::Hotkey("Free Camera hotkey",g_wouff_freecam_hotkey);
-                        if(freecam_enabled){
-                            const bool pending=g_freecam_request.load();
-                            if(pending)ImGui::BeginDisabled();
-                            if(ImGui::Button("Toggle Free Camera")){
-                                g_freecam_request_status.store(1);
-                                g_freecam_request.store(true);
-                            }
-                            if(pending)ImGui::EndDisabled();
-                            const int camera_status=g_freecam_request_status.load();
-                            if(g_freecam_request.load()||camera_status==1)ImGui::TextWrapped("Camera request queued.");
-                            else if(camera_status==2)ImGui::TextWrapped("Native camera toggle requested.");
-                            else if(camera_status<0)ImGui::TextWrapped("Camera unavailable. Enter a game and retry.");
-                            if(g_wouff_freecam_hotkey.get_vk_value()==g_wouff_fly_mode.get_vk_value())
-                                ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Hotkey conflict: choose a different Free Camera key.");
-                        }
-                        if (!tick_calls) ImGui::TextDisabled("Unreal tick not detected. Check Settings / Runtime diagnostics.");
+                        // Reserved legacy tab; Training owns Flight and Free Camera controls.
                     }
                     else if (selected_tab==0)
                     {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CUT PRACTICE / CHECKPOINTS");
-                        ImGui::TextWrapped("20 practice slots. Capture a safe start point, then repeat it using your shortcut.");
-                        ImGui::TextWrapped("Co-op worked in the previous working DLL. This build still needs a multiplayer test; checkpoints target your character.");
-                        const bool tp_enabled=wouff::feature_registry::enabled(wouff::feature_id::teleport);
-                        const char* tp_states[]={"Idle","Arrived at capsule target","Blocked: local host authority or checkpoint hotkeys disabled","Player physics components not ready","Native teleport did not reach target"};
-                        int tp_status=g_tp_runtime_status.load();
-                        ImGui::Text("Teleport status: %s",tp_states[tp_status>=0&&tp_status<=4?tp_status:3]);
-                        if(!tp_enabled)ImGui::TextWrapped("Enable Checkpoint shortcuts above to use these bindings.");
-                        ImGui::Hotkey("Save current position", g_wouff_save_current_position);
-                        ImGui::Hotkey("Recall last position", g_wouff_tp_to_latest_saved_position);
+                        ImGui::TextWrapped("Capture and repeat community cuts or save custom positions. Private host practice only.");
+                        if(!wouff::feature_registry::enabled(wouff::feature_id::teleport))
+                            ImGui::TextWrapped("Enable Checkpoint shortcuts above to use these tools.");
                     }
                     else
                     {

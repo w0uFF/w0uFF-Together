@@ -22,6 +22,13 @@ int main(){
     assert(studio_input_action_width(388.f,130.f,8.f)==248.f);
     assert(studio_input_action_width(240.f,100.f,8.f)==240.f);
     assert(studio_input_action_width(0.f,50.f,8.f)==1.f);
+    for(const float width:{40.f,180.f,210.f,320.f,339.f,340.f,388.f,730.f,1542.f}){
+        const auto row=make_studio_speed_row(width,8.f);
+        assert(row.slider_width>0.f&&row.value_width>0.f);
+        assert(row.slider_width<=width&&row.value_width<=width);
+        assert(row.inline_value==(width>=340.f));
+        if(row.inline_value)assert(row.slider_width+row.value_width+8.f<=width&&row.slider_width>=180.f);
+    }
     for(const float width:{90.f,160.f,183.f,215.f,388.f,481.f,730.f}){
         const auto toggle=make_studio_toggle_row(width);
         assert(toggle.button_width==66.f&&toggle.button_offset+toggle.button_width==width);

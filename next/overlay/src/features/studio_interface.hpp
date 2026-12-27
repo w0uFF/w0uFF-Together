@@ -35,6 +35,16 @@ inline constexpr studio_grid make_studio_pair(float width,float gap=14.f){
     const int columns=width>=2.f*418.f+gap?2:1;
     return {columns,std::max(1.f,(width-gap*(columns-1))/columns)};
 }
+struct studio_speed_row {bool inline_value;float slider_width,value_width;};
+// Reserve sufficient space for the numeric input including its step buttons.
+// Keep the slider useful and stack the value when the row is too narrow.
+inline constexpr studio_speed_row make_studio_speed_row(float width,float gap) noexcept {
+    width=std::max(1.f,width);gap=std::max(0.f,gap);
+    constexpr float value=150.f,minimum_slider=180.f;
+    const bool inline_value=width>=value+minimum_slider+gap+2.f;
+    return {inline_value,inline_value?width-value-gap-2.f:width,
+        inline_value?value:std::min(185.f,width)};
+}
 inline constexpr bool studio_item_fits(float previous_right,float region_right,float item_width,float gap) noexcept {
     return previous_right+std::max(0.f,gap)+std::max(0.f,item_width)<=region_right;
 }
