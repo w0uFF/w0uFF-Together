@@ -40,6 +40,8 @@ inline response fetch_winhttp(const std::string& path,const std::atomic_bool& st
             WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0));
         if(!session)return {winhttp_failure(),{}};
         if(!WinHttpSetTimeouts(session.get(),3000,3000,3000,4000))return {winhttp_failure(),{}};
+        DWORD retries=1;
+        if(!WinHttpSetOption(session.get(),WINHTTP_OPTION_CONNECT_RETRIES,&retries,sizeof(retries)))return {winhttp_failure(),{}};
         winhttp_handle connection(WinHttpConnect(session.get(),L"www.speedrun.com",INTERNET_DEFAULT_HTTPS_PORT,0));
         if(!connection)return {winhttp_failure(),{}};
         const std::wstring wide(path.begin(),path.end());
