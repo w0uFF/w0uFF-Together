@@ -437,8 +437,9 @@ void draw_settings(){
     ImGui::TextUnformatted("Reset Game behavior");
     ImGui::SetNextItemWidth(std::min(350.f,ImGui::GetContentRegionAvail().x));
     if(ImGui::Combo("##reset_behavior",&mode,modes,2))set_behavior(mode?2:0);
-    ImGui::TextWrapped("Reloads the official map and returns everyone to character selection. Press Play to start again.");
-    ImGui::TextWrapped("Restart Race keeps its duration. Lava Retry also uses Full map reload. Local Co-op keeps the original reset.");
+    ImGui::TextWrapped("Full map reload resets the official map and returns everyone to character selection. Press Play for a new run.");
+    ImGui::TextWrapped("Race: Restart Race uses Full map reload and keeps your custom race duration.");
+    ImGui::TextWrapped("Lava: Retry uses Full map reload. Local Co-op always uses the original game reset.");
     const auto status=g_status.load();
     if(status==2)ImGui::TextDisabled("Native reset hook unavailable on this game build; original reset retained.");
     else if(status==5||status==6){
