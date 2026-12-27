@@ -10,6 +10,17 @@
 #include <string>
 
 namespace wouff {
+// Selection is transient; positions remain in the persisted layout even
+// while an overlay is disabled. Choose first available only when needed.
+constexpr std::array<bool,6> hud_placement_groups(bool timer,bool input,bool coordinates,bool race,bool cards,bool status) noexcept{
+    return {timer,input,coordinates,race,cards,status};
+}
+constexpr int hud_placement_selection(const std::array<bool,6>& enabled,int previous) noexcept{
+    if(previous>=0&&previous<static_cast<int>(enabled.size())&&enabled[static_cast<std::size_t>(previous)])return previous;
+    for(std::size_t i=0;i<enabled.size();++i)if(enabled[i])return static_cast<int>(i);
+    return -1;
+}
+
 struct hud_position {float x=0.f,y=0.f;};
 struct hud_placement {
     bool custom=false;
