@@ -66,4 +66,14 @@ Import `.lss` files through **Import LiveSplit (.lss)**.
 
 **Clear timing history** offers Hell To Heaven, The Corporate Ladder or both. It requires confirmation and backs up the old plan. Dev beta.20 clears both clocks for the selected map(s). Routes, checkpoints, linked `.lss` files and older archives stay intact.
 
+## Leaderboards (Dev beta.25)
+
+The dashboard shows official world record holders and IGT for Solo and Duo on **Hell To Heaven** and **The Corporate Ladder**. The default selection is **Any% Restricted / Main / v1.7.3+**.
+
+Click Solo or Duo, or **View leaderboards**, to see the top 50 ranks. Filter by map, players, category, device and game version. **Open Speedrun.com** opens the official game page; **Copy exact board link** copies the currently selected board.
+
+Results refresh in the background every 15 minutes while viewed. **Refresh** is limited to once per minute. A confirmed empty board, such as The Corporate Ladder Duo at release, displays **No verified run yet for this selection**. Cached results show their age; an unavailable board does not mean there are no runs.
+
+Source: [Speedrun.com](https://www.speedrun.com/Chained_Together) (CC BY-NC 4.0). Local split records are not uploaded. Speedrun.com remains the authoritative source.
+
 [Next: HUD and Settings →](HUD-Profiles-and-Discord.md)

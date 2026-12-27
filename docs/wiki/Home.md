@@ -4,7 +4,7 @@
 
 w0uFF Together is a Windows practice toolkit for Chained Together. Train difficult sections, race ghosts, track your times and configure your own practice setup.
 
-This guide covers **Public 0.9.2-beta.17** and the optional **Dev 0.9.2-beta.24** build. Dev-only changes are marked below. See [release notes](https://github.com/w0uFF/w0uFF-Together/releases) for updates.
+This guide covers **Public 0.9.2-beta.17** and the optional **Dev 0.9.2-beta.25** build. Dev-only changes are marked below. See [release notes](https://github.com/w0uFF/w0uFF-Together/releases) for updates.
 
 ## Start here
 
@@ -15,6 +15,8 @@ This guide covers **Public 0.9.2-beta.17** and the optional **Dev 0.9.2-beta.24*
 
 **Dev beta.24:** Practice Studio uses the full menu width. **Player Guide**, **Troubleshooting** and **Speedrun.com** in the header request Steam Overlay when available, otherwise your normal browser. Save or load a profile from the header.
 
+**Dev beta.25:** **Leaderboards** on the dashboard shows official world records from Speedrun.com. Open a board to view rankings and filters.
+
 ## Player guides
 
 | Guide | What it covers |
@@ -23,7 +25,7 @@ This guide covers **Public 0.9.2-beta.17** and the optional **Dev 0.9.2-beta.24*
 | [Training and Flight](Training-and-Flight.md) | Checkpoints, Fly and Free Camera |
 | [Race and B-Hop](Race-and-B-Hop.md) | Race modes, countdown, height map and movement profiles |
 | [Ghosts](Ghosts.md) | Record, play, share and manage your runs |
-| [Speedrun and LiveSplit](Speedrun-and-LiveSplit.md) | IGT, RTA, splits, PBs, import and export |
+| [Speedrun and LiveSplit](Speedrun-and-LiveSplit.md) | IGT, RTA, splits, PBs, import/export and leaderboards |
 | [HUD and Settings](HUD-Profiles-and-Discord.md) | Overlays, full map reload, profiles and Discord |
 | [Troubleshooting](Troubleshooting.md) | Fix common issues and report bugs |
 
