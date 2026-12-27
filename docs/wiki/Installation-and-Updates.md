@@ -6,7 +6,7 @@
 
 - Windows x64, Steam version of Chained Together.
 - DirectX 12.
-- A mod version compatible with your game build. The current supported Steam build is **27499314**.
+- The current supported Steam build is **27499314**.
 
 ## Recommended: full setup
 

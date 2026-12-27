@@ -1,0 +1,124 @@
+name: Publish Wiki wording correction
+
+on:
+  push:
+    branches:
+      - docs/player-wiki
+    paths:
+      - '.github/workflows/publish-wiki-wording.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-player-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Correct exactly one previously verified Wiki bullet
+        env:
+          GH_WIKI_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY,,}" = "w0uff/w0uff-together"
+          unset GIT_TRACE GIT_TRACE_PACKET GIT_TRACE_CURL GIT_CURL_VERBOSE
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import tempfile
+
+          url = "https://github.com/w0uFF/w0uFF-Together.wiki.git"
+          filename = "Installation-and-Updates.md"
+          names = ["Home", "Installation-and-Updates", "Training-and-Flight",
+                   "Race-and-B-Hop", "Ghosts", "Speedrun-and-LiveSplit",
+                   "HUD-Profiles-and-Discord", "Troubleshooting", "_Sidebar", "_Footer"]
+          old_bullet = b"- A mod version compatible with your game build. The current supported Steam build is **27499314**."
+          new_bullet = b"- The current supported Steam build is **27499314**."
+          old_wiki_hash = "5c9b715c628d04b1e4281923995fbda1f4a3ea0a740a1569a3ce42211bba3230"
+          new_wiki_hash = "ea2a37af315ff0a1749f6c40c9cdc6ada86394ebe4a7342ffc4c3a40559b424c"
+          source_hash = "dc81939fd7d3472013d988926781c24f9bec2886844b509beb11988c732f4f8c"
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+          source = (pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "docs" / "wiki" / filename).read_bytes()
+          if digest(source) != source_hash:
+              raise RuntimeError("Canonical source changed")
+          expr = re.compile(r"\]\((" + "|".join(re.escape(n) for n in names) + r")\.md(?=[#)])")
+          text = expr.sub(r"](\1", source.decode("utf-8"))
+          expected = (text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n") + "\n").encode()
+          if digest(expected) != new_wiki_hash:
+              raise RuntimeError("Canonical source does not match approved wording")
+
+          token = os.environ.pop("GH_WIKI_TOKEN")
+          encoded = base64.b64encode(("x-access-token:" + token).encode()).decode()
+          print("::add-mask::" + encoded, flush=True)
+          auth = os.environ.copy()
+          auth.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
+                       "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                       "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + encoded})
+          anonymous = os.environ.copy()
+          anonymous.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "0"})
+          del token, encoded
+
+          def git(*args, cwd=None, env=auth, capture=False):
+              result = subprocess.run(["git", *args], cwd=cwd, env=env, check=True, text=True,
+                                      stdout=subprocess.PIPE if capture else None)
+              return result.stdout.strip() if capture else None
+
+          with tempfile.TemporaryDirectory(prefix="wouff-wiki-wording-") as work:
+              target = pathlib.Path(work) / "wiki"
+              git("clone", "--no-tags", url, str(target))
+              if git("remote", "get-url", "origin", cwd=target, capture=True) != url:
+                  raise RuntimeError("Unexpected wiki remote")
+              branch = git("symbolic-ref", "--short", "HEAD", cwd=target, capture=True)
+              base = git("rev-parse", "HEAD", cwd=target, capture=True)
+              if git("status", "--porcelain", cwd=target, capture=True):
+                  raise RuntimeError("Unexpected initial Wiki changes")
+              page = target / filename
+              if page.is_symlink() or not page.is_file():
+                  raise RuntimeError("Unexpected Wiki target")
+              prior = page.read_bytes()
+              if digest(prior) == new_wiki_hash:
+                  published = base
+                  print("Approved wording already present.")
+              else:
+                  if digest(prior) != old_wiki_hash or prior.count(old_bullet) != 1:
+                      raise RuntimeError("Wiki page edited independently; nothing changed")
+                  corrected = prior.replace(old_bullet, new_bullet, 1)
+                  if corrected != expected:
+                      raise RuntimeError("Unexpected change; nothing changed")
+                  page.write_bytes(corrected)
+                  git("add", "--", filename, cwd=target)
+                  if git("diff", "--cached", "--name-only", cwd=target, capture=True) != filename:
+                      raise RuntimeError("Unexpected staged path")
+                  git("diff", "--cached", "--check", cwd=target)
+                  git("-c", "user.name=github-actions[bot]", "-c",
+                      "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                      "commit", "-m", "Clarify current supported Steam build", cwd=target)
+                  if git("rev-parse", "HEAD~1", cwd=target, capture=True) != base:
+                      raise RuntimeError("Unexpected Wiki parent")
+                  published = git("rev-parse", "HEAD", cwd=target, capture=True)
+                  git("push", "origin", "HEAD:refs/heads/" + branch, cwd=target)
+
+              check = pathlib.Path(work) / "verify"
+              git("clone", "--no-tags", "--branch", branch, url, str(check), env=anonymous)
+              if git("rev-parse", "HEAD", cwd=check, env=anonymous, capture=True) != published:
+                  raise RuntimeError("Public Wiki ref changed during verification")
+              if (check / filename).read_bytes() != expected:
+                  raise RuntimeError("Public Wiki wording mismatch")
+              print("Verified exact public Wiki correction:", published)
+          PY
