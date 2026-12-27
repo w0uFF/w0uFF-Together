@@ -78,9 +78,9 @@ Playback is limited to the matching map, game version and starting position. Off
 - Peak height is retained after a fall; if map-floor data is unavailable, the filter uses height gained since recording began.
 - **Save last short run anyway** keeps the latest skipped attempt. Other recordings remain unchanged. Save your profile to retain the filter.
 
-### Full Reset
+### Full map reload
 
-**Full Reset** reloads the entire official map, resets obstacle cycles and returns all connected players to the character-selection lobby. Press **Play** to begin a new run.
+A full map reload resets the entire official map and all obstacles, then returns all connected players to the character-selection lobby. Press **Play** to begin a new run.
 
 | Game mode | Button | Behavior |
 | :--- | :--- | :--- |
@@ -89,9 +89,9 @@ Playback is limited to the matching map, game version and starting position. Off
 | Lava | **Retry** (Game Over) | Full map reload; replaces the original Retry behavior. |
 | Local Co-op | **Reset Game** | Original game reset; unchanged. |
 
-The host starts Full Reset. The mod restores mode, character, cosmetics, teams and player identities where possible. Ghosts save according to your filter; the timer and recording start with the next run.
+The host starts the full map reload. The mod restores mode, character, cosmetics, teams and player identities where possible. Ghosts save according to your filter; the timer and recording start with the next run.
 
-In **Settings → Full reset**, choose Full Reset or the original game reset. Full Reset supports both official maps. Remove any old standalone Full Reset PAK; keep your Race/B-Hop PAKs.
+In **Settings → Full reset**, choose the full map reload or the original game reset. Both official maps are supported. Remove any old standalone Full Reset PAK; keep your Race/B-Hop PAKs.
 
 ### Speedrun & LiveSplit
 
