@@ -4,6 +4,8 @@ For installation, supported game versions, feature guides and approved Public do
 
 **Need help?** [Player Guide (Wiki)](https://github.com/w0uFF/w0uFF-Together/wiki) | [Troubleshooting](https://github.com/w0uFF/w0uFF-Together/wiki/Troubleshooting). Both links are at the top of the mod menu.
 
+**OBS Game Capture:** If the mod HUD is missing from your recording, open Game Capture Properties and enable **Capture third-party overlays (such as Steam)**. Check the preview or a short test recording before your run. See the [official OBS guide](https://obsproject.com/kb/game-capture-source).
+
 ## Current candidate
 
 - Speedrun uses Game Time (IGT). The native clock supplies seconds; subseconds are estimated from game world time and cannot run ahead of the native second.

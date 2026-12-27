@@ -6333,6 +6333,10 @@ static void snapshot_body()
         tile("Ghost height cards","Compare ghost height",g_ghost_race_cards.load(),[](bool v){g_ghost_race_cards.store(v);});
         tile("Ghost status","Show ghost session status",g_ghost_height_hud.load(),[](bool v){g_ghost_height_hud.store(v);});
         ImGui::TextWrapped("Drag any visible overlay while the mod menu is open. Positions save automatically.");
+
+        ImGui::Spacing();ImGui::SeparatorText("OBS capture");
+        ImGui::TextWrapped("If the HUD is missing from OBS Game Capture, open its Properties and enable Capture third-party overlays (such as Steam).");
+        ImGui::TextWrapped("Check the OBS preview or a short test recording before your run.");
     }
 
 	void gui::dx_on_tick()
