@@ -23,6 +23,13 @@ inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorit
     return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
 }
 struct studio_grid {int columns=1;float card_width=1.f;};
+struct studio_content_region {float width,offset;};
+inline constexpr studio_content_region make_studio_content_region(float available) noexcept {
+    available=std::max(1.f,available);
+    constexpr float max_readable_width=1280.f;
+    const float width=std::min(max_readable_width,available);
+    return {width,(available-width)*.5f};
+}
 inline studio_grid make_studio_grid(float width,float gap=14.f){
     width=std::max(1.f,width);gap=std::max(0.f,gap);
     constexpr float min_card=245.f;
@@ -34,6 +41,21 @@ inline constexpr studio_grid make_studio_pair(float width,float gap=14.f){
     width=std::max(1.f,width);gap=std::max(0.f,gap);
     const int columns=width>=2.f*418.f+gap?2:1;
     return {columns,std::max(1.f,(width-gap*(columns-1))/columns)};
+}
+struct studio_speed_row {bool inline_value;float slider_width,value_width;};
+// Reserve sufficient space for the numeric input including its step buttons.
+// Keep the slider useful and stack the value when the row is too narrow.
+inline constexpr studio_speed_row make_studio_speed_row(float width,float gap) noexcept {
+    width=std::max(1.f,width);gap=std::max(0.f,gap);
+    constexpr float value=150.f,minimum_slider=180.f;
+    const bool inline_value=width>=value+minimum_slider+gap+2.f;
+    return {inline_value,inline_value?width-value-gap-2.f:width,
+        inline_value?value:std::min(185.f,width)};
+}
+inline constexpr studio_grid make_studio_preset_grid(float width,float gap,float min_button) noexcept {
+    width=std::max(1.f,width);gap=std::max(0.f,gap);min_button=std::max(1.f,min_button);
+    const int columns=width>=4.f*min_button+3.f*gap?4:width>=2.f*min_button+gap?2:1;
+    return {columns,std::min(std::max(min_button,100.f),std::max(1.f,(width-gap*(columns-1))/columns))};
 }
 inline constexpr bool studio_item_fits(float previous_right,float region_right,float item_width,float gap) noexcept {
     return previous_right+std::max(0.f,gap)+std::max(0.f,item_width)<=region_right;
@@ -107,7 +129,7 @@ inline constexpr studio_fly_ui make_studio_fly_ui(bool enabled,bool requested,in
 }
 struct studio_race_preset {const char* label;int seconds;};
 inline constexpr studio_race_preset studio_race_presets[]={
-    {"15 min",900},{"30 min (default)",0},{"60 min",3600},{"120 min",7200}
+    {"15 min",900},{"30 min",0},{"60 min",3600},{"120 min",7200}
 };
 
 }

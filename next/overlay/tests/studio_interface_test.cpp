@@ -22,6 +22,25 @@ int main(){
     assert(studio_input_action_width(388.f,130.f,8.f)==248.f);
     assert(studio_input_action_width(240.f,100.f,8.f)==240.f);
     assert(studio_input_action_width(0.f,50.f,8.f)==1.f);
+    for(const float width:{40.f,320.f,730.f,1280.f,1542.f,1920.f,2560.f}){
+        const auto region=make_studio_content_region(width);
+        assert(region.width==std::min(width,1280.f));
+        assert(region.offset>=0.f&&region.width+2.f*region.offset==width);
+        assert(make_studio_grid(region.width).columns==make_studio_grid(width).columns);
+    }
+    for(const float width:{40.f,180.f,210.f,320.f,344.f,388.f,730.f,1542.f}){
+        const auto presets=make_studio_preset_grid(width,8.f,80.f);
+        assert(presets.columns==((width>=344.f)?4:width>=168.f?2:1));
+        assert(presets.card_width>0.f&&presets.columns*presets.card_width+(presets.columns-1)*8.f<=width+.01f);
+        if(width>=80.f)assert(presets.card_width>=80.f);
+    }
+    for(const float width:{40.f,180.f,210.f,320.f,339.f,340.f,388.f,730.f,1542.f}){
+        const auto row=make_studio_speed_row(width,8.f);
+        assert(row.slider_width>0.f&&row.value_width>0.f);
+        assert(row.slider_width<=width&&row.value_width<=width);
+        assert(row.inline_value==(width>=340.f));
+        if(row.inline_value)assert(row.slider_width+row.value_width+8.f<=width&&row.slider_width>=180.f);
+    }
     for(const float width:{90.f,160.f,183.f,215.f,388.f,481.f,730.f}){
         const auto toggle=make_studio_toggle_row(width);
         assert(toggle.button_width==66.f&&toggle.button_offset+toggle.button_width==width);
