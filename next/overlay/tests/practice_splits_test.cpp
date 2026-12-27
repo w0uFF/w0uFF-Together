@@ -357,12 +357,12 @@ int main(){
      a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | 910m (Peak 910m) | IGT 00:12"&&a.start==988&&a.end==0);
      run.height=842;run.seconds=13;run.unix_seconds=1001;
      a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | 842m (Peak 910m) | IGT 00:13"&&a.start==988);
-     run.flying=true;run.height=1000;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo \xC2\xB7 [FLYING] | 1000m (Peak 1000m) | IGT 00:13");
-     run.flying=false;run.height=900;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state.find("[FLYING]")==std::string::npos&&a.state.starts_with("Normal \xC2\xB7 Duo \xC2\xB7 [Training]"));
+     run.flying=true;run.height=1000;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="[FLYING] \xC2\xB7 Normal \xC2\xB7 Duo | 1000m (Peak 1000m) | IGT 00:13");
+     run.flying=false;run.height=900;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state.find("[FLYING]")==std::string::npos&&a.state.starts_with("[Training] \xC2\xB7 Normal \xC2\xB7 Duo"));
      run.resetting=true;run.live=false;a=tracker.observe(run);assert(a.state=="Normal \xC2\xB7 Duo | Resetting run"&&a.start==0);
      run.resetting=false;run.live=true;run.height=2;run.seconds=0;run.unix_seconds=1100;a=tracker.observe(run);assert(a.details=="The Corporate Ladder"&&a.state=="Normal \xC2\xB7 Duo | 2m (Peak 2m) | IGT 00:00"&&a.start==1100);
-     run.teleported=true;a=tracker.observe(run);assert(a.state.starts_with("Normal \xC2\xB7 Duo \xC2\xB7 [Training]"));
-     run.teleported=false;a=tracker.observe(run);assert(a.state.starts_with("Normal \xC2\xB7 Duo \xC2\xB7 [Training]"));
+     run.teleported=true;a=tracker.observe(run);assert(a.state.starts_with("[Training] \xC2\xB7 Normal \xC2\xB7 Duo"));
+     run.teleported=false;a=tracker.observe(run);assert(a.state.starts_with("[Training] \xC2\xB7 Normal \xC2\xB7 Duo"));
      run.world=2;run.mode=5;run.players=6;run.map="L_Game02";run.seconds=900;run.unix_seconds=1200;run.height=40;
      a=tracker.observe(run);assert(a.details=="Hell To Heaven"&&a.state=="Race \xC2\xB7 6 players | 40m (Peak 40m) | Time left 15:00"&&a.end==2100&&a.start==0);
      run.seconds=899;run.unix_seconds=1201;run.height=10;a=tracker.observe(run);assert(a.end==2100&&a.state=="Race \xC2\xB7 6 players | 10m (Peak 40m) | Time left 14:59");
@@ -383,7 +383,7 @@ int main(){
      waiting.mode=5;waiting.players=4;waiting.map="L_ReturnToHell_P";
      a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="Race \xC2\xB7 4 players | Waiting to start");
      waiting.players=-1;a=tracker.observe(waiting);assert(a.state=="Race | Waiting to start");
-     waiting.flying=true;a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="Race \xC2\xB7 [FLYING] | Waiting to start");
+     waiting.flying=true;a=tracker.observe(waiting);assert(a.details=="The Corporate Ladder"&&a.state=="[FLYING] \xC2\xB7 Race | Waiting to start");
      waiting.world=4;waiting.map="Workshop";waiting.mode=4;waiting.players=16;waiting.flying=true;waiting.live=true;
      waiting.height=1000000.;waiting.seconds=86400;waiting.unix_seconds=100000;
      a=tracker.observe(waiting);assert(a.details=="Workshop map"&&a.state.size()<=128&&a.state.find('\n')==std::string::npos);
