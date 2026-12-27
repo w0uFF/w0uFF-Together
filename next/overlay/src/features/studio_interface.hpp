@@ -118,6 +118,17 @@ inline constexpr studio_grid make_studio_preset_grid(float width,float gap,float
     return {columns,std::min(std::max(min_button,100.f),std::max(1.f,(width-gap*(columns-1))/columns))};
 }
 // Center only the coherent Race controls, preserving the full-width card.
+// Informational modal only: consume the press behind the still-open modal,
+// then dismiss on release so the dashboard cannot inherit a click.
+struct studio_information_dismiss {
+    bool pending=false;
+    constexpr bool observe(bool appearing,bool pressed,bool down,bool inside) noexcept{
+        if(appearing)pending=false;
+        if(!appearing&&pressed&&!inside)pending=true;
+        if(pending&&!down){pending=false;return true;}
+        return false;
+    }
+};
 struct studio_race_control_layout{float width,offset;};
 inline constexpr studio_race_control_layout make_studio_race_controls(float available,float preset_width,float custom_width,float text_width) noexcept{
     available=std::max(1.f,available);
