@@ -113,5 +113,32 @@ int main(int argc,char** argv){
     auto absent=wait_view(offline,f,[](const cached_view& v){return v.state==view_state::unavailable;});
     assert(!absent.data&&absent.last_error==failure::offline);
     offline.shutdown();
+    // Default dashboard keys refresh in the background without any more views.
+    cache_timing rapid=timing;rapid.refresh=50ms;rapid.manual_cooldown=10ms;
+    std::atomic<unsigned> periodic{0};
+    cache_client automatic([&](const std::string&,const std::atomic_bool&){++periodic;return response{failure::none,good.dump()};},rapid);
+    automatic.view(f);
+    const auto refresh_deadline=std::chrono::steady_clock::now()+2s;
+    while(periodic.load()<2&&std::chrono::steady_clock::now()<refresh_deadline)std::this_thread::sleep_for(2ms);
+    assert(periodic.load()>=2);automatic.shutdown();
+    // Twenty entries maximum even if the user rapidly changes filters while
+    // a request is stalled. Shutdown must wake and join the stopped worker.
+    std::atomic_bool entered{false};
+    cache_client bounded([&](const std::string&,const std::atomic_bool& stop){
+        entered.store(true);
+        while(!stop.load())std::this_thread::sleep_for(2ms);
+        return response{failure::cancelled,{}};
+    },timing);
+    unsigned busy=0;
+    for(unsigned mode=0;mode<9;++mode)for(unsigned team=1;team<=4;++team){
+        filter q;q.mode=static_cast<category>(mode);q.players=team;q.top=50;
+        if(bounded.view(q).state==view_state::busy)++busy;
+    }
+    assert(busy==16);
+    const auto entered_deadline=std::chrono::steady_clock::now()+1s;
+    while(!entered.load()&&std::chrono::steady_clock::now()<entered_deadline)std::this_thread::sleep_for(2ms);
+    assert(entered.load());
+    const auto shutdown_start=std::chrono::steady_clock::now();bounded.shutdown();
+    assert(std::chrono::steady_clock::now()-shutdown_start<250ms);
     std::cout<<"CACHE_FIXTURE_PASS\n";
 }
