@@ -4910,7 +4910,6 @@ static void snapshot_body()
         }
         if(!control.clickable)ImGui::BeginDisabled();
         const float action_width=std::min(std::max(190.f,ImGui::CalcTextSize("Enable & Start Fly").x+2.f*ImGui::GetStyle().FramePadding.x),ImGui::GetContentRegionAvail().x);
-        studio_center_group(action_width);
         if(ImGui::Button(action,{action_width,32.f})){
             if(control.action==A::stop)g_wouff_fly_mode_state.store(false);
             else if(control.action==A::start||control.action==A::enable_and_start){
@@ -7424,7 +7423,6 @@ static void snapshot_body()
             studio_card("Checkpoints","Checkpoints",studio_feature_accent(tp),ImGui::GetContentRegionAvail().x,[&]{
                 ImGui::TextWrapped("Save positions and practice difficult sections.");
                 const float browser_width=std::min(ImGui::GetContentRegionAvail().x,std::max(220.f,ImGui::CalcTextSize("Open Checkpoint Browser").x+2.f*ImGui::GetStyle().FramePadding.x));
-                studio_center_group(browser_width);
                 if(ImGui::Button("Open Checkpoint Browser",{browser_width,38.f})){browser_open=true;g_checkpoint_scan_requested.fetch_add(1);}
                 ImGui::Spacing();
                 if(studio_toggle("Checkpoint shortcuts",tp))wouff::feature_registry::set(wouff::feature_id::teleport,!tp);
