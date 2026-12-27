@@ -3,6 +3,7 @@
 #include "file_manager/file_manager.hpp"
 #include "fonts/fonts.hpp"
 #include "gui.hpp"
+namespace big { void stop_leaderboard_client() noexcept; }
 #include "features/passive_ui_input.hpp"
 #include "features/frame_metrics.hpp"
 #include "hooks/hooking.hpp"
@@ -908,6 +909,9 @@ namespace big
 
 	renderer::~renderer()
 	{
+        // Main worker disables hooks, then destroys the renderer before
+        // FreeLibraryAndExitThread. Join HTTP worker here, not in CRT detach.
+        stop_leaderboard_client();
 		g_renderer = nullptr;
 	}
 

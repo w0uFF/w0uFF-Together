@@ -36,6 +36,8 @@ int main(){
         nav.open(page);assert(nav.page==page);
         nav.open(studio_page::dashboard);assert(nav.page==studio_page::dashboard);
     }
+    nav.open(studio_page::leaderboards);assert(nav.page==studio_page::leaderboards);nav.back();assert(nav.page==studio_page::dashboard);
+    assert(studio_advanced_tab(studio_page::leaderboards)==-1);
     nav.open(studio_page::ghosts);nav.open(studio_page::ghost_library);nav.back();assert(nav.page==studio_page::ghosts);
     nav.back();assert(nav.page==studio_page::dashboard);
     assert(studio_advanced_tab(studio_page::ghost_library)==-1);
