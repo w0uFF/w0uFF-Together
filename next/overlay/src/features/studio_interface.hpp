@@ -3,20 +3,25 @@
 #include <cstddef>
 
 namespace wouff {
-enum class studio_page { dashboard, training, race, ghosts, speedrun, hud, profiles };
+enum class studio_page { dashboard, training, race, ghosts, speedrun, hud, profiles, ghost_library };
 inline constexpr int studio_advanced_tab(studio_page page){
     switch(page){
         case studio_page::training:return 0;
         case studio_page::race:return 5;
         case studio_page::hud:return 2;
         case studio_page::profiles:return 3;
-        default:return -1; // Ghosts and Speedrun own their detailed controls.
+        default:return -1; // Ghosts, Ghost Library and Speedrun own their detailed controls.
     }
 }
 struct studio_navigation {
     studio_page page=studio_page::dashboard;
     void open(studio_page next){page=next;}
+    void back(){page=page==studio_page::ghost_library?studio_page::ghosts:studio_page::dashboard;}
 };
+inline constexpr bool ghost_library_inline(std::size_t visible_count) noexcept {return visible_count<=5;}
+inline constexpr bool ghost_archive_row_visible(bool favorites_only,bool favorite,bool sdk_only,bool sdk_matches,bool selected) noexcept {
+    return (!favorites_only||favorite)&&(!sdk_only||sdk_matches||selected);
+}
 struct studio_grid {int columns=1;float card_width=1.f;};
 inline studio_grid make_studio_grid(float width,float gap=14.f){
     width=std::max(1.f,width);gap=std::max(0.f,gap);
@@ -32,6 +37,22 @@ inline constexpr studio_grid make_studio_pair(float width,float gap=14.f){
 }
 inline constexpr bool studio_item_fits(float previous_right,float region_right,float item_width,float gap) noexcept {
     return previous_right+std::max(0.f,gap)+std::max(0.f,item_width)<=region_right;
+}
+// Leave enough width for a useful field and its adjacent action. Reserve
+// two pixels for ImGui rounding; narrow cards keep a full-width field.
+inline constexpr float studio_input_action_width(float width,float action,float gap) noexcept {
+    width=std::max(1.f,width);
+    const auto remaining=width-std::max(0.f,action)-std::max(0.f,gap)-2.f;
+    return remaining>=160.f?remaining:width;
+}
+struct studio_toggle_row {float label_width=1.f,button_width=1.f,button_offset=0.f;bool inline_label=false;};
+inline constexpr studio_toggle_row make_studio_toggle_row(float width) noexcept {
+    width=std::max(1.f,width);
+    constexpr float preferred_button=66.f,gap=12.f,min_label=105.f;
+    const auto button=std::min(width,preferred_button),offset=width-button;
+    const auto label=offset-gap;
+    const bool inline_label=label>=min_label;
+    return {inline_label?label:width,button,offset,inline_label};
 }
 inline constexpr bool studio_wide_split_table(float width,float metric_width,float name_width,float padding) noexcept {
     // All five columns need padding on both edges; keep a small rounding reserve.

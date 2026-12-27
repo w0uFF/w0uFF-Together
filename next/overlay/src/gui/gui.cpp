@@ -662,11 +662,19 @@ namespace big
     }
     static void draw_mod_profiles(){
         ensure_mod_profiles_loaded();
-        ImGui::TextWrapped("Loaded: %s",g_mod_profile_applied.c_str());
-        ImGui::TextWrapped("Startup: %s",g_mod_profiles.startup.c_str());
+        ImGui::TextWrapped("Loaded: %s | Startup: %s",g_mod_profile_applied.c_str(),g_mod_profiles.startup.c_str());
         if(!g_mod_profiles_loaded){ImGui::TextDisabled("Waiting for input configuration.");return;}
-        ImGui::Spacing();
-        ImGui::TextUnformatted("Select profile");ImGui::SetNextItemWidth(-1.f);
+
+        // Adjacent field/action when space permits; narrow cards stack the
+        // controls naturally instead of clipping the selected profile name.
+        const auto field_width=[&](const char* action){
+            const auto& style=ImGui::GetStyle();
+            const float available=ImGui::GetContentRegionAvail().x;
+            const float action_width=ImGui::CalcTextSize(action).x+2.f*style.FramePadding.x;
+            return wouff::studio_input_action_width(available,action_width,style.ItemSpacing.x);
+        };
+        ImGui::TextUnformatted("Selected profile");
+        ImGui::SetNextItemWidth(field_width("Load"));
         if(ImGui::BeginCombo("##profile",g_mod_profile_selected.c_str())){
             const auto add=[](const char* name){
                 if(ImGui::Selectable(name,g_mod_profile_selected==name)){
@@ -678,14 +686,15 @@ namespace big
             for(size_t i=0;i<g_mod_profiles.entries.size();++i){ImGui::PushID(static_cast<int>(i));add(g_mod_profiles.entries[i].name.c_str());ImGui::PopID();}
             ImGui::EndCombo();
         }
-        if(ImGui::Button("Load profile")){
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",g_mod_profile_selected.c_str());
+        studio_next_button("Load");
+        if(ImGui::Button("Load")){
             if(apply_mod_settings(g_mod_profiles.choose(g_mod_profile_selected))){
                 g_mod_profile_applied=g_mod_profile_selected;
                 g_mod_profile_status="Loaded: "+g_mod_profile_selected+".";
             }else g_mod_profile_status="Profile unavailable; current settings retained.";
         }
-        studio_next_button("Use at next launch");
-        if(ImGui::Button("Use at next launch")){
+        if(ImGui::Button("Set as startup")){
             if(g_mod_profiles.startup==g_mod_profile_selected)g_mod_profile_status="Already set as startup profile.";
             else{
                 auto next=g_mod_profiles;next.startup=g_mod_profile_selected;
@@ -693,7 +702,7 @@ namespace big
             }
         }
         if(!g_mod_profiles.builtin(g_mod_profile_selected)){
-            if(ImGui::Button("Save changes")){
+            if(ImGui::Button("Save to selected profile")){
                 auto next=g_mod_profiles;
                 if(!next.upsert(g_mod_profile_selected,capture_mod_settings(),true))
                     g_mod_profile_status="Could not update the selected profile.";
@@ -702,11 +711,18 @@ namespace big
                     g_mod_profile_status="Saved: "+g_mod_profile_selected+".";
                 }
             }
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Save current mod settings to the selected profile, replacing its previous settings.");
             studio_next_button("Delete profile");
-            if(ImGui::Button("Delete profile"))ImGui::OpenPopup("Delete settings profile?");
+            const auto delete_button=[](const char* label){
+                ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.47f,.19f,.22f,1.f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.58f,.25f,.28f,1.f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImVec4(.39f,.15f,.18f,1.f));
+                const bool clicked=ImGui::Button(label);ImGui::PopStyleColor(3);return clicked;
+            };
+            if(delete_button("Delete profile"))ImGui::OpenPopup("Delete settings profile?");
             if(ImGui::BeginPopupModal("Delete settings profile?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
                 ImGui::TextWrapped("Delete %s? Current settings will remain as they are.",g_mod_profile_selected.c_str());
-                if(ImGui::Button("Delete")){
+                if(delete_button("Delete")){
                     auto next=g_mod_profiles;
                     if(!next.remove(g_mod_profile_selected))g_mod_profile_status="Could not remove the selected profile.";
                     else if(persist_mod_profiles(next)){
@@ -718,12 +734,17 @@ namespace big
                 }
                 studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
             }
-        }else ImGui::TextDisabled("Built-in profile");
-        ImGui::Spacing();
-        ImGui::SeparatorText("Save current settings");
+        }else{
+            studio_next_item(ImGui::CalcTextSize("Built-in profile").x);
+            ImGui::TextDisabled("Built-in profile");
+        }
+
+        ImGui::SeparatorText("New profile");
         static std::string new_name;
-        ImGui::TextUnformatted("New profile name");ImGui::SetNextItemWidth(-1.f);ImGui::InputText("##new_profile_name",&new_name);
-        if(ImGui::Button("Save as new profile")){
+        ImGui::SetNextItemWidth(field_width("Save new profile"));
+        ImGui::InputTextWithHint("##new_profile_name","Profile name",&new_name);
+        studio_next_button("Save new profile");
+        if(ImGui::Button("Save new profile")){
             auto next=g_mod_profiles;
             if(next.upsert(new_name,capture_mod_settings(),false)){
                 if(persist_mod_profiles(next)){
@@ -733,7 +754,7 @@ namespace big
                 }
             }else g_mod_profile_status="Choose a unique, valid profile name.";
         }
-        ImGui::Spacing();
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Create a profile from the current mod settings.");
         if(ImGui::Button("Open profiles folder")){
             const auto folder=mod_profiles_directory();
             if(wouff::ensure_profile_directory(folder)){
@@ -741,9 +762,9 @@ namespace big
                 g_mod_profile_status=result<=32?"Could not open profiles folder.":"Folder open request sent to Windows.";
             }else g_mod_profile_status="Profiles folder is unavailable.";
         }
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("Open saved profile files. Restart the game after external edits.");
         if(!g_mod_profile_status.empty())ImGui::TextWrapped("%s",g_mod_profile_status.c_str());
         if(!g_mod_profiles_writable)ImGui::TextWrapped("Profile files are preserved. Saving is unavailable until the file issue is fixed.");
-        ImGui::TextWrapped("Profiles are JSON files. Restart after external edits. Launcher components and saved runs stay separate.");
     }
 
     struct shouldDrawActorInfo
@@ -4316,11 +4337,11 @@ static void snapshot_body()
         }
         ImGui::PopStyleColor();ImGui::PopStyleVar();ImGui::PopID();
     }
-    // A configured switch uses green or neutral gray; decorative category
+    // A configured switch uses green or purple; decorative category
     // accents remain independent. Snapshot each state once per ImGui frame,
     // so the title, stripe and native toggle always agree.
     static ImVec4 studio_feature_accent(bool enabled){
-        return enabled?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.68f,.70f,.75f,1.f);
+        return enabled?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.72f,.55f,1.f,1.f);
     }
     template<class A,class B>
     static void studio_pair(const char* a,const char* b,ImVec4 accent_a,ImVec4 accent_b,A first,B second){
@@ -4335,6 +4356,27 @@ static void snapshot_body()
     static void studio_pair(const char* a,const char* b,ImVec4 accent,A first,B second){
         studio_pair(a,b,accent,accent,first,second);
     }
+    // Independent column stacks in one table row. A long card in the
+    // left column no longer forces an empty matching-height right card.
+    template<class A,class B>
+    static void studio_stacked_pair(A first,B second){
+        const float width=ImGui::GetContentRegionAvail().x;
+        const auto layout=wouff::make_studio_pair(width);
+        if(layout.columns==1){
+            first();ImGui::Spacing();second();return;
+        }
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{7.f,0.f});
+        constexpr ImGuiTableFlags flags=ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings|ImGuiTableFlags_NoPadOuterX;
+        if(ImGui::BeginTable("##independent_stacks",2,flags,{width,0.f})){
+            ImGui::TableSetupColumn("##left",ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("##right",ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextRow();
+            if(ImGui::TableSetColumnIndex(0))first();
+            if(ImGui::TableSetColumnIndex(1))second();
+            ImGui::EndTable();
+        }
+        ImGui::PopStyleVar();
+    }
     static void studio_heading(const char* title){
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),25.f,ImGui::GetCursorScreenPos(),IM_COL32(232,236,248,255),title);
         ImGui::Dummy({1.f,30.f});
@@ -4342,20 +4384,24 @@ static void snapshot_body()
     // Compact status control. The stable ID does not change with the ON/OFF label.
     static bool studio_toggle(const char* label,bool value){
         ImGui::PushID(label);
-        constexpr float button_width=66.f;
         const float height=std::max(28.f,ImGui::GetFrameHeight());
-        const float spacing=12.f;
-        const bool inline_label=ImGui::CalcTextSize(label).x+spacing+button_width<=ImGui::GetContentRegionAvail().x;
-        if(inline_label){
+        const float left=ImGui::GetCursorPosX();
+        const auto row=wouff::make_studio_toggle_row(ImGui::GetContentRegionAvail().x);
+        if(row.inline_label){
             ImGui::AlignTextToFramePadding();
+            ImGui::PushTextWrapPos(left+row.label_width);
             ImGui::TextUnformatted(label);
-            ImGui::SameLine(0.f,spacing);
+            ImGui::PopTextWrapPos();
+            ImGui::SameLine(0.f,0.f);
         }else ImGui::TextWrapped("%s",label);
+        // Set the absolute local position after SameLine so nested table
+        // offsets cannot shift the button. Every card uses the same inset.
+        ImGui::SetCursorPosX(left+row.button_offset);
         ImGui::PushStyleColor(ImGuiCol_Button,value?ImVec4(.18f,.39f,.31f,1.f):ImVec4(.24f,.25f,.31f,1.f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered,value?ImVec4(.24f,.49f,.39f,1.f):ImVec4(.34f,.35f,.43f,1.f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive,value?ImVec4(.14f,.32f,.25f,1.f):ImVec4(.19f,.20f,.26f,1.f));
         const bool clicked=ImGui::Button(value?"ON###state":"OFF###state",
-            {std::max(1.f,std::min(button_width,ImGui::GetContentRegionAvail().x)),height});
+            {row.button_width,height});
         ImGui::PopStyleColor(3);ImGui::PopID();
         return clicked;
     }
@@ -4481,7 +4527,7 @@ static void snapshot_body()
         if(studio_toggle("Mouse wheel adjusts speed",scroll))g_fly_scroll_adjust.store(!scroll,std::memory_order_relaxed);
         ImGui::TextWrapped("When ON: scroll up to fly faster, down to slow down (menu closed).");
     }
-    static void draw_ghost_controls(const game_snapshot_t& snapshot){
+    static void draw_ghost_controls(const game_snapshot_t& snapshot,wouff::studio_navigation& navigation,bool library_only=false){
         if(!g_ghost_loaded)scan_ghost_candidates(g_ghost_archive_status.empty());
         update_legacy_ghost_previews();
         if(snapshot.ghost_floor_valid&&snapshot.ghost_map[0])g_ghost_floor_cache[snapshot.ghost_map]=snapshot.ghost_floor_cm;
@@ -4489,117 +4535,155 @@ static void snapshot_body()
         using S=wouff::ghost_state;
         const bool active=state==S::armed_record||state==S::armed_play||state==S::running_record||state==S::running_play;
         const bool pending=g_ghost_pending.load()!=0||g_ghost_command.load()==1||g_ghost_command.load()==2;
-        ImGui::TextWrapped("Shared across game modes. Ghost playback is locked to the exact official map or Workshop item ID.");
-        if(snapshot.ghost_eligible&&snapshot.ghost_map[0])ImGui::Text("Current map: %s",wouff::ghost_map_display(snapshot.ghost_map).c_str());
-        else ImGui::TextDisabled("Map identity is checked at GO; unknown Workshop maps cannot play ghosts.");
-        const int request=g_ghost_command.load()?g_ghost_command.load():g_ghost_pending.load();
-        const bool armed_record=request==1||g_ghost_auto_record_enabled.load();
-        const bool armed_play=request==2||g_ghost_auto_play_enabled.load();
-        const char* armed_text=armed_record?(armed_play?"Armed: record + play chosen ghosts":"Armed: record only"):"Armed: play ghosts only";
-        ImGui::TextWrapped("%s",pending?armed_text:ghost_state_name(state));
-        if(!active&&!pending&&(g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load()))
-            ImGui::TextDisabled("Automatic ghost session enabled; waiting for the next native start.");
-        if(g_ghost_missed_start.load())ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Recording did not start: no local pose at GO. Retry on the next run.");
         size_t compatible=0;
-        for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
-        
         bool selection_changed=false;
         bool auto_record=g_ghost_auto_record_enabled.load();
         bool auto_play=g_ghost_auto_play_enabled.load();
-        studio_pair("Record Ghost","Play Ghost",studio_feature_accent(auto_record),studio_feature_accent(auto_play),[&]{
-            if(studio_toggle("Record each run",auto_record)){auto_record=!auto_record;g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;}
-            ImGui::TextWrapped("Recordings save when you leave or restart.");
-        },[&]{
-            if(studio_toggle("Play selected ghosts",auto_play)){auto_play=!auto_play;g_ghost_auto_play_enabled.store(auto_play);selection_changed=true;}
-            ImGui::TextWrapped("Current playback limit: %d",g_ghost_playback_limit.load());
-        });
-        ImGui::TextWrapped("Changes during a run apply to the next attempt.");
-        ImGui::SeparatorText("My ghosts");
         auto filter=wouff::unpack_ghost_save_filter(g_ghost_save_minimum.load());
-        if(active)ImGui::BeginDisabled();
-        if(ImGui::Button("Import Ghost")){import_shared_ghost(g_renderer->m_window_handle);selection_changed=true;}
-        studio_next_button("Refresh archive list");if(ImGui::Button("Refresh archive list")){scan_ghost_candidates();selection_changed=true;}
-        int playback_limit=g_ghost_playback_limit.load();
-        if(ImGui::SliderInt("Max simultaneous ghosts",&playback_limit,1,static_cast<int>(wouff::ghost_max_active))){
-            g_ghost_playback_limit.store(playback_limit);g_ghost_limit_restage.edited();
-        }
-        ImGui::TextWrapped("Default: 16. Higher limits are experimental and may affect performance. Long replays also use more memory.");
-        if(ImGui::Checkbox("Auto-pick best ghosts only when none are selected",&g_ghost_auto_best))selection_changed=true;
-        ImGui::TextWrapped("The same simultaneous limit applies to automatic and manually selected ghosts. Checked ghosts always take priority.");
-        if(g_ghost_limit_restage.pending()&&auto_play)ImGui::TextDisabled("Ghost playback selection will refresh after editing.");
-        ImGui::SeparatorText("Ghost list filters");
-        ImGui::Checkbox("Show favorites only",&g_ghost_favorites_only);
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Only filter the displayed list; favorites are always protected from cleanup.");
-        studio_next_checkbox("Current SDK only");
-        ImGui::Checkbox("Current SDK only",&g_ghost_compatible_only);
-        studio_next_button("Open archive folder");const bool folder_busy=ghost_export_busy();
-        if(folder_busy)ImGui::BeginDisabled();
-        if(ImGui::Button("Open archive folder"))open_ghost_archive_folder();
-        if(folder_busy)ImGui::EndDisabled();
-        if(ImGui::Button("Clear selection")){for(auto& candidate:g_ghost_candidates)candidate.selected=false;selection_changed=true;}
-        size_t count=0;for(const auto& candidate:g_ghost_candidates)if(candidate.selected)++count;
-        studio_next_button("Select all");
-        if(ImGui::Button("Select all")){
-            for(auto& candidate:g_ghost_candidates){
-                if(!candidate.selected&&(!g_ghost_favorites_only||g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)))&&(!g_ghost_compatible_only||candidate.preview.build_key=="SDK_27499314")){candidate.selected=true;++count;selection_changed=true;}
+        if(!library_only){
+            ImGui::TextWrapped("Shared across game modes. Ghost playback is locked to the exact official map or Workshop item ID.");
+            if(snapshot.ghost_eligible&&snapshot.ghost_map[0])ImGui::Text("Current map: %s",wouff::ghost_map_display(snapshot.ghost_map).c_str());
+            else ImGui::TextDisabled("Map identity is checked at GO; unknown Workshop maps cannot play ghosts.");
+            const int request=g_ghost_command.load()?g_ghost_command.load():g_ghost_pending.load();
+            const bool armed_record=request==1||g_ghost_auto_record_enabled.load();
+            const bool armed_play=request==2||g_ghost_auto_play_enabled.load();
+            const char* armed_text=armed_record?(armed_play?"Armed: record + play chosen ghosts":"Armed: record only"):"Armed: play ghosts only";
+            ImGui::TextWrapped("%s",pending?armed_text:ghost_state_name(state));
+            if(!active&&!pending&&(g_ghost_auto_record_enabled.load()||g_ghost_auto_play_enabled.load()))
+                ImGui::TextDisabled("Automatic ghost session enabled; waiting for the next native start.");
+            if(g_ghost_missed_start.load())ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f),"Recording did not start: no local pose at GO. Retry on the next run.");
+            studio_pair("Record Ghost","Play Ghost",studio_feature_accent(auto_record),studio_feature_accent(auto_play),[&]{
+                if(studio_toggle("Record each run",auto_record)){auto_record=!auto_record;g_ghost_auto_record_enabled.store(auto_record);selection_changed=true;}
+                ImGui::TextWrapped("Recordings save when you leave or restart.");
+            },[&]{
+                if(studio_toggle("Play selected ghosts",auto_play)){auto_play=!auto_play;g_ghost_auto_play_enabled.store(auto_play);selection_changed=true;}
+                ImGui::TextWrapped("Current playback limit: %d",g_ghost_playback_limit.load());
+            });
+            ImGui::TextWrapped("Changes during a run apply to the next attempt.");
+            if(active)ImGui::BeginDisabled();
+            int playback_limit=g_ghost_playback_limit.load();
+            if(ImGui::SliderInt("Max simultaneous ghosts",&playback_limit,1,static_cast<int>(wouff::ghost_max_active))){
+                g_ghost_playback_limit.store(playback_limit);g_ghost_limit_restage.edited();
             }
+            ImGui::TextWrapped("Default: 16. Higher limits are experimental and may affect performance. Long replays also use more memory.");
+            if(ImGui::Checkbox("Auto-pick best ghosts only when none are selected",&g_ghost_auto_best))selection_changed=true;
+            ImGui::TextWrapped("The same simultaneous limit applies to automatic and manually selected ghosts. Checked ghosts always take priority.");
+            if(g_ghost_limit_restage.pending()&&auto_play)ImGui::TextDisabled("Ghost playback selection will refresh after editing.");
+            if(active)ImGui::EndDisabled();
+            for(const auto& candidate:g_ghost_candidates)if(preview_matches_start(candidate,snapshot))++compatible;
+            ImGui::SeparatorText("My ghosts");
         }
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Select all indexed ghosts matching the current filters. Playback uses the first selections up to your simultaneous limit.");
-        ImGui::TextWrapped("%zu selected | max %zu playback",count,wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
-        if(ImGui::BeginChild("##ghost_archive_picker",ImVec2(0,200),true)){
-            for(size_t i=0;i<g_ghost_candidates.size();++i){
-                auto& candidate=g_ghost_candidates[i];
-                const auto id=wouff::ghost_identity(candidate.preview);
-                const bool favorite=g_ghost_library_policy.is_favorite(id);
-                if(g_ghost_favorites_only&&!favorite)continue;
-                const bool matches=candidate.preview.build_key=="SDK_27499314";
-                const bool other_map=snapshot.ghost_eligible&&candidate.preview.map_key!=snapshot.ghost_map;
-                if(g_ghost_compatible_only&&!matches&&!candidate.selected)continue;
-                ImGui::PushID(static_cast<int>(i));
-                if(ImGui::Checkbox("##select",&candidate.selected)){
-                    if(candidate.selected)++count;else if(count)--count;
-                    selection_changed=true;
-                }
-                ImGui::SameLine();
-                const bool favorite_disabled=!g_ghost_policy_valid;
-                if(favorite_disabled)ImGui::BeginDisabled();
-                if(draw_ghost_favorite_star(favorite)){
-                    auto next=g_ghost_library_policy;
-                    if(favorite)next.favorites.erase(std::remove(next.favorites.begin(),next.favorites.end(),id),next.favorites.end());
-                    else next.favorites.push_back(id);
-                    save_ghost_policy(next);
-                }
-                if(favorite_disabled)ImGui::EndDisabled();
-                ImGui::SameLine();
-                const auto display=ghost_display_label(candidate,snapshot);
-                ImGui::TextUnformatted(display.c_str());
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s (%zu samples)%s%s",candidate.preview.label.c_str(),candidate.preview.pose_count,matches?"":" / different SDK; export only",other_map?" / different map; no playback here":"");
-                ImGui::PopID();
+
+        // Count exactly the rows that the shared filters show (selected SDK
+        // mismatches remain visible). Never switch pages due to a count change.
+        const auto visible_count=[&]{
+            return static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& candidate){
+                return wouff::ghost_archive_row_visible(g_ghost_favorites_only,g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)),
+                    g_ghost_compatible_only,candidate.preview.build_key=="SDK_27499314",candidate.selected);
+            }));
+        };
+        const auto open_library=[&](size_t visible,bool show_summary=true){
+            if(show_summary){
+                const auto selected=static_cast<size_t>(std::count_if(g_ghost_candidates.begin(),g_ghost_candidates.end(),[](const auto& item){return item.selected;}));
+                ImGui::TextWrapped("%zu shown | %zu saved | %zu selected",visible,g_ghost_candidates.size(),selected);
             }
+            const auto label="Open Ghost Library ("+std::to_string(visible)+")###open_ghost_library";
+            if(ImGui::Button(label.c_str()))navigation.open(wouff::studio_page::ghost_library);
+        };
+        const auto initial_visible=visible_count();
+        if(!library_only&&!wouff::ghost_library_inline(initial_visible)){
+            open_library(initial_visible);
+        }else{
+            if(active)ImGui::BeginDisabled();
+            if(ImGui::Button("Import Ghost")){import_shared_ghost(g_renderer->m_window_handle);selection_changed=true;}
+            studio_next_button("Refresh archive list");if(ImGui::Button("Refresh archive list")){scan_ghost_candidates();selection_changed=true;}
+            ImGui::SeparatorText("Ghost list filters");
+            ImGui::Checkbox("Show favorites only",&g_ghost_favorites_only);
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Only filter the displayed list; favorites are always protected from cleanup.");
+            studio_next_checkbox("Current SDK only");
+            ImGui::Checkbox("Current SDK only",&g_ghost_compatible_only);
+            studio_next_button("Open archive folder");const bool folder_busy=ghost_export_busy();
+            if(folder_busy)ImGui::BeginDisabled();
+            if(ImGui::Button("Open archive folder"))open_ghost_archive_folder();
+            if(folder_busy)ImGui::EndDisabled();
+            if(ImGui::Button("Clear selection")){for(auto& candidate:g_ghost_candidates)candidate.selected=false;selection_changed=true;}
+            size_t count=0;for(const auto& candidate:g_ghost_candidates)if(candidate.selected)++count;
+            studio_next_button("Select all");
+            if(ImGui::Button("Select all")){
+                for(auto& candidate:g_ghost_candidates){
+                    if(!candidate.selected&&wouff::ghost_archive_row_visible(g_ghost_favorites_only,g_ghost_library_policy.is_favorite(wouff::ghost_identity(candidate.preview)),g_ghost_compatible_only,candidate.preview.build_key=="SDK_27499314",false)){candidate.selected=true;++count;selection_changed=true;}
+                }
+            }
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Select all indexed ghosts matching the current filters. Playback uses the first selections up to your simultaneous limit.");
+            const auto shown=visible_count();
+            ImGui::TextWrapped("%zu shown | %zu saved | %zu selected | max %zu playback",shown,g_ghost_candidates.size(),count,wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
+            if(count==0)ImGui::BeginDisabled();
+            const bool export_busy=ghost_export_busy();
+            if(export_busy)ImGui::BeginDisabled();
+            if(ImGui::Button("Export selected ghosts"))export_selected_ghosts();
+            if(ImGui::IsItemHovered())ImGui::SetTooltip("Selects the original files in Explorer for sharing. No duplicate files are created.");
+            if(export_busy)ImGui::EndDisabled();
+            studio_next_button("Delete selected ghosts");
+            const bool edit_allowed=ghost_edit_idle();
+            if(!edit_allowed)ImGui::BeginDisabled();
+            if(ImGui::Button("Delete selected ghosts")&&edit_allowed){
+                g_ghost_remove_confirm.clear();
+                for(const auto& item:g_ghost_candidates)if(item.selected)g_ghost_remove_confirm.push_back(item);
+                if(!g_ghost_remove_confirm.empty())ImGui::OpenPopup("Remove selected ghosts?");
+            }
+            if(!edit_allowed)ImGui::EndDisabled();
+            if(count==0)ImGui::EndDisabled();
+            if(!edit_allowed)ImGui::BeginDisabled();
+            if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
+            if(ImGui::Button("Empty Trash")&&edit_allowed)ImGui::OpenPopup("Empty Trash?");
+            if(!edit_allowed)ImGui::EndDisabled();
+            ImGui::TextWrapped("Trash keeps deleted ghosts for 24 hours.");
+            if(!g_ghost_trash_status.empty())ImGui::TextWrapped("%s",g_ghost_trash_status.c_str());
+            if(!edit_allowed)ImGui::TextDisabled("Return to the lobby to delete or restore ghosts.");
+            ImGui::TextWrapped("All checked files can be exported or deleted. Playback and saved profiles use the first selections up to your simultaneous limit. Different maps/SDKs cannot play in the current run.");
+            if(library_only&&!g_ghost_archive_status.empty())ImGui::TextWrapped("%s",g_ghost_archive_status.c_str());
+            // Bulk actions stay above the long list. The Studio page owns the
+            // sole scroll region; there is no fixed-height child or auto-open.
+            if(library_only||wouff::ghost_library_inline(shown)){
+                ImGui::SeparatorText("Ghosts");
+                if(!shown)ImGui::TextDisabled(g_ghost_candidates.empty()?"No saved ghosts yet.":"No ghosts match the current filters.");
+                for(size_t i=0;i<g_ghost_candidates.size();++i){
+                    auto& candidate=g_ghost_candidates[i];
+                    const auto id=wouff::ghost_identity(candidate.preview);
+                    const bool favorite=g_ghost_library_policy.is_favorite(id);
+                    const bool matches=candidate.preview.build_key=="SDK_27499314";
+                    const bool other_map=snapshot.ghost_eligible&&candidate.preview.map_key!=snapshot.ghost_map;
+                    if(!wouff::ghost_archive_row_visible(g_ghost_favorites_only,favorite,g_ghost_compatible_only,matches,candidate.selected))continue;
+                    ImGui::PushID(static_cast<int>(i));
+                    if(ImGui::Checkbox("##select",&candidate.selected)){
+                        if(candidate.selected)++count;else if(count)--count;
+                        selection_changed=true;
+                    }
+                    ImGui::SameLine();
+                    const bool favorite_disabled=!g_ghost_policy_valid;
+                    if(favorite_disabled)ImGui::BeginDisabled();
+                    if(draw_ghost_favorite_star(favorite)){
+                        auto next=g_ghost_library_policy;
+                        if(favorite)next.favorites.erase(std::remove(next.favorites.begin(),next.favorites.end(),id),next.favorites.end());
+                        else next.favorites.push_back(id);
+                        save_ghost_policy(next);
+                    }
+                    if(favorite_disabled)ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    const auto display=ghost_display_label(candidate,snapshot);
+                    ImGui::TextWrapped("%s",display.c_str());
+                    if(ImGui::IsItemHovered())ImGui::SetTooltip("%s (%zu samples)%s%s",candidate.preview.label.c_str(),candidate.preview.pose_count,matches?"":" / different SDK; export only",other_map?" / different map; no playback here":"");
+                    ImGui::PopID();
+                }
+            }
+            if(active)ImGui::EndDisabled();
+            // Importing, refreshing or clearing a filter may increase the count
+            // during this frame. Offer navigation, but never open automatically.
+            if(!library_only&&!wouff::ghost_library_inline(shown))open_library(shown,false);
+
         }
-        ImGui::EndChild();
-        if(count==0)ImGui::BeginDisabled();
-        const bool export_busy=ghost_export_busy();
-        if(export_busy)ImGui::BeginDisabled();
-        if(ImGui::Button("Export selected ghosts"))export_selected_ghosts();
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Selects the original files in Explorer for sharing. No duplicate files are created.");
-        if(export_busy)ImGui::EndDisabled();
-        ImGui::SameLine();
-        const bool edit_allowed=ghost_edit_idle();
-        if(!edit_allowed)ImGui::BeginDisabled();
-        if(ImGui::Button("Delete selected ghosts")&&edit_allowed){
-            g_ghost_remove_confirm.clear();
-            for(const auto& item:g_ghost_candidates)if(item.selected)g_ghost_remove_confirm.push_back(item);
-            if(!g_ghost_remove_confirm.empty())ImGui::OpenPopup("Remove selected ghosts?");
-        }
-        if(!edit_allowed)ImGui::EndDisabled();
-        if(count==0)ImGui::EndDisabled();
-        if(!edit_allowed)ImGui::BeginDisabled();
-        if(!g_ghost_last_removed.empty()&&ImGui::Button("Undo last deletion")&&edit_allowed)g_ghost_undo_requested=true;
-        if(ImGui::Button("Empty Trash")&&edit_allowed)ImGui::OpenPopup("Empty Trash?");
-        if(!edit_allowed)ImGui::EndDisabled();
-        ImGui::TextWrapped("Trash keeps deleted ghosts for 24 hours.");
-        if(!g_ghost_trash_status.empty())ImGui::TextWrapped("%s",g_ghost_trash_status.c_str());
+        // Render both existing confirmations even if the visible count changes
+        // while one is open; they must never disappear with a list threshold.
         if(ImGui::BeginPopupModal("Empty Trash?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::TextWrapped("Permanently delete all ghost files in Trash? This cannot be undone.");
             const bool can_empty=ghost_edit_idle();
@@ -4609,9 +4693,6 @@ static void snapshot_body()
             ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
-        if(!edit_allowed)ImGui::TextDisabled("Return to the lobby to delete or restore ghosts.");
-        ImGui::TextWrapped("All checked files can be exported or deleted. Playback and saved profiles use the first selections up to your simultaneous limit. Different maps/SDKs cannot play in the current run.");
-        if(active)ImGui::EndDisabled();
         if(ImGui::BeginPopupModal("Remove selected ghosts?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::Text("Move %zu selected ghost(s) to Trash?",g_ghost_remove_confirm.size());
             const auto favorites=std::count_if(g_ghost_remove_confirm.begin(),g_ghost_remove_confirm.end(),[](const auto& item){return g_ghost_library_policy.is_favorite(wouff::ghost_identity(item.preview));});
@@ -4635,6 +4716,7 @@ static void snapshot_body()
                 g_ghost_session.replace_bank({},true);
             }
         }
+        if(library_only)return;
         if(state==S::running_record){
             if(ImGui::Button(filter.mode==wouff::ghost_save_mode::all?"Stop & save run":"Stop recording"))g_ghost_command.store(3);
             ImGui::SameLine();
@@ -5827,6 +5909,7 @@ static void snapshot_body()
             case P::training:return "Training";
             case P::race:return "Race";
             case P::ghosts:return "Ghosts";
+            case P::ghost_library:return "Ghost Library";
             case P::speedrun:return "Speedrun";
             case P::hud:return "HUD";
             case P::profiles:return "Settings";
@@ -6347,7 +6430,9 @@ static void snapshot_body()
                     draw_studio_header(s_snap_valid&&s_snap.pawn_valid);
                     using P=wouff::studio_page;
                     if(studio.page!=P::dashboard){
-                        if(ImGui::Button("< Dashboard",{-1,32.f}))studio.open(P::dashboard);
+                        if(studio.page==P::ghost_library){
+                            if(ImGui::Button("< Ghosts"))studio.back();
+                        }else if(ImGui::Button("< Dashboard",{-1,32.f}))studio.back();
                     }
                     ImGui::PushID(static_cast<int>(studio.page));
                     if(ImGui::BeginChild("##studio_content",ImVec2(0,0),false)){
@@ -6358,25 +6443,33 @@ static void snapshot_body()
                     switch(studio.page){
                         case P::training:draw_quick_training(s_snap,s_snap_valid,checkpoint_browser_open);break;
                         case P::race:draw_quick_race(s_snap,s_snap_valid);break;
-                        case P::ghosts:draw_ghost_controls(s_snap);break;
+                        case P::ghosts:draw_ghost_controls(s_snap,studio);break;
+                        case P::ghost_library:draw_ghost_controls(s_snap,studio,true);break;
                         case P::speedrun:draw_speedrun_controls(s_snap,g_gui_toggle.get_vk_value(),g_renderer->m_window_handle);break;
                         case P::hud:draw_quick_hud();break;
                         case P::profiles:{
                             const ImVec4 settings_accent(.96f,.75f,.39f,1.f);
-                            studio_pair("Full map reload","Startup",settings_accent,studio_feature_accent(startup_intro_state().enabled.value_or(false)),[]{native_full_reset::draw_settings();},[]{draw_startup_intro_settings();});
-                            bool share=g_discord_choice.load()==1;
-                            studio_pair("Profiles","Discord Rich Presence",settings_accent,studio_feature_accent(share),[&]{draw_mod_profiles();},[&]{
-                                if(studio_toggle("Enable Rich Presence",share)){
-                                    share=!share;g_discord_choice.store(share?1:0);
-                                    m_table.insert_or_assign("discord_presence_choice",share?1:0);save_pref();
-                                    if(!share)g_discord_presence.publish(false,{});
-                                }
+                            studio_stacked_pair([&]{
+                                studio_card("Profiles","Profiles",settings_accent,ImGui::GetContentRegionAvail().x,[&]{draw_mod_profiles();});
+                            },[&]{
+                                studio_card("Full map reload","Full map reload",settings_accent,ImGui::GetContentRegionAvail().x,[]{native_full_reset::draw_settings();});
+                                ImGui::Spacing();
+                                studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});
+                                ImGui::Spacing();
+                                bool share=g_discord_choice.load()==1;
+                                studio_card("Discord Rich Presence","Discord Rich Presence",studio_feature_accent(share),ImGui::GetContentRegionAvail().x,[&]{
+                                    if(studio_toggle("Enable Rich Presence",share)){
+                                        share=!share;g_discord_choice.store(share?1:0);
+                                        m_table.insert_or_assign("discord_presence_choice",share?1:0);save_pref();
+                                        if(!share)g_discord_presence.publish(false,{});
+                                    }
+                                });
                             });
                             break;
                         }
                         default:break;
                     }
-                    if(studio.page!=P::ghosts&&studio.page!=P::speedrun&&ImGui::CollapsingHeader("Advanced settings")){
+                    if(studio.page!=P::ghosts&&studio.page!=P::ghost_library&&studio.page!=P::speedrun&&ImGui::CollapsingHeader("Advanced settings")){
                     ImGui::PushID("advanced_details");
                     int selected_tab=wouff::studio_advanced_tab(studio.page);
                     static int training_detail=0,race_detail=0;
@@ -7075,7 +7168,7 @@ static void snapshot_body()
                 ImGui::TextUnformatted("LOADED WORLD / NATIVE CHECKPOINTS");
                 ImGui::TextWrapped("Experimental local host practice. Points are discovered from the loaded world. Rescue teleport checks the native capsule destination, ground and clearance before moving your character; game testing is still required.");
                 if(ImGui::Button("Refresh loaded checkpoints"))g_checkpoint_scan_requested.store(true);
-                ImGui::SameLine();ImGui::TextDisabled("%d loaded landmarks",s_snap.checkpoint_count);
+                studio_next_item(ImGui::CalcTextSize("999 loaded landmarks").x);ImGui::TextDisabled("%d loaded landmarks",s_snap.checkpoint_count);
                 if(s_snap.checkpoint_scan_status==0)ImGui::TextDisabled("Waiting for world scan.");
                 if(s_snap.checkpoint_scan_status<0)ImGui::TextColored(ImVec4(1,.6f,.4f,1),"Scan unavailable; refresh in the loaded map.");
                 if(s_snap.checkpoint_scan_status==2)ImGui::TextDisabled("Partial scan: loaded points only.");
@@ -7097,8 +7190,10 @@ static void snapshot_body()
                 }
                 std::sort(order,order+visible,[&](int a,int b){return s_snap.checkpoint_previews[a].center.Z<s_snap.checkpoint_previews[b].center.Z;});
                 ImGui::TextDisabled(s_snap.checkpoint_origin_valid?"Altitude relative to map Height0":"World Z in metres; map origin not uniquely resolved.");
-                float height=std::max(220.f,ImGui::GetContentRegionAvail().y-120.f);
-                float width=std::max(220.f,ImGui::GetContentRegionAvail().x*0.52f);
+                // The preview has a bounded height; the window owns the one
+                // scroll region, so neither the plot nor the list can trap it.
+                const float height=std::clamp(ImGui::GetWindowHeight()*.36f,160.f,280.f);
+                const float width=std::max(1.f,std::min(520.f,ImGui::GetContentRegionAvail().x));
                 const ImVec2 plot_min=ImGui::GetCursorScreenPos();
                 ImGui::InvisibleButton("##checkpoint_profile",ImVec2(width,height));
                 const bool clicked=ImGui::IsItemClicked();const ImVec2 mp=ImGui::GetIO().MousePos;
@@ -7112,15 +7207,15 @@ static void snapshot_body()
                 }
                 if(clicked&&nearest>=0)selected=nearest;
                 if(visible && s_snap.pawn_valid && s_snap.pawn_translation.Z>=min_z && s_snap.pawn_translation.Z<=max_z && s_snap.pawn_translation.X>=min_x && s_snap.pawn_translation.X<=max_x){const auto p=project(s_snap.pawn_translation);draw->AddCircleFilled(p,5.f,IM_COL32(255,182,72,255));}
-                ImGui::SameLine();ImGui::BeginChild("##checkpoint_list",ImVec2(0,height),true);
-                for(int j=0;j<visible;++j){const auto& p=s_snap.checkpoint_previews[order[j]];char line[120];snprintf(line,sizeof(line),"%.1f m | %s %d",(p.center.Z-zero)/100.0,p.kind==1?"Rescue":"Checkpoint",p.actor_index);if(ImGui::Selectable(line,p.actor_index==selected))selected=p.actor_index;}
-                ImGui::EndChild();
+                const float details_y=ImGui::GetCursorPosY();
+                ImGui::SeparatorText("Selected checkpoint");
+                if(selected<0)ImGui::TextDisabled("Select a point to view details and teleport.");
                 for(int i=0;i<count;++i){const auto& p=s_snap.checkpoint_previews[i];if(p.actor_index!=selected)continue;
-                    ImGui::Text("Actor centre: %.1f, %.1f, %.1f",p.center.X,p.center.Y,p.center.Z);
+                    ImGui::TextWrapped("Actor centre: %.1f, %.1f, %.1f",p.center.X,p.center.Y,p.center.Z);
                     if(p.native_candidate_valid){
-                        ImGui::Text("Native rescue base: %.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);
+                        ImGui::TextWrapped("Native rescue base: %.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);
                         if(ImGui::Button("Copy candidate coordinates")){char coords[120];snprintf(coords,sizeof(coords),"%.1f, %.1f, %.1f",p.native_candidate.X,p.native_candidate.Y,p.native_candidate.Z);ImGui::SetClipboardText(coords);}
-                        ImGui::SameLine();
+                        studio_next_button("Check & teleport (experimental)");
                         // A deliberate browser click does not require arming the global hotkeys.
                         // The game-thread revalidates the host, native destination and clearance.
                         const bool can_test=s_snap.checkpoint_world_index>=0&&p.actor_index>=0;
@@ -7131,13 +7226,26 @@ static void snapshot_body()
                             g_rescue_preview_request.store(encoded);
                         }
                         if(!can_test)ImGui::EndDisabled();
-                        ImGui::TextDisabled("Private host practice only; Fly off. Hotkey toggle is not required for this button.");
-                    }else ImGui::TextDisabled("This visible landmark has no native rescue destination; pick a nearby rescue point.");
+                        ImGui::TextWrapped("Private host practice only; Fly off. Hotkey toggle is not required for this button.");
+                    }else ImGui::TextWrapped("This visible landmark has no native rescue destination; pick a nearby rescue point.");
                     break;
                 }
                 const char* rescue_status[]={"Idle","Checking native destination...","Arrived at checked capsule target (experimental)","Blocked: local host authority or Fly is active","Stale or invalid native destination","No walkable floor detected","Capsule clearance test failed","Native movement did not confirm arrival"};
                 const int rs=g_rescue_preview_status.load();
-                ImGui::Text("Rescue teleport: %s",rescue_status[rs>=0&&rs<=7?rs:7]);
+                ImGui::TextWrapped("Rescue teleport: %s",rescue_status[rs>=0&&rs<=7?rs:7]);
+                ImGui::SeparatorText("Loaded checkpoints");
+                ImGui::TextDisabled("%d shown",visible);
+                if(!visible)ImGui::TextDisabled("No checkpoints match the current filters.");
+                for(int j=0;j<visible;++j){
+                    const auto& p=s_snap.checkpoint_previews[order[j]];char line[120];
+                    snprintf(line,sizeof(line),"%.1f m | %s %d",(p.center.Z-zero)/100.0,p.kind==1?"Rescue":"Checkpoint",p.actor_index);
+                    if(ImGui::Selectable(line,p.actor_index==selected)){
+                        selected=p.actor_index;
+                        // A deliberate list selection reveals its actions without
+                        // making the player scroll back through every landmark.
+                        ImGui::SetScrollY(std::max(0.f,details_y-8.f));
+                    }
+                }
             }
             ImGui::End();
         }

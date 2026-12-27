@@ -15,6 +15,27 @@ int main(){
         nav.open(page);assert(nav.page==page);
         nav.open(studio_page::dashboard);assert(nav.page==studio_page::dashboard);
     }
+    nav.open(studio_page::ghosts);nav.open(studio_page::ghost_library);nav.back();assert(nav.page==studio_page::ghosts);
+    nav.back();assert(nav.page==studio_page::dashboard);
+    assert(studio_advanced_tab(studio_page::ghost_library)==-1);
+    assert(studio_input_action_width(388.f,60.f,8.f)==318.f);
+    assert(studio_input_action_width(388.f,130.f,8.f)==248.f);
+    assert(studio_input_action_width(240.f,100.f,8.f)==240.f);
+    assert(studio_input_action_width(0.f,50.f,8.f)==1.f);
+    for(const float width:{90.f,160.f,183.f,215.f,388.f,481.f,730.f}){
+        const auto toggle=make_studio_toggle_row(width);
+        assert(toggle.button_width==66.f&&toggle.button_offset+toggle.button_width==width);
+        assert(toggle.inline_label==(width>=183.f));
+        if(toggle.inline_label)assert(toggle.label_width+12.f==toggle.button_offset);
+    }
+    const auto tiny_toggle=make_studio_toggle_row(40.f);
+    assert(!tiny_toggle.inline_label&&tiny_toggle.button_width==40.f&&tiny_toggle.button_offset==0.f);
+    assert(ghost_library_inline(0)&&ghost_library_inline(5)&&!ghost_library_inline(6)&&!ghost_library_inline(1000));
+    assert(ghost_archive_row_visible(false,false,false,false,false));
+    assert(!ghost_archive_row_visible(true,false,false,true,true));
+    assert(ghost_archive_row_visible(true,true,true,true,false));
+    assert(!ghost_archive_row_visible(false,false,true,false,false));
+    assert(ghost_archive_row_visible(false,false,true,false,true)); // retain selected SDK mismatches
     assert(studio_advanced_tab(studio_page::training)==0&&studio_advanced_tab(studio_page::race)==5);
     assert(studio_advanced_tab(studio_page::hud)==2&&studio_advanced_tab(studio_page::profiles)==3);
     assert(studio_advanced_tab(studio_page::ghosts)==-1&&studio_advanced_tab(studio_page::speedrun)==-1);
