@@ -1,0 +1,52 @@
+name: Skip intro launcher validation
+on:
+  push:
+    branches: ['dev/skip-startup-intro-ci']
+    paths: ['.github/workflows/skip-intro-candidate-fixture.yml']
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test Steam localconfig parser and build standalone stub
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=(Resolve-Path 'next/overlay/installer/v4').Path
+          $vdf=Join-Path $src 'SteamVdf.cs';$vdfTest=Join-Path $src 'VdfTests.cs';$setup=Join-Path $src 'Setup.cs'
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          New-Item -ItemType Directory -Force dist|Out-Null
+          $dist=(Resolve-Path dist).Path
+          & $csc /nologo /target:exe ("/out:"+(Join-Path $dist 'VdfTests.exe')) $vdf $vdfTest
+          if($LASTEXITCODE){throw 'VDF fixture compile failed'}
+          & ./dist/VdfTests.exe
+          if($LASTEXITCODE){throw 'VDF fixture failed'}
+          & $csc /nologo /target:winexe ("/out:"+(Join-Path $dist 'WouffSetupStub.exe')) /reference:System.dll /reference:System.Core.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll $vdf $setup
+          if($LASTEXITCODE){throw 'Setup stub compile failed'}
+          Get-FileHash dist/WouffSetupStub.exe -Algorithm SHA256|Format-List
+      - name: Test actual installer archive with synthetic local payload
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $kit=Join-Path $env:RUNNER_TEMP 'wouff-fake-payload'
+          New-Item -ItemType Directory -Force (Join-Path $kit 'PakProfiles')|Out-Null
+          $files=@('Install-Wouff-Together.ps1','Start-Wouff-Profile.ps1','Apply-Wouff-Profile.ps1','Start-Wouff-Profile.bat','SteamProfileLauncher.cs','d3d12.dll','PakProfiles/ChainedTogether-Race-1to4-GPT_P.pak','PakProfiles/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak','PakProfiles/JnkProd-BHop_P.pak')
+          foreach($f in $files){[IO.File]::WriteAllText((Join-Path $kit $f),"fixture: $f")}
+          [IO.File]::WriteAllText((Join-Path $kit 'DLLSHA256.txt'),(Get-FileHash (Join-Path $kit 'd3d12.dll') -Algorithm SHA256).Hash)
+          python next/overlay/installer/v4/build_wouff_setup.py --stub dist/WouffSetupStub.exe --kit $kit --out dist/FixtureSetup.exe
+          if($LASTEXITCODE){throw 'Setup packaging failed'}
+          $fixture=(Resolve-Path dist/FixtureSetup.exe).Path
+          $p=Start-Process -FilePath $fixture -ArgumentList ('--test-payload "'+$fixture+'"') -Wait -PassThru
+          if($p.ExitCode -ne 0){throw 'Appended PE test failed'}
+          $bytes=[IO.File]::ReadAllBytes($fixture);$bytes[$bytes.Length-49]=$bytes[$bytes.Length-49] -bxor 1
+          $broken=Join-Path $env:RUNNER_TEMP 'corrupt.Setup.exe';[IO.File]::WriteAllBytes($broken,$bytes)
+          $p=Start-Process -FilePath (Resolve-Path dist/WouffSetupStub.exe) -ArgumentList ('--test-payload "'+$broken+'"') -Wait -PassThru
+          if($p.ExitCode -eq 0){throw 'Corrupt payload accepted'}
+      - name: Verify profile migration, normalization and file installation
+        shell: powershell
+        run: ./tests/profile_v4_fixture.ps1
