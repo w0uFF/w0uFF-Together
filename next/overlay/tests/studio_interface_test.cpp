@@ -9,6 +9,15 @@ static_assert(!studio_item_fits(100.f,299.f,180.f,20.f));
 static_assert(studio_wide_split_table(600.f,105.f,130.f,4.f));
 static_assert(!studio_wide_split_table(593.f,105.f,130.f,4.f));
 int main(){
+    // Measured example: 260 title, 230 profile buttons, 300 guide buttons,
+    // 8px spacing and 6px cell padding. Header wraps before overlap.
+    assert(make_studio_header_layout(1542,260,230,300,8,6).columns==3);
+    assert(make_studio_header_layout(846,260,230,300,8,6).columns==3);
+    assert(make_studio_header_layout(845,260,230,300,8,6).columns==2);
+    assert(make_studio_header_layout(730,260,230,300,8,6).columns==2);
+    assert(make_studio_header_layout(586,260,230,300,8,6).columns==2);
+    assert(make_studio_header_layout(585,260,230,300,8,6).columns==1);
+    assert(make_studio_header_layout(320,260,230,300,8,6).columns==1);
     studio_navigation nav;
     assert(nav.page==studio_page::dashboard);
     for(auto page:{studio_page::training,studio_page::race,studio_page::ghosts,studio_page::speedrun,studio_page::hud,studio_page::profiles}){

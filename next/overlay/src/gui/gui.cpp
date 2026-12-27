@@ -674,6 +674,30 @@ namespace big
     static void studio_next_checkbox(const char* label){
         studio_next_item(ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize(label,nullptr,true).x);
     }
+    static bool save_mod_profile(const std::string& target){
+        auto next=g_mod_profiles;
+        if(next.builtin(target)||!next.find(target)||!next.upsert(target,capture_mod_settings(),true)){
+            g_mod_profile_status="Could not update the selected profile.";return false;
+        }
+        if(!persist_mod_profiles(next))return false;
+        g_mod_profile_applied=target;g_mod_profile_status="Saved: "+target+".";return true;
+    }
+    static bool create_mod_profile(const std::string& name){
+        auto next=g_mod_profiles;
+        if(!next.upsert(name,capture_mod_settings(),false)){
+            g_mod_profile_status="Choose a unique, valid profile name.";return false;
+        }
+        if(!persist_mod_profiles(next))return false;
+        g_mod_profile_applied=name;g_mod_profile_selected=name;
+        g_mod_profile_status="Saved new profile: "+name+".";return true;
+    }
+    static bool load_mod_profile(const std::string& target){
+        if(!g_mod_profiles.contains(target)||!apply_mod_settings(g_mod_profiles.choose(target))){
+            g_mod_profile_status="Profile unavailable; current settings retained.";return false;
+        }
+        g_mod_profile_applied=target;g_mod_profile_selected=target;
+        g_mod_profile_status="Loaded: "+target+".";return true;
+    }
     static void draw_mod_profiles(){
         ensure_mod_profiles_loaded();
         ImGui::TextWrapped("Loaded: %s | Startup: %s",g_mod_profile_applied.c_str(),g_mod_profiles.startup.c_str());
@@ -703,10 +727,7 @@ namespace big
         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",g_mod_profile_selected.c_str());
         studio_next_button("Load");
         if(ImGui::Button("Load")){
-            if(apply_mod_settings(g_mod_profiles.choose(g_mod_profile_selected))){
-                g_mod_profile_applied=g_mod_profile_selected;
-                g_mod_profile_status="Loaded: "+g_mod_profile_selected+".";
-            }else g_mod_profile_status="Profile unavailable; current settings retained.";
+            load_mod_profile(g_mod_profile_selected);
         }
         if(ImGui::Button("Set as startup")){
             if(g_mod_profiles.startup==g_mod_profile_selected)g_mod_profile_status="Already set as startup profile.";
@@ -716,26 +737,17 @@ namespace big
             }
         }
         if(!g_mod_profiles.builtin(g_mod_profile_selected)){
-            const auto save_to_profile=[&](const std::string& target){
-                auto next=g_mod_profiles;
-                if(next.builtin(target)||!next.find(target)||!next.upsert(target,capture_mod_settings(),true))
-                    g_mod_profile_status="Could not update the selected profile.";
-                else if(persist_mod_profiles(next)){
-                    g_mod_profile_applied=target;
-                    g_mod_profile_status="Saved: "+target+".";
-                }
-            };
             static std::string overwrite_target;
             const char* save_label=g_mod_profile_selected==g_mod_profile_applied?"Save changes###save_selected_profile":"Save to selected###save_selected_profile";
             studio_next_button(save_label);
             if(ImGui::Button(save_label)){
-                if(g_mod_profile_selected==g_mod_profile_applied)save_to_profile(g_mod_profile_selected);
+                if(g_mod_profile_selected==g_mod_profile_applied)save_mod_profile(g_mod_profile_selected);
                 else{overwrite_target=g_mod_profile_selected;ImGui::OpenPopup("Overwrite selected profile?");}
             }
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Save current mod settings to the selected profile, replacing its previous settings.");
             if(ImGui::BeginPopupModal("Overwrite selected profile?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
                 ImGui::TextWrapped("Replace the saved settings in %s with your current settings? Loaded profile: %s.",overwrite_target.c_str(),g_mod_profile_applied.c_str());
-                if(ImGui::Button("Overwrite profile")){save_to_profile(overwrite_target);overwrite_target.clear();ImGui::CloseCurrentPopup();}
+                if(ImGui::Button("Overwrite profile")){save_mod_profile(overwrite_target);overwrite_target.clear();ImGui::CloseCurrentPopup();}
                 studio_next_button("Cancel");if(ImGui::Button("Cancel")){overwrite_target.clear();ImGui::CloseCurrentPopup();}ImGui::EndPopup();
             }
             studio_next_button("Delete profile");
@@ -771,14 +783,7 @@ namespace big
         ImGui::InputTextWithHint("##new_profile_name","Profile name",&new_name);
         studio_next_button("Save new profile");
         if(ImGui::Button("Save new profile")){
-            auto next=g_mod_profiles;
-            if(next.upsert(new_name,capture_mod_settings(),false)){
-                if(persist_mod_profiles(next)){
-                    g_mod_profile_selected=new_name;g_mod_profile_applied=new_name;
-                    g_mod_profile_status="Saved new profile: "+new_name+".";
-                    new_name.clear();
-                }
-            }else g_mod_profile_status="Choose a unique, valid profile name.";
+            if(create_mod_profile(new_name))new_name.clear();
         }
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Create a profile from the current mod settings.");
         if(ImGui::Button("Open profiles folder")){
@@ -6113,7 +6118,7 @@ static void snapshot_body()
         }
 
         const auto& style=ImGui::GetStyle();
-        const float left=ImGui::GetCursorPosX(),width=ImGui::GetContentRegionAvail().x;
+        const float width=ImGui::GetContentRegionAvail().x;
         const float links_width=ImGui::CalcTextSize("Player Guide").x+ImGui::CalcTextSize("Troubleshooting").x+
             4.f*style.FramePadding.x+style.ItemSpacing.x;
         const float guide_width=std::max({links_width,ImGui::CalcTextSize("Troubleshooting: opening...").x,
@@ -6121,16 +6126,34 @@ static void snapshot_body()
         const float title_width=ImGui::CalcTextSize("w0uFF TOGETHER").x*25.f/ImGui::GetFontSize();
         const float info_width=ImGui::CalcTextSize(wouff_display_build).x+style.ItemSpacing.x+
             ImGui::CalcTextSize("LOBBY / WAITING").x;
-        ImGui::BeginGroup();
-        studio_heading("w0uFF TOGETHER");
-        ImGui::TextDisabled("%s",wouff_display_build);
-        studio_next_item(ImGui::CalcTextSize("LOBBY / WAITING").x);
-        ImGui::TextColored(player_ready?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.62f,.70f,.82f,1.f),"%s",player_ready?"IN GAME":"LOBBY / WAITING");
-        ImGui::EndGroup();
-        if(width>=std::max(title_width,info_width)+style.ItemSpacing.x+guide_width){
-            ImGui::SameLine(left+width-guide_width);
-        }
-        ImGui::BeginGroup();
+        ensure_mod_profiles_loaded();
+        static std::string quick_status,quick_detail,new_name,load_target;
+        static bool quick_failed=false;
+        bool request_save=false,request_load=false;
+        const auto title_group=[&]{
+            studio_heading("w0uFF TOGETHER");
+            ImGui::TextDisabled("%s",wouff_display_build);
+            studio_next_item(ImGui::CalcTextSize("LOBBY / WAITING").x);
+            ImGui::TextColored(player_ready?ImVec4(.43f,.88f,.67f,1.f):ImVec4(.62f,.70f,.82f,1.f),"%s",player_ready?"IN GAME":"LOBBY / WAITING");
+        };
+        const auto profile_group=[&]{
+            ImGui::TextWrapped("Active profile: %s",g_mod_profile_applied.c_str());
+            if(!g_mod_profiles_loaded||!g_mod_profiles_writable)ImGui::BeginDisabled();
+            if(ImGui::Button("Save settings"))request_save=true;
+            if(!g_mod_profiles_loaded||!g_mod_profiles_writable)ImGui::EndDisabled();
+            studio_next_button("Load profile");
+            if(!g_mod_profiles_loaded)ImGui::BeginDisabled();
+            if(ImGui::Button("Load profile"))request_load=true;
+            if(!g_mod_profiles_loaded)ImGui::EndDisabled();
+            if(!g_mod_profiles_loaded)ImGui::TextDisabled("Profiles loading...");
+            else if(!g_mod_profiles_writable)ImGui::TextWrapped("Saving unavailable. Files preserved.");
+            else if(!quick_status.empty()){
+                const auto color=quick_failed?ImVec4(1.f,.55f,.45f,1.f):ImVec4(.43f,.88f,.67f,1.f);
+                ImGui::TextColored(color,"%s",quick_status.c_str());
+                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",quick_detail.c_str());
+            }
+        };
+        const auto help_group=[&]{
         ImGui::BeginDisabled(guide_request.valid());
         const auto link=[&](const char* label,wiki_page target){
             if(ImGui::Button(label)&&!guide_request.valid()){
@@ -6153,9 +6176,75 @@ static void snapshot_body()
         studio_next_button("Troubleshooting");
         link("Troubleshooting",wiki_page::troubleshooting);
         ImGui::EndDisabled();
-        if(guide_failed)ImGui::TextColored(ImVec4(1.f,.55f,.45f,1.f),"%s",guide_status.c_str());
-        else ImGui::TextDisabled("%s",guide_status.c_str());
-        ImGui::EndGroup();
+        ImGui::PushStyleColor(ImGuiCol_Text,guide_failed?ImVec4(1.f,.55f,.45f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s",guide_status.c_str());ImGui::PopStyleColor();
+        };
+        const float profile_width=ImGui::CalcTextSize("Save settings").x+ImGui::CalcTextSize("Load profile").x+4.f*style.FramePadding.x+style.ItemSpacing.x;
+        const float title_region=std::max(title_width,info_width);
+        const auto layout=wouff::make_studio_header_layout(width,title_region,profile_width,guide_width,style.ItemSpacing.x,style.CellPadding.x);
+        constexpr auto table_flags=ImGuiTableFlags_SizingFixedFit|ImGuiTableFlags_NoPadOuterX|ImGuiTableFlags_NoSavedSettings;
+        if(layout.columns==3){
+            if(ImGui::BeginTable("##studio_header",3,table_flags,{width,0})){
+                ImGui::TableSetupColumn("##identity",ImGuiTableColumnFlags_WidthFixed,title_region);
+                ImGui::TableSetupColumn("##profiles",ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("##guides",ImGuiTableColumnFlags_WidthFixed,guide_width);
+                ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);title_group();
+                ImGui::TableSetColumnIndex(1);profile_group();
+                ImGui::TableSetColumnIndex(2);help_group();ImGui::EndTable();
+            }
+        }else{
+            title_group();
+            if(layout.columns==2){
+                if(ImGui::BeginTable("##studio_header_compact",2,table_flags,{width,0})){
+                    ImGui::TableSetupColumn("##profiles",ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("##guides",ImGuiTableColumnFlags_WidthFixed,guide_width);
+                    ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);profile_group();
+                    ImGui::TableSetColumnIndex(1);help_group();ImGui::EndTable();
+                }
+            }else{profile_group();help_group();}
+        }
+        const auto report=[&](bool success,const char* operation){
+            quick_failed=!success;quick_status=std::string(operation)+(success?" complete":" failed");
+            quick_detail=g_mod_profile_status;
+        };
+        if(request_save){
+            // Deliberately use the loaded profile, never a stale Settings selection.
+            if(g_mod_profiles.find(g_mod_profile_applied))report(save_mod_profile(g_mod_profile_applied),"Save");
+            else{new_name.clear();quick_failed=false;quick_status.clear();quick_detail.clear();ImGui::OpenPopup("Save settings to new profile?");}
+        }
+        if(request_load){
+            quick_failed=false;quick_status.clear();quick_detail.clear();
+            load_target=g_mod_profiles.contains(g_mod_profile_applied)?g_mod_profile_applied:"Default";
+            ImGui::OpenPopup("Load profile##header_load");
+        }
+        if(ImGui::BeginPopupModal("Save settings to new profile?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Save your current settings under a new profile name. Built-in profiles stay unchanged.");
+            ImGui::InputTextWithHint("##header_new_profile","Profile name",&new_name);
+            if(ImGui::Button("Save new profile")){
+                const bool saved=create_mod_profile(new_name);report(saved,"Save");
+                if(saved){new_name.clear();ImGui::CloseCurrentPopup();}
+            }
+            studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            if(quick_failed)ImGui::TextWrapped("%s",quick_detail.c_str());
+            ImGui::EndPopup();
+        }
+        if(ImGui::BeginPopupModal("Load profile##header_load",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+            ImGui::TextWrapped("Loading a profile replaces current settings. Save changes first if needed.");
+            ImGui::SetNextItemWidth(std::min(300.f,ImGui::GetContentRegionAvail().x));
+            if(ImGui::BeginCombo("##header_profile",load_target.c_str())){
+                const auto add=[&](const char* name){if(ImGui::Selectable(name,load_target==name))load_target=name;};
+                add("Default");add("Speedrun Training");
+                for(size_t n=0;n<g_mod_profiles.entries.size();++n){ImGui::PushID(static_cast<int>(n));add(g_mod_profiles.entries[n].name.c_str());ImGui::PopID();}
+                ImGui::EndCombo();
+            }
+            if(ImGui::Button("Load")){
+                const bool loaded=load_mod_profile(load_target);report(loaded,"Load");
+                if(loaded)ImGui::CloseCurrentPopup();
+            }
+            studio_next_button("Cancel");if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();
+            if(quick_failed)ImGui::TextWrapped("%s",quick_detail.c_str());
+            ImGui::EndPopup();
+        }
         ImGui::Separator();
     }
     static void draw_studio_icon(ImDrawList* draw,wouff::studio_page page,ImVec2 p,ImU32 colour,ImU32 background){
@@ -6264,8 +6353,6 @@ static void snapshot_body()
         using P=wouff::studio_page;
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),24.f,ImGui::GetCursorScreenPos(),IM_COL32(230,235,245,255),"Dashboard");
         ImGui::Dummy({1.f,27.f});
-        ImGui::TextWrapped("Active profile: %s",g_mod_profile_applied.c_str());
-        if(ImGui::SmallButton("Switch profile"))nav.open(P::profiles);
         std::string enabled;
         const auto add=[&](bool on,const char* label){if(on){if(!enabled.empty())enabled+="  |  ";enabled+=label;}};
         using F=wouff::feature_id;

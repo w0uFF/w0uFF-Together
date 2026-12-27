@@ -29,6 +29,15 @@ inline constexpr float studio_group_offset(float available,float item_width,int 
     count=std::max(1,count);
     return std::max(0.f,(available-(count*item_width+(count-1)*gap))*.5f);
 }
+struct studio_header_layout {int columns;};
+// Reserve extra room for two ImGui table cell gutters and rounding. Narrow
+// headers put the identity first and then wrap the action groups.
+inline constexpr studio_header_layout make_studio_header_layout(float available,float title,float profiles,float guides,float gap,float cell_padding) noexcept {
+    const float reserve=2.f*std::max(0.f,gap)+6.f*std::max(0.f,cell_padding)+4.f;
+    if(available>=title+profiles+guides+reserve)return {3};
+    if(available>=profiles+guides+reserve)return {2};
+    return {1};
+}
 inline studio_grid make_studio_grid(float width,float gap=14.f){
     width=std::max(1.f,width);gap=std::max(0.f,gap);
     constexpr float min_card=245.f;
