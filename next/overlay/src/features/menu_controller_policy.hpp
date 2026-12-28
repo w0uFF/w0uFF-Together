@@ -14,6 +14,19 @@ constexpr bool menu_pad_neutral(const menu_pad_state& s) noexcept {
 constexpr bool menu_pad_navigation(const menu_pad_state& s) noexcept {
     return (s.buttons&15u)!=0||s.lx>10000||s.lx< -10000||s.ly>10000||s.ly< -10000;
 }
+// Opt-in shortcut from a genuinely neutral native menu packet only.
+// A separately pressed View/Menu is passed unchanged and cannot become a chord.
+struct menu_pad_chord {
+    bool ready=false;
+    bool poll(bool allowed,const menu_pad_state& s) noexcept {
+        constexpr unsigned chord=0x0010u|0x0020u;
+        if(!allowed){ready=false;return false;}
+        if(menu_pad_neutral(s)){ready=true;return false;}
+        const bool fire=ready&&s.buttons==chord&&s.left_trigger<=30&&s.right_trigger<=30&&
+            s.lx>=-7849&&s.lx<=7849&&s.ly>=-7849&&s.ly<=7849&&s.rx>=-8689&&s.rx<=8689&&s.ry>=-8689&&s.ry<=8689;
+        ready=false;return fire;
+    }
+};
 struct menu_pad_route {
     bool owned=false,armed=false,releasing=false,nav_held=false;
     // The verified local game poll is the only source authorized to route a pad.
