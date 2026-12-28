@@ -8411,13 +8411,14 @@ static void snapshot_body()
                                 }
                                 if(ImGui::IsItemHovered())ImGui::SetTooltip("Uses native menu focus on supported screens. Gameplay controls stay unchanged.");
                                 bool shortcut=g_menu_controller_shortcut.load();
-                                if(studio_toggle("Open mod: View + Menu",shortcut)){
+                                if(studio_toggle("View + Menu (native menus only)",shortcut)){
                                     shortcut=!shortcut;g_menu_controller_shortcut.store(shortcut);
                                     m_table.insert_or_assign("wouff_menu_controller_shortcut",shortcut);save_pref();
                                     if(!shortcut)menu_controller_set_shortcut_context(false);
                                 }
                                 if(ImGui::IsItemHovered())ImGui::SetTooltip("Press both together from neutral in a native menu. Off by default.");
-                                studio_status_row(menu_controller_supported()?"Controller detected":"Controller not detected",{"Controller detected","Controller not detected"});
+                                studio_status_row(menu_controller_supported()?"Controller ready":"Mod controller route unavailable",{"Controller ready","Mod controller route unavailable"});
+                                if(ImGui::IsItemHovered())ImGui::SetTooltip("Requires primary XInput or Steam Input in XInput mode. D-pad / left stick, A select, B back.");
                             });
                             break;
                         }

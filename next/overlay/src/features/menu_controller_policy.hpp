@@ -7,9 +7,9 @@ struct menu_pad_state {
     int lx=0,ly=0,rx=0,ry=0;
 };
 constexpr bool menu_pad_neutral(const menu_pad_state& s) noexcept {
-    const auto near=[](int v,int z){return v>=-z&&v<=z;};
+    const auto within=[](int v,int z){return v>=-z&&v<=z;};
     return !s.buttons&&s.left_trigger<=30&&s.right_trigger<=30&&
-        near(s.lx,7849)&&near(s.ly,7849)&&near(s.rx,8689)&&near(s.ry,8689);
+        within(s.lx,7849)&&within(s.ly,7849)&&within(s.rx,8689)&&within(s.ry,8689);
 }
 constexpr bool menu_pad_navigation(const menu_pad_state& s) noexcept {
     return (s.buttons&15u)!=0||s.lx>10000||s.lx< -10000||s.ly>10000||s.ly< -10000;

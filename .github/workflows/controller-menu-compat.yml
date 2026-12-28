@@ -99,6 +99,14 @@ jobs:
           $fixture = & ./discord_presence_rpc_test.exe
           $fixture | Write-Host
           if ($LASTEXITCODE -ne 0 -or ($fixture -join "`n") -notmatch 'DISCORD_LOCAL_IPC_FIXTURE_OK') { throw 'Discord mock local IPC fixture failed' }
+      - name: Verify controller policy with actual Windows headers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cl.exe /nologo /std:c++20 /EHsc /FIWindows.h /I w0uFF-Together/src w0uFF-Together/tests/menu_controller_policy_test.cpp /Fe:menu_controller_policy_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Controller fixture compile failed' }
+          & ./menu_controller_policy_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Controller fixture failed' }
       - name: Configure and compile
         shell: pwsh
         run: |
