@@ -233,12 +233,23 @@ namespace WouffInstaller {
                     var output=child.StandardOutput.ReadToEndAsync();var error=child.StandardError.ReadToEndAsync();
                     child.WaitForExit();Task.WaitAll(output,error);
                     if(output.Result.Contains("WOUFF_REPAIR_DECLINED"))throw new IOException("Launcher repair cancelled. Existing files were kept.");
-                    if(child.ExitCode!=0||!output.Result.Contains("WOUFF_INSTALL_FILES_OK"))throw new IOException("Mod update failed: "+error.Result+" "+output.Result);
+                    if(child.ExitCode!=0||!output.Result.Contains("WOUFF_INSTALL_FILES_OK"))throw new IOException(InstallerFailure("Mod update",error.Result,output.Result));
                 }
             }finally{try{Directory.Delete(temp,true);}catch{}}
             // Re-enter Steam's installed launch wrapper. It opens the chooser
             // again and does not start the game until Play is confirmed.
             Process.Start(new ProcessStartInfo("steam://run/2567870"){UseShellExecute=true});
+        }
+        static string InstallerFailure(string operation,string error,string output){
+            // A subprocess may include PowerShell's call stack. The first
+            // actual error line is sufficient for the user-facing dialog.
+            foreach(var raw in error.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)){
+                var line=raw.Trim();if(line.Length==0)continue;
+                int prefix=line.IndexOf(".ps1 :",StringComparison.OrdinalIgnoreCase);
+                if(prefix>=0)line=line.Substring(prefix+6).Trim();
+                if(line.Length!=0)return operation+" failed: "+line;
+            }
+            return operation+" could not complete. Retry the installer.";
         }
         public static void Install(string game,string steam,SteamAccount account,Action<string> progress){
             if(GameRunning())throw new IOException("Close Chained Together before installing.");
@@ -263,7 +274,7 @@ namespace WouffInstaller {
                 using(var p=Process.Start(info)){
                     var output=p.StandardOutput.ReadToEndAsync();var error=p.StandardError.ReadToEndAsync();p.WaitForExit();Task.WaitAll(output,error);
                     if(output.Result.Contains("WOUFF_REPAIR_DECLINED"))throw new IOException("Launcher repair cancelled. Existing files were kept.");
-                    if(p.ExitCode!=0||!output.Result.Contains("WOUFF_INSTALL_FILES_OK"))throw new IOException("Mod installation failed: "+error.Result+" "+output.Result);
+                    if(p.ExitCode!=0||!output.Result.Contains("WOUFF_INSTALL_FILES_OK"))throw new IOException(InstallerFailure("Mod installation",error.Result,output.Result));
                 }
                 if(Running("steam"))throw new IOException("Mod files installed, but Steam reopened. Close Steam and click Install again to finish registration.");
                 progress("Registering Steam launch option...");
