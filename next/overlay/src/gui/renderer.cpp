@@ -3,6 +3,11 @@
 #include "file_manager/file_manager.hpp"
 #include "fonts/fonts.hpp"
 #include "gui.hpp"
+#include "gui/menu_controller.hpp"
+#include <array>
+#include <atomic>
+#include <mutex>
+
 namespace big { void stop_leaderboard_client() noexcept; }
 #include "features/passive_ui_input.hpp"
 #include "features/frame_metrics.hpp"
@@ -325,6 +330,112 @@ IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARA
 
 namespace big
 {
+
+    // The pinned Win32 backend already maps XInput to ImGui navigation. Feed it
+    // only a state observed from the actual shipping executable's own polling.
+    // No OS-wide XInputEnable, synthetic keyboard/mouse events, or gameplay input.
+    static std::atomic_bool menu_pad_open{false};
+    static std::atomic<HWND> menu_pad_window{nullptr};
+    static std::atomic<ULONGLONG> menu_pad_native_edge{0};
+    static std::uintptr_t game_image_begin=0,game_image_end=0;
+    static std::mutex menu_pad_mutex;
+    static std::array<wouff::menu_pad_route,4> menu_pad_routes{};
+    static XINPUT_STATE menu_pad_sample{};
+    static ULONGLONG menu_pad_sample_time=0;
+    static bool menu_pad_sample_armed=false;
+    static thread_local bool menu_pad_backend_poll=false;
+    static thread_local bool menu_pad_backend_seen=false;
+    static std::array<HMODULE,5> menu_pad_modules{};
+    static std::array<void*,5> menu_pad_targets{};
+
+    void menu_controller_set_open(bool open) noexcept {
+        menu_pad_open.store(open,std::memory_order_release);
+        menu_pad_native_edge.store(0,std::memory_order_release);
+    }
+    static bool menu_pad_foreground() noexcept {
+        const auto hwnd=menu_pad_window.load(std::memory_order_acquire);
+        return hwnd&&GetForegroundWindow()==hwnd;
+    }
+    bool menu_controller_native_direction() noexcept {
+        if(menu_pad_open.load()||!menu_pad_foreground())return false;
+        const auto when=menu_pad_native_edge.exchange(0,std::memory_order_acq_rel);
+        return when&&GetTickCount64()-when<=250;
+    }
+    bool menu_controller_supported() noexcept {
+        std::lock_guard lock(menu_pad_mutex);
+        return menu_pad_sample_time&&GetTickCount64()-menu_pad_sample_time<=500;
+    }
+    static wouff::menu_pad_state convert_menu_pad(const XINPUT_GAMEPAD& p) noexcept {
+        return {p.wButtons,p.bLeftTrigger,p.bRightTrigger,p.sThumbLX,p.sThumbLY,p.sThumbRX,p.sThumbRY};
+    }
+    template<unsigned I>
+    static DWORD WINAPI hook_menu_pad_state(DWORD index,XINPUT_STATE* state){
+        const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+        const auto result=g_hooking->get_original<hook_menu_pad_state<I>>()(index,state);
+        if(!state||index>=menu_pad_routes.size())return result;
+        if(menu_pad_backend_poll){
+            menu_pad_backend_seen=true;
+            // Pinned ImGui polls controller 0. No second player's input can
+            // navigate the mod or leak through the controller ownership gate.
+            std::lock_guard lock(menu_pad_mutex);
+            const bool feed=result==ERROR_SUCCESS&&index==0&&menu_pad_open.load()&&
+                menu_pad_foreground()&&menu_pad_sample_armed&&menu_pad_sample_time&&
+                GetTickCount64()-menu_pad_sample_time<=500;
+            if(result==ERROR_SUCCESS)*state=feed?menu_pad_sample:XINPUT_STATE{};
+            return result;
+        }
+        // Keep external consumers (Steam overlay, OS libraries, other DLLs)
+        // untouched. Only an observed direct shipping-executable poll proves
+        // this device's gameplay path is isolated.
+        if(caller<game_image_begin||caller>=game_image_end)return result;
+        std::lock_guard lock(menu_pad_mutex);
+        auto& route=menu_pad_routes[index];
+        const bool ok=result==ERROR_SUCCESS;
+        const auto pad=ok?convert_menu_pad(state->Gamepad):wouff::menu_pad_state{};
+        const bool open=menu_pad_open.load(std::memory_order_acquire);
+        const bool foreground=menu_pad_foreground();
+        const bool capture=route.poll(open,foreground,ok,pad);
+        if(index==0){
+            menu_pad_sample=ok?*state:XINPUT_STATE{};
+            menu_pad_sample_time=ok?GetTickCount64():0;
+            menu_pad_sample_armed=ok&&route.armed&&open&&foreground;
+            if(ok&&!capture&&!open&&foreground&&route.navigation_pressed(pad))
+                menu_pad_native_edge.store(GetTickCount64(),std::memory_order_release);
+            else if(open||capture||!ok||!foreground)route.nav_held=wouff::menu_pad_navigation(pad);
+        }
+        if(ok&&capture){
+            state->Gamepad={};
+            state->dwPacketNumber^=0x80000000u;
+        }
+        return result;
+    }
+    static void register_menu_pad_hooks(){
+        const auto image=reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
+        if(!image)return;
+        const auto dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+        if(dos->e_magic!=IMAGE_DOS_SIGNATURE||dos->e_lfanew<=0)return;
+        const auto nt=reinterpret_cast<const IMAGE_NT_HEADERS*>(image+dos->e_lfanew);
+        if(nt->Signature!=IMAGE_NT_SIGNATURE||!nt->OptionalHeader.SizeOfImage)return;
+        game_image_begin=reinterpret_cast<std::uintptr_t>(image);
+        game_image_end=game_image_begin+nt->OptionalHeader.SizeOfImage;
+        constexpr const wchar_t* names[]={L"xinput1_4.dll",L"xinput1_3.dll",L"xinput9_1_0.dll",L"xinput1_2.dll",L"xinput1_1.dll"};
+        for(unsigned i=0;i<menu_pad_modules.size();++i){
+            auto dll=LoadLibraryExW(names[i],nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if(!dll)continue;
+            menu_pad_modules[i]=dll;
+            auto target=reinterpret_cast<void*>(GetProcAddress(dll,"XInputGetState"));
+            if(!target||std::find(menu_pad_targets.begin(),menu_pad_targets.end(),target)!=menu_pad_targets.end())continue;
+            menu_pad_targets[i]=target;
+            switch(i){
+                case 0:hooking::detour_hook_helper::add<hook_menu_pad_state<0>>("MenuPad14",target);break;
+                case 1:hooking::detour_hook_helper::add<hook_menu_pad_state<1>>("MenuPad13",target);break;
+                case 2:hooking::detour_hook_helper::add<hook_menu_pad_state<2>>("MenuPad910",target);break;
+                case 3:hooking::detour_hook_helper::add<hook_menu_pad_state<3>>("MenuPad12",target);break;
+                case 4:hooking::detour_hook_helper::add<hook_menu_pad_state<4>>("MenuPad11",target);break;
+            }
+        }
+    }
+
     // Secondary dashboard text uses the installed Windows italic face.
     // No font files are copied into or redistributed with the mod.
     static ImFont* g_studio_summary_font=nullptr;
@@ -805,6 +916,7 @@ namespace big
 		hooking::detour_hook_helper::add<hook_ResizeBuffers>("RB", swapchain_vtable[13]);
 		hooking::detour_hook_helper::add<hook_ResizeBuffers1>("RB1", swapchain_vtable[39]);
 
+		register_menu_pad_hooks();
 		return true;
 	}
 
@@ -912,6 +1024,9 @@ namespace big
         // Main worker disables hooks, then destroys the renderer before
         // FreeLibraryAndExitThread. Join HTTP worker here, not in CRT detach.
         stop_leaderboard_client();
+        menu_pad_open.store(false);
+        menu_pad_window.store(nullptr);
+        for(auto dll:menu_pad_modules)if(dll)FreeLibrary(dll);
 		g_renderer = nullptr;
 	}
 
@@ -1056,6 +1171,7 @@ namespace big
 			init = false;
 
 			pSwapChain->GetHwnd(&g_renderer->m_window_handle);
+            menu_pad_window.store(g_renderer->m_window_handle,std::memory_order_release);
 			init_imgui_context(g_renderer->m_window_handle);
 
 			auto file_path                             = g_file_manager.get_project_file("./imgui.ini").get_path();
@@ -1111,7 +1227,13 @@ namespace big
 		if (ImGui::GetCurrentContext() && m_command_queue && gMainRenderTargetResource[0])
 		{
 			ImGui_ImplDX12_NewFrame();
-			ImGui_ImplWin32_NewFrame();
+			menu_pad_backend_seen=false;
+            menu_pad_backend_poll=true;
+            ImGui_ImplWin32_NewFrame();
+            menu_pad_backend_poll=false;
+            auto& menu_io=ImGui::GetIO();
+            if(menu_pad_backend_seen&&menu_pad_open.load()&&menu_pad_foreground()&&menu_controller_supported())menu_io.ConfigFlags|=ImGuiConfigFlags_NavEnableGamepad;
+            else menu_io.ConfigFlags&=~ImGuiConfigFlags_NavEnableGamepad;
 
 			ImGui::NewFrame();
 
