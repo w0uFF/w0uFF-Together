@@ -337,6 +337,8 @@ namespace big
     static std::atomic_bool menu_pad_open{false};
     static std::atomic<HWND> menu_pad_window{nullptr};
     static std::atomic<ULONGLONG> menu_pad_native_edge{0};
+    static std::atomic<ULONGLONG> menu_pad_shortcut_context{0},menu_pad_open_request{0};
+    static wouff::menu_pad_chord menu_pad_shortcut{};
     static std::uintptr_t game_image_begin=0,game_image_end=0;
     static std::mutex menu_pad_mutex;
     static std::array<wouff::menu_pad_route,4> menu_pad_routes{};
@@ -353,6 +355,7 @@ namespace big
     void menu_controller_set_open(bool open) noexcept {
         menu_pad_open.store(open,std::memory_order_release);
         menu_pad_native_edge.store(0,std::memory_order_release);
+        menu_pad_open_request.store(0,std::memory_order_release);
         std::lock_guard lock(menu_pad_mutex);
         menu_pad_sample_armed=false;
         for(auto& route:menu_pad_routes)route.armed=false;
@@ -361,6 +364,18 @@ namespace big
         const auto hwnd=menu_pad_window.load(std::memory_order_acquire);
         return hwnd&&GetForegroundWindow()==hwnd;
     }
+    void menu_controller_set_shortcut_context(bool allowed) noexcept {
+        menu_pad_shortcut_context.store(allowed?GetTickCount64():0,std::memory_order_release);
+    }
+    static bool menu_pad_context_ready(ULONGLONG now) noexcept {
+        const auto verified=menu_pad_shortcut_context.load(std::memory_order_acquire);
+        return verified&&now-verified<=250;
+    }
+    static bool menu_pad_take_open_request() noexcept {
+        const auto when=menu_pad_open_request.exchange(0,std::memory_order_acq_rel);
+        const auto now=GetTickCount64();
+        return when&&now-when<=500&&menu_pad_foreground()&&menu_pad_context_ready(now);
+    }
     bool menu_controller_native_direction() noexcept {
         if(menu_pad_open.load()||!menu_pad_foreground())return false;
         const auto when=menu_pad_native_edge.exchange(0,std::memory_order_acq_rel);
@@ -368,7 +383,7 @@ namespace big
     }
     bool menu_controller_supported() noexcept {
         std::lock_guard lock(menu_pad_mutex);
-        return menu_pad_sample_time&&GetTickCount64()-menu_pad_sample_time<=500;
+        return menu_pad_backend_available.load(std::memory_order_acquire)&&menu_pad_sample_time&&GetTickCount64()-menu_pad_sample_time<=500;
     }
     bool menu_controller_back_requested() noexcept {
         return menu_pad_back_allowed&&(ImGui::GetIO().ConfigFlags&ImGuiConfigFlags_NavEnableGamepad)&&
@@ -396,14 +411,20 @@ namespace big
         // Keep external consumers (Steam overlay, OS libraries, other DLLs)
         // untouched. Only an observed direct shipping-executable poll proves
         // this device's gameplay path is isolated.
-        if(caller<game_image_begin||caller>=game_image_end)return result;
+        if(caller<game_image_begin||caller>=game_image_end||index!=0)return result;
         std::lock_guard lock(menu_pad_mutex);
         auto& route=menu_pad_routes[index];
         const bool ok=result==ERROR_SUCCESS;
         const auto pad=ok?convert_menu_pad(state->Gamepad):wouff::menu_pad_state{};
-        const bool open=menu_pad_open.load(std::memory_order_acquire);
         const bool foreground=menu_pad_foreground();
-        const bool capture=route.poll(open&&menu_pad_backend_available.load(std::memory_order_acquire),foreground,ok,pad);
+        const auto now=GetTickCount64();
+        const bool backend_ready=menu_pad_backend_available.load(std::memory_order_acquire);
+        const bool already_open=menu_pad_open.load(std::memory_order_acquire);
+        if(menu_pad_shortcut.poll(ok&&!already_open&&foreground&&backend_ready&&menu_pad_context_ready(now),pad))
+            menu_pad_open_request.store(now,std::memory_order_release);
+        const auto request=menu_pad_open_request.load(std::memory_order_acquire);
+        const bool open=already_open||(request&&now-request<=500);
+        const bool capture=route.poll(open&&backend_ready,foreground,ok,pad);
         if(index==0){
             menu_pad_sample=ok?*state:XINPUT_STATE{};
             menu_pad_sample_time=ok?GetTickCount64():0;
@@ -528,6 +549,12 @@ namespace big
     static LRESULT static_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
     {
         if(g_running){
+            if(msg==WM_KILLFOCUS||(msg==WM_ACTIVATEAPP&&!wparam)){
+                std::lock_guard lock(menu_pad_mutex);
+                menu_pad_sample_armed=false;menu_pad_native_edge.store(0);menu_pad_open_request.store(0);
+                menu_pad_shortcut_context.store(0);menu_pad_shortcut.ready=false;
+                for(auto& route:menu_pad_routes)route.armed=false;
+            }
             // Decide before ImGui dispatch: its SetCapture/ReleaseCapture may
             // synchronously re-enter this window procedure.
             const bool consume=capture_native_mouse(g_gui && g_gui->is_open(),msg,wparam,lparam);
@@ -1236,6 +1263,7 @@ namespace big
 		if (ImGui::GetCurrentContext() && m_command_queue && gMainRenderTargetResource[0])
 		{
 			ImGui_ImplDX12_NewFrame();
+            if(menu_pad_take_open_request()&&g_gui&&!g_gui->is_open())g_gui->toggle(true);
 			menu_pad_back_allowed=!ImGui::IsAnyItemActive()&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
             menu_pad_backend_seen=false;
             menu_pad_backend_poll=true;
