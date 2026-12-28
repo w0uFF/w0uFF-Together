@@ -36,12 +36,12 @@ jobs:
           import re
           root=next(Path('w0uFF-Together/src').glob('Dumper-*'))/'CppSDK'/'SDK'
           p=root/'UMG_classes.hpp'
-          for i,l in enumerate(p.read_text(errors='replace').splitlines()):
-              if 140<i<260 or 2080<i<2145 or re.search(r'HasUserFocusedDescendants|HasFocusedDescendants|GetIsEnabled|GetChildrenCount|GetChildAt|WidgetTree;|GetRootWidget|GetActiveWidget|GetVisibility',l):print(i+1,l[:240])
-          print('STOCK MENU CONTROLLERS')
-          for name in ['PC_MainMenu_classes.hpp','PC_WithSettings_classes.hpp','PC_Game_classes.hpp','W_Button_classes.hpp','MainMenu_W_classes.hpp']:
-              p=root/name
-              print(name)
-              for i,l in enumerate(p.read_text(errors='replace').splitlines()):
-                  if re.search(r'Input|Settings|Gamepad|Menu|Focus|Button_|IsOpen|Widget|OnKey|OnMouse',l,re.I):print(i+1,l[:240])
+          raw=p.read_text(errors='replace').splitlines()
+          for cls in ['UWidgetTree','UPanelWidget','UWidgetSwitcher','UButton','USlider','UComboBoxString','UCheckBox']:
+              print('CLASS',cls)
+              i=next((i for i,l in enumerate(raw) if re.match(r'^class '+cls+r'(?: final)?\s*:',l)),None)
+              if i is None:continue
+              for l in raw[i:i+200]:
+                  if re.search(r'RootWidget|Focus|GetActiveWidget|GetChildAt|GetChildrenCount|class UWidgetTree|WidgetTree;|GetIsEnabled|SetUserFocus|OnClicked|OnValueChanged|OnSelectionChanged',l):print(l[:240])
+                  if l=='};':break
           PY
