@@ -24,5 +24,9 @@ int main(){
  for(unsigned i=0;i<4;++i)assert(i==1?current[i]==11:current[i]==old[i]);
  assert(catalog_allowed(true,2,true,true));assert(!catalog_allowed(true,2,false,true));assert(!catalog_allowed(true,2,true,false));assert(!catalog_allowed(false,2,true,true));assert(!catalog_allowed(true,-1,true,true));
  assert(restore_eligible(true,true,true,true,false,true));assert(!restore_eligible(false,true,true,true,false,true));assert(!restore_eligible(true,false,true,true,false,true));assert(!restore_eligible(true,true,false,true,false,true));assert(!restore_eligible(true,true,true,false,false,true));assert(!restore_eligible(true,true,true,true,true,true));assert(!restore_eligible(true,true,true,true,false,false));
+ assert(chain_allowed(true,true,true,true,true,true));
+ assert(!chain_allowed(false,true,true,true,true,true));assert(!chain_allowed(true,true,false,true,true,true));assert(!chain_allowed(true,true,true,false,true,true));assert(!chain_allowed(true,true,true,true,false,true));assert(!chain_allowed(true,true,true,true,true,false));
+ assert(live_request(true,true,true,false));assert(!live_request(false,true,true,false));assert(!live_request(true,false,true,false));assert(!live_request(true,true,false,false));assert(!live_request(true,true,true,true));
  std::cout<<"NATIVE_LOCAL_COOP_POLICY_PASS\n";
 }
+

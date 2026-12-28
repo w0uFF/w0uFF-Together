@@ -22,6 +22,12 @@ constexpr bool selection_allowed(bool active,bool exact_slot,bool arrays,bool ow
 constexpr bool catalog_allowed(bool native_record,int index,bool unlocked,bool completionist) noexcept {
  return native_record&&index>=0&&index<512&&unlocked&&completionist;
 }
+constexpr bool chain_allowed(bool local,bool arrays,bool index_matches,bool id_matches,bool unlocked,bool completionist) noexcept {
+ return local&&arrays&&index_matches&&id_matches&&unlocked&&completionist;
+}
+constexpr bool live_request(bool clicked,bool changed,bool valid,bool pending) noexcept {
+ return clicked&&changed&&valid&&!pending;
+}
 constexpr bool restore_eligible(bool ran,bool same_gi,bool same_count,bool local,bool race,bool explicit_choice) noexcept {
  return ran&&same_gi&&same_count&&local&&!race&&explicit_choice;
 }
@@ -35,3 +41,4 @@ struct stability {
  }
 };
 }
+
