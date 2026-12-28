@@ -378,6 +378,8 @@ static void observe_rescue_native(bool completion=false)noexcept{
 static void confirm_native_menu_return()noexcept{
     __try{
         if(!g_native_rescue.in_menu())return;
+        if(!current_world||!current_game||current_world->GameState!=current_game||current_game->Timer<=0||current_game->IsResetting||
+            current_game->bHasPassedEndCinematic||current_game->EndCinematicAlreadyLaunched){rescue_trace("menu.return.attempt_changed");return;}
         auto* pawn=rescue_local_pawn();if(!pawn||!pawn->Capsule){rescue_trace("menu.return.no_local_pawn");return;}
         if(g_native_rescue.confirm_menu_return(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),rescue_sample(pawn)))
             rescue_trace("confirmed.menu_return_relocated");
