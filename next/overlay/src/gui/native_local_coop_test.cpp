@@ -509,6 +509,14 @@ static void reset_gender_draft(outfit& draft,int gender,const catalog& cat){
  if(!by_index(g.bodies,draft.body))draft.body=g.bodies.empty()?-1:g.bodies.front().index;
  if(!by_index(g.hairs,draft.hair))draft.hair=g.hairs.empty()?-1:g.hairs.front().index;
 }
+// Keep the field labels aligned at normal widths, stack on small viewports.
+// No nested scrolling region: the only scrollbar is the outer window.
+static void locker_field(const char* label){
+ const float width=ImGui::GetContentRegionAvail().x;
+ ImGui::AlignTextToFramePadding();ImGui::TextUnformatted(label);
+ if(width>=340.f)ImGui::SameLine(ImGui::GetStyle().WindowPadding.x+130.f);
+ ImGui::SetNextItemWidth(-1);
+}
 bool draw_menu(bool open){
  view_model view;{std::lock_guard<std::mutex> l(menu_mutex);view=menu_view;}
  if(!view.ready){request_open.store(false);return false;}
@@ -519,19 +527,43 @@ bool draw_menu(bool open){
  if(generation!=view.generation){generation=view.generation;player=0;}
  if(player>=view.players)player=0;
  const auto screen=ImGui::GetIO().DisplaySize;
- const float width=std::max(180.f,std::min(500.f,screen.x-30.f));
+ const float width=std::max(180.f,std::min(530.f,screen.x-30.f));
  ImGui::SetNextWindowPos(ImVec2(18,80),ImGuiCond_FirstUseEver);
  const float max_height=std::max(180.f,screen.y-100.f);
- ImGui::SetNextWindowSizeConstraints(ImVec2(width,std::min(390.f,max_height)),ImVec2(width,max_height));
+ ImGui::SetNextWindowSizeConstraints(ImVec2(width,std::min(370.f,max_height)),ImVec2(width,max_height));
  bool visible=want;
+ // Same panel, accent and button palette as the Wouff Together Studio cards.
+ ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(15.f,12.f));
+ ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(8.f,5.f));
+ ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(8.f,7.f));
+ ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,4.f);
+ ImGui::PushStyleColor(ImGuiCol_WindowBg,ImVec4(.098f,.110f,.155f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_PopupBg,ImVec4(.098f,.110f,.155f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_Border,ImVec4(.24f,.26f,.34f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_FrameBg,ImVec4(.16f,.18f,.24f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,ImVec4(.24f,.25f,.34f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_FrameBgActive,ImVec4(.29f,.30f,.39f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.24f,.25f,.31f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.34f,.35f,.43f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImVec4(.19f,.20f,.26f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_Header,ImVec4(.18f,.39f,.31f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_HeaderHovered,ImVec4(.24f,.49f,.39f,1.f));
+ ImGui::PushStyleColor(ImGuiCol_HeaderActive,ImVec4(.14f,.32f,.25f,1.f));
  if(ImGui::Begin("Local Co-op Locker",&visible,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings)){
-  ImGui::TextWrapped("Choose outfits independently for each local player.");
+  ImGui::TextDisabled("Select an item to equip it instantly.");
+  const float available=ImGui::GetContentRegionAvail().x;
+  const unsigned columns=available>=320.f?view.players:std::min(2u,view.players);
+  const float tab_width=(available-(columns-1)*ImGui::GetStyle().ItemSpacing.x)/columns;
   for(unsigned i=0;i<view.players;++i){
-   ImGui::PushID(static_cast<int>(i));if(i&&(screen.x>=520.f||i%2!=0))ImGui::SameLine();
-   const bool active=i==player;if(active)ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.15f,.47f,.29f,1.f));
+   ImGui::PushID(static_cast<int>(i));if(i%columns!=0)ImGui::SameLine();
+   const bool active=i==player;if(active){
+    ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.18f,.39f,.31f,1.f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(.24f,.49f,.39f,1.f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImVec4(.14f,.32f,.25f,1.f));
+   }
    char text[24]{};snprintf(text,sizeof(text),"Player %u",i+1);
-   if(ImGui::Button(text))player=i;
-   if(active)ImGui::PopStyleColor();
+   if(ImGui::Button(text,ImVec2(tab_width,0)))player=i;
+   if(active)ImGui::PopStyleColor(3);
    ImGui::PopID();
   }
   ImGui::Separator();
@@ -542,13 +574,15 @@ bool draw_menu(bool open){
   }else{
    const auto& actual=view.actual[player];auto d=actual;
    const bool pending=request_pending.load()||restoring.load();
+   char section[32]{};snprintf(section,sizeof(section),"Player %u outfit",player+1);
+   ImGui::TextColored(ImVec4(.43f,.88f,.67f,1.f),"%s",section);ImGui::Spacing();
    bool changed=false;ImGui::BeginDisabled(pending);
    int gender=d.gender==1?1:0;
    const char* genders[]={"Male","Female"};
-   ImGui::TextUnformatted("Gender");ImGui::SetNextItemWidth(-1);
+   locker_field("Gender");
    if(ImGui::Combo("##gender",&gender,genders,2)){reset_gender_draft(d,gender,*view.items);changed=true;}
    const auto& cat=view.items->gender[gender];
-   ImGui::TextUnformatted("Character set");
+   locker_field("Character set");
    if(!cat.sets.empty()){ImGui::SetNextItemWidth(-1);
     const set_item* selected=nullptr;for(const auto& set:cat.sets)if(set.head==d.head&&set.body==d.body&&set.hair==d.hair){selected=&set;break;}
     if(ImGui::BeginCombo("##set",selected?selected->name.c_str():"Custom combination")){
@@ -556,11 +590,12 @@ bool draw_menu(bool open){
      ImGui::EndCombo();
     }
    }else{ImGui::BeginDisabled();if(ImGui::BeginCombo("##set","No owned sets"))ImGui::EndCombo();ImGui::EndDisabled();}
-   ImGui::TextUnformatted("Head");changed|=combo_item("##head",cat.heads,d.head);
-   ImGui::TextUnformatted("Outfit");changed|=combo_item("##outfit",cat.bodies,d.body);
-   ImGui::TextUnformatted("Hair");changed|=combo_item("##hair",cat.hairs,d.hair);
+   locker_field("Head");changed|=combo_item("##head",cat.heads,d.head);
+   locker_field("Outfit");changed|=combo_item("##outfit",cat.bodies,d.body);
+   locker_field("Hair");changed|=combo_item("##hair",cat.hairs,d.hair);
    ImGui::Separator();
-   ImGui::TextUnformatted("Shared chain (all players)");
+   ImGui::Spacing();ImGui::TextColored(ImVec4(.72f,.55f,1.f,1.f),"%s","Shared chain");ImGui::TextDisabled("Applies to all local players.");
+   locker_field("Chain");
    int chain=view.chain;const bool chain_changed=combo_item("##chain",view.items->owned_chains,chain);
    ImGui::EndDisabled();
    const bool valid=by_index(cat.heads,d.head)&&by_index(cat.bodies,d.body)&&by_index(cat.hairs,d.hair);
@@ -572,14 +607,17 @@ bool draw_menu(bool open){
      else request=apply_request{view.generation,player,d.gender,d.head,d.body,d.hair};
     }
    }
+   ImGui::Separator();
    const float status_y=ImGui::GetCursorPosY();
    ImGui::TextWrapped("%s",restoring.load()?"Restoring earlier local outfits...":request_pending.load()?"Equipping selection...":view.result.empty()?"Select an item to equip it immediately.":view.result.c_str());
    const float remaining=2.f*ImGui::GetTextLineHeightWithSpacing()-(ImGui::GetCursorPosY()-status_y);
    if(remaining>0.f)ImGui::Dummy(ImVec2(0,remaining));
   }
-  if(ImGui::Button("Done"))visible=false;
+  const float done_width=std::max(80.f,ImGui::CalcTextSize("Done").x+ImGui::GetStyle().FramePadding.x*2.f);
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-done_width));
+  if(ImGui::Button("Done",ImVec2(done_width,0)))visible=false;
  }
- ImGui::End();return visible;
+ ImGui::End();ImGui::PopStyleColor(12);ImGui::PopStyleVar(4);return visible;
 }
 }
 #endif
