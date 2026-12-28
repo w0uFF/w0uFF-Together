@@ -37,7 +37,7 @@ try{
   Check ($official.Count -ge 53 -and $official -contains (Hash $active)) 'embedded historical identities and verified candidate present'
   $link=Join-Path $root ('d3d12-before-wouff-'+'9'.PadLeft(32,'0')+'.bak')
   $linkCreated=$false
-  try{New-Item -ItemType SymbolicLink -Path $link -Target $a -ErrorAction Stop|Out-Null;$linkCreated=$true}catch{}
+  try{New-Item -ItemType SymbolicLink -Path $link -Target $b -ErrorAction Stop|Out-Null;$linkCreated=$true}catch{}
   if($linkCreated){Check (-not(PlainFile $link)) 'reparse backup excluded'}
   $removed=Remove-VerifiedWouffDllBackups $root $known (Hash $active)
   Check ($removed -eq 4) 'old distinct, duplicate, active duplicate and deterministic tie pruned'
