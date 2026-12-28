@@ -24,6 +24,13 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(output,refresh.refresh(output,public,dev))
         self.assertTrue(output.startswith(b"before\n") and output.endswith(b"after\n"))
 
+    def test_crlf_source_preserved(self):
+        base = self.base.replace(b'\n', b'\r\n')
+        manifest = self.header + row('DEV-36-105', 'c'*64)
+        output = refresh.refresh(base, manifest, manifest)
+        self.assertNotIn(b'\n', output.replace(b'\r\n', b''))
+        self.assertTrue(output.startswith(b'before\r\n') and output.endswith(b'after\r\n'))
+
     def test_invalid_refused(self):
         for bad in [b"invalid",self.header+b"DEV-36-105\t1\tbad\tbad\t3\n",self.header+row("bogus","c"*64)]:
             with self.assertRaises(ValueError):
