@@ -16,6 +16,9 @@ constexpr bool eligible(const signals& x) noexcept {
  for(unsigned i=0;i<x.players;++i)if(!x.actors[i]||!x.named_slots[i])return false;
  return true;
 }
+constexpr bool selection_allowed(bool active,bool exact_slot,bool arrays,bool owned,unsigned index,unsigned players) noexcept {
+ return active&&exact_slot&&arrays&&owned&&players>=2&&players<=4&&index<players;
+}
 struct stability {
  unsigned long long world=0,lobby=0;unsigned count=0,samples=0;
  bool observe(bool valid,unsigned long long w,unsigned long long l,unsigned n) noexcept {

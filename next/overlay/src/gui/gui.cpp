@@ -977,7 +977,8 @@ namespace big
 
 		#if defined(WOUFF_LOCAL_COOP_TEST)
         g_gui=this;
-        return; // Isolated probe: no GUI prefs, Lua GUI, Discord or input callbacks.
+        g_renderer->add_dx_callback({[]{native_local_coop_test::draw_status();},-5});
+        return; // Isolated build: passive selection feedback only; no normal GUI or input capture.
 #endif
         init_pref();
         g_discord_presence.start();

@@ -14,5 +14,13 @@ int main(){
  stability s;assert(!s.observe(true,1,2,4));assert(s.observe(true,1,2,4));
  assert(!s.observe(true,1,3,4));assert(s.observe(true,1,3,4));assert(!s.observe(false,1,3,4));assert(!s.observe(true,1,3,4));
  assert(!s.observe(true,1,3,2));assert(s.observe(true,1,3,2));assert(!s.observe(true,2,3,2));
+ assert(selection_allowed(true,true,true,true,1,4));
+ assert(!selection_allowed(true,true,true,false,1,4));
+ assert(!selection_allowed(true,true,true,true,4,4));
+ assert(!selection_allowed(false,true,true,true,1,4));
+ assert(!selection_allowed(true,false,true,true,1,4));
+ assert(!selection_allowed(true,true,false,true,1,4));
+ std::array<int,4> old{7,8,9,10},current=old;current[1]=11;
+ for(unsigned i=0;i<4;++i)assert(i==1?current[i]==11:current[i]==old[i]);
  std::cout<<"NATIVE_LOCAL_COOP_POLICY_PASS\n";
 }
