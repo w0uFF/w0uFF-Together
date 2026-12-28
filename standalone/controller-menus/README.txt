@@ -7,6 +7,7 @@ INSTALL
 2. In the normal Wouff Together launcher, choose Vanilla and close the game.
    This keeps your official DLL and settings. Do not delete the original game PAK.
 3. Save your existing Steam launch options; temporarily clear them for this direct Steam test.
+   If you already cleared them for the Locker test, keep the original saved options.
 4. Extract all files from this ZIP, then run Install-Controller-Test.exe.
 5. Start Chained Together directly from Steam, not through the Wouff launcher.
 

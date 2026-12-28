@@ -223,6 +223,9 @@ internal static class Installer {
             if(Regular(source)&&Hash(source)==CurrentHash){
                 var disabled=Path.Combine(win,"WouffDisabledD3D12.bin");
                 File.WriteAllText(disabled,"official backup sentinel");var orig=Hash(disabled);
+                var settings=Path.Combine(win,"wouff-settings-fixture.toml");var profiles=Path.Combine(win,"wouff-profile-fixture.json");
+                File.WriteAllText(settings,"existing settings");File.WriteAllText(profiles,"existing profiles");
+                var settingsHash=Hash(settings);var profilesHash=Hash(profiles);
                 var locker=Path.Combine(win,"WouffLocalCoopTest.enabled");
                 File.WriteAllText(locker,Build);bool lockerRefused=false;
                 try{Stage(first,source,false);}catch(IOException){lockerRefused=true;}
@@ -243,6 +246,8 @@ internal static class Installer {
                 FixtureInstall(a,"999",true);
                 Stage(first,null,true);Assert(!File.Exists(dll)&&!File.Exists(marker)&&Hash(disabled)==orig,"Rollback incorrect after game build change");
                 FixtureInstall(a,Build,true);
+                Assert(Hash(settings)==settingsHash&&Hash(profiles)==profilesHash,"Existing settings or profiles changed");
+                Assert(!Directory.GetFiles(win,"*.wouff-controller-*.tmp").Any(),"Installer left staging files");
             }else throw new Exception("Exact verified test DLL required for fixture");
             File.Delete(Path.Combine(first,"ChainedTogether","Content","Paks","ChainedTogether-Windows.pak"));
             Assert(Discover(new[]{a}).Count==0,"Missing native PAK accepted");
