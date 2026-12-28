@@ -345,12 +345,17 @@ namespace big
     static bool menu_pad_sample_armed=false;
     static thread_local bool menu_pad_backend_poll=false;
     static thread_local bool menu_pad_backend_seen=false;
+    static thread_local bool menu_pad_back_allowed=false;
+    static std::atomic_bool menu_pad_backend_available{false};
     static std::array<HMODULE,5> menu_pad_modules{};
     static std::array<void*,5> menu_pad_targets{};
 
     void menu_controller_set_open(bool open) noexcept {
         menu_pad_open.store(open,std::memory_order_release);
         menu_pad_native_edge.store(0,std::memory_order_release);
+        std::lock_guard lock(menu_pad_mutex);
+        menu_pad_sample_armed=false;
+        for(auto& route:menu_pad_routes)route.armed=false;
     }
     static bool menu_pad_foreground() noexcept {
         const auto hwnd=menu_pad_window.load(std::memory_order_acquire);
@@ -364,6 +369,10 @@ namespace big
     bool menu_controller_supported() noexcept {
         std::lock_guard lock(menu_pad_mutex);
         return menu_pad_sample_time&&GetTickCount64()-menu_pad_sample_time<=500;
+    }
+    bool menu_controller_back_requested() noexcept {
+        return menu_pad_back_allowed&&(ImGui::GetIO().ConfigFlags&ImGuiConfigFlags_NavEnableGamepad)&&
+            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight,false);
     }
     static wouff::menu_pad_state convert_menu_pad(const XINPUT_GAMEPAD& p) noexcept {
         return {p.wButtons,p.bLeftTrigger,p.bRightTrigger,p.sThumbLX,p.sThumbLY,p.sThumbRX,p.sThumbRY};
@@ -394,7 +403,7 @@ namespace big
         const auto pad=ok?convert_menu_pad(state->Gamepad):wouff::menu_pad_state{};
         const bool open=menu_pad_open.load(std::memory_order_acquire);
         const bool foreground=menu_pad_foreground();
-        const bool capture=route.poll(open,foreground,ok,pad);
+        const bool capture=route.poll(open&&menu_pad_backend_available.load(std::memory_order_acquire),foreground,ok,pad);
         if(index==0){
             menu_pad_sample=ok?*state:XINPUT_STATE{};
             menu_pad_sample_time=ok?GetTickCount64():0;
@@ -1227,10 +1236,12 @@ namespace big
 		if (ImGui::GetCurrentContext() && m_command_queue && gMainRenderTargetResource[0])
 		{
 			ImGui_ImplDX12_NewFrame();
-			menu_pad_backend_seen=false;
+			menu_pad_back_allowed=!ImGui::IsAnyItemActive()&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);
+            menu_pad_backend_seen=false;
             menu_pad_backend_poll=true;
             ImGui_ImplWin32_NewFrame();
             menu_pad_backend_poll=false;
+            if(menu_pad_backend_seen)menu_pad_backend_available.store(true,std::memory_order_release);
             auto& menu_io=ImGui::GetIO();
             if(menu_pad_backend_seen&&menu_pad_open.load()&&menu_pad_foreground()&&menu_controller_supported())menu_io.ConfigFlags|=ImGuiConfigFlags_NavEnableGamepad;
             else menu_io.ConfigFlags&=~ImGuiConfigFlags_NavEnableGamepad;
