@@ -392,9 +392,48 @@ public static class FakeShipping {
     & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
     Check ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $sourceMarker).Trim() -eq (Hash $wrapperSource)) 'beta.20 launcher upgrades and preserves explicit OFF'
     Check ((Get-Content -Raw $setupIntroPreference) -ceq '0') 'beta.20 OFF retained'
+    # Partial/manual uninstall: all dedicated files are preflighted before
+    # consent. A declined repair cannot overwrite or remove any old files.
+    $wrapperBefore=Hash $installedWrapper
+    Remove-Item -LiteralPath $sourceMarker,$binaryMarker
+    $installedStart=Join-Path $wrapperDir 'Start-Wouff-Profile.ps1'
+    Add-Content -LiteralPath $installedStart -Value '# local edit'
+    $startBefore=Hash $installedStart
+    $registration=Join-Path $wrapperDir 'SteamRegistration-123.bin'
+    [IO.File]::WriteAllText($registration,'fixture registration')
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -eq 2 -and (Hash $installedWrapper) -eq $wrapperBefore -and (Hash $installedStart) -eq $startBefore) 'unverified launcher and edited support refused without consent'
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate) -BackupLauncher
+    Check ($LASTEXITCODE -eq 0) 'consented whole launcher repair succeeds'
+    $backups=@(Get-ChildItem (Split-Path -Parent $wrapperDir) -Directory -Filter 'v3-before-reinstall-*')
+    Check ($backups.Count -eq 1 -and (Hash (Join-Path $backups[0].FullName 'WouffSteamLauncher.exe')) -eq $wrapperBefore -and (Hash (Join-Path $backups[0].FullName 'Start-Wouff-Profile.ps1')) -eq $startBefore) 'old wrapper and edited support retained byte-for-byte'
+    Check ((Get-Content -Raw $savedChannel) -ceq 'Dev' -and (Get-Content -Raw $setupIntroPreference) -ceq '0' -and (Get-Content -Raw $registration) -ceq 'fixture registration') 'repair retains channel, intro preference and registration'
+    Check ((Hash $installedWrapper) -eq (Get-Content -Raw $binaryMarker).Trim() -and (Hash $installedStart) -eq (Hash (Join-Path $kit 'Start-Wouff-Profile.ps1'))) 'repaired launcher support and markers verified'
+    # Missing support file also requires one repair, preserving untouched files.
+    Remove-Item -LiteralPath (Join-Path $wrapperDir 'Apply-Wouff-Profile.ps1')
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate) -BackupLauncher
+    Check ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $wrapperDir 'Apply-Wouff-Profile.ps1'))) 'partial support install recovered'
+    # Failure after moving original v3 restores it before returning.
+    $approvedPak=Join-Path $kit 'PakProfiles/ChainedTogether-Race-1to4-GPT_P.pak'
+    $savedPak=[IO.File]::ReadAllBytes($approvedPak)
+    $wrapperBefore=Hash $installedWrapper
+    $installedStartBefore=Hash $installedStart
+    try{
+      [IO.File]::WriteAllBytes($approvedPak,[byte[]]@(1,2,3,4))
+      & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate) -BackupLauncher
+      Check ($LASTEXITCODE -ne 0 -and (Hash $installedWrapper) -eq $wrapperBefore -and (Hash $installedStart) -eq $installedStartBefore) 'failed repair restores original launcher folder'
+    }finally{[IO.File]::WriteAllBytes($approvedPak,$savedPak)}
+    # Unknown binary cannot be overwritten without explicit backup consent.
+    $originalWrapper=[IO.File]::ReadAllBytes($installedWrapper)
+    [IO.File]::WriteAllBytes($installedWrapper,[byte[]]@(7,6,5,4))
+    $unknownHash=Hash $installedWrapper
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -eq 2 -and (Hash $installedWrapper) -eq $unknownHash) 'unknown/custom executable refused and preserved without consent'
+    [IO.File]::WriteAllBytes($installedWrapper,$originalWrapper)
     $accountTest=Start-Process -FilePath (Resolve-Path 'dist/WouffSetupStub.exe') -ArgumentList '--test-account-selection' -Wait -PassThru
     Check ($accountTest.ExitCode -eq 0) 'unique previous registration reused; ambiguous and foreign records refused'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
+    $global:LASTEXITCODE=0 # expected refusal/rollback subprocesses were asserted above
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}
 
 
