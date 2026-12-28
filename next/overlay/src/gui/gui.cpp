@@ -8282,7 +8282,7 @@ static void snapshot_body()
                     static wouff::studio_navigation studio;
                     // ImGui owns focus movement and popup cancellation. B backs
                     // through Studio pages only when no active editor or popup.
-                    if(menu_controller_supported()&&ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight,false)&&
+                    if(menu_controller_back_requested()&&
                        !ImGui::IsAnyItemActive()&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)&&
                        studio.page!=wouff::studio_page::dashboard)studio.back();
                     draw_studio_header(studio,s_snap_valid&&s_snap.pawn_valid);
@@ -8341,6 +8341,16 @@ static void snapshot_body()
                             ImGui::Spacing();
                             studio_stacked_pair([&]{return studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});},
                                 [&]{return studio_card("External links","External links",settings_accent,ImGui::GetContentRegionAvail().x,[]{draw_external_link_settings();});});
+                            ImGui::Spacing();
+                            studio_card("Controller","Controller",settings_accent,ImGui::GetContentRegionAvail().x,[&]{
+                                bool native_pad=g_native_menu_controller.load();
+                                if(studio_toggle("Native menu controller (experimental)",native_pad)){
+                                    native_pad=!native_pad;g_native_menu_controller.store(native_pad);
+                                    m_table.insert_or_assign("wouff_native_menu_controller",native_pad);save_pref();
+                                }
+                                if(ImGui::IsItemHovered())ImGui::SetTooltip("Uses native menu focus on supported screens. Gameplay controls stay unchanged.");
+                                studio_status_row(menu_controller_supported()?"Controller detected":"Controller not detected",{"Controller detected","Controller not detected"});
+                            });
                             break;
                         }
                         default:break;
@@ -8600,11 +8610,7 @@ static void snapshot_body()
                         ImGui::SeparatorText("Interface");
                         if (ImGui::Checkbox("Open menu at startup", &m_is_open_at_startup->ref<bool>())) save_pref();
                         if (ImGui::Hotkey("Menu shortcut", g_gui_toggle)) g_editing_gui_keybind = true;
-                        bool native_pad=g_native_menu_controller.load();
-                        if(ImGui::Checkbox("Native menu controller (experimental)",&native_pad)){
-                            g_native_menu_controller.store(native_pad);m_table.insert_or_assign("wouff_native_menu_controller",native_pad);save_pref();
-                        }
-                        if(ImGui::IsItemHovered())ImGui::SetTooltip("Native menu focus on supported screens. Gameplay controls stay unchanged.");
+
                         disabled_wrap("Code provenance & license: see NOTICE.md / LICENSE in sources.");
                     }
                     else if (selected_tab==1)
