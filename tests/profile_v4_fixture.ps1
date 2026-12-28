@@ -433,6 +433,7 @@ public static class FakeShipping {
     $accountTest=Start-Process -FilePath (Resolve-Path 'dist/WouffSetupStub.exe') -ArgumentList '--test-account-selection' -Wait -PassThru
     Check ($accountTest.ExitCode -eq 0) 'unique previous registration reused; ambiguous and foreign records refused'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
+    $global:LASTEXITCODE=0 # expected refusal/rollback subprocesses were asserted above
 } finally {if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}}
 
 
