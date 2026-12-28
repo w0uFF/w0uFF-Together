@@ -35,21 +35,13 @@ jobs:
           from pathlib import Path
           import re
           root=next(Path('w0uFF-Together/src').glob('Dumper-*'))/'CppSDK'/'SDK'
-          for pattern in ['PC_MainMenu_classes.hpp','PC_Game_classes.hpp','PC_WithSettings_classes.hpp','MainMenu_W_classes.hpp','W_Button_classes.hpp','W_MenuButtonText_classes.hpp','W_SettingsMain_classes.hpp','W_Lobby_classes.hpp','W_BackToMainMenu_classes.hpp','W_MapButton_classes.hpp','W_SessionButton_classes.hpp','W_SpeedrunSettings_classes.hpp','W_SettingsVerticalBox_classes.hpp','W_SettingSubCategory_classes.hpp','W_Hud_classes.hpp']:
-              p=root/pattern
-              if not p.exists():continue
-              print("FILE",p.name)
+          p=root/'UMG_classes.hpp'
+          for i,l in enumerate(p.read_text(errors='replace').splitlines()):
+              if 140<i<260 or 2080<i<2145 or re.search(r'HasUserFocusedDescendants|HasFocusedDescendants|GetIsEnabled|GetChildrenCount|GetChildAt|WidgetTree;|GetRootWidget|GetActiveWidget|GetVisibility',l):print(i+1,l[:240])
+          print('STOCK MENU CONTROLLERS')
+          for name in ['PC_MainMenu_classes.hpp','PC_WithSettings_classes.hpp','PC_Game_classes.hpp','W_Button_classes.hpp','MainMenu_W_classes.hpp']:
+              p=root/name
+              print(name)
               for i,l in enumerate(p.read_text(errors='replace').splitlines()):
-                  if 'Pad_' in l or 'STATIC_' in l or 'struct FPointerToUberGraphFrame' in l:continue
-                  print(i+1,l[:240])
-          print("HOOKING/VENDOR DECLARATIONS")
-          import zipfile
-          for archive in ('wouff-vendor-1.zip','wouff-vendor-2.zip'):
-              with zipfile.ZipFile(archive) as z:
-                  for n in z.namelist():
-                      if n.endswith('/hooks/hooking.hpp') or n.endswith('/imgui_impl_win32.cpp'):
-                          print('FILE',n)
-                          lines=z.read(n).decode(errors='replace').splitlines()
-                          for i,l in enumerate(lines):
-                              if n.endswith('/hooks/hooking.hpp') or re.search('Gamepad|XInput|NAV_GAMEPAD',l,re.I):print(i+1,l[:240])
+                  if re.search(r'Input|Settings|Gamepad|Menu|Focus|Button_|IsOpen|Widget|OnKey|OnMouse',l,re.I):print(i+1,l[:240])
           PY
