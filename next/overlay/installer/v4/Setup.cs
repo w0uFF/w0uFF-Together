@@ -227,11 +227,12 @@ namespace WouffInstaller {
                 string sha=File.ReadAllText(Path.Combine(temp,"DLLSHA256.txt")).Trim();
                 string power=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
                 string args="-NoLogo -NoProfile -File "+QuoteArg(Path.Combine(temp,"Install-Wouff-Together.ps1"))+
-                    " -GameRoot "+QuoteArg(game)+" -CandidateDll "+QuoteArg(Path.Combine(temp,"d3d12.dll"))+" -ExpectedDllSha256 "+QuoteArg(sha);
+                    " -GameRoot "+QuoteArg(game)+" -CandidateDll "+QuoteArg(Path.Combine(temp,"d3d12.dll"))+" -ExpectedDllSha256 "+QuoteArg(sha)+" -AllowRecoveryPrompt";
                 var info=new ProcessStartInfo(power,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=temp};
                 using(var child=Process.Start(info)){
                     var output=child.StandardOutput.ReadToEndAsync();var error=child.StandardError.ReadToEndAsync();
                     child.WaitForExit();Task.WaitAll(output,error);
+                    if(output.Result.Contains("WOUFF_REPAIR_DECLINED"))throw new IOException("Launcher repair cancelled. Existing files were kept.");
                     if(child.ExitCode!=0||!output.Result.Contains("WOUFF_INSTALL_FILES_OK"))throw new IOException("Mod update failed: "+error.Result+" "+output.Result);
                 }
             }finally{try{Directory.Delete(temp,true);}catch{}}
@@ -256,11 +257,12 @@ namespace WouffInstaller {
                 string sha=File.ReadAllText(Path.Combine(temp,"DLLSHA256.txt")).Trim();
                 string power=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
                 string args="-NoLogo -NoProfile -File "+QuoteArg(Path.Combine(temp,"Install-Wouff-Together.ps1"))+
-                    " -GameRoot "+QuoteArg(game)+" -CandidateDll "+QuoteArg(Path.Combine(temp,"d3d12.dll"))+" -ExpectedDllSha256 "+QuoteArg(sha);
+                    " -GameRoot "+QuoteArg(game)+" -CandidateDll "+QuoteArg(Path.Combine(temp,"d3d12.dll"))+" -ExpectedDllSha256 "+QuoteArg(sha)+" -AllowRecoveryPrompt";
                 progress("Installing mod and launcher...");
                 var info=new ProcessStartInfo(power,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=temp};
                 using(var p=Process.Start(info)){
                     var output=p.StandardOutput.ReadToEndAsync();var error=p.StandardError.ReadToEndAsync();p.WaitForExit();Task.WaitAll(output,error);
+                    if(output.Result.Contains("WOUFF_REPAIR_DECLINED"))throw new IOException("Launcher repair cancelled. Existing files were kept.");
                     if(p.ExitCode!=0||!output.Result.Contains("WOUFF_INSTALL_FILES_OK"))throw new IOException("Mod installation failed: "+error.Result+" "+output.Result);
                 }
                 if(Running("steam"))throw new IOException("Mod files installed, but Steam reopened. Close Steam and click Install again to finish registration.");
