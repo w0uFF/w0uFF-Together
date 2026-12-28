@@ -413,6 +413,23 @@ public static class FakeShipping {
     Remove-Item -LiteralPath (Join-Path $wrapperDir 'Apply-Wouff-Profile.ps1')
     & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate) -BackupLauncher
     Check ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $wrapperDir 'Apply-Wouff-Profile.ps1'))) 'partial support install recovered'
+    # Failure after moving original v3 restores it before returning.
+    $approvedPak=Join-Path $kit 'PakProfiles/ChainedTogether-Race-1to4-GPT_P.pak'
+    $savedPak=[IO.File]::ReadAllBytes($approvedPak)
+    $wrapperBefore=Hash $installedWrapper
+    $installedStartBefore=Hash $installedStart
+    try{
+      [IO.File]::WriteAllBytes($approvedPak,[byte[]]@(1,2,3,4))
+      & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate) -BackupLauncher
+      Check ($LASTEXITCODE -ne 0 -and (Hash $installedWrapper) -eq $wrapperBefore -and (Hash $installedStart) -eq $installedStartBefore) 'failed repair restores original launcher folder'
+    }finally{[IO.File]::WriteAllBytes($approvedPak,$savedPak)}
+    # Unknown binary cannot be overwritten without explicit backup consent.
+    $originalWrapper=[IO.File]::ReadAllBytes($installedWrapper)
+    [IO.File]::WriteAllBytes($installedWrapper,[byte[]]@(7,6,5,4))
+    $unknownHash=Hash $installedWrapper
+    & powershell.exe -NoProfile -File $installer -GameRoot $setupGame -CandidateDll $candidate -ExpectedDllSha256 (Hash $candidate)
+    Check ($LASTEXITCODE -eq 2 -and (Hash $installedWrapper) -eq $unknownHash) 'unknown/custom executable refused and preserved without consent'
+    [IO.File]::WriteAllBytes($installedWrapper,$originalWrapper)
     $accountTest=Start-Process -FilePath (Resolve-Path 'dist/WouffSetupStub.exe') -ArgumentList '--test-account-selection' -Wait -PassThru
     Check ($accountTest.ExitCode -eq 0) 'unique previous registration reused; ambiguous and foreign records refused'
     Write-Host "PROFILE_V4_FIXTURE_PASS $checks checks"
