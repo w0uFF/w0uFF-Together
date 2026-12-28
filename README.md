@@ -231,8 +231,6 @@ Open the properties of **Game Capture** and enable **Capture third-party overlay
 
 Found a bug? [Open an issue](https://github.com/w0uFF/w0uFF-Together/issues) with the mod version shown in the menu, your game build, game mode, steps to reproduce and a screenshot or relevant log. Or contact w0uff on Discord. The [development history](docs/DEVELOPMENT_HISTORY.md) contains technical checks and release notes.
 
-The separate [Godot Practice Lab](https://github.com/w0uFF/w0uFF-Together/tree/dev/godot-practice-simulator/godot) is a paused research project and is not required for this mod.
-
 ## Credits & license
 
 w0uFF Together is an independently branded adaptation of [UnchainedTogether](https://github.com/xiaoxiao921/UnchainedTogether) by [xiaoxiao921](https://github.com/xiaoxiao921), extended by **w0uFF**, with **ChatGPT** contributing to development, research, testing and documentation. The alternative B-Hop approach is credited to **JnkProd (Claude)**.
