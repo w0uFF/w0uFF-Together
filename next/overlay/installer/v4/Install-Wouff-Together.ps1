@@ -93,51 +93,7 @@ try{
     $channel=Join-Path $repairBackup 'UpdateChannel.txt'
     if((PlainFile $channel) -and ((Get-Content -Raw -LiteralPath $channel).Trim() -in @('Dev','Public'))){Copy-Item -LiteralPath $channel -Destination (Join-Path $launcher 'UpdateChannel.txt')}
     foreach($record in (Get-ChildItem -LiteralPath $repairBackup -Filter 'SteamRegistration-*.bin' -File)){
-      if((PlainFile $record.FullName) -and $record.Name -match '^SteamRegistration-[0-9]+\.bin
-  if(-not(PlainFile $destWrapper) -or $existingSource -ne $csHash){
-    $stage=Join-Path $launcher ('WouffSteamLauncher-'+[guid]::NewGuid().ToString('N')+'.tmp')
-    try{
-      Copy-Item -LiteralPath $wrapper -Destination $stage
-      if((Hash $stage) -ne (Hash $wrapper)){throw 'Launcher staging verification failed.'}
-      if(Test-Path -LiteralPath $destWrapper){[IO.File]::Replace($stage,$destWrapper,("$destWrapper.old."+[guid]::NewGuid().ToString('N')+'.bak'))}
-      else{[IO.File]::Move($stage,$destWrapper)}
-    }finally{if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}}
-    [IO.File]::WriteAllText($marker,$csHash)
-    [IO.File]::WriteAllText($binaryMarker,(Hash $destWrapper))
-  }
-  if(Get-Process -Name 'ChainedTogether','ChainedTogether-Win64-Shipping' -ErrorAction SilentlyContinue){throw 'Game opened during installation. Close and retry.'}
-  $dest=Join-Path $win64 'd3d12.dll'
-  if((Test-Path -LiteralPath $dest) -and -not(PlainFile $dest)){throw 'DLL path is not a regular file.'}
-  if(-not(Test-Path -LiteralPath $dest) -or (Hash $dest) -ne $Expected){
-    $stage=Join-Path $win64 ('d3d12-wouff-stage-'+[guid]::NewGuid().ToString('N')+'.dll')
-    try{
-      Copy-Item -LiteralPath $CandidateDll -Destination $stage
-      if((Hash $stage) -ne $Expected){throw 'Staged DLL checksum mismatch.'}
-      if(Test-Path -LiteralPath $dest){
-        $backup=Join-Path $win64 ('d3d12-before-wouff-'+[guid]::NewGuid().ToString('N')+'.bak')
-        [IO.File]::Replace($stage,$dest,$backup)
-        Write-Host "Previous DLL backed up: $backup"
-      }else{[IO.File]::Move($stage,$dest)}
-    }finally{if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}}
-  }
-  if((Hash $dest) -ne $Expected){throw 'Installed DLL verification failed.'}
-  # Record the checked active binary for reversible Mod On/Off. Preserve any
-  # prior disabled binary as a backup before updating the marker.
-  $disabled=Join-Path $win64 'WouffDisabledD3D12.bin'
-  if(Test-Path -LiteralPath $disabled){
-    if(-not(PlainFile $disabled)){throw 'Disabled DLL path is not a regular file.'}
-    [IO.File]::Move($disabled,("$disabled.before-update."+[guid]::NewGuid().ToString('N')+'.bak'))
-  }
-  [IO.File]::WriteAllText((Join-Path $win64 'WouffInstalledDll.sha256'),$Expected)
-  $repairComplete=$true
-  Write-Host 'WOUFF_INSTALL_FILES_OK'
-}finally{
-  if($repairBackup -and -not $repairComplete -and (SafeDirectory $repairBackup)){
-    if(Test-Path -LiteralPath $launcher){[IO.Directory]::Move($launcher,($launcher+'.failed-reinstall-'+[guid]::NewGuid().ToString('N')))}
-    [IO.Directory]::Move($repairBackup,$launcher)
-  }
-  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
-){Copy-Item -LiteralPath $record.FullName -Destination (Join-Path $launcher $record.Name)}
+      if((PlainFile $record.FullName) -and $record.Name -match '^SteamRegistration-[0-9]+\.bin$'){Copy-Item -LiteralPath $record.FullName -Destination (Join-Path $launcher $record.Name)}
     }
   }
   if(-not(PlainFile $destWrapper) -or $existingSource -ne $csHash){
