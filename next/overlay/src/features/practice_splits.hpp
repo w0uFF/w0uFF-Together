@@ -1030,6 +1030,9 @@ public:
         if(mode==5||!scope_||!deadline_||confirmed_request_||failed_target_||!sample_valid_||
             !valid_split_point(sample.location)||within_rescue_distance(sample.location,click_.location,1.))return false;
         if(awaiting_)return confirm_arrival(epoch,pawn,mode,now,sample.location);
+        // No explicit target: reject sub-metre adjustment/jitter even at
+        // this synchronous, verified manual menu boundary.
+        if(within_rescue_distance(sample.location,click_.location,100.))return false;
         return confirm_once();
     }
     void reject_target()noexcept{awaiting_=false;alternate_valid_=false;native_started_in_scope_=false;failed_target_=true;}
