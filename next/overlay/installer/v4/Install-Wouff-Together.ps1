@@ -10,6 +10,126 @@ $Expected=$ExpectedDllSha256.ToLowerInvariant()
 function Hash([string]$file){(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()}
 function PlainFile([string]$file){(Test-Path -LiteralPath $file -PathType Leaf) -and -not ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint)}
 function SafeDirectory([string]$folder){(Test-Path -LiteralPath $folder -PathType Container) -and -not ((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint)}
+# Verified Wouff DLL identities from retained official Public/Dev V1 rows
+# through DEV-36-105. Unknown files are never inferred from their name.
+function Get-VerifiedWouffDllHashes([string]$ActiveHash,[bool]$NeedHistory){
+  $known=@(
+    '3a658242f1805f1a560818515e8c1fe1ce4658c21805c7ff2b721c59b5b61b6c',
+    'ae5923220aa9b9dc7fd96b2871a5596218dcf45b59dbd4c9debde39c470384a1',
+    'd37904717700c441395ea41cbea5622ae30e81321fd129bca3e2070aaa347ca8',
+    '2dc79630a88bf19241d4c7152cd8b1560eaf0f5986dd5830ba147075db002aad',
+    'e10f66ff3fcdb7f1f014cbfd5268e12818e27f2e89c4411ad09dc91a9892e6e8',
+    'db3a206c9beb751067b35f92aad437840e2541a06286c5ae446bc79781f6f8f2',
+    '8ea49d496e594177436baf2bf9cfb434bfcacad26a8ae893bdf02572349f181b',
+    'd4f8a36e0b396f914e2491803c81c718d79f165073d36236b306d48a9e3ec43c',
+    '25220c9afc998f8042a37d1909b20ea4ce3609e9de7eebc5c421eb91f86c3b90',
+    '652986b23bbc0f9c4542bb61e83ae782dc371bfd7ab9574309cce61630524f05',
+    '9b648b8356bc950cb688ca05ebed9d903e589dedd715693e4d69a448d4327358',
+    '7a4d28d3d15330f62e95ea9d8b818248dd4e2d49d4a88394b78dcd492cdd7a44',
+    '75530357a543807bfed6880529da8460313e378ca15492e1495c5099a5b88970',
+    'df8efc4d5515bfb880edf6e128c51083cc649be97d4c66cb23e0458e02a1e07e',
+    'e7224d658c18208381ff28ded5ff4de8b42aced937b3cd2b953f2de150ef65c1',
+    '7053ed5c9d169d9f2e94e5348bb16e465bd8a9b9612a022539a9f9ea23513046',
+    'eb078130462986a2eb4c68f7d0fcb0e3e9e0301e8473bf559ce822add3b647ca',
+    '721555ffd9206efb0f3e207e793b8b9120fef171bcc26d870f96e656fbad6093',
+    '23dba9df764406cef34231cd206d124d5102ccfaf53c95a9489640d76abf534e',
+    '6b784ab65fddeb1a5407e3ba103f8910e9f53d2b15cecb84d43d45cf3cfd03ff',
+    'c621aacc6cd23f4af1ad4bb0981fe751df83e11b50a408d99b29151898d407bb',
+    'ff6f71817c66657a3d8b54161b5afde261ccc0502d778ca8f137475d1ddbf024',
+    'd9b1fe5ba5a838823e96791b2ba0a9ffbd520f39dfff635dd2a0282d3f71b64a',
+    'fa490594cd9006c9b592702721439ba1a3eaaf48ac138378d14de804d1f35ad4',
+    '7d098fc627a7886c54b63267f585d6db123442ffc8244acf1225c1ff2f447b6b',
+    'bdd1343d4993424270b378f5ef72539357b44cce0986bab136c7a3f495e276fb',
+    '846302b1325bd27d9bcbd95cd3512f057985f0790a01c238cb182a1b067bd28e',
+    'bb05564d3af279f5a7df0063e59120ce3586a3013703eed15422d2dabf507f3d',
+    'a868b91b73c4b23ea0859a32fe406c2132a8f3f237b1b29dbbc32025b5290d9c',
+    'f2e0316a021b711c0a616a04937a9be3bdcbdec8bc3e272e8ae9a77216868cf5',
+    '69e766a5a964c3c5697be098da829d5f2ccbd44b1dd6bc6362fa6f25001f9eae',
+    '6041bbf883fdcc86cb5db0bdbb7fa835dd0dd31832514f7026f05127880abf48',
+    '1ef768ba737002f93a433c0140439b8972c95cb31fee4a03a67777171ae4af4f',
+    '219dfd6f66009791222cf711a652d8b443a013749bc7b5a0ebd10c3fa4166871',
+    '6b6d3d86e29c5e91ed241eaf64dd0286aaf32fe4f13bd1d9977d3319e7895b6e',
+    'd33ffeb86031fc48381f1bead7d09160ef908b7b84f9542a17342620181990c5',
+    '117f425e16618d9b29171b403b647ffe368784fe819a4eed0f2414483302f5f4',
+    '12d74b0c0b78bb70f26e6667810cf5718b6d32bd07d8e7154abc5c7fd1a106d4',
+    '0d07507649a23da4576d7e266daed09e3b5abaf23b0e3969138b7968fbb27d11',
+    'd90209fd69e5242cdcadc415762a85663581225ce18732d2949c6406c4448529',
+    '53c2d150cc08fa5f756e9ffbe7b7d18a04ceb9004010c3848b14fd6c7cd556b9',
+    '7b874880562a68af5f194cc0e69a2903cdbd4ce5a66c436ab8914a72ed1c41c9',
+    '12ac8a98d717b70fc9d592133fb6af2d3249f626d44eba8bbc425242d775c5a3',
+    'ab19e163e6f2abe520e1028bc4326ff6ab5436fa6dbbbfaac631baa5eca2f414',
+    '72c573af57cd235d105cd576cbfe7d80dd3665be69a2c68e7708d0d4fed9db2e',
+    'c6f3d96b0a0fd7d72f1063c27ad4999c021198b17c786999846f4f503fc1eba3',
+    'c525f4b7212eab40f73d74a3974fba2e97b18408a9c59af502e75410e0de62ac',
+    '54fe1875f4f8dd0ea6534cc8fb1c6197673b3095ecd20d50297bc2cfdd83da7c',
+    'ff1ce8cd3a7324fcbac62afb17ade1163a93039ee2d3d7a86347bd7c0861e8e5',
+    '63e3eda49b1e85e404a76b1f86fe93387cead6b9fe1d33ca95788c070f89a501',
+    '1ac414e599a5249a6d5df6f1ef7f24910a1638706f26793b01ce0405f60ecc8e',
+    '13a25268c11d6a9d399e594aefde582b9059e0dbf31420de056fe5ffd5bcb078'
+    $ActiveHash
+  )
+  # Future versions can be identified from the official bounded manifest.
+  # Offline/error/malformed history never grants permission to prune a file.
+  if($NeedHistory){
+    try{
+      $uri='https://raw.githubusercontent.com/w0uFF/w0uFF-Together/release/dev/downloads/updates-v1.tsv'
+      $request=[Net.HttpWebRequest]::Create($uri);$request.AllowAutoRedirect=$false;$request.Timeout=4000;$request.ReadWriteTimeout=4000
+      $response=$request.GetResponse()
+      try{
+        if([int]$response.StatusCode -ne 200 -or $response.ContentLength -gt 65536){throw 'Invalid update history'}
+        $stream=$response.GetResponseStream();$memory=[IO.MemoryStream]::new()
+        try{
+          $buffer=New-Object byte[] 4096
+          while(($n=$stream.Read($buffer,0,$buffer.Length)) -gt 0){if($memory.Length+$n -gt 65536){throw 'Update history too large'};$memory.Write($buffer,0,$n)}
+          $lines=([Text.UTF8Encoding]::new($false,$true).GetString($memory.ToArray())) -split '\r?\n'
+          if($lines.Count -gt 257 -or $lines[0] -cne 'WOUFF_UPDATES_V1'){throw 'Invalid update history'}
+          $extra=@()
+          foreach($line in $lines|Select-Object -Skip 1){
+            if(-not $line -or $line.StartsWith('#')){continue}
+            if($line -notmatch '^DEV-[0-9]{1,6}-[0-9]{1,6}\t[1-9][0-9]{0,11}\t([0-9a-f]{64})\t[0-9a-f]{64}\t[1-9][0-9]{0,8}$'){throw 'Invalid update history row'}
+            $extra+=$Matches[1].ToLowerInvariant()
+          }
+          $known+=$extra
+        }finally{$stream.Dispose();$memory.Dispose()}
+      }finally{$response.Dispose()}
+    }catch{}
+  }
+  return $known
+}
+function Remove-VerifiedWouffDllBackups([string]$Folder,[string[]]$Known,[string]$ActiveHash){
+  # Exactly the installer's own GUID backup pattern, never another .bak.
+  if(-not(SafeDirectory $Folder) -or (Get-Process -Name 'ChainedTogether','ChainedTogether-Win64-Shipping' -ErrorAction SilentlyContinue)){return 0}
+  $valid=@()
+  foreach($file in (Get-ChildItem -LiteralPath $Folder -File -Filter 'd3d12-before-wouff-*.bak')){
+    if($file.Name -notmatch '^d3d12-before-wouff-[0-9a-f]{32}\.bak$' -or -not(PlainFile $file.FullName)){continue}
+    try{$digest=Hash $file.FullName;if($Known -contains $digest){$valid+=@([pscustomobject]@{Path=$file.FullName;Name=$file.Name;Digest=$digest;Written=$file.LastWriteTimeUtc;Created=$file.CreationTimeUtc})}}catch{}
+  }
+  $ordered=@($valid|Sort-Object @{Expression='Written';Descending=$true},@{Expression='Created';Descending=$true},@{Expression='Name';Descending=$false})
+  $keep=@{};$removed=0
+  foreach($file in $ordered){
+    # Keep one copy of each of the three most recent distinct prior
+    # versions. A verified duplicate of the currently installed DLL is
+    # redundant and never consumes a rollback slot.
+    if($file.Digest -ne $ActiveHash -and -not $keep.ContainsKey($file.Digest) -and $keep.Count -lt 3){$keep[$file.Digest]=$true;continue}
+    if(Get-Process -Name 'ChainedTogether','ChainedTogether-Win64-Shipping' -ErrorAction SilentlyContinue){break}
+    $quarantine=Join-Path $Folder ('d3d12-wouff-prune-'+[guid]::NewGuid().ToString('N')+'.tmp')
+    try{
+      if(-not(PlainFile $file.Path) -or (Hash $file.Path) -ne $file.Digest){continue}
+      [IO.File]::Move($file.Path,$quarantine)
+      # Recheck the atomically isolated file before removing it. If anything
+      # changed, restore it instead. Never delete an unverified file.
+      if((PlainFile $quarantine) -and (Hash $quarantine) -eq $file.Digest){
+        [IO.File]::Delete($quarantine);$removed++
+      }
+    }catch{}finally{
+      if(Test-Path -LiteralPath $quarantine){
+        try{if(-not(Test-Path -LiteralPath $file.Path)){[IO.File]::Move($quarantine,$file.Path)}}catch{}
+      }
+    }
+  }
+  return $removed
+}
+
 if(Get-Process -Name 'ChainedTogether','ChainedTogether-Win64-Shipping' -ErrorAction SilentlyContinue){throw 'Close Chained Together before installing.'}
 $GameRoot=[IO.Path]::GetFullPath($GameRoot)
 $win64=Join-Path $GameRoot 'ChainedTogether/Binaries/Win64'
@@ -133,6 +253,19 @@ try{
   }
   [IO.File]::WriteAllText((Join-Path $win64 'WouffInstalledDll.sha256'),$Expected)
   $repairComplete=$true
+  # Only after the installed DLL, launcher, markers and repair succeeded.
+  try{
+    $known=@(Get-VerifiedWouffDllHashes $Expected $false)
+    $needHistory=$false
+    foreach($file in (Get-ChildItem -LiteralPath $win64 -File -Filter 'd3d12-before-wouff-*.bak')){
+      if($file.Name -match '^d3d12-before-wouff-[0-9a-f]{32}\.bak$' -and (PlainFile $file.FullName)){
+        if($known -notcontains (Hash $file.FullName)){$needHistory=$true;break}
+      }
+    }
+    if($needHistory){$known=@(Get-VerifiedWouffDllHashes $Expected $true)}
+    $removed=Remove-VerifiedWouffDllBackups $win64 $known $Expected
+    if($removed -gt 0){Write-Host "Removed $removed retired verified Wouff DLL backup(s); unknown files kept."}
+  }catch{Write-Host 'Backup cleanup skipped; installation is verified.'}
   Write-Host 'WOUFF_INSTALL_FILES_OK'
 }finally{
   if($repairBackup -and -not $repairComplete -and (SafeDirectory $repairBackup)){
