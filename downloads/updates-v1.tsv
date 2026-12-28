@@ -83,3 +83,6 @@ DEV-36-94	27499314	12d74b0c0b78bb70f26e6667810cf5718b6d32bd07d8e7154abc5c7fd1a10
 # WOUFF_PUBLIC_VERSION	DEV-36-95	0.9.2-beta.17
 # WOUFF_UPDATE_SUMMARY	DEV-36-95	Show Game Time (IGT) and Real Time (RTA) at the finish. | Final Fly and Teleport counts retained; IGT history unchanged.
 DEV-36-95	27499314	0d07507649a23da4576d7e266daed09e3b5abaf23b0e3969138b7968fbb27d11	054b808fb0df01c3520e30e0626a6c9b5fceae6f934c0cc8a5206fc6e64f1429	2917974
+# WOUFF_PUBLIC_VERSION	DEV-37-1	0.9.2-beta.28
+# WOUFF_UPDATE_SUMMARY	DEV-37-1	Redesigned menu, RTA or IGT splits, official leaderboards and clickable run videos. | Skip game intro, launcher repair and three verified DLL backups. | Native manual teleport detection improved.
+DEV-37-1	27499314	ee8f030dfb9c57d453315c465553d8d4df04dbc791b0b36a8663aab677668509	49ce110a9e9118c0e8118dea34c26b38ed03c509bb2c9d97baa91ac3eaa8ee30	3083485

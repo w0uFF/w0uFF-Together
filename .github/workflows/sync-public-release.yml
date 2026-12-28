@@ -79,11 +79,26 @@ jobs:
           def public_body(body):
               body = re.sub(r"(?im)^(#{1,6}\s+)DEV TEST BUILD\s*[—–:-]\s*", r"\1", body or "")
               body = re.sub(r"(?im)^\s*[-*]\s+Public remains[^\n]*\n?", "", body)
-              body = re.sub(r"(?im)^\s*[-*]\s+Dev channel only\.\s*Public promotion requires approval\.\s*\n?", "", body)
+              body = re.sub(r"(?im)^\s*[-*]\s+Dev channel only\.(?:[ \t]*Public promotion requires approval\.)?[ \t]*\r?\n?", "", body)
               body = re.sub(r"(?i)\s*Public remains[^.\n]*(?:\.\d+)*[^\n]*?until[^\n]*?\.(?=\s|$)", "", body)
               body = re.sub(r"(?i)\s*Install this Dev setup manually once; then choose Dev in the launcher\.", "", body)
               message = "**Public channel:** Available through Check for Update in the launcher. No manual download required for existing installations."
               return body.rstrip() + "\n" if message in body else body.rstrip() + "\n\n" + message + "\n"
+          
+          def approved_body(tag, fallback):
+              # A version-specific Public note can be supplied on main.
+              try:
+                  note = api(f"contents/docs/release-notes/{tag}.md?ref=main")
+              except subprocess.CalledProcessError as error:
+                  if "HTTP 404" not in (error.stderr or ""):
+                      raise
+                  return public_body(fallback)
+              if note.get("type") != "file" or note.get("encoding") != "base64":
+                  raise ValueError("Invalid Public release notes")
+              body = base64.b64decode(note["content"]).decode("utf-8")
+              if not body.strip():
+                  raise ValueError("Empty Public release notes")
+              return public_body(body)
           
           def main():
               public = candidate(manifest("release/public"))
@@ -95,7 +110,7 @@ jobs:
               release = api(f"releases/tags/{tag}")
               verify(release, public)
               before = assets(release)
-              desired = {"name": f"Wouff Together {version}", "body": public_body(release["body"])}
+              desired = {"name": f"Wouff Together {version}", "body": approved_body(tag, release["body"])}
               if any(release[k] != v for k, v in desired.items()):
                   # Re-read both pointers before editing. The only write is title and notes.
                   if candidate(manifest("release/public")) != public or candidate(manifest("main")) != public:
