@@ -31,6 +31,21 @@ class RefreshTests(unittest.TestCase):
         self.assertNotIn(b'\n', output.replace(b'\r\n', b''))
         self.assertTrue(output.startswith(b'before\r\n') and output.endswith(b'after\r\n'))
 
+    def test_numeric_build_rollover(self):
+        old = self.header + row("DEV-36-105", "c"*64)
+        self.assertEqual(refresh.next_build_id(old, old), "DEV-37-1")
+        refresh.validate_next_build("DEV-37-1", old, old)
+        new = old + row("DEV-37-1", "d"*64)
+        self.assertEqual(refresh.next_build_id(old, new), "DEV-37-2")
+        boundary = new + row("DEV-37-99", "e"*64)
+        self.assertEqual(refresh.next_build_id(old, boundary), "DEV-38-1")
+        refresh.validate_next_build("DEV-38-1", old, boundary)
+        for rejected in ("DEV-37-100", "DEV-36-106", "DEV-38-2", "DEV-38-0"):
+            with self.assertRaises(ValueError):
+                refresh.validate_next_build(rejected, old, boundary)
+        # Existing legacy rows remain supported by the hash generator.
+        self.assertIn(b"c"*64, refresh.refresh(self.base, old, boundary))
+
     def test_invalid_refused(self):
         for bad in [b"invalid",self.header+b"DEV-36-105\t1\tbad\tbad\t3\n",self.header+row("bogus","c"*64)]:
             with self.assertRaises(ValueError):

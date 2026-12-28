@@ -36,6 +36,29 @@ def parse_manifest(data: bytes):
     return rows
 
 
+def next_build_id(public: bytes, dev: bytes):
+    """Historic rows remain valid; new IDs always use minor 1..99."""
+    versions = set(parse_manifest(public)) | set(parse_manifest(dev))
+    if not versions:
+        raise ValueError("no prior official build identities")
+    major, minor = max(tuple(map(int, version.split("-")[1:])) for version in versions)
+    if minor >= 99:
+        major, minor = major + 1, 1
+    else:
+        minor += 1
+    if major > 999999:
+        raise ValueError("build major exceeds supported range")
+    return f"DEV-{major}-{minor}"
+
+
+def validate_next_build(expected: str, public: bytes, dev: bytes):
+    if not re.fullmatch(r"DEV-[1-9][0-9]{0,5}-[1-9][0-9]?", expected):
+        raise ValueError("new build minor must be 1..99")
+    actual = next_build_id(public, dev)
+    if expected != actual:
+        raise ValueError(f"expected next build {actual}, not {expected}")
+
+
 def refresh(installer: bytes, public: bytes, dev: bytes):
     # Work with exact source bytes; only the marked literal list may change.
     newline = b"\r\n" if BEGIN.replace(b"\n", b"\r\n") in installer else b"\n"
@@ -68,9 +91,13 @@ def main():
     parser.add_argument("--installer", required=True, type=pathlib.Path)
     parser.add_argument("--public", required=True, type=pathlib.Path)
     parser.add_argument("--dev", required=True, type=pathlib.Path)
+    parser.add_argument("--expected-build", help="Validate a new release build ID against numeric official history")
     args = parser.parse_args()
     original = args.installer.read_bytes()
-    updated = refresh(original, args.public.read_bytes(), args.dev.read_bytes())
+    public, dev = args.public.read_bytes(), args.dev.read_bytes()
+    if args.expected_build:
+        validate_next_build(args.expected_build, public, dev)
+    updated = refresh(original, public, dev)
     # No write until BOTH manifests and original marker block validate.
     args.installer.write_bytes(updated)
     print("Verified Wouff backup identity snapshot refreshed.")
