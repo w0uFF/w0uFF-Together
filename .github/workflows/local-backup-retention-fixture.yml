@@ -1,0 +1,25 @@
+name: Local verified DLL backup retention fixture
+on:
+  push:
+    branches:
+      - dev/beta28-local-backup-retention
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test package history validation
+        shell: powershell
+        run: |
+          python tests/refresh_wouff_backup_hashes_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test DLL retention and full installer regression
+        shell: powershell
+        run: |
+          & 'tests/wouff_backup_retention_fixture.ps1'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Add-Type -Path @('next/overlay/installer/v4/Setup.cs','next/overlay/installer/v4/SteamVdf.cs') -OutputAssembly (Join-Path (Get-Location) 'dist/WouffSetupStub.exe') -OutputType WindowsApplication -ReferencedAssemblies 'System.dll','System.Core.dll','System.Windows.Forms.dll','System.Drawing.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll'
+          & 'tests/profile_v4_fixture.ps1'
