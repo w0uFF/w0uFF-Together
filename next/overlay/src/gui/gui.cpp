@@ -1,4 +1,5 @@
 #include "gui.hpp"
+#include "gui/menu_controller.hpp"
 #include "gui/native_full_reset.hpp"
 #include "features/feature_registry.hpp"
 #include "features/session_master_policy.hpp"
@@ -58,6 +59,8 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_MainMenu_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GM_MainMenu_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Basic.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/MainMenu_W_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Button_classes.hpp"
 #include "gui/native_input_bindings.hpp"
 
 #include "gui/renderer.hpp"
@@ -1016,6 +1019,7 @@ namespace big
 	void gui::toggle(bool toggle)
 	{
 		m_is_open = toggle;
+        menu_controller_set_open(toggle);
 
 		toggle_mouse();
 	}
@@ -1947,6 +1951,136 @@ static void find_w_lobby_c(SDK::UObject** out) noexcept
     }
 }
 
+
+
+    // Optional native focus seeding. Never call click delegates or emit
+    // gameplay keys. Slate owns all subsequent directional/confirm/back input.
+    static std::atomic_bool g_native_menu_controller{false},g_menu_controller_shortcut{false};
+    static void update_controller_shortcut_context(SDK::UWorld* world,SDK::APlayerController* pc) noexcept {
+        bool verified=false;
+        if(g_menu_controller_shortcut.load()){
+            __try {
+                if(world&&pc&&pc->IsLocalPlayerController()&&pc->bShowMouseCursor&&pc->IsA(SDK::APC_WithSettings_C::StaticClass())){
+                    auto* controller=static_cast<SDK::APC_WithSettings_C*>(pc);
+                    auto* menu=controller->ActiveSettingsMenu;
+                    if(menu&&menu->IsA(SDK::UW_SettingsMain_C::StaticClass())&&menu->GetOwningPlayer()==pc&&menu->IsInViewport()&&menu->IsVisible())verified=true;
+                    else if(pc->IsA(SDK::APC_MainMenu_C::StaticClass())&&world->AuthorityGameMode&&world->AuthorityGameMode->IsA(SDK::AGM_MainMenu_C::StaticClass()))verified=true;
+                    else if(world->GameState&&world->GameState->IsA(SDK::AGS_Game_C::StaticClass())){
+                        auto* game=static_cast<SDK::AGS_Game_C*>(world->GameState);
+                        verified=!game->GameBegun&&!game->CharactersAreAttached&&!game->IsResetting;
+                    }
+                }
+            }__except(EXCEPTION_EXECUTE_HANDLER){verified=false;}
+        }
+        menu_controller_set_shortcut_context(verified);
+    }
+    static bool native_menu_widget_visible(SDK::UUserWidget* w,SDK::APlayerController* pc){
+        return w&&w->GetOwningPlayer()==pc&&w->IsInViewport()&&w->IsVisible()&&w->GetIsEnabled();
+    }
+    static bool native_control_focusable(SDK::UWidget* w){
+        if(!w||!w->IsVisible()||!w->GetIsEnabled())return false;
+        if(w->IsA(SDK::UButton::StaticClass()))return static_cast<SDK::UButton*>(w)->IsFocusable;
+        if(w->IsA(SDK::USlider::StaticClass()))return static_cast<SDK::USlider*>(w)->IsFocusable;
+        if(w->IsA(SDK::UComboBoxString::StaticClass()))return static_cast<SDK::UComboBoxString*>(w)->bIsFocusable;
+        if(w->IsA(SDK::UCheckBox::StaticClass()))return static_cast<SDK::UCheckBox*>(w)->IsFocusable;
+        return false;
+    }
+    static SDK::UWidget* first_native_focusable(SDK::UWidget* w,unsigned depth,unsigned& budget){
+        if(!w||!budget||depth>32)return nullptr;
+        --budget;
+        if(!w->IsVisible()||!w->GetIsEnabled())return nullptr;
+        if(native_control_focusable(w))return w;
+        if(w->IsA(SDK::UUserWidget::StaticClass())){
+            auto* tree=static_cast<SDK::UUserWidget*>(w)->WidgetTree;
+            return tree?first_native_focusable(tree->RootWidget,depth+1,budget):nullptr;
+        }
+        // Never seed a hidden tab or a collapsed switcher page.
+        if(w->IsA(SDK::UWidgetSwitcher::StaticClass()))
+            return first_native_focusable(static_cast<SDK::UWidgetSwitcher*>(w)->GetActiveWidget(),depth+1,budget);
+        if(w->IsA(SDK::UPanelWidget::StaticClass())){
+            auto* panel=static_cast<SDK::UPanelWidget*>(w);const int n=panel->GetChildrenCount();
+            if(n<0||n>256)return nullptr;
+            for(int i=0;i<n&&budget;++i)
+                if(auto* target=first_native_focusable(panel->GetChildAt(i),depth+1,budget))return target;
+        }
+        return nullptr;
+    }
+    static bool focus_native_menu_control(SDK::UUserWidget* root,SDK::UWidget* preferred,SDK::APlayerController* pc){
+        if(!root||root->HasUserFocus(pc)||root->HasUserFocusedDescendants(pc))return false;
+        SDK::UWidget* control=native_control_focusable(preferred)?preferred:nullptr;
+        if(control){
+            auto* child=control;auto* ancestor=control->GetParent();unsigned n=0;
+            for(;ancestor&&n<32;++n){
+                if(!ancestor->IsVisible()||!ancestor->GetIsEnabled()||
+                    (ancestor->IsA(SDK::UWidgetSwitcher::StaticClass())&&static_cast<SDK::UWidgetSwitcher*>(ancestor)->GetActiveWidget()!=child)){
+                    control=nullptr;break;
+                }
+                child=ancestor;ancestor=ancestor->GetParent();
+            }
+            if(ancestor)control=nullptr;
+        }
+        if(!control){unsigned budget=512;control=first_native_focusable(root,0,budget);}
+        if(!control)return false;
+        // The real Slate widget handles confirm, slider changes, combo
+        // navigation and Back where its native UMG implementation supports it.
+        control->SetUserFocus(pc);
+        return control->HasUserFocus(pc);
+    }
+    static void update_native_controller_focus(SDK::UWorld* world,SDK::APlayerController* pc) noexcept {
+        if(!g_native_menu_controller.load()||!menu_controller_native_direction())return;
+        __try {
+            if(!world||!pc||!pc->IsLocalPlayerController()||!pc->bShowMouseCursor||
+               !pc->IsA(SDK::APC_WithSettings_C::StaticClass()))return;
+            auto* controller=static_cast<SDK::APC_WithSettings_C*>(pc);
+            auto* active=controller->ActiveSettingsMenu;
+            if(active){
+                // This is the actual active instance, not a default object or
+                // a widget found in an arbitrary player's object tree.
+                if(active->IsA(SDK::UW_SettingsMain_C::StaticClass())&&native_menu_widget_visible(active,pc)){
+                    auto* menu=static_cast<SDK::UW_SettingsMain_C*>(active);
+                    focus_native_menu_control(menu,menu->Back_Button,pc);
+                }
+                return;
+            }
+            // Only menu/lobby, not an ordinary in-run HUD. Reject ambiguous
+            // top-level native menus rather than focusing behind a dialog.
+            const bool main=pc->IsA(SDK::APC_MainMenu_C::StaticClass())&&world->AuthorityGameMode&&
+                world->AuthorityGameMode->IsA(SDK::AGM_MainMenu_C::StaticClass());
+            auto* game=world->GameState&&world->GameState->IsA(SDK::AGS_Game_C::StaticClass())?
+                static_cast<SDK::AGS_Game_C*>(world->GameState):nullptr;
+            const bool lobby=!main&&game&&!game->GameBegun&&!game->CharactersAreAttached&&!game->IsResetting;
+            if(!main&&!lobby)return;
+            auto* wanted=main?nullptr:SDK::UW_Lobby_C::StaticClass();
+            auto* user_widget=SDK::UUserWidget::StaticClass();
+            if((!main&&!wanted)||!user_widget)return;
+            static ULONGLONG last_root_scan=0;
+            const auto now=GetTickCount64();if(last_root_scan&&now-last_root_scan<500)return;last_root_scan=now;
+            auto& arr=*SDK::UObject::GObjects;
+            const int total=arr.NumElements;
+            if(total<=0||total>=3000000)return;
+            SDK::UUserWidget* candidate=nullptr;
+            for(int i=0;i<total;++i){
+                auto* obj=arr.GetByIndex(i);
+                if(!obj||!obj->IsA(user_widget))continue;
+                auto* w=static_cast<SDK::UUserWidget*>(obj);
+                if(!native_menu_widget_visible(w,pc))continue;
+                if(candidate||(!main&&obj->Class!=wanted))return;
+                candidate=w;
+            }
+            if(!candidate)return;
+            if(main){
+                auto* preferred=candidate->IsA(SDK::UMainMenu_W_C::StaticClass())?
+                    static_cast<SDK::UMainMenu_W_C*>(candidate)->Settings_Button:nullptr;
+                focus_native_menu_control(candidate,preferred,pc);
+            }else{
+                auto* menu=static_cast<SDK::UW_Lobby_C*>(candidate);
+                focus_native_menu_control(menu,menu->W_PlayButton?menu->W_PlayButton->Button_0:nullptr,pc);
+            }
+        } __except(EXCEPTION_EXECUTE_HANDLER) {
+            // A widget can be destroyed during a native menu transition.
+            // Failure leaves all stock input and state untouched.
+        }
+    }
 
     // Main menu exclusively: augment the actual SoloPlay widget, and repair
     // the native Back route only if its IsInMainMenu flag contradicts its
@@ -3334,6 +3468,8 @@ static void snapshot_body()
             playerController = resolve_local_controller(World, Level, &g_snap.controller_source);
             g_player_controller = playerController;
             g_pawn = resolve_local_pawn(World, Level, playerController, &g_snap.pawn_source);
+            update_controller_shortcut_context(World,playerController);
+            update_native_controller_focus(World,playerController);
             snapshot_input_overlay(g_pawn,playerController);
             apply_race_duration(World,playerController,g_pawn);
 
@@ -8202,6 +8338,14 @@ static void snapshot_body()
                 if (ImGui::Begin("w0uFF Together  |  Practice Studio##wouff_main", nullptr, ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse))
                 {
                     static wouff::studio_navigation studio;
+                    // ImGui owns focus movement and popup cancellation. B backs
+                    // through Studio pages only when no active editor or popup.
+                    if(menu_controller_back_requested()&&
+                       !ImGui::IsAnyItemActive()&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)){
+                        if(checkpoint_browser_open)checkpoint_browser_open=false;
+                        else if(studio.page!=wouff::studio_page::dashboard)studio.back();
+                        else toggle(false);
+                    }
                     draw_studio_header(studio,s_snap_valid&&s_snap.pawn_valid);
                     using P=wouff::studio_page;
                     ImGui::PushID(static_cast<int>(studio.page));
@@ -8258,6 +8402,23 @@ static void snapshot_body()
                             ImGui::Spacing();
                             studio_stacked_pair([&]{return studio_card("Startup","Startup",studio_feature_accent(startup_intro_state().enabled.value_or(false)),ImGui::GetContentRegionAvail().x,[]{draw_startup_intro_settings();});},
                                 [&]{return studio_card("External links","External links",settings_accent,ImGui::GetContentRegionAvail().x,[]{draw_external_link_settings();});});
+                            ImGui::Spacing();
+                            studio_card("Controller","Controller",settings_accent,ImGui::GetContentRegionAvail().x,[&]{
+                                bool native_pad=g_native_menu_controller.load();
+                                if(studio_toggle("Native menu controller (experimental)",native_pad)){
+                                    native_pad=!native_pad;g_native_menu_controller.store(native_pad);
+                                    m_table.insert_or_assign("wouff_native_menu_controller",native_pad);save_pref();
+                                }
+                                if(ImGui::IsItemHovered())ImGui::SetTooltip("Uses native menu focus on supported screens. Gameplay controls stay unchanged.");
+                                bool shortcut=g_menu_controller_shortcut.load();
+                                if(studio_toggle("Open mod: View + Menu",shortcut)){
+                                    shortcut=!shortcut;g_menu_controller_shortcut.store(shortcut);
+                                    m_table.insert_or_assign("wouff_menu_controller_shortcut",shortcut);save_pref();
+                                    if(!shortcut)menu_controller_set_shortcut_context(false);
+                                }
+                                if(ImGui::IsItemHovered())ImGui::SetTooltip("Press both together from neutral in a native menu. Off by default.");
+                                studio_status_row(menu_controller_supported()?"Controller detected":"Controller not detected",{"Controller detected","Controller not detected"});
+                            });
                             break;
                         }
                         default:break;
@@ -8517,6 +8678,7 @@ static void snapshot_body()
                         ImGui::SeparatorText("Interface");
                         if (ImGui::Checkbox("Open menu at startup", &m_is_open_at_startup->ref<bool>())) save_pref();
                         if (ImGui::Hotkey("Menu shortcut", g_gui_toggle)) g_editing_gui_keybind = true;
+
                         disabled_wrap("Code provenance & license: see NOTICE.md / LICENSE in sources.");
                     }
                     else if (selected_tab==1)
@@ -9296,7 +9458,9 @@ static void snapshot_body()
             const wouff::split_source default_source{m_table["wouff_splits_path"].value_or(std::string{}),
                 m_table["wouff_splits_map"].value_or(std::string{"L_Game02"}),m_table["wouff_splits_match_legacy"].value_or(false),m_table["wouff_splits_match_corporate"].value_or(true)};
             if(wouff::valid_split_source(default_source))set_split_profile_source(default_source);
-			constexpr auto is_open_at_startup_name = "is_open_at_startup";
+			g_native_menu_controller.store(m_table["wouff_native_menu_controller"].value_or(false));
+            g_menu_controller_shortcut.store(m_table["wouff_menu_controller_shortcut"].value_or(false));
+            constexpr auto is_open_at_startup_name = "is_open_at_startup";
 			init_node(m_table, m_is_open_at_startup, is_open_at_startup_name, false);
 			constexpr auto onboarded_name = "onboarded";
 			init_node(m_table, m_onboarded, onboarded_name, false);
