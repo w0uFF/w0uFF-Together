@@ -1,0 +1,57 @@
+name: Controller menus standalone installer fixture
+on:
+  push:
+    branches: ['research/controller-menus-test-installer-v2']
+    paths: ['.github/workflows/controller-menus-installer.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify native candidate provenance
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $run=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/52211361145" | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $run.head_sha -ne 'd377e8efb0fcdfcc041e252f7fc5a190b8ae95f4' -or $run.conclusion -ne 'success'){throw 'Native candidate not verified'}
+      - uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          run-id: 52211361145
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Compile native installer and verify filesystem fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $expected='4fc1bcfe0002e0baa60423197c1802b4299f92c5ba9a2196caaa8f86e4944de5'
+          if((Get-FileHash candidate/d3d12.dll -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected){throw 'Wrong Controller candidate DLL'}
+          $csc=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if(!(Test-Path $csc)){throw 'Framework compiler not found'}
+          New-Item -ItemType Directory dist | Out-Null
+          $src=(Resolve-Path 'standalone/controller-menus/Installer.cs').Path
+          $install=Join-Path (Resolve-Path dist).Path 'Install-Controller-Test.exe'
+          $uninstall=Join-Path (Resolve-Path dist).Path 'Uninstall-Controller-Test.exe'
+          & $csc /nologo /target:exe /platform:anycpu /reference:System.Windows.Forms.dll "/out:$install" "$src"
+          if($LASTEXITCODE -ne 0){throw 'Installer compile failed'}
+          & $csc /nologo /target:exe /platform:anycpu /define:UNINSTALL /reference:System.Windows.Forms.dll "/out:$uninstall" "$src"
+          if($LASTEXITCODE -ne 0){throw 'Uninstaller compile failed'}
+          Copy-Item candidate/d3d12.dll dist/WouffControllerTest.dll
+          Copy-Item standalone/controller-menus/README.txt dist/
+          & ./dist/Install-Controller-Test.exe --self-test
+          if($LASTEXITCODE -ne 0){throw 'Installer fixture failed'}
+          & ./dist/Uninstall-Controller-Test.exe --self-test
+          if($LASTEXITCODE -ne 0){throw 'Uninstaller fixture failed'}
+          $sums=Get-ChildItem dist -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }
+          $sums | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          Get-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controller-menus-standalone
+          path: dist/
+          if-no-files-found: error

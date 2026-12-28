@@ -11,7 +11,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 internal static class Installer {
-    const string CurrentHash="__CONTROLLER_DLL_SHA256__";
+    const string CurrentHash="4fc1bcfe0002e0baa60423197c1802b4299f92c5ba9a2196caaa8f86e4944de5";
     const string Build="27499314";
     const string MarkerName="WouffControllerTest.enabled";
     static string Hash(string path) {
