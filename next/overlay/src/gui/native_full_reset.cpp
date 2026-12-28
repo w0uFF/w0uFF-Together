@@ -375,6 +375,15 @@ static void observe_rescue_native(bool completion=false)noexcept{
         else rescue_trace("state",true);
     }__except(EXCEPTION_EXECUTE_HANDLER){}
 }
+static void confirm_native_menu_return()noexcept{
+    __try{
+        if(!g_native_rescue.in_menu())return;
+        auto* pawn=rescue_local_pawn();if(!pawn||!pawn->Capsule){rescue_trace("menu.return.no_local_pawn");return;}
+        if(g_native_rescue.confirm_menu_return(current_epoch,pawn->Index,static_cast<int>(current_game->Selected_Game_Mode),::GetTickCount64(),rescue_sample(pawn)))
+            rescue_trace("confirmed.menu_return_relocated");
+        else rescue_trace("menu.return.no_confirmation");
+    }__except(EXCEPTION_EXECUTE_HANDLER){rescue_trace("menu.return.read_fault");}
+}
 static bool local_rescue_completion(const UObject* self)noexcept{
     __try{return self&&self==rescue_local_pawn();}__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
@@ -442,7 +451,7 @@ static void hook_process_event(const UObject* self,UFunction* function,void* par
     }
     if(pc_started){confirm_local_rescue_target();observe_rescue_native();}
     if(completion||rep||menu_scope||started_teleport||direct_started)observe_rescue_native(completion);
-    if(menu_scope){rescue_trace("click.return");g_native_rescue.end_menu();}
+    if(menu_scope){confirm_native_menu_return();rescue_trace("click.return");g_native_rescue.end_menu();}
 }
 static void install_hook(UWorld* world){
     if(g_hook_ready.load()||!world||!world->VTable)return;
