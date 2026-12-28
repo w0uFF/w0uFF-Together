@@ -11,7 +11,8 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 internal static class Installer {
-    const string CurrentHash="db657d728f2c407d50108d8b9bd979118dd6b6a4909e2b2d1c449f2961c5db80";
+    const string CurrentHash="0b6a166ace424affb50db4d540adc336d6194a93852dde5f31b3e4975828070c";
+    const string PriorHash5="db657d728f2c407d50108d8b9bd979118dd6b6a4909e2b2d1c449f2961c5db80";
     const string PriorHash4="1fd46151a8fdfd0e53f850d2b8739e0912ae66f348bd3a1c3c1513f15cfa4c2d";
     const string PriorHash3="af682bba5ad0bebf262ac3d8f7f975b0402cfa2497bc309878d81372f16669a7";
     const string PriorHash2="8d5b844ee1cefade305863fa801fc085c169a27b5ede927b6ccb8e8319b33485";
@@ -125,7 +126,7 @@ internal static class Installer {
     static void CheckClosed(){if(GameRunning())throw new IOException("Close Chained Together first.");}
     static bool KnownTest(string path){
         if(!Regular(path))return false;
-        string digest=Hash(path);return digest==CurrentHash||digest==PriorHash||digest==PriorHash2||digest==PriorHash3||digest==PriorHash4;
+        string digest=Hash(path);return digest==CurrentHash||digest==PriorHash||digest==PriorHash2||digest==PriorHash3||digest==PriorHash4||digest==PriorHash5;
     }
     static bool MarkerMatches(string path){
         return Regular(path)&&File.ReadAllBytes(path).SequenceEqual(Encoding.ASCII.GetBytes(Build));

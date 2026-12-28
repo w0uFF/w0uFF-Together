@@ -13,14 +13,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: local-coop-native-probe-windows
-          run-id: 52207201012
+          run-id: 52211725963
           github-token: ${{ github.token }}
           path: probe
       - name: Compile .NET Framework installer and run real file-system fixture
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $expected='db657d728f2c407d50108d8b9bd979118dd6b6a4909e2b2d1c449f2961c5db80'
+          $expected='0b6a166ace424affb50db4d540adc336d6194a93852dde5f31b3e4975828070c'
           if((Get-FileHash probe/WouffLocalCoopTest.dll -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected){throw 'Wrong native probe DLL'}
           $csc=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           if(!(Test-Path $csc)){throw 'Framework compiler not found'}
