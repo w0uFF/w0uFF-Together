@@ -1,0 +1,50 @@
+name: Controller menu SDK inspection
+on:
+  push:
+    branches: ['dev/controller-menu-research']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Reconstruct baseline and current SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -q wouff-source-v042.zip
+          python -c "import pathlib,base64,gzip; pathlib.Path('runtime-v043.patch').write_bytes(gzip.decompress(base64.b64decode(pathlib.Path('patches/runtime-v043.patch.gz.b64').read_bytes())))"
+          echo "9b8e20da517a24a07c2fc0e433495c0867ef4a6f5b7a6136f4c2e40267490dc6  runtime-v043.patch" | sha256sum -c -
+          git apply --check runtime-v043.patch
+          git apply runtime-v043.patch
+          git apply --check patches/v043-msvc-build-fix.patch
+          git apply patches/v043-msvc-build-fix.patch
+          for script in instrument_player_resolver_v044 resolve_reference_world_v045 patch_gobjects_v046 polish_hud_console_v047 integrate_duel_lobby_v048 improve_fly_teleport_v049 unlock_native_race_v050 harden_native_race_unlock_v051; do python scripts/$script.py; done
+          if ! command -v zstd >/dev/null; then sudo apt-get update && sudo apt-get install -y zstd; fi
+          python scripts/prepare_current_sdk.py
+      - name: Inspect exact current SDK native menu widget and input APIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          root=next(Path('w0uFF-Together/src').glob('Dumper-*'))/'CppSDK'/'SDK'
+          print("MENU FILES")
+          for p in sorted(root.glob('*classes.hpp')):
+              if re.search(r'(MainMenu|Pause|Lobby|Settings|Options|Widget|Button|Controller|Input|Slate|HUD)',p.name,re.I) and not re.search(r'Engine|Rig|Movie|Audio|Chaos|ControlRig|Water|Niagara',p.name,re.I):print(p.name)
+          print("NATIVE MENU DECLARATIONS")
+          for pattern in ['PC_MainMenu_classes.hpp','PC_Game_classes.hpp','UMG_classes.hpp','Engine_classes.hpp','*MainMenu*classes.hpp','*Pause*classes.hpp','*Lobby*classes.hpp']:
+              for p in root.glob(pattern):
+                  print("FILE",p.name)
+                  for i,l in enumerate(p.read_text(errors='replace').splitlines()):
+                      if re.search(r'\b(OnGamepad|OnKeyDown|OnAnalogValueChanged|IsFocusable|bIsFocusable|SetFocus|SetKeyboardFocus|SetUserFocus|HasUserFocus|HasKeyboardFocus|GetAllWidgetsOfClass|GetAllWidgetsWithInterface|GetCachedGeometry|GetVisibility|SetInputMode_UIOnlyEx|SetInputMode_GameAndUIEx|bShowMouseCursor|SetIgnoreMoveInput|SetIgnoreLookInput|SetNavigationRule|bIsEnabled|GetOwningPlayer|IsInViewport|GetAllWidgets|GetParent|GetRootWidget|OnClicked|InputComponent|SetNavigation|OnPressed|OnReleased)\b',l):print(i+1,l[:240])
+          print("CURRENT RENDERER/HOOK DECLARATIONS")
+          for p in (Path('w0uFF-Together/src/gui/renderer.hpp'),Path('w0uFF-Together/src/gui/gui.hpp'),Path('w0uFF-Together/src/hooks/hooking.hpp')):
+              print(p,p.read_text(errors='replace')[:22000])
+          PY
