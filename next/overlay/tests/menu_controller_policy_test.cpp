@@ -33,5 +33,16 @@ int main(){
     assert(policy.navigation_pressed(stick));
     assert(!policy.navigation_pressed(drift));
     assert(policy.navigation_pressed(dpad));
+    // The shortcut has no default, no gameplay activation and no
+    // sequential-press interception. Holding either constituent is native.
+    menu_pad_chord chord;
+    const menu_pad_state view{0x20},combo{0x30},with_confirm{0x1030};
+    assert(!chord.poll(false,neutral)&&!chord.poll(false,combo));
+    assert(!chord.poll(true,combo)); // must first see neutral
+    assert(!chord.poll(true,neutral)&&chord.poll(true,combo));
+    assert(!chord.poll(true,combo));
+    assert(!chord.poll(true,neutral)&&!chord.poll(true,view)&&!chord.poll(true,combo));
+    assert(!chord.poll(true,neutral)&&!chord.poll(true,with_confirm));
+    assert(!chord.poll(false,neutral)&&!chord.poll(true,combo));
     std::puts("MENU_CONTROLLER_POLICY_FIXTURE_OK");
 }

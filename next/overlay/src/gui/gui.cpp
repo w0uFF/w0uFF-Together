@@ -1977,18 +1977,54 @@ static void find_w_lobby_c(SDK::UObject** out) noexcept
     static bool native_menu_widget_visible(SDK::UUserWidget* w,SDK::APlayerController* pc){
         return w&&w->GetOwningPlayer()==pc&&w->IsInViewport()&&w->IsVisible()&&w->GetIsEnabled();
     }
-    static bool focus_native_menu_button(SDK::UUserWidget* root,SDK::UButton* button,SDK::APlayerController* pc){
-        if(!root||root->HasUserFocus(pc)||root->HasUserFocusedDescendants(pc)||!button||!button->IsFocusable||
-           !button->IsVisible()||!button->GetIsEnabled())return false;
-        // A collapsed/disabled ancestor is not a visible focus destination.
-        auto* ancestor=button->GetParent();
-        for(unsigned n=0;ancestor&&n<32;++n){
-            if(!ancestor->IsVisible()||!ancestor->GetIsEnabled())return false;
-            ancestor=ancestor->GetParent();
+    static bool native_control_focusable(SDK::UWidget* w){
+        if(!w||!w->IsVisible()||!w->GetIsEnabled())return false;
+        if(w->IsA(SDK::UButton::StaticClass()))return static_cast<SDK::UButton*>(w)->IsFocusable;
+        if(w->IsA(SDK::USlider::StaticClass()))return static_cast<SDK::USlider*>(w)->IsFocusable;
+        if(w->IsA(SDK::UComboBoxString::StaticClass()))return static_cast<SDK::UComboBoxString*>(w)->bIsFocusable;
+        if(w->IsA(SDK::UCheckBox::StaticClass()))return static_cast<SDK::UCheckBox*>(w)->IsFocusable;
+        return false;
+    }
+    static SDK::UWidget* first_native_focusable(SDK::UWidget* w,unsigned depth,unsigned& budget){
+        if(!w||!budget||depth>32)return nullptr;
+        --budget;
+        if(!w->IsVisible()||!w->GetIsEnabled())return nullptr;
+        if(native_control_focusable(w))return w;
+        if(w->IsA(SDK::UUserWidget::StaticClass())){
+            auto* tree=static_cast<SDK::UUserWidget*>(w)->WidgetTree;
+            return tree?first_native_focusable(tree->RootWidget,depth+1,budget):nullptr;
         }
-        if(ancestor)return false;
-        button->SetUserFocus(pc);
-        return button->HasUserFocus(pc);
+        // Never seed a hidden tab or a collapsed switcher page.
+        if(w->IsA(SDK::UWidgetSwitcher::StaticClass()))
+            return first_native_focusable(static_cast<SDK::UWidgetSwitcher*>(w)->GetActiveWidget(),depth+1,budget);
+        if(w->IsA(SDK::UPanelWidget::StaticClass())){
+            auto* panel=static_cast<SDK::UPanelWidget*>(w);const int n=panel->GetChildrenCount();
+            if(n<0||n>256)return nullptr;
+            for(int i=0;i<n&&budget;++i)
+                if(auto* target=first_native_focusable(panel->GetChildAt(i),depth+1,budget))return target;
+        }
+        return nullptr;
+    }
+    static bool focus_native_menu_control(SDK::UUserWidget* root,SDK::UWidget* preferred,SDK::APlayerController* pc){
+        if(!root||root->HasUserFocus(pc)||root->HasUserFocusedDescendants(pc))return false;
+        SDK::UWidget* control=native_control_focusable(preferred)?preferred:nullptr;
+        if(control){
+            auto* child=control;auto* ancestor=control->GetParent();unsigned n=0;
+            for(;ancestor&&n<32;++n){
+                if(!ancestor->IsVisible()||!ancestor->GetIsEnabled()||
+                    (ancestor->IsA(SDK::UWidgetSwitcher::StaticClass())&&static_cast<SDK::UWidgetSwitcher*>(ancestor)->GetActiveWidget()!=child)){
+                    control=nullptr;break;
+                }
+                child=ancestor;ancestor=ancestor->GetParent();
+            }
+            if(ancestor)control=nullptr;
+        }
+        if(!control){unsigned budget=512;control=first_native_focusable(root,0,budget);}
+        if(!control)return false;
+        // The real Slate widget handles confirm, slider changes, combo
+        // navigation and Back where its native UMG implementation supports it.
+        control->SetUserFocus(pc);
+        return control->HasUserFocus(pc);
     }
     static void update_native_controller_focus(SDK::UWorld* world,SDK::APlayerController* pc) noexcept {
         if(!g_native_menu_controller.load()||!menu_controller_native_direction())return;
@@ -2002,7 +2038,7 @@ static void find_w_lobby_c(SDK::UObject** out) noexcept
                 // a widget found in an arbitrary player's object tree.
                 if(active->IsA(SDK::UW_SettingsMain_C::StaticClass())&&native_menu_widget_visible(active,pc)){
                     auto* menu=static_cast<SDK::UW_SettingsMain_C*>(active);
-                    focus_native_menu_button(menu,menu->Back_Button,pc);
+                    focus_native_menu_control(menu,menu->Back_Button,pc);
                 }
                 return;
             }
@@ -2014,9 +2050,11 @@ static void find_w_lobby_c(SDK::UObject** out) noexcept
                 static_cast<SDK::AGS_Game_C*>(world->GameState):nullptr;
             const bool lobby=!main&&game&&!game->GameBegun&&!game->CharactersAreAttached&&!game->IsResetting;
             if(!main&&!lobby)return;
-            auto* wanted=main?SDK::UMainMenu_W_C::StaticClass():SDK::UW_Lobby_C::StaticClass();
+            auto* wanted=main?nullptr:SDK::UW_Lobby_C::StaticClass();
             auto* user_widget=SDK::UUserWidget::StaticClass();
-            if(!wanted||!user_widget)return;
+            if((!main&&!wanted)||!user_widget)return;
+            static ULONGLONG last_root_scan=0;
+            const auto now=GetTickCount64();if(last_root_scan&&now-last_root_scan<500)return;last_root_scan=now;
             auto& arr=*SDK::UObject::GObjects;
             const int total=arr.NumElements;
             if(total<=0||total>=3000000)return;
@@ -2026,16 +2064,17 @@ static void find_w_lobby_c(SDK::UObject** out) noexcept
                 if(!obj||!obj->IsA(user_widget))continue;
                 auto* w=static_cast<SDK::UUserWidget*>(obj);
                 if(!native_menu_widget_visible(w,pc))continue;
-                if(candidate||obj->Class!=wanted)return;
+                if(candidate||(!main&&obj->Class!=wanted))return;
                 candidate=w;
             }
             if(!candidate)return;
             if(main){
-                auto* menu=static_cast<SDK::UMainMenu_W_C*>(candidate);
-                focus_native_menu_button(menu,menu->Settings_Button,pc);
+                auto* preferred=candidate->IsA(SDK::UMainMenu_W_C::StaticClass())?
+                    static_cast<SDK::UMainMenu_W_C*>(candidate)->Settings_Button:nullptr;
+                focus_native_menu_control(candidate,preferred,pc);
             }else{
                 auto* menu=static_cast<SDK::UW_Lobby_C*>(candidate);
-                if(menu->W_PlayButton)focus_native_menu_button(menu,menu->W_PlayButton->Button_0,pc);
+                focus_native_menu_control(menu,menu->W_PlayButton?menu->W_PlayButton->Button_0:nullptr,pc);
             }
         } __except(EXCEPTION_EXECUTE_HANDLER) {
             // A widget can be destroyed during a native menu transition.

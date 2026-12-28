@@ -2,6 +2,7 @@ name: Controller menu SDK inspection
 on:
   push:
     branches: ['dev/controller-menu-research']
+    paths: ['.github/workflows/controller-menu-inspect.yml']
   workflow_dispatch:
 permissions:
   contents: read

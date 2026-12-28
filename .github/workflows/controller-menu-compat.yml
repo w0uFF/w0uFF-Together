@@ -2,6 +2,7 @@ name: Controller menu candidate - native compatibility
 on:
   push:
     branches: ['dev/controller-menu-research']
+    paths: ['.github/workflows/controller-menu-compat.yml']
   workflow_dispatch:
 permissions:
   contents: read
