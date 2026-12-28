@@ -10,11 +10,16 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_LobbyCharacter_classes.hpp"
 #include <windows.h>
 #include <array>
+#include <vector>
+#include <memory>
+#include <optional>
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/S_CharacterChain_structs.hpp"
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <sstream>
 #include <algorithm>
+#include <cstdio>
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/S_CharacterHeadBody_structs.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/S_CharacterHair_structs.hpp"
 #include <mutex>
@@ -32,7 +37,7 @@ static std::filesystem::path game_dir(){
 }
 static std::string last_status,last_roster,last_action,last_written;
 static std::mutex feedback_mutex;
-static std::string feedback="Choose an outfit using each player's arrows.";
+static std::string feedback="Open Locker to choose individual outfits.";
 static std::atomic_bool feedback_visible{false};
 static void message(const std::string& value){std::lock_guard<std::mutex> l(feedback_mutex);feedback=value;}
 void draw_status(){if(!feedback_visible.load())return;std::string value;{std::lock_guard<std::mutex> l(feedback_mutex);value=feedback;}auto* dl=ImGui::GetForegroundDrawList();if(!dl)return;const auto size=ImGui::CalcTextSize(value.c_str());const auto width=ImGui::GetIO().DisplaySize.x;ImVec2 p(std::max(12.f,(width-size.x)/2.f),22.f);dl->AddRectFilled(ImVec2(p.x-10,p.y-6),ImVec2(p.x+size.x+10,p.y+size.y+6),IM_COL32(18,20,28,220),5.f);dl->AddText(p,IM_COL32(240,240,240,255),value.c_str());}
@@ -82,13 +87,11 @@ static bool compatible(UWorld* world) {
 static std::array<Uw_char_setup_in_lobby_C*,4> children(UW_Lobby_C* lobby) {
  return {lobby->w_char_setup_in_lobby_1,lobby->w_char_setup_in_lobby_2,lobby->w_char_setup_in_lobby_3,lobby->w_char_setup_in_lobby_4};
 }
-struct saved_slot {Uw_char_setup_in_lobby_C* widget=nullptr; int index=-1,previous_player_index=0; ESlateVisibility before=ESlateVisibility::Collapsed,locker_before=ESlateVisibility::Collapsed; bool enabled_before=true,changed=false;};
 struct state {
  UWorld* world=nullptr;int world_id=-1;AGS_Game_C* game=nullptr;int game_id=-1;
  UW_Lobby_C* lobby=nullptr;int lobby_id=-1;unsigned players=0;
- APlayerController* pc=nullptr;int pc_id=-1;bool active=false,shared_before=true,shared_changed=false;
+ APlayerController* pc=nullptr;int pc_id=-1;bool active=false;
  std::array<ABP_LobbyCharacter_C*,4> actors{};std::array<int,4> actor_ids{};
- std::array<saved_slot,4> old{};
  wouff::local_coop_probe::stability stable{};
 };
 static state session;
@@ -110,28 +113,9 @@ static UW_Lobby_C* find_lobby(AGS_Game_C* game,APlayerController* pc) {
  }
  return nullptr;
 }
-static void restore_same_local(UWorld* world,AGS_Game_C* game,APlayerController* pc) {
- if(world!=session.world||game!=session.game||!alive(session.lobby,session.lobby_id)||
-  !in_viewport(session.lobby,game,pc))return;
- auto* panel=session.lobby->HoizBoxSelectors;
- if(!panel||!alive(panel,panel->Index))return;
- for(unsigned i=0;i<session.old.size();++i){
-  auto& slot=session.old[i];
-  if(!slot.changed||panel->GetChildrenCount()!=4||panel->GetChildAt(static_cast<int>(i))!=slot.widget||!alive(slot.widget,slot.index))continue;
-  if(slot.widget->GetParent()!=panel)continue;
-  // Do not change a value subsequently owned by native lobby logic.
-  if(slot.widget->GetIsEnabled())slot.widget->SetIsEnabled(slot.enabled_before);
-  if(slot.widget->PlayerIndex==static_cast<int>(i))slot.widget->PlayerIndex=slot.previous_player_index;
-  if(auto* button=slot.widget->OpenLockerButton;button&&alive(button,button->Index)&&button->GetVisibility()==ESlateVisibility::Collapsed)button->SetVisibility(slot.locker_before);
-  if(slot.widget->GetVisibility()==ESlateVisibility::Visible)slot.widget->SetVisibility(slot.before);
- }
- if(session.shared_changed){auto* button=session.lobby->OpenLockButton;if(button&&alive(button,button->Index)&&!button->GetIsEnabled())button->SetIsEnabled(session.shared_before);}
- feedback_visible.store(false);
-}
-
 static DWORD game_thread=0;
 static bool hook_ready=false;
-static UFunction* back_click=nullptr,*next_click=nullptr,*open_click=nullptr,*shared_click=nullptr;
+static UFunction* shared_click=nullptr;
 static bool active_session(){
  if(!session.active||!alive(session.world,session.world_id)||!alive(session.game,session.game_id)||!alive(session.pc,session.pc_id)||!alive(session.lobby,session.lobby_id))return false;
  auto* w=session.world;auto* g=session.game;auto* pc=session.pc;
@@ -159,129 +143,242 @@ static void apply_values(ABP_LobbyCharacter_C* a,AGS_Game_C* g,int i,const outfi
  g->SetLocalMP_ChosenChar(gv.character,i);
  g->SetLocalMP_ChosenSumoCharacter(gv.gender,gv.head,gv.body,gv.hair,i,gv.chain);
 }
-static bool valid_id(const FString& id){return id.Num()>=0&&id.Num()<=256;}
-static bool same_id(const FString& a,const FString& b){return valid_id(a)&&valid_id(b)&&a.ToString()==b.ToString();}
-static bool resolve_selection(Uw_char_setup_in_lobby_C* widget,APlayerController* pc,outfit& out){
- if(!UBPF_Sumo_CharacterFunctions_C::StaticClass())return false;
- using B=UBPF_Sumo_CharacterFunctions_C;
- const auto& selection=widget->CurrentSelection;
- const int gender=selection.SelectedGender_12_9113F0EF4DC618E53B0922A04A794CD4;
- if(gender!=0&&gender!=1)return false;
- const bool male=gender==0;
- const auto& parts=male?selection.Male_15_C61D11904314EF60B4F2AD9BD5181034:selection.Female_17_3878A7D2462D14435D75EEB9DAA6C41B;
- const auto& head=parts.HeadId_5_59C823BA43743C981F7CFAACB577B568;
- const auto& body=parts.OufitId_8_1EBDE44C48E966F26F928BA3615010BF;
- const auto& hair=parts.HairId_10_403BA91041F196A4EA42838468A6A76D;
- if(!valid_id(head)||!valid_id(body)||!valid_id(hair))return false;
- // Exact native entitlement checks used by stock locker, fail closed.
- bool dlc=true,completionist=true;
- B::Locker_Selection_Has_Locked_DLCItems(parts,widget,&dlc);
- B::Locker_Selection_Has_Locked_Completionist_Items(parts,pc,widget,&completionist);
- if(dlc||completionist)return false;
- FS_CharacterHeadBody hd{},bd{};FS_CharacterHair hr{};
- int hi=-1,bi=-1,hai=-1;
- B::GetHeadItemFromId(head,male,widget,&hd,&hi);
- B::Get_Outfit_from_Id(body,male,widget,&bd);B::OutfitItemToIndex(body,male,widget,&bi);
- B::Get_Hair_From_Id(hair,male,widget,&hr);B::HairItemToIndex(hair,male,widget,&hai);
- if(hi<0||bi<0||hai<0||hi>4096||bi>4096||hai>4096)return false;
- if(!same_id(head,hd.ID_59_0071305E4DEA9541189AD69BD9A1761D)||!same_id(body,bd.ID_59_0071305E4DEA9541189AD69BD9A1761D)||!same_id(hair,hr.ID_54_B80E0C9142E79456AC09BE81E25F6479))return false;
- if(!hd.Available_47_0FE74C9942AFAA9867A754BA43C12475||!bd.Available_47_0FE74C9942AFAA9867A754BA43C12475||!hr.Available_59_34ADF259404AE056781D09AD4401C24E)return false;
+
+using B=UBPF_Sumo_CharacterFunctions_C;
+struct item {int index=-1;std::wstring id;std::string name;std::wstring set;};
+struct set_item {std::string name;int head=-1,body=-1,hair=-1;};
+struct gender_catalog {std::vector<item> heads,bodies,hairs;std::vector<set_item> sets;};
+struct catalog {std::array<gender_catalog,2> gender;std::vector<std::wstring> chains;};
+struct view_model {unsigned long long generation=0,revision=0;unsigned players=0;std::array<outfit,4> actual{};std::shared_ptr<const catalog> items;bool ready=false;std::string result;};
+struct apply_request {unsigned long long generation=0;unsigned player=0;int gender=-1,head=-1,body=-1,hair=-1;};
+static std::mutex menu_mutex;
+static view_model menu_view;
+static std::optional<apply_request> request;
+static std::atomic_bool request_open{false};
+static std::atomic_bool request_pending{false};
+static std::atomic_bool restoring{false};
+struct retained_outfits {UCustomGI_C* gi=nullptr;int id=-1;unsigned players=0;bool ran=false;unsigned cursor=0;std::array<std::optional<apply_request>,4> slots{};};
+static retained_outfits retained;
+static std::shared_ptr<const catalog> available_catalog;
+static unsigned long long generation_counter=0;
+static unsigned long long active_generation=0;
+static unsigned long long revision_counter=0;
+static std::wstring copy_id(const FString& value){
+ if(value.Num()<=0)return {};
+ if(value.Num()>257||!value.CStr()||value.CStr()[value.Num()-1]!=0)return {};
+ return std::wstring(value.CStr(),static_cast<size_t>(value.Num()-1));
+}
+static std::string copy_name(const FString& value,const std::wstring& fallback){
+ if(value.Num()>0&&value.Num()<=257&&value.CStr()&&value.CStr()[value.Num()-1]==0){auto result=value.ToString();if(!result.empty())return result;}
+ return FString(fallback.c_str()).ToString();
+}
+static const item* by_index(const std::vector<item>& values,int index){
+ auto x=std::find_if(values.begin(),values.end(),[&](const item& a){return a.index==index;});return x==values.end()?nullptr:&*x;
+}
+static const item* by_id(const std::vector<item>& values,const std::wstring& id){
+ auto x=std::find_if(values.begin(),values.end(),[&](const item& a){return a.id==id;});return x==values.end()?nullptr:&*x;
+}
+static bool completionist_unlocked(const FString& id,APlayerController* pc){
+ if(id.Num()<=1)return true;
+ if(id.Num()>257||!id.CStr()||id.CStr()[id.Num()-1]!=0)return false;
+ bool locked=true;B::Is_Completionist_Locked(id,pc,&locked);return !locked;
+}
+static bool lock_check(int index,bool male,int type,APlayerController* pc){
+ if(index<0||index>=512)return false;
  bool locked=true;FString why{};
- B::IsHeadItemLocked(hi,male,widget,&locked,&why);if(locked)return false;
- locked=true;FString why2{};B::IsOutfitItemLocked(bi,male,widget,&locked,&why2);if(locked)return false;
- locked=true;FString why3{};B::IsHairItemLocked(hai,male,widget,&locked,&why3);if(locked)return false;
- out.gender=gender;out.head=hi;out.body=bi;out.hair=hai;out.character=E_ChoosenChar::NewEnumerator1;
- return true;
+ if(type==0)B::IsHeadItemLocked(index,male,pc,&locked,&why);
+ else if(type==1)B::IsOutfitItemLocked(index,male,pc,&locked,&why);
+ else if(type==2)B::IsHairItemLocked(index,male,pc,&locked,&why);
+ else return false;
+ return !locked;
 }
-static int slot_of(const UObject* self){
- for(unsigned i=0;i<session.players&&i<4;++i)if(session.old[i].widget==self&&alive(session.old[i].widget,session.old[i].index))return static_cast<int>(i);
- return -1;
+// Incremental game-thread catalog construction. Native arrays are retrieved
+// once per gender/category, then processed in short bounded batches; never
+// run Blueprint calls or transfer UE pointers on the render thread.
+struct catalog_builder {
+ std::shared_ptr<catalog> data;
+ int stage=0,index=0;bool loaded=false,failed=false;
+ TArray<FS_CharacterHeadBody> hb{};
+ TArray<FS_CharacterHair> hr{};
+ std::vector<std::wstring> seen;
+};
+static catalog_builder builder;
+static std::atomic_int catalog_progress{0};
+static void catalog_fail(){builder.failed=true;catalog_progress.store(-1);message("Native Locker catalog unavailable. No outfits changed.");}
+static void catalog_step(APlayerController* pc){
+ if(available_catalog||builder.failed||!pc)return;
+ if(!builder.data){
+  if(!B::StaticClass()){catalog_fail();return;}
+  builder.data=std::make_shared<catalog>();
+ }
+ const auto time=GetTickCount64();int budget=8;
+ while(budget-->0&&GetTickCount64()-time<3&&!available_catalog&&!builder.failed){
+  if(builder.stage>=8){
+   TArray<FS_CharacterChain> chains{};FS_CharacterChain chosen{};
+   B::Get_Chain_Data(0,pc,&chains,&chosen);
+   if(chains.Num()<1||chains.Num()>512){catalog_fail();break;}
+   for(int i=0;i<chains.Num();++i)builder.data->chains.push_back(copy_id(chains[i].ID_77_16F8B0974189DB56D57F3B9F3AF98180));
+   available_catalog=builder.data;catalog_progress.store(9);
+   status("Local Co-op Locker catalog ready: native owned options loaded.");message("Open Locker to choose individual outfits.");break;
+  }
+  const int gender=builder.stage/4,type=builder.stage%4;const bool male=gender==0;auto& dst=builder.data->gender[gender];
+  if(!builder.loaded){
+   builder.index=0;builder.seen.clear();builder.hb={};builder.hr={};
+   if(type==0)B::Get_Character_Heads(male,pc,&builder.hb);
+   else if(type==1)B::Get_Character_Outfits(male,pc,&builder.hb);
+   else if(type==2)B::Get_Character_Hair(male,pc,&builder.hr);
+   const int count=type==2?builder.hr.Num():type==3?static_cast<int>(dst.heads.size()):builder.hb.Num();
+   if(type!=3&&(count<1||count>512)){catalog_fail();break;}
+   builder.loaded=true;catalog_progress.store(builder.stage);break; // native list call is one frame's step
+  }
+  const int count=type==2?builder.hr.Num():type==3?static_cast<int>(dst.heads.size()):builder.hb.Num();
+  if(builder.index>=count){++builder.stage;builder.loaded=false;continue;}
+  const int i=builder.index++;
+  if(type==0||type==1){
+   const auto& x=builder.hb[i];const auto id=copy_id(x.ID_59_0071305E4DEA9541189AD69BD9A1761D);
+   if(wouff::local_coop_probe::catalog_allowed(!id.empty(),i,lock_check(i,male,type,pc),completionist_unlocked(x.CompletionistName_62_30FC6B364434055787400CB750072E82,pc))){
+    auto& target=type==0?dst.heads:dst.bodies;
+    target.push_back({i,id,copy_name(x.Name_5_005986E8458D383913198CB4BAAD50AF,id),copy_id(x.OutfitSet_56_12555E13470B8B47670D399ACDE5A1DB)});
+   }
+  }else if(type==2){
+   const auto& x=builder.hr[i];const auto id=copy_id(x.ID_54_B80E0C9142E79456AC09BE81E25F6479);
+   // A native no-hair item may have an empty ID; accept only a real named
+   // catalog entry with native unlocked result, never a missing record.
+   const auto name=copy_name(x.Name_32_280E2A2242B521F8426807A5B3F88E39,id);
+   if(wouff::local_coop_probe::catalog_allowed(!id.empty()||!name.empty(),i,lock_check(i,male,2,pc),completionist_unlocked(x.CompletionistName_64_36B300CD4F08C597E548BBA655B0DE2F,pc)))dst.hairs.push_back({i,id,name.empty()?"No hair":name,copy_id(x.OutfitSet_51_17A5175E44045FFC992987A78C8D6E79)});
+  }else{
+   const auto& head=dst.heads[i];
+   if(head.set.empty()||std::find(builder.seen.begin(),builder.seen.end(),head.set)!=builder.seen.end())continue;
+   builder.seen.push_back(head.set);
+   FString h{},b{},hair{};FString set_name(head.set.c_str());
+   B::GetHeadItemForSet(male,set_name,pc,&h);B::GetOutfitItemForSet(male,set_name,pc,&b);B::GetHairItemForSet(male,set_name,pc,&hair);
+   auto* hi=by_id(dst.heads,copy_id(h));auto* bi=by_id(dst.bodies,copy_id(b));auto* hai=by_id(dst.hairs,copy_id(hair));
+   if(hi&&bi&&hai)dst.sets.push_back({head.name,hi->index,bi->index,hai->index});
+  }
+ }
 }
-static void apply_selection(const UObject* self){
- const int i=slot_of(self);if(i<0||!enabled()||!active_session())return;
- auto* g=session.game;auto* widget=session.old[i].widget;const int n=static_cast<int>(session.players);
- if(!arrays_ready(g,n)||widget->PlayerIndex!=i||session.lobby->HoizBoxSelectors->GetChildAt(i)!=widget)return;
+static void publish_menu(bool ready,const std::string& result={}){
+ view_model next{};next.ready=ready;next.generation=active_generation;next.revision=revision_counter;next.players=ready?session.players:0;next.items=ready?available_catalog:nullptr;
+ if(ready)for(unsigned i=0;i<session.players;++i){if(!alive(session.actors[i],session.actor_ids[i])){next.ready=false;next.players=0;break;}next.actual[i]=actor_outfit(session.actors[i]);}
+ std::lock_guard<std::mutex> l(menu_mutex);
+ next.result=result.empty()?(menu_view.generation==next.generation?menu_view.result:std::string{}):result;menu_view=std::move(next);
+ if(!ready||!menu_view.ready){request.reset();request_pending.store(false);}
+}
+static void invalidate_menu(){
+ session.active=false;feedback_visible.store(false);request_open.store(false);active_generation=0;publish_menu(false);
+}
+static void finish_request(const std::string& value){
+ last_action=value;status(value);message(value);++revision_counter;
+ publish_menu(active_session(),value);
+ request_pending.store(false);
+}
+static bool catalog_selection(const apply_request& r,outfit& out,std::string& reason){
+ if(!available_catalog||r.gender<0||r.gender>1){reason="Choose a valid gender.";return false;}
+ auto* pc=session.pc;bool male=r.gender==0;const auto& cat=available_catalog->gender[r.gender];
+ const item* head=by_index(cat.heads,r.head),*body=by_index(cat.bodies,r.body),*hair=by_index(cat.hairs,r.hair);
+ if(!head||!body||!hair){reason="Choose owned head, outfit and hair.";return false;}
+ const int chain=session.game->SumoCharacterChain;
+ if(chain<0||chain>=static_cast<int>(available_catalog->chains.size())){reason="Shared chain is not verified; no outfit changed.";return false;}
+ int hi=-1,bi=-1,hai=-1;
+ FString head_id(head->id.c_str()),body_id(body->id.c_str()),hair_id(hair->id.c_str());
+ B::Head_Item_to_Index(head_id,male,pc,&hi);B::OutfitItemToIndex(body_id,male,pc,&bi);B::HairItemToIndex(hair_id,male,pc,&hai);
+ if(hi!=r.head||bi!=r.body||hai!=r.hair){reason="Native catalog changed; reopen the locker.";return false;}
+ if(!lock_check(hi,male,0,pc)||!lock_check(bi,male,1,pc)||!lock_check(hai,male,2,pc)){reason="An item is no longer unlocked.";return false;}
+ // Borrow immutable ID buffers for native read-only Blueprint parameters only.
+ // Never write these strings to a UObject property or persistent locker.
+ FS_PlayerCharacterSetup native{};
+ native.Gender_13_3D54FC2148D87EE65FEDE7B20A4AAF9D=r.gender;
+ native.HeadId_5_59C823BA43743C981F7CFAACB577B568=head_id;
+ native.OufitId_8_1EBDE44C48E966F26F928BA3615010BF=body_id;
+ native.HairId_10_403BA91041F196A4EA42838468A6A76D=hair_id;
+ native.ChainId_12_D026AEED4E4059803035EB953FA2689D=FString(available_catalog->chains[chain].c_str());
+ bool dlc=true,completionist=true;
+ B::Locker_Selection_Has_Locked_DLCItems(native,pc,&dlc);
+ B::Locker_Selection_Has_Locked_Completionist_Items(native,pc,pc,&completionist);
+ if(dlc){reason="Native DLC entitlement denied this outfit.";return false;}
+ if(completionist){reason="Native completionist entitlement denied this outfit.";return false;}
+ out={r.gender,hi,bi,hai,chain,E_ChoosenChar::NewEnumerator1};return true;
+}
+static void apply_request_on_game_thread(const apply_request& r){
+ if(!enabled()||!active_session()||r.generation!=active_generation||r.player>=session.players){finish_request("Lobby changed; outfit not applied.");return;}
+ const int i=static_cast<int>(r.player),n=static_cast<int>(session.players);auto* g=session.game;
+ const std::string prefix="Player "+std::to_string(i+1)+": ";
+ if(!arrays_ready(g,n)){finish_request(prefix+"Game state not ready.");return;}
  std::array<outfit,4> old_actor{},old_gs{};
  for(int p=0;p<n;++p){
   auto* a=session.actors[p];
-  if(!alive(a,session.actor_ids[p])||g->LobbyChars[p]!=a)return;
-  bool ready=false;a->IsInitiallised(&ready);if(!ready)return;
+  if(!alive(a,session.actor_ids[p])||g->LobbyChars[p]!=a){finish_request(prefix+"Native roster changed.");return;}
+  bool ready=false;a->IsInitiallised(&ready);if(!ready){finish_request(prefix+"Actor not ready.");return;}
   old_actor[p]=actor_outfit(a);old_gs[p]=gs_outfit(g,p);
-  if(!native_actor_readback(a,old_actor[p])){message("Native actor data changed; outfit unchanged.");status("Actor native readback mismatch before applying.");return;}
+  if(!native_actor_readback(a,old_actor[p])){finish_request(prefix+"Native actor data changed.");return;}
  }
- outfit candidate{};
- const std::string prefix="Player "+std::to_string(i+1)+": ";
- if(!resolve_selection(widget,session.pc,candidate)){message(prefix+"unavailable or locked outfit - unchanged.");last_action=prefix+"native ownership/catalog validation refused; unchanged.";status(last_action);return;}
- candidate.chain=g->SumoCharacterChain;
+ outfit candidate{};std::string reason;
+ if(!catalog_selection(r,candidate,reason)){finish_request(prefix+reason);return;}
  outfit preview=candidate;preview.chain=old_actor[i].chain;
- if(!wouff::local_coop_probe::selection_allowed(active_session(),widget->PlayerIndex==i,arrays_ready(g,n),true,static_cast<unsigned>(i),static_cast<unsigned>(n)))return;
+ if(!wouff::local_coop_probe::selection_allowed(active_session(),g->LobbyChars[i]==session.actors[i],arrays_ready(g,n),true,r.player,session.players)){finish_request(prefix+"Roster changed.");return;}
  apply_values(session.actors[i],g,i,preview,candidate);
  bool ok=arrays_ready(g,n)&&same(actor_outfit(session.actors[i]),preview)&&native_actor_readback(session.actors[i],preview)&&same(gs_outfit(g,i),candidate);
  for(int p=0;p<n&&ok;++p)if(p!=i)ok=same(actor_outfit(session.actors[p]),old_actor[p])&&same(gs_outfit(g,p),old_gs[p]);
  if(!ok){
-  // Best-effort restore every changed slot exactly once using the same stock
-  // setters; disable if native readback does not preserve independent slots.
-  if(active_session()&&arrays_ready(g,n)){
-   for(int p=0;p<n;++p)if(alive(session.actors[p],session.actor_ids[p])&&g->LobbyChars[p]==session.actors[p]&&(!same(actor_outfit(session.actors[p]),old_actor[p])||!same(gs_outfit(g,p),old_gs[p])))apply_values(session.actors[p],g,p,old_actor[p],old_gs[p]);
-  }
-  message(prefix+"native verification failed; test stopped.");last_action=prefix+"native verification failed; attempted restore; close game.";
-  status(last_action);restore_same_local(session.world,session.game,session.pc);session.active=false;disabled_by_fault=true;return;
+  if(active_session()&&arrays_ready(g,n))for(int p=0;p<n;++p)if(alive(session.actors[p],session.actor_ids[p])&&g->LobbyChars[p]==session.actors[p]&&(!same(actor_outfit(session.actors[p]),old_actor[p])||!same(gs_outfit(g,p),old_gs[p])))apply_values(session.actors[p],g,p,old_actor[p],old_gs[p]);
+  finish_request(prefix+"Native verification failed; attempted restore. Close the game.");invalidate_menu();disabled_by_fault=true;return;
  }
- message(prefix+"outfit applied.");
- last_action=prefix+"outfit applied; selected actor and GS verified, other players unchanged.";status(last_action);
+ if(retained.gi&&retained.players==session.players)retained.slots[r.player]=r;
+ finish_request(prefix+"Outfit applied; other players unchanged.");
 }
-static void safe_apply(const UObject* self)noexcept{try{apply_selection(self);}catch(...){fault();}}
-static void guarded_apply(const UObject* self)noexcept{__try{safe_apply(self);}__except(EXCEPTION_EXECUTE_HANDLER){fault();}}
 static bool safe_click_scope(const UObject* self,UFunction* fn)noexcept{
- __try{return hook_ready&&GetCurrentThreadId()==game_thread&&session.active&&
-  ((fn==shared_click&&self==session.lobby)||(fn==open_click&&slot_of(self)>=0)||( (fn==back_click||fn==next_click)&&slot_of(self)>=0))&&active_session();}
+ __try{return hook_ready&&GetCurrentThreadId()==game_thread&&session.active&&fn==shared_click&&self==session.lobby&&active_session();}
  __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 static void hook_local_coop_event(const UObject* self,UFunction* fn,void* params){
  static auto original=big::g_hooking->get_original<hook_local_coop_event>();
- const bool ours=safe_click_scope(self,fn);
- if(ours&&(fn==shared_click||fn==open_click)){message("Use the individual player arrows.");return;}
+ if(safe_click_scope(self,fn)){request_open.store(true);return;}
  original(self,fn,params);
- if(ours&&(fn==back_click||fn==next_click))guarded_apply(self);
 }
 static bool ensure_click_hook(UWorld* world){
  if(hook_ready)return true;
- auto* cls=Uw_char_setup_in_lobby_C::StaticClass();auto* lc=UW_Lobby_C::StaticClass();
- if(!cls||!lc||!compatible(world))return false;
- back_click=cls->GetFunction("w_char_setup_in_lobby_C","BndEvt__w_char_setup_in_lobby_ButtonItemBack_K2Node_ComponentBoundEvent_2_OnButtonClickedEvent__DelegateSignature");
- next_click=cls->GetFunction("w_char_setup_in_lobby_C","BndEvt__w_char_setup_in_lobby_ButtonItemNext_K2Node_ComponentBoundEvent_3_OnButtonClickedEvent__DelegateSignature");
- open_click=cls->GetFunction("w_char_setup_in_lobby_C","BndEvt__w_char_setup_in_lobby_OpenLockerButton_K2Node_ComponentBoundEvent_4_OnButtonClickedEvent__DelegateSignature");
+ auto* lc=UW_Lobby_C::StaticClass();if(!lc||!compatible(world))return false;
  shared_click=lc->GetFunction("W_Lobby_C","BndEvt__W_Lobby_OpenLockButton_K2Node_ComponentBoundEvent_2_OnButtonClickedEvent__DelegateSignature");
- if(!back_click||!next_click||!open_click||!shared_click)return false;
+ if(!shared_click)return false;
  auto* expected=reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))+Offsets::ProcessEvent);
- static auto hook=big::hooking::detour_hook_helper::add<hook_local_coop_event>("Wouff Local Co-op selector clicks",expected);
+ static auto hook=big::hooking::detour_hook_helper::add<hook_local_coop_event>("Wouff Local Co-op custom Locker",expected);
  hook_ready=true;return true;
 }
+
 static void run(UWorld* world,AGS_Game_C* game,APlayerController* pc) {
  static DWORD thread=0;static ULONGLONG next=0;
  const auto tid=GetCurrentThreadId();if(!thread){thread=tid;game_thread=tid;}if(thread!=tid){fault();return;}
+ if(disabled_by_fault){invalidate_menu();return;}
+ if(session.active&&world==session.world&&game==session.game&&pc==session.pc&&!available_catalog&&game&&!game->GameBegun&&!game->IsResetting&&active_session()){
+  catalog_step(pc);
+ }
+ // Render commands are plain copied data, executed only on this game thread.
+ std::optional<apply_request> work;
+ {std::lock_guard<std::mutex> l(menu_mutex);if(request){work=request;request.reset();}}
+ if(work)apply_request_on_game_thread(*work);
  auto now=GetTickCount64();if(now<next)return;next=now+350;
- if(disabled_by_fault){if(world&&game&&pc&&world==session.world&&game==session.game&&!game->GameBegun&&!game->IsResetting)restore_same_local(world,game,pc);session={};feedback_visible.store(false);return;}
- if(!world||!game||!pc){session={};feedback_visible.store(false);status("Waiting for character lobby.");return;}
- if(!compatible(world)){session={};feedback_visible.store(false);status("Unsupported game executable; no changes made.");return;}
+ if(!world||!game||!pc){if(world&&!game){retained={};restoring.store(false);}invalidate_menu();session={};status("Waiting for character lobby.");return;}
+ if(!compatible(world)){invalidate_menu();session={};status("Unsupported game executable; no changes made.");return;}
  const bool host=world->GameState==game&&world->AuthorityGameMode&&game->HasAuthority()&&pc->HasAuthority()&&pc->IsLocalPlayerController();
  auto* raw=world->OwningGameInstance;
  const bool local=host&&raw&&raw->IsA(UCustomGI_C::StaticClass())&&static_cast<UCustomGI_C*>(raw)->LocalMultiplayerMode&&!static_cast<UCustomGI_C*>(raw)->HostingOnlineSession&&UKismetSystemLibrary::IsStandalone(world);
  const bool race=static_cast<int>(game->Selected_Game_Mode)==5;
- if(!local||race||game->GameBegun||game->IsResetting){session={};feedback_visible.store(false);status("Waiting for an idle Local Co-op lobby (no Race/online changes).");return;}
- if(!enabled()){
-  restore_same_local(world,game,pc);session={};status("Test off. Explicit enable marker required.");return;
- }
+ if(!local||race||!enabled()){retained={};restoring.store(false);invalidate_menu();session={};status("Waiting for an idle Local Co-op lobby (no Race/online changes).");return;}
  auto* gi=static_cast<UCustomGI_C*>(raw);
- int n=gi->PlayersInSession;if(n<2||n>4){session={};feedback_visible.store(false);status("Waiting for 2–4 local players.");return;}
- if(session.world!=world||session.game!=game||session.world_id!=world->Index||session.game_id!=game->Index){
-  session={};session.world=world;session.world_id=world->Index;session.game=game;session.game_id=game->Index;
+ int n=gi->PlayersInSession;if(n<2||n>4){retained={};restoring.store(false);invalidate_menu();session={};status("Waiting for 2–4 local players.");return;}
+ if(retained.gi!=gi||retained.id!=gi->Index||retained.players!=static_cast<unsigned>(n)){
+  retained={};retained.gi=gi;retained.id=gi->Index;retained.players=static_cast<unsigned>(n);restoring.store(false);
  }
- auto* lobby=find_lobby(game,pc);if(!lobby){session.active=false;feedback_visible.store(false);session.lobby=nullptr;session.lobby_id=-1;session.old={};session.stable={};status("Waiting for visible native lobby.");next=now+700;return;}
+ if(game->GameBegun||game->IsResetting){
+  if(game->GameBegun)retained.ran=true;
+  restoring.store(false);invalidate_menu();session={};status("Local run active; locker closed. Last selection retained.");return;
+ }
+ if(session.world!=world||session.game!=game||session.world_id!=world->Index||session.game_id!=game->Index){
+  invalidate_menu();session={};session.world=world;session.world_id=world->Index;session.game=game;session.game_id=game->Index;
+ }
+ auto* lobby=find_lobby(game,pc);if(!lobby){invalidate_menu();session.lobby=nullptr;session.lobby_id=-1;session.stable={};status("Waiting for visible native lobby.");next=now+700;return;}
  if(session.lobby!=lobby||session.lobby_id!=lobby->Index||session.players!=static_cast<unsigned>(n)){
-  // Old widget state isn't applied across world or lobby generations.
-  restore_same_local(world,game,pc);session.old={};session.stable={};
-  session.lobby=lobby;session.lobby_id=lobby->Index;session.players=static_cast<unsigned>(n);
+  invalidate_menu();session.stable={};session.lobby=lobby;session.lobby_id=lobby->Index;session.players=static_cast<unsigned>(n);
  }
  signals evidence{};evidence.compatible=true;evidence.host=host;evidence.local=local;
  evidence.game_begun=game->GameBegun;evidence.race=race;evidence.resetting=game->IsResetting;
@@ -289,89 +386,151 @@ static void run(UWorld* world,AGS_Game_C* game,APlayerController* pc) {
  auto* selector_cls=Uw_char_setup_in_lobby_C::StaticClass();
  auto* actor_cls=ABP_LobbyCharacter_C::StaticClass();
  auto* panel=lobby->HoizBoxSelectors;
- auto named=children(lobby);
- std::array<Uw_char_setup_in_lobby_C*,4> slots{};
+ auto named=std::array<Uw_char_setup_in_lobby_C*,4>{lobby->w_char_setup_in_lobby_1,lobby->w_char_setup_in_lobby_2,lobby->w_char_setup_in_lobby_3,lobby->w_char_setup_in_lobby_4};
  const bool panel_alive=panel&&alive(panel,panel->Index);
  const int child_count=panel_alive?panel->GetChildrenCount():-1;
  if(child_count==4)evidence.children=4;
  std::ostringstream details;
- details<<"\nNative signals: local=1 host=1 standalone=1 race=0 begun=0 reset=0 players="<<n
-        <<" ready="<<lobby->Ready<<" all_chars_loaded="<<lobby->AllCharsLoaded
-        <<" panel_alive="<<panel_alive<<" child_count="<<child_count
-        <<" lobby_actor_count="<<game->LobbyChars.Num()
-        <<" selector_class_resolved="<<(selector_cls!=nullptr)<<" actor_class_resolved="<<(actor_cls!=nullptr)<<"\n";
+ details<<"Native local lobby: players="<<n<<" ready="<<lobby->Ready<<" all_chars_loaded="<<lobby->AllCharsLoaded
+        <<" child_count="<<child_count<<" actor_count="<<game->LobbyChars.Num()<<"\n";
  for(unsigned i=0;i<4;++i){
   auto* raw_child=panel_alive&&child_count>static_cast<int>(i)?panel->GetChildAt(static_cast<int>(i)):nullptr;
   const bool child_alive=raw_child&&alive(raw_child,raw_child->Index);
   std::string name=child_alive&&raw_child->Class?raw_child->Class->GetName():"missing";
-  // A static class lookup may resolve late; the exact SDK class name is
-  // an independent guard. No unrelated widget type may be cast or modified.
   const bool child_class=child_alive&&((selector_cls&&raw_child->IsA(selector_cls))||name=="w_char_setup_in_lobby_C");
   const bool parent_match=child_class&&raw_child->GetParent()==panel;
   const int index=parent_match?panel->GetChildIndex(raw_child):-1;
-  evidence.slots[i]=child_count==4&&child_class&&parent_match&&index==static_cast<int>(i);
-  evidence.named_slots[i]=raw_child&&raw_child==named[i];
-  if(evidence.slots[i])slots[i]=static_cast<Uw_char_setup_in_lobby_C*>(raw_child);
-  bool actor_exists=false,actor_valid=false;
-  std::string actor_name="missing";
+  evidence.slots[i]=child_count==4&&child_class&&parent_match&&index==static_cast<int>(i);evidence.named_slots[i]=raw_child&&raw_child==named[i];
   if(i<static_cast<unsigned>(n)&&game->LobbyChars.Num()>static_cast<int>(i)){
-   auto* actor=game->LobbyChars[static_cast<int>(i)];actor_exists=actor&&alive(actor,actor->Index);
-   if(actor_exists&&actor->Class)actor_name=actor->Class->GetName();
-   actor_valid=actor_exists&&((actor_cls&&actor->IsA(actor_cls))||actor_name=="BP_LobbyCharacter_C");
-   if(actor_valid){auto* a=static_cast<ABP_LobbyCharacter_C*>(actor);bool ready=false;a->IsInitiallised(&ready);evidence.actors[i]=ready;session.actors[i]=a;session.actor_ids[i]=a->Index;details<<"actor_slot="<<a->PlayerIndex<<" ";}
+   auto* actor=game->LobbyChars[static_cast<int>(i)];bool actor_exists=actor&&alive(actor,actor->Index);
+   std::string actor_name=actor_exists&&actor->Class?actor->Class->GetName():"missing";
+   bool actor_valid=actor_exists&&((actor_cls&&actor->IsA(actor_cls))||actor_name=="BP_LobbyCharacter_C");
+   if(actor_valid){auto* a=static_cast<ABP_LobbyCharacter_C*>(actor);bool ready=false;a->IsInitiallised(&ready);evidence.actors[i]=ready;session.actors[i]=a;session.actor_ids[i]=a->Index;details<<"P"<<i+1<<" actor_slot="<<a->PlayerIndex<<" initialized="<<ready<<" gender="<<a->ChosenGender<<" head="<<a->ChosenHead<<" outfit="<<a->ChosenBody<<" hair="<<a->ChosenHair<<"\n";}
   }
-  details<<"P"<<i+1<<" child_alive="<<child_alive<<" class="<<name<<" class_ok="<<child_class
-         <<" parent="<<parent_match<<" index="<<index<<" named_match="<<(raw_child&&raw_child==named[i])
-         <<" visibility="<<(child_alive?static_cast<int>(raw_child->GetVisibility()):-1)
-         <<" initial_player_index="<<(slots[i]?slots[i]->PlayerIndex:-1)
-         <<" actor_exists="<<actor_exists<<" actor_class="<<actor_name<<" actor_ok="<<actor_valid
-         <<" actor_initialized="<<evidence.actors[i]<<"\n";
+  details<<"P"<<i+1<<" selector_verified="<<evidence.slots[i]<<" named_match="<<evidence.named_slots[i]<<"\n";
  }
  details<<"GS arrays: char="<<game->LocalMpChosenChars.Num()<<" gender="<<game->SumoCharacterGenderArray.Num()<<" head="<<game->SumoCharacterHeadArray.Num()<<" body="<<game->SumoCharacterBodyArray.Num()<<" hair="<<game->SumoCharacterHairArray.Num()<<"\n";
- details<<"Passive UI eligible="<<wouff::local_coop_probe::passive_eligible(evidence)
-        <<" cosmetic readiness prerequisites="<<wouff::local_coop_probe::eligible(evidence)<<"\n";
  last_roster=details.str();
  if(!wouff::local_coop_probe::eligible(evidence)||!arrays_ready(game,n)){
-  if(session.active){restore_same_local(world,game,pc);session.old={};session.shared_changed=false;}
-  session.active=false;feedback_visible.store(false);session.stable={};status("Waiting for actual native actor/GS readiness."+details.str());return;
+  invalidate_menu();session.stable={};status("Waiting for actual native actor/GS readiness."+details.str());return;
  }
- // Native stock RefreshLobbyCharacterLocalMP indexes GS_Game.LobbyChars directly.
- // Require distinct live actors in that ordered array and exact named widget mapping.
  for(int i=0;i<n;++i){
-  if(!alive(session.actors[i],session.actor_ids[i])||game->LobbyChars[i]!=session.actors[i]){session.active=false;feedback_visible.store(false);status("Native actor identity changed; no selection accepted.");return;}
-  for(int j=0;j<i;++j)if(session.actors[i]==session.actors[j]){session.active=false;feedback_visible.store(false);status("Native actor identity duplicate; no selection accepted.");return;}
+  if(!alive(session.actors[i],session.actor_ids[i])||game->LobbyChars[i]!=session.actors[i]){invalidate_menu();status("Native actor identity changed.");return;}
+  for(int j=0;j<i;++j)if(session.actors[i]==session.actors[j]){invalidate_menu();status("Duplicate actor identity; no selection accepted.");return;}
  }
  if(!session.stable.observe(true,static_cast<unsigned long long>(world->Index),static_cast<unsigned long long>(lobby->Index),static_cast<unsigned>(n)))return;
- if(!ensure_click_hook(world)){status("Native click hook unavailable; no selector controls enabled.");return;}
+ if(!ensure_click_hook(world)){invalidate_menu();status("Native Locker click hook unavailable; no changes made.");return;}
  session.pc=pc;session.pc_id=pc->Index;session.active=true;
- // Real native controls. The stock Locker button calls the global player-zero
- // locker, not an individual selector. Hide per-slot copies and disable shared
- // button only while this verified local independent feature is active.
- if(auto* shared=lobby->OpenLockButton;shared&&alive(shared,shared->Index)){
-  if(!session.shared_changed){session.shared_before=shared->GetIsEnabled();session.shared_changed=true;}
-  if(shared->GetIsEnabled())shared->SetIsEnabled(false);
+ if(!active_generation){active_generation=++generation_counter;++revision_counter;message("Open Locker to choose individual outfits.");
+  if(retained.ran){const bool explicit_choice=std::any_of(retained.slots.begin(),retained.slots.end(),[](const auto& x){return x.has_value();});restoring.store(wouff::local_coop_probe::restore_eligible(true,retained.gi==gi,retained.players==static_cast<unsigned>(n),local,race,explicit_choice));retained.ran=false;retained.cursor=0;}
  }
- for(unsigned i=0;i<static_cast<unsigned>(n);++i){
-  auto* w=slots[i];auto& old=session.old[i];
-  auto* locker=w->OpenLockerButton;
-  if(!old.changed)old={w,w->Index,w->PlayerIndex,w->GetVisibility(),locker&&alive(locker,locker->Index)?locker->GetVisibility():ESlateVisibility::Collapsed,w->GetIsEnabled(),true};
-  if(old.widget!=w||old.index!=w->Index){fault();return;}
-  w->PlayerIndex=static_cast<int>(i);
-  if(locker&&alive(locker,locker->Index)&&locker->GetVisibility()!=ESlateVisibility::Collapsed)locker->SetVisibility(ESlateVisibility::Collapsed);
-  if(!w->GetIsEnabled())w->SetIsEnabled(true);
-  if(w->GetVisibility()!=ESlateVisibility::Visible)w->SetVisibility(ESlateVisibility::Visible);
- }
- for(unsigned i=0;i<static_cast<unsigned>(n);++i)
-  if(slots[i]->GetVisibility()!=ESlateVisibility::Visible||!slots[i]->GetIsEnabled()||slots[i]->PlayerIndex!=static_cast<int>(i)){
-   status("Native independent controls did not remain visible/active.");restore_same_local(world,game,pc);session.active=false;feedback_visible.store(false);return;
+ if(restoring.load()&&available_catalog){
+  while(retained.cursor<session.players&&!retained.slots[retained.cursor].has_value())++retained.cursor;
+  if(retained.cursor<session.players){auto previous=*retained.slots[retained.cursor++];previous.generation=active_generation;
+   const auto a=actor_outfit(session.actors[previous.player]);const auto g=gs_outfit(game,static_cast<int>(previous.player));
+   if(a.gender!=previous.gender||a.head!=previous.head||a.body!=previous.body||a.hair!=previous.hair||g.gender!=previous.gender||g.head!=previous.head||g.body!=previous.body||g.hair!=previous.hair)apply_request_on_game_thread(previous);
   }
+  if(retained.cursor>=session.players)restoring.store(false);
+ }
+ if(disabled_by_fault)return;
  feedback_visible.store(true);
- status("Local Co-op native selector probe: slots visible and verified. Individual player controls active.");
+ publish_menu(true);
+ status("Local Co-op Locker ready. Individual player Locker ready (custom UI; native carousels unchanged).");
 }
 static void safe_run(UWorld* world,AGS_Game_C* game,APlayerController* pc) noexcept {try{run(world,game,pc);}catch(...){fault();}}
 void tick(UWorld* world,AGS_Game_C* game,APlayerController* pc) noexcept {
  __try{safe_run(world,game,pc);}
  __except(EXCEPTION_EXECUTE_HANDLER){fault();}
+}
+static bool combo_item(const char* label,const std::vector<item>& values,int& selected){
+ const auto* current=by_index(values,selected);
+ bool changed=false;ImGui::SetNextItemWidth(-1);
+ if(ImGui::BeginCombo(label,current?current->name.c_str():"Choose an owned item")){
+  for(const auto& opt:values){
+   ImGui::PushID(opt.index);bool active=selected==opt.index;
+   if(ImGui::Selectable(opt.name.c_str(),active)){selected=opt.index;changed=true;}
+   if(active)ImGui::SetItemDefaultFocus();ImGui::PopID();
+  }
+  ImGui::EndCombo();
+ }
+ return changed;
+}
+static void reset_gender_draft(outfit& draft,int gender,const catalog& cat){
+ draft.gender=gender;draft.head=draft.body=draft.hair=-1;const auto& g=cat.gender[gender];
+ if(!by_index(g.heads,draft.head))draft.head=g.heads.empty()?-1:g.heads.front().index;
+ if(!by_index(g.bodies,draft.body))draft.body=g.bodies.empty()?-1:g.bodies.front().index;
+ if(!by_index(g.hairs,draft.hair))draft.hair=g.hairs.empty()?-1:g.hairs.front().index;
+}
+bool draw_menu(bool open){
+ view_model view;{std::lock_guard<std::mutex> l(menu_mutex);view=menu_view;}
+ if(!view.ready){request_open.store(false);return false;}
+ bool want=open||request_open.exchange(false);
+ if(!want){draw_status();return false;}
+ if(ImGui::IsKeyPressed(ImGuiKey_Escape,false))return false;
+ static unsigned long long generation=0;static unsigned player=0;
+ static std::array<outfit,4> drafts{};
+ if(generation!=view.generation){generation=view.generation;player=0;drafts=view.actual;}
+ if(player>=view.players)player=0;
+ const auto screen=ImGui::GetIO().DisplaySize;
+ const float width=std::max(180.f,std::min(500.f,screen.x-30.f));
+ ImGui::SetNextWindowPos(ImVec2(18,80),ImGuiCond_FirstUseEver);
+ const float max_height=std::max(180.f,screen.y-100.f);
+ ImGui::SetNextWindowSizeConstraints(ImVec2(width,std::min(390.f,max_height)),ImVec2(width,max_height));
+ bool visible=want;
+ if(ImGui::Begin("Local Co-op Locker",&visible,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoSavedSettings)){
+  ImGui::TextWrapped("Choose outfits independently for each local player.");
+  for(unsigned i=0;i<view.players;++i){
+   ImGui::PushID(static_cast<int>(i));if(i&&(screen.x>=520.f||i%2!=0))ImGui::SameLine();
+   const bool active=i==player;if(active)ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.15f,.47f,.29f,1.f));
+   char text[24]{};snprintf(text,sizeof(text),"Player %u",i+1);
+   if(ImGui::Button(text))player=i;
+   if(active)ImGui::PopStyleColor();
+   ImGui::PopID();
+  }
+  ImGui::Separator();
+  if(!view.items){
+   auto p=catalog_progress.load();
+   if(p<0)ImGui::TextWrapped("Native Locker catalog unavailable. No outfits changed.");
+   else{ImGui::TextUnformatted("Loading owned outfits...");ImGui::ProgressBar(std::min(1.f,p/9.f),ImVec2(-1,0));}
+  }else{
+   auto& d=drafts[player];const auto& actual=view.actual[player];
+   int gender=d.gender==1?1:0;
+   const char* genders[]={"Male","Female"};
+   ImGui::TextUnformatted("Gender");ImGui::SetNextItemWidth(-1);
+   if(ImGui::Combo("##gender",&gender,genders,2))reset_gender_draft(d,gender,*view.items);
+   const auto& cat=view.items->gender[gender];
+   ImGui::TextUnformatted("Character set");
+   if(!cat.sets.empty()){ImGui::SetNextItemWidth(-1);
+    const set_item* selected=nullptr;for(const auto& set:cat.sets)if(set.head==d.head&&set.body==d.body&&set.hair==d.hair){selected=&set;break;}
+    if(ImGui::BeginCombo("##set",selected?selected->name.c_str():"Custom combination")){
+     for(size_t i=0;i<cat.sets.size();++i){const auto& set=cat.sets[i];ImGui::PushID(static_cast<int>(i));if(ImGui::Selectable(set.name.c_str(),selected==&set)){d.head=set.head;d.body=set.body;d.hair=set.hair;}ImGui::PopID();}
+     ImGui::EndCombo();
+    }
+   }else{ImGui::BeginDisabled();if(ImGui::BeginCombo("##set","No owned sets"))ImGui::EndCombo();ImGui::EndDisabled();}
+   ImGui::TextUnformatted("Head");combo_item("##head",cat.heads,d.head);
+   ImGui::TextUnformatted("Outfit");combo_item("##outfit",cat.bodies,d.body);
+   ImGui::TextUnformatted("Hair");combo_item("##hair",cat.hairs,d.hair);
+   ImGui::TextDisabled("Shared chain stays unchanged.");
+   const bool pending=request_pending.load()||restoring.load();
+   const bool valid=by_index(cat.heads,d.head)&&by_index(cat.bodies,d.body)&&by_index(cat.hairs,d.hair);
+   const bool changed=d.gender!=actual.gender||d.head!=actual.head||d.body!=actual.body||d.hair!=actual.hair;
+   ImGui::BeginDisabled(pending||!valid||!changed);
+   char apply_label[32]{};snprintf(apply_label,sizeof(apply_label),"Apply to Player %u",player+1);
+   if(ImGui::Button(apply_label)){
+    std::lock_guard<std::mutex> l(menu_mutex);
+    if(!request_pending.exchange(true))request=apply_request{view.generation,player,d.gender,d.head,d.body,d.hair};
+   }
+   ImGui::EndDisabled();ImGui::SameLine();ImGui::BeginDisabled(pending);
+   if(ImGui::Button("Reset draft"))d=actual;
+   ImGui::EndDisabled();
+   const float status_y=ImGui::GetCursorPosY();
+   ImGui::TextWrapped("%s",restoring.load()?"Restoring earlier local outfits...":pending?"Applying outfit...":view.result.empty()?"Choose an outfit, then Apply.":view.result.c_str());
+   const float remaining=2.f*ImGui::GetTextLineHeightWithSpacing()-(ImGui::GetCursorPosY()-status_y);
+   if(remaining>0.f)ImGui::Dummy(ImVec2(0,remaining));
+  }
+  if(ImGui::Button("Done"))visible=false;
+ }
+ ImGui::End();return visible;
 }
 }
 #endif

@@ -117,7 +117,7 @@ jobs:
           $exports=(& dumpbin /exports $dll | Out-String)
           if ($LASTEXITCODE -ne 0 -or $exports -notmatch 'D3D12CreateDevice') { throw 'Invalid proxy' }
           $binaryText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll).Path))
-          if (!$binaryText.Contains('Local Co-op native selector probe: slots visible and verified.')) { throw 'Probe text missing; isolated compile flag not applied' }
+          if (!$binaryText.Contains('Individual player Locker ready (custom UI; native carousels unchanged).')) { throw 'Probe text missing; isolated compile flag not applied' }
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item $dll dist/WouffLocalCoopTest.dll
           Copy-Item rebuilt-source.zip dist/rebuilt-source.zip

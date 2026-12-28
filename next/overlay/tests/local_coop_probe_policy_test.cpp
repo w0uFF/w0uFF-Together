@@ -22,5 +22,7 @@ int main(){
  assert(!selection_allowed(true,true,false,true,1,4));
  std::array<int,4> old{7,8,9,10},current=old;current[1]=11;
  for(unsigned i=0;i<4;++i)assert(i==1?current[i]==11:current[i]==old[i]);
+ assert(catalog_allowed(true,2,true,true));assert(!catalog_allowed(true,2,false,true));assert(!catalog_allowed(true,2,true,false));assert(!catalog_allowed(false,2,true,true));assert(!catalog_allowed(true,-1,true,true));
+ assert(restore_eligible(true,true,true,true,false,true));assert(!restore_eligible(false,true,true,true,false,true));assert(!restore_eligible(true,false,true,true,false,true));assert(!restore_eligible(true,true,false,true,false,true));assert(!restore_eligible(true,true,true,false,false,true));assert(!restore_eligible(true,true,true,true,true,true));assert(!restore_eligible(true,true,true,true,false,false));
  std::cout<<"NATIVE_LOCAL_COOP_POLICY_PASS\n";
 }

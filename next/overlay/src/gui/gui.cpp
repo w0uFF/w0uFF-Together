@@ -977,7 +977,7 @@ namespace big
 
 		#if defined(WOUFF_LOCAL_COOP_TEST)
         g_gui=this;
-        g_renderer->add_dx_callback({[]{native_local_coop_test::draw_status();},-5});
+        g_renderer->add_dx_callback({[this]{const bool desired=native_local_coop_test::draw_menu(is_open());if(desired!=is_open())toggle(desired);},-5});
         return; // Isolated build: passive selection feedback only; no normal GUI or input capture.
 #endif
         init_pref();

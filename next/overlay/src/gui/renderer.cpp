@@ -410,7 +410,20 @@ namespace big
         if(g_running){
             // Decide before ImGui dispatch: its SetCapture/ReleaseCapture may
             // synchronously re-enter this window procedure.
-            const bool consume=capture_native_mouse(g_gui && g_gui->is_open(),msg,wparam,lparam);
+            bool consume=capture_native_mouse(g_gui && g_gui->is_open(),msg,wparam,lparam);
+#if defined(WOUFF_LOCAL_COOP_TEST)
+            // Escape closes the custom locker; never send the paired release
+            // to the game if its press belonged to our menu.
+            static bool escape_owned=false;
+            if(msg==WM_KILLFOCUS)escape_owned=false;
+            if(wparam==VK_ESCAPE&&(msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN)){
+                if((lparam&(1LL<<30))==0)escape_owned=g_gui&&g_gui->is_open();
+                consume=consume||escape_owned;
+            }
+            if(wparam==VK_ESCAPE&&(msg==WM_KEYUP||msg==WM_SYSKEYUP)){
+                consume=consume||escape_owned;escape_owned=false;
+            }
+#endif
             g_renderer->wndproc(hwnd,msg,wparam,lparam);
             if(consume){
                 // The system requires default cleanup for foreground WM_INPUT.

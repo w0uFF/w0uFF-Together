@@ -5,4 +5,5 @@ void tick(SDK::UWorld*,SDK::AGS_Game_C*,SDK::APlayerController*) noexcept;
 bool enabled() noexcept;
 void fault() noexcept;
 void draw_status();
+bool draw_menu(bool open);
 }
