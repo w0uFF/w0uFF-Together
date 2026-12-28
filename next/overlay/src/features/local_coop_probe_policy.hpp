@@ -22,6 +22,9 @@ constexpr bool selection_allowed(bool active,bool exact_slot,bool arrays,bool ow
 constexpr bool catalog_allowed(bool native_record,int index,bool unlocked,bool completionist) noexcept {
  return native_record&&index>=0&&index<512&&unlocked&&completionist;
 }
+constexpr bool set_allowed(bool has_head,bool owned_head,bool has_body,bool owned_body,bool has_hair,bool owned_hair) noexcept {
+ return (has_head||has_body||has_hair)&&(!has_head||owned_head)&&(!has_body||owned_body)&&(!has_hair||owned_hair);
+}
 constexpr bool chain_allowed(bool local,bool arrays,bool index_matches,bool id_matches,bool unlocked,bool completionist) noexcept {
  return local&&arrays&&index_matches&&id_matches&&unlocked&&completionist;
 }

@@ -27,6 +27,7 @@ int main(){
  assert(chain_allowed(true,true,true,true,true,true));
  assert(!chain_allowed(false,true,true,true,true,true));assert(!chain_allowed(true,true,false,true,true,true));assert(!chain_allowed(true,true,true,false,true,true));assert(!chain_allowed(true,true,true,true,false,true));assert(!chain_allowed(true,true,true,true,true,false));
  assert(live_request(true,true,true,false));assert(!live_request(false,true,true,false));assert(!live_request(true,false,true,false));assert(!live_request(true,true,false,false));assert(!live_request(true,true,true,true));
+ assert(set_allowed(true,true,false,false,false,false));assert(set_allowed(false,false,true,true,true,true));assert(!set_allowed(false,false,false,false,false,false));assert(!set_allowed(true,true,true,false,false,false));assert(!set_allowed(false,false,true,true,true,false));
  std::cout<<"NATIVE_LOCAL_COOP_POLICY_PASS\n";
 }
 
