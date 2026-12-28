@@ -1,5 +1,8 @@
 #include "gui.hpp"
 #include "gui/native_full_reset.hpp"
+#if defined(WOUFF_LOCAL_COOP_TEST)
+#include "gui/native_local_coop_test.hpp"
+#endif
 #include "features/feature_registry.hpp"
 #include "features/session_master_policy.hpp"
 #include "features/session_section_policy.hpp"
@@ -961,6 +964,9 @@ namespace big
 
 	gui::gui()
 	{
+#if defined(WOUFF_LOCAL_COOP_TEST)
+        if(!native_local_coop_test::enabled()){g_gui=this;return;}
+#endif
 		// 游戏主线程 tick hook：每帧驱动游戏状态快照采集（联机崩溃修复，渲染线程不再遍历 UE 对象）
 		static auto inside_UpdateTimeAndHandleMaxTickRate = gmAddress::scan("66 0F 5A C0 C6 05");
 		if (inside_UpdateTimeAndHandleMaxTickRate)
@@ -969,7 +975,11 @@ namespace big
             static auto hook_game_tick_ = big::hooking::detour_hook_helper::add<hook_UEngine_UpdateTimeAndHandleMaxTickRate>("game thread tick", UpdateTimeAndHandleMaxTickRate);
         }
 
-		init_pref();
+		#if defined(WOUFF_LOCAL_COOP_TEST)
+        g_gui=this;
+        return; // Isolated probe: no GUI prefs, Lua GUI, Discord or input callbacks.
+#endif
+        init_pref();
         g_discord_presence.start();
 
 		g_renderer->add_dx_callback({[this]
@@ -996,6 +1006,9 @@ namespace big
 
 	gui::~gui()
 	{
+#if defined(WOUFF_LOCAL_COOP_TEST)
+        g_gui=nullptr;return;
+#endif
         g_discord_presence.stop();
         g_character_telemetry.stop_and_wait();
         stop_ghost_import();
@@ -3622,6 +3635,18 @@ static void snapshot_body()
 	// 异常时清空所有游戏对象指针、丢弃本帧快照，并保证 seqlock 正常收尾（偶数次）。
 	static void snapshot_on_game_thread()
 	{
+#if defined(WOUFF_LOCAL_COOP_TEST)
+        __try {
+            SDK::UWorld* world=resolve_reference_world();
+            SDK::ULevel* level=world?world->PersistentLevel:nullptr;
+            int source=0;
+            auto* pc=level?resolve_local_controller(world,level,&source):nullptr;
+            auto* gs=world?world->GameState:nullptr;
+            auto* game=gs&&gs->IsA(SDK::AGS_Game_C::StaticClass())?static_cast<SDK::AGS_Game_C*>(gs):nullptr;
+            native_local_coop_test::tick(world,game,pc);
+        }__except(EXCEPTION_EXECUTE_HANDLER){native_local_coop_test::fault();}
+        return; // No other mod game-thread behavior in this build.
+#endif
 		
 		__try
 		{
