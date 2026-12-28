@@ -35,16 +35,21 @@ jobs:
           from pathlib import Path
           import re
           root=next(Path('w0uFF-Together/src').glob('Dumper-*'))/'CppSDK'/'SDK'
-          print("MENU FILES")
-          for p in sorted(root.glob('*classes.hpp')):
-              if re.search(r'(MainMenu|Pause|Lobby|Settings|Options|Widget|Button|Controller|Input|Slate|HUD)',p.name,re.I) and not re.search(r'Engine|Rig|Movie|Audio|Chaos|ControlRig|Water|Niagara',p.name,re.I):print(p.name)
-          print("NATIVE MENU DECLARATIONS")
-          for pattern in ['PC_MainMenu_classes.hpp','PC_Game_classes.hpp','UMG_classes.hpp','Engine_classes.hpp','*MainMenu*classes.hpp','*Pause*classes.hpp','*Lobby*classes.hpp']:
-              for p in root.glob(pattern):
-                  print("FILE",p.name)
-                  for i,l in enumerate(p.read_text(errors='replace').splitlines()):
-                      if re.search(r'\b(OnGamepad|OnKeyDown|OnAnalogValueChanged|IsFocusable|bIsFocusable|SetFocus|SetKeyboardFocus|SetUserFocus|HasUserFocus|HasKeyboardFocus|GetAllWidgetsOfClass|GetAllWidgetsWithInterface|GetCachedGeometry|GetVisibility|SetInputMode_UIOnlyEx|SetInputMode_GameAndUIEx|bShowMouseCursor|SetIgnoreMoveInput|SetIgnoreLookInput|SetNavigationRule|bIsEnabled|GetOwningPlayer|IsInViewport|GetAllWidgets|GetParent|GetRootWidget|OnClicked|InputComponent|SetNavigation|OnPressed|OnReleased)\b',l):print(i+1,l[:240])
-          print("CURRENT RENDERER/HOOK DECLARATIONS")
-          for p in (Path('w0uFF-Together/src/gui/renderer.hpp'),Path('w0uFF-Together/src/gui/gui.hpp'),Path('w0uFF-Together/src/hooks/hooking.hpp')):
-              print(p,p.read_text(errors='replace')[:22000])
+          for pattern in ['PC_MainMenu_classes.hpp','PC_Game_classes.hpp','PC_WithSettings_classes.hpp','MainMenu_W_classes.hpp','W_Button_classes.hpp','W_MenuButtonText_classes.hpp','W_SettingsMain_classes.hpp','W_Lobby_classes.hpp','W_BackToMainMenu_classes.hpp','W_MapButton_classes.hpp','W_SessionButton_classes.hpp','W_SpeedrunSettings_classes.hpp','W_SettingsVerticalBox_classes.hpp','W_SettingSubCategory_classes.hpp','W_Hud_classes.hpp']:
+              p=root/pattern
+              if not p.exists():continue
+              print("FILE",p.name)
+              for i,l in enumerate(p.read_text(errors='replace').splitlines()):
+                  if 'Pad_' in l or 'STATIC_' in l or 'struct FPointerToUberGraphFrame' in l:continue
+                  print(i+1,l[:240])
+          print("HOOKING/VENDOR DECLARATIONS")
+          import zipfile
+          for archive in ('wouff-vendor-1.zip','wouff-vendor-2.zip'):
+              with zipfile.ZipFile(archive) as z:
+                  for n in z.namelist():
+                      if n.endswith('/hooks/hooking.hpp') or n.endswith('/imgui_impl_win32.cpp'):
+                          print('FILE',n)
+                          lines=z.read(n).decode(errors='replace').splitlines()
+                          for i,l in enumerate(lines):
+                              if n.endswith('/hooks/hooking.hpp') or re.search('Gamepad|XInput|NAV_GAMEPAD',l,re.I):print(i+1,l[:240])
           PY
