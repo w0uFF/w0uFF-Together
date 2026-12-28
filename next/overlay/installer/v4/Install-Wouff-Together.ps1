@@ -56,6 +56,7 @@ if(Test-Path -LiteralPath $destWrapper){
 $legacyStart=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51','8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400','19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c','100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638')
 $legacyApply='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
 if(Test-Path -LiteralPath $launcher){
+  if(-not(SafeDirectory (Join-Path $launcher 'PakProfiles'))){$repairReason='The launcher profile folder is missing or unsafe.'}
   foreach($name in @('Start-Wouff-Profile.ps1','Start-Wouff-Profile.bat','Apply-Wouff-Profile.ps1','PakProfiles/ChainedTogether-Race-1to4-GPT_P.pak','PakProfiles/ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak','PakProfiles/JnkProd-BHop_P.pak')){
     $existing=Join-Path $launcher $name;$approved=Join-Path $PSScriptRoot $name
     if(-not(PlainFile $existing)){$repairReason='The launcher installation is incomplete or unsafe.';break}
