@@ -124,6 +124,23 @@ try {
     Check (Test-Path $wrapper -PathType Leaf) 'Steam wrapper compiles'
     $protocol=Start-Process -FilePath $wrapper -ArgumentList '--test-update-protocol' -Wait -PassThru
     Check ($protocol.ExitCode -eq 0) 'update protocol rejects incompatible patches, unknown installs and malformed metadata'
+    # Verify the exact unchanged launcher parser/selector recognizes a
+    # numeric major rollover, even with legacy minors above 99.
+    $assembly=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($wrapper))
+    $launcherType=$assembly.GetType('SteamProfileLauncher',$true)
+    $flags=[Reflection.BindingFlags]'Static,NonPublic'
+    $parse=$launcherType.GetMethod('ParseManifest',$flags)
+    $select=$launcherType.GetMethod('SelectUpdate',$flags)
+    $oldHash='a'*64;$olderHash='b'*64;$newHash='c'*64;$setupHash='d'*64
+    $manifest="WOUFF_UPDATES_V1`nDEV-36-105`t27499314`t$oldHash`t$setupHash`t1`nDEV-37-1`t27499314`t$newHash`t$setupHash`t2`nDEV-36-99`t27499314`t$olderHash`t$setupHash`t3"
+    $records=$parse.Invoke($null,[object[]]@($manifest))
+    $selectArgs=New-Object 'object[]' 3
+    $selectArgs[0]=$records;$selectArgs[1]=$oldHash;$selectArgs[2]='27499314'
+    $selected=$select.Invoke($null,$selectArgs)
+    $versionField=$selected.GetType().GetField('Version',[Reflection.BindingFlags]'Instance,Public,NonPublic')
+    Check ($versionField.GetValue($selected) -ceq 'DEV-37-1') 'numeric build rollover upgrades 36-105 to 37-1'
+    $selectArgs[1]=$newHash
+    Check ($null -eq $select.Invoke($null,$selectArgs)) '37-1 does not downgrade to older major'
     $videoProtocol=Start-Process -FilePath $wrapper -ArgumentList '--test-intro-video' -Wait -PassThru
     Check ($videoProtocol.ExitCode -eq 0) 'intro journal restores exact files, partial interruption and Steam collision safe'
 
