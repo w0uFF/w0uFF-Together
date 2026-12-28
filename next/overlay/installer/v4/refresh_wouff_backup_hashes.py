@@ -1,0 +1,78 @@
+"""Build-time only: refresh the installer allowlist from pinned official V1 files."""
+import argparse
+import pathlib
+import re
+
+BEGIN = b"    # WOUFF_KNOWN_DLL_HASHES_BEGIN\n"
+END = b"    # WOUFF_KNOWN_DLL_HASHES_END\n"
+ROW = re.compile(r"DEV-[0-9]{1,6}-[0-9]{1,6}")
+HASH = re.compile(r"[0-9a-f]{64}")
+BUILD = re.compile(r"[1-9][0-9]{0,11}")
+LENGTH = re.compile(r"[1-9][0-9]{0,8}")
+
+
+def parse_manifest(data: bytes):
+    if len(data) > 65536:
+        raise ValueError("update history too large")
+    lines = data.decode("utf-8", "strict").splitlines()
+    if not lines or lines[0] != "WOUFF_UPDATES_V1" or len(lines) > 257:
+        raise ValueError("invalid V1 update history")
+    rows = {}
+    for line in lines[1:]:
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 5:
+            raise ValueError("invalid V1 row")
+        version, build, dll, setup, size = fields
+        if not (ROW.fullmatch(version) and BUILD.fullmatch(build) and
+                HASH.fullmatch(dll) and HASH.fullmatch(setup) and
+                LENGTH.fullmatch(size) and int(size) <= 64 * 1024 * 1024):
+            raise ValueError("invalid V1 row")
+        identity = (build, dll, setup, size)
+        if version in rows and rows[version] != identity:
+            raise ValueError("conflicting V1 identity")
+        rows[version] = identity
+    return rows
+
+
+def refresh(installer: bytes, public: bytes, dev: bytes):
+    # Work with exact source bytes; only the marked literal list may change.
+    if installer.count(BEGIN) != 1 or installer.count(END) != 1:
+        raise ValueError("installer allowlist markers missing")
+    left, rest = installer.split(BEGIN)
+    existing, right = rest.split(END)
+    known = set()
+    for line in existing.splitlines():
+        match = re.fullmatch(rb"    '([0-9a-f]{64})',?", line)
+        if not match:
+            raise ValueError("invalid embedded installer identity")
+        known.add(match.group(1).decode("ascii"))
+    combined = {}
+    for records in (parse_manifest(public), parse_manifest(dev)):
+        for version, identity in records.items():
+            if version in combined and combined[version] != identity:
+                raise ValueError("conflicting official channel identity")
+            combined[version] = identity
+    known.update(row[1] for row in combined.values())
+    if not known:
+        raise ValueError("no verified Wouff DLL identities")
+    generated = b"\n".join(("    '" + item + "',").encode("ascii") for item in sorted(known)) + b"\n"
+    return left + BEGIN + generated + END + right
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--installer", required=True, type=pathlib.Path)
+    parser.add_argument("--public", required=True, type=pathlib.Path)
+    parser.add_argument("--dev", required=True, type=pathlib.Path)
+    args = parser.parse_args()
+    original = args.installer.read_bytes()
+    updated = refresh(original, args.public.read_bytes(), args.dev.read_bytes())
+    # No write until BOTH manifests and original marker block validate.
+    args.installer.write_bytes(updated)
+    print("Verified Wouff backup identity snapshot refreshed.")
+
+
+if __name__ == "__main__":
+    main()
