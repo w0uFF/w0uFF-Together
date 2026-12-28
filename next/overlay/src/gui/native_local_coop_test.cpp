@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sstream>
 namespace big::native_local_coop_test {
 using namespace SDK;
 using wouff::local_coop_probe::signals;
@@ -21,12 +22,12 @@ static std::filesystem::path game_dir(){
  if(!n||n>=32768)return {};
  return std::filesystem::path(path).parent_path();
 }
-static const char* last_status=nullptr;
+static std::string last_status;
 static bool disabled_by_fault=false;
-static void status(const char* msg) noexcept {
- if(last_status==msg)return;
- last_status=msg;
+static void status(const std::string& msg) noexcept {
  try{
+  if(last_status==msg)return;
+  last_status=msg;
   auto dir=game_dir();if(dir.empty())return;
   auto path=dir/L"WouffLocalCoopTest-status.txt";
   auto attr=GetFileAttributesW(path.c_str());
@@ -66,7 +67,7 @@ static bool compatible(UWorld* world) {
 static std::array<Uw_char_setup_in_lobby_C*,4> children(UW_Lobby_C* lobby) {
  return {lobby->w_char_setup_in_lobby_1,lobby->w_char_setup_in_lobby_2,lobby->w_char_setup_in_lobby_3,lobby->w_char_setup_in_lobby_4};
 }
-struct saved_slot {Uw_char_setup_in_lobby_C* widget=nullptr; int index=-1,player_index=-1; ESlateVisibility before=ESlateVisibility::Collapsed; bool changed=false;};
+struct saved_slot {Uw_char_setup_in_lobby_C* widget=nullptr; int index=-1; ESlateVisibility before=ESlateVisibility::Collapsed; bool enabled_before=true,changed=false;};
 struct state {
  UWorld* world=nullptr;int world_id=-1;AGS_Game_C* game=nullptr;int game_id=-1;
  UW_Lobby_C* lobby=nullptr;int lobby_id=-1;unsigned players=0;
@@ -95,13 +96,14 @@ static UW_Lobby_C* find_lobby(AGS_Game_C* game,APlayerController* pc) {
 static void restore_same_local(UWorld* world,AGS_Game_C* game,APlayerController* pc) {
  if(world!=session.world||game!=session.game||!alive(session.lobby,session.lobby_id)||
   !in_viewport(session.lobby,game,pc))return;
- auto current=children(session.lobby);
+ auto* panel=session.lobby->HoizBoxSelectors;
+ if(!panel||!alive(panel,panel->Index))return;
  for(unsigned i=0;i<session.old.size();++i){
   auto& slot=session.old[i];
-  if(!slot.changed||current[i]!=slot.widget||!alive(slot.widget,slot.index))continue;
-  if(slot.widget->GetParent()!=session.lobby->HoizBoxSelectors)continue;
+  if(!slot.changed||panel->GetChildrenCount()!=4||panel->GetChildAt(static_cast<int>(i))!=slot.widget||!alive(slot.widget,slot.index))continue;
+  if(slot.widget->GetParent()!=panel)continue;
   // Do not change a value subsequently owned by native lobby logic.
-  if(slot.widget->PlayerIndex==static_cast<int>(i))slot.widget->PlayerIndex=slot.player_index;
+  if(!slot.widget->GetIsEnabled())slot.widget->SetIsEnabled(slot.enabled_before);
   if(slot.widget->GetVisibility()==ESlateVisibility::Visible)slot.widget->SetVisibility(slot.before);
  }
 }
@@ -137,36 +139,67 @@ static void run(UWorld* world,AGS_Game_C* game,APlayerController* pc) {
  auto* selector_cls=Uw_char_setup_in_lobby_C::StaticClass();
  auto* actor_cls=ABP_LobbyCharacter_C::StaticClass();
  auto* panel=lobby->HoizBoxSelectors;
- auto slots=children(lobby);
- if(panel&&alive(panel,panel->Index)&&panel->GetChildrenCount()==4)evidence.children=4;
+ auto named=children(lobby);
+ std::array<Uw_char_setup_in_lobby_C*,4> slots{};
+ const bool panel_alive=panel&&alive(panel,panel->Index);
+ const int child_count=panel_alive?panel->GetChildrenCount():-1;
+ if(child_count==4)evidence.children=4;
+ std::ostringstream details;
+ details<<"\nNative signals: local=1 host=1 standalone=1 race=0 begun=0 reset=0 players="<<n
+        <<" ready="<<lobby->Ready<<" all_chars_loaded="<<lobby->AllCharsLoaded
+        <<" panel_alive="<<panel_alive<<" child_count="<<child_count
+        <<" lobby_actor_count="<<game->LobbyChars.Num()
+        <<" selector_class_resolved="<<(selector_cls!=nullptr)<<" actor_class_resolved="<<(actor_cls!=nullptr)<<"\n";
  for(unsigned i=0;i<4;++i){
-  auto* w=slots[i];
-  evidence.slots[i]=evidence.children==4&&exact(w,selector_cls)&&w->GetParent()==panel&&panel->GetChildAt(static_cast<int>(i))==w&&panel->GetChildIndex(w)==static_cast<int>(i);
+  auto* raw_child=panel_alive&&child_count>static_cast<int>(i)?panel->GetChildAt(static_cast<int>(i)):nullptr;
+  const bool child_alive=raw_child&&alive(raw_child,raw_child->Index);
+  std::string name=child_alive&&raw_child->Class?raw_child->Class->GetName():"missing";
+  // A static class lookup may resolve late; the exact SDK class name is
+  // an independent guard. No unrelated widget type may be cast or modified.
+  const bool child_class=child_alive&&((selector_cls&&raw_child->IsA(selector_cls))||name=="w_char_setup_in_lobby_C");
+  const bool parent_match=child_class&&raw_child->GetParent()==panel;
+  const int index=parent_match?panel->GetChildIndex(raw_child):-1;
+  evidence.slots[i]=child_count==4&&child_class&&parent_match&&index==static_cast<int>(i);
+  evidence.named_slots[i]=raw_child&&raw_child==named[i];
+  if(evidence.slots[i])slots[i]=static_cast<Uw_char_setup_in_lobby_C*>(raw_child);
+  bool actor_exists=false,actor_valid=false;
+  std::string actor_name="missing";
   if(i<static_cast<unsigned>(n)&&game->LobbyChars.Num()>static_cast<int>(i)){
-   auto* actor=game->LobbyChars[static_cast<int>(i)];
-   if(exact(actor,actor_cls)){bool ready=false;static_cast<ABP_LobbyCharacter_C*>(actor)->IsInitiallised(&ready);evidence.actors[i]=ready;}
+   auto* actor=game->LobbyChars[static_cast<int>(i)];actor_exists=actor&&alive(actor,actor->Index);
+   if(actor_exists&&actor->Class)actor_name=actor->Class->GetName();
+   actor_valid=actor_exists&&((actor_cls&&actor->IsA(actor_cls))||actor_name=="BP_LobbyCharacter_C");
+   if(actor_valid){bool ready=false;static_cast<ABP_LobbyCharacter_C*>(actor)->IsInitiallised(&ready);evidence.actors[i]=ready;}
   }
+  details<<"P"<<i+1<<" child_alive="<<child_alive<<" class="<<name<<" class_ok="<<child_class
+         <<" parent="<<parent_match<<" index="<<index<<" named_match="<<(raw_child&&raw_child==named[i])
+         <<" visibility="<<(child_alive?static_cast<int>(raw_child->GetVisibility()):-1)
+         <<" initial_player_index="<<(slots[i]?slots[i]->PlayerIndex:-1)
+         <<" actor_exists="<<actor_exists<<" actor_class="<<actor_name<<" actor_ok="<<actor_valid
+         <<" actor_initialized="<<evidence.actors[i]<<"\n";
  }
- if(!wouff::local_coop_probe::eligible(evidence)){
-  session.stable={};status("Waiting for verified native actors/selector slots.");return;
+ details<<"Passive UI eligible="<<wouff::local_coop_probe::passive_eligible(evidence)
+        <<" cosmetic readiness prerequisites="<<wouff::local_coop_probe::eligible(evidence)<<"\n";
+ if(!wouff::local_coop_probe::passive_eligible(evidence)){
+  session.stable={};status("Waiting for verified native selector slots."+details.str());return;
  }
- if(!session.stable.observe(true,static_cast<unsigned long long>(world->Index),static_cast<unsigned long long>(lobby->Index),static_cast<unsigned>(n)))return;
- // Phase 1: expose existing stock UI only. Never invoke ItemNext, alter skins,
- // call ownership APIs, write game state, or modify save data.
+ if(!session.stable.observe(true,static_cast<unsigned long long>(world->Index),static_cast<unsigned long long>(lobby->Index),static_cast<unsigned>(n))){
+  status("Waiting for a stable verified lobby."+details.str());return;
+ }
+ // Passive phase 1 only: no player index, actor, outfit or save mutation.
+ // Disable the displayed selectors before exposing them, preventing stock
+ // click behavior from changing shared cosmetics while we validate visibility.
  for(unsigned i=0;i<static_cast<unsigned>(n);++i){
   auto* w=slots[i];auto& old=session.old[i];
-  if(!old.changed){
-   old={w,w->Index,w->PlayerIndex,w->GetVisibility(),true};
-  }
+  if(!old.changed)old={w,w->Index,w->GetVisibility(),w->GetIsEnabled(),true};
   if(old.widget!=w||old.index!=w->Index){fault();return;}
-  if(w->PlayerIndex!=static_cast<int>(i))w->PlayerIndex=static_cast<int>(i);
+  if(w->GetIsEnabled())w->SetIsEnabled(false);
   if(w->GetVisibility()!=ESlateVisibility::Visible)w->SetVisibility(ESlateVisibility::Visible);
  }
  for(unsigned i=0;i<static_cast<unsigned>(n);++i)
-  if(slots[i]->GetVisibility()!=ESlateVisibility::Visible||slots[i]->PlayerIndex!=static_cast<int>(i)){
-   status("Native selector visibility did not persist.");return;
+  if(slots[i]->GetVisibility()!=ESlateVisibility::Visible||slots[i]->GetIsEnabled()){
+   status("Native selector visibility/disabled state did not persist."+details.str());return;
   }
- status("Local Co-op native selector probe: slots visible and verified. Screenshot only; do not change skins in this phase.");
+ status("Local Co-op native selector probe: slots visible and verified. Controls intentionally disabled."+details.str());
 }
 static void safe_run(UWorld* world,AGS_Game_C* game,APlayerController* pc) noexcept {try{run(world,game,pc);}catch(...){fault();}}
 void tick(UWorld* world,AGS_Game_C* game,APlayerController* pc) noexcept {

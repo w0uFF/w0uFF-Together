@@ -4,11 +4,16 @@ namespace wouff::local_coop_probe {
 struct signals {
  bool compatible=false,host=false,local=false,game_begun=true,race=true,resetting=true,lobby_ready=false;
  unsigned players=0,children=0;
- std::array<bool,4> slots{},actors{};
+ std::array<bool,4> slots{},actors{},named_slots{};
 };
+constexpr bool passive_eligible(const signals& x) noexcept {
+ if(!x.compatible||!x.host||!x.local||x.game_begun||x.race||x.resetting||x.players<2||x.players>4||x.children!=4)return false;
+ for(unsigned i=0;i<4;++i)if(!x.slots[i])return false;
+ return true;
+}
 constexpr bool eligible(const signals& x) noexcept {
- if(!x.compatible||!x.host||!x.local||x.game_begun||x.race||x.resetting||!x.lobby_ready||x.players<2||x.players>4||x.children!=4)return false;
- for(unsigned i=0;i<4;++i)if(!x.slots[i]||(i<x.players&&!x.actors[i]))return false;
+ if(!passive_eligible(x)||!x.lobby_ready)return false;
+ for(unsigned i=0;i<x.players;++i)if(!x.actors[i]||!x.named_slots[i])return false;
  return true;
 }
 struct stability {
