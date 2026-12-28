@@ -25,9 +25,12 @@ jobs:
           $csc=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           if(!(Test-Path $csc)){throw 'Framework compiler not found'}
           New-Item -ItemType Directory dist | Out-Null
-          & $csc /nologo /target:exe /platform:anycpu /reference:System.Windows.Forms.dll /out:dist/Install-Native-Test.exe standalone/local-coop-native/Installer.cs
+          $src=(Resolve-Path 'standalone/local-coop-native/Installer.cs').Path
+          $install=Join-Path (Resolve-Path dist).Path 'Install-Native-Test.exe'
+          $uninstall=Join-Path (Resolve-Path dist).Path 'Uninstall-Native-Test.exe'
+          & $csc /nologo /target:exe /platform:anycpu /reference:System.Windows.Forms.dll "/out:$install" "$src"
           if($LASTEXITCODE -ne 0){throw 'Installer compile failed'}
-          & $csc /nologo /target:exe /platform:anycpu /define:UNINSTALL /reference:System.Windows.Forms.dll /out:dist/Uninstall-Native-Test.exe standalone/local-coop-native/Installer.cs
+          & $csc /nologo /target:exe /platform:anycpu /define:UNINSTALL /reference:System.Windows.Forms.dll "/out:$uninstall" "$src"
           if($LASTEXITCODE -ne 0){throw 'Uninstaller compile failed'}
           Copy-Item probe/WouffLocalCoopTest.dll dist/
           & ./dist/Install-Native-Test.exe --self-test
