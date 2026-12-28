@@ -12,8 +12,9 @@ function PlainFile([string]$file){(Test-Path -LiteralPath $file -PathType Leaf) 
 function SafeDirectory([string]$folder){(Test-Path -LiteralPath $folder -PathType Container) -and -not ((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint)}
 # Verified Wouff DLL identities from retained official Public/Dev V1 rows
 # through DEV-36-105. Unknown files are never inferred from their name.
-function Get-VerifiedWouffDllHashes([string]$ActiveHash,[bool]$NeedHistory){
+function Get-VerifiedWouffDllHashes([string]$ActiveHash){
   $known=@(
+    # WOUFF_KNOWN_DLL_HASHES_BEGIN
     '3a658242f1805f1a560818515e8c1fe1ce4658c21805c7ff2b721c59b5b61b6c',
     'ae5923220aa9b9dc7fd96b2871a5596218dcf45b59dbd4c9debde39c470384a1',
     'd37904717700c441395ea41cbea5622ae30e81321fd129bca3e2070aaa347ca8',
@@ -66,34 +67,9 @@ function Get-VerifiedWouffDllHashes([string]$ActiveHash,[bool]$NeedHistory){
     '63e3eda49b1e85e404a76b1f86fe93387cead6b9fe1d33ca95788c070f89a501',
     '1ac414e599a5249a6d5df6f1ef7f24910a1638706f26793b01ce0405f60ecc8e',
     '13a25268c11d6a9d399e594aefde582b9059e0dbf31420de056fe5ffd5bcb078'
+    # WOUFF_KNOWN_DLL_HASHES_END
     $ActiveHash
   )
-  # Future versions can be identified from the official bounded manifest.
-  # Offline/error/malformed history never grants permission to prune a file.
-  if($NeedHistory){
-    try{
-      $uri='https://raw.githubusercontent.com/w0uFF/w0uFF-Together/release/dev/downloads/updates-v1.tsv'
-      $request=[Net.HttpWebRequest]::Create($uri);$request.AllowAutoRedirect=$false;$request.Timeout=4000;$request.ReadWriteTimeout=4000
-      $response=$request.GetResponse()
-      try{
-        if([int]$response.StatusCode -ne 200 -or $response.ContentLength -gt 65536){throw 'Invalid update history'}
-        $stream=$response.GetResponseStream();$memory=[IO.MemoryStream]::new()
-        try{
-          $buffer=New-Object byte[] 4096
-          while(($n=$stream.Read($buffer,0,$buffer.Length)) -gt 0){if($memory.Length+$n -gt 65536){throw 'Update history too large'};$memory.Write($buffer,0,$n)}
-          $lines=([Text.UTF8Encoding]::new($false,$true).GetString($memory.ToArray())) -split '\r?\n'
-          if($lines.Count -gt 257 -or $lines[0] -cne 'WOUFF_UPDATES_V1'){throw 'Invalid update history'}
-          $extra=@()
-          foreach($line in $lines|Select-Object -Skip 1){
-            if(-not $line -or $line.StartsWith('#')){continue}
-            if($line -notmatch '^DEV-[0-9]{1,6}-[0-9]{1,6}\t[1-9][0-9]{0,11}\t([0-9a-f]{64})\t[0-9a-f]{64}\t[1-9][0-9]{0,8}$'){throw 'Invalid update history row'}
-            $extra+=$Matches[1].ToLowerInvariant()
-          }
-          $known+=$extra
-        }finally{$stream.Dispose();$memory.Dispose()}
-      }finally{$response.Dispose()}
-    }catch{}
-  }
   return $known
 }
 function Remove-VerifiedWouffDllBackups([string]$Folder,[string[]]$Known,[string]$ActiveHash){
@@ -255,14 +231,7 @@ try{
   $repairComplete=$true
   # Only after the installed DLL, launcher, markers and repair succeeded.
   try{
-    $known=@(Get-VerifiedWouffDllHashes $Expected $false)
-    $needHistory=$false
-    foreach($file in (Get-ChildItem -LiteralPath $win64 -File -Filter 'd3d12-before-wouff-*.bak')){
-      if($file.Name -match '^d3d12-before-wouff-[0-9a-f]{32}\.bak$' -and (PlainFile $file.FullName)){
-        if($known -notcontains (Hash $file.FullName)){$needHistory=$true;break}
-      }
-    }
-    if($needHistory){$known=@(Get-VerifiedWouffDllHashes $Expected $true)}
+    $known=@(Get-VerifiedWouffDllHashes $Expected)
     $removed=Remove-VerifiedWouffDllBackups $win64 $known $Expected
     if($removed -gt 0){Write-Host "Removed $removed retired verified Wouff DLL backup(s); unknown files kept."}
   }catch{Write-Host 'Backup cleanup skipped; installation is verified.'}
