@@ -48,7 +48,7 @@ if(Test-Path -LiteralPath $destWrapper){
   else{
     $existingSource=(Get-Content -Raw -LiteralPath $marker).Trim()
     if($existingSource -ne $csHash -and $existingSource -ne $oldSource -and $existingSource -ne $previousSource -and $existingSource -ne $currentPublicSource -and $existingSource -ne $latestPublicSource -and $existingSource -ne $focusPublicSource -and $existingSource -ne $beta53Source -and $existingSource -ne $beta15Source -and $existingSource -ne $channelPreviousSource -and $existingSource -ne $beta19Source -and $existingSource -ne $beta20Source -and $existingSource -ne $introVideoSource){$repairReason='The existing launcher version is unrecognized.'}
-    elseif($existingSource -ne $oldSource -and (-not(PlainFile $binaryMarker) -or (Get-Content -Raw -LiteralPath $binaryMarker).Trim() -ne (Hash $destWrapper))){$repairReason='The launcher binary or checksum metadata is modified or missing.'}
+    elseif(-not(PlainFile $binaryMarker) -or (Get-Content -Raw -LiteralPath $binaryMarker).Trim() -ne (Hash $destWrapper)){$repairReason='The launcher binary or checksum metadata is modified or missing.'}
   }
 }
 # Mirror the trusted registration migration policy from the checksum-verified
