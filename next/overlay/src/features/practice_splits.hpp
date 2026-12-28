@@ -1019,6 +1019,22 @@ public:
         if((ended_without_movement||(completion&&!moved))&&!awaiting_)native_started_in_scope_=false;
         return false;
     }
+    // Called ONLY at return from a verified native menu button's synchronous
+    // ProcessEvent on the game thread. No game tick occurred between entry
+    // and return. A relocated same pawn is direct evidence of execution of
+    // the explicit manual rescue, even when Blueprint nodes bypass hooks.
+    // Generic per-tick movement, dispatch-only tokens and failed exact
+    // setters must never use this path.
+    bool confirm_menu_return(int epoch,int pawn,int mode,uint64_t now,const native_teleport_sample& sample)noexcept{
+        context(epoch,pawn,mode,now);
+        if(mode==5||!scope_||!deadline_||confirmed_request_||failed_target_||!sample_valid_||
+            !valid_split_point(sample.location)||within_rescue_distance(sample.location,click_.location,1.))return false;
+        if(awaiting_)return confirm_arrival(epoch,pawn,mode,now,sample.location);
+        // No explicit target: reject sub-metre adjustment/jitter even at
+        // this synchronous, verified manual menu boundary.
+        if(within_rescue_distance(sample.location,click_.location,100.))return false;
+        return confirm_once();
+    }
     void reject_target()noexcept{awaiting_=false;alternate_valid_=false;native_started_in_scope_=false;failed_target_=true;}
     bool pending(uint64_t now)noexcept{expire(now);return !confirmed_request_&&(awaiting_||dispatched_||native_started_in_scope_);}
     unsigned consume()noexcept{const auto n=confirmed_;confirmed_=0;return n;}
