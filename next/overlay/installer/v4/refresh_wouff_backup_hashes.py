@@ -38,10 +38,12 @@ def parse_manifest(data: bytes):
 
 def refresh(installer: bytes, public: bytes, dev: bytes):
     # Work with exact source bytes; only the marked literal list may change.
-    if installer.count(BEGIN) != 1 or installer.count(END) != 1:
+    newline = b"\r\n" if BEGIN.replace(b"\n", b"\r\n") in installer else b"\n"
+    begin, end = BEGIN.replace(b"\n", newline), END.replace(b"\n", newline)
+    if installer.count(begin) != 1 or installer.count(end) != 1:
         raise ValueError("installer allowlist markers missing")
-    left, rest = installer.split(BEGIN)
-    existing, right = rest.split(END)
+    left, rest = installer.split(begin)
+    existing, right = rest.split(end)
     known = set()
     for line in existing.splitlines():
         match = re.fullmatch(rb"    '([0-9a-f]{64})',?", line)
@@ -57,8 +59,8 @@ def refresh(installer: bytes, public: bytes, dev: bytes):
     known.update(row[1] for row in combined.values())
     if not known:
         raise ValueError("no verified Wouff DLL identities")
-    generated = b"\n".join(("    '" + item + "',").encode("ascii") for item in sorted(known)) + b"\n"
-    return left + BEGIN + generated + END + right
+    generated = newline.join(("    '" + item + "',").encode("ascii") for item in sorted(known)) + newline
+    return left + begin + generated + end + right
 
 
 def main():
