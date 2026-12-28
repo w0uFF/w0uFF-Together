@@ -11,7 +11,8 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 internal static class Installer {
-    const string CurrentHash="8d5b844ee1cefade305863fa801fc085c169a27b5ede927b6ccb8e8319b33485";
+    const string CurrentHash="af682bba5ad0bebf262ac3d8f7f975b0402cfa2497bc309878d81372f16669a7";
+    const string PriorHash2="8d5b844ee1cefade305863fa801fc085c169a27b5ede927b6ccb8e8319b33485";
     const string PriorHash="52e9d73772329ad12c07a2cb045317628d42eaa4f09a43421e4be5762b18c5ea";
     const string Build="27499314";
     const string MarkerName="WouffLocalCoopTest.enabled";
@@ -122,7 +123,7 @@ internal static class Installer {
     static void CheckClosed(){if(GameRunning())throw new IOException("Close Chained Together first.");}
     static bool KnownTest(string path){
         if(!Regular(path))return false;
-        string digest=Hash(path);return digest==CurrentHash||digest==PriorHash;
+        string digest=Hash(path);return digest==CurrentHash||digest==PriorHash||digest==PriorHash2;
     }
     static bool MarkerMatches(string path){
         return Regular(path)&&File.ReadAllBytes(path).SequenceEqual(Encoding.ASCII.GetBytes(Build));
