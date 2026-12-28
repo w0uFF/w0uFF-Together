@@ -9,6 +9,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+import time
 import zipfile
 
 REPO = "w0uFF/w0uFF-Together"
@@ -181,6 +182,20 @@ def read_ref(ref):
     return api("git/ref/heads/"+ref)["object"]["sha"]
 
 
+def wait_for_ref_update(ref,previous,expected):
+    # gh api has no response cache unless --cache is explicitly enabled.
+    # A successful PATCH may briefly be invisible on an independent GET.
+    # Only the exact old head is retryable; never retry the write.
+    for delay in (0,0.5,1,2,4,8):
+        if delay:
+            time.sleep(delay)
+        observed=read_ref(ref)
+        if observed==expected:
+            return
+        require(observed==previous,"Unexpected branch head after update: "+ref)
+    raise ValueError("Branch update not visible after bounded retry: "+ref)
+
+
 def read_text(ref,path):
     x=api(f"contents/{path}?ref={ref}")
     return base64.b64decode(x["content"]).decode("utf-8")
@@ -261,7 +276,7 @@ def archive_history(targets, initial):
                 "tree":tree,"parents":[head,target["sha"]]},"POST")["sha"]
         require(read_ref(ARCHIVE_BRANCH)==head,"Concurrent history update")
         api("git/refs/heads/"+ARCHIVE_BRANCH,{"sha":new,"force":False},"PATCH")
-        require(read_ref(ARCHIVE_BRANCH)==new,"Archive ref update failed")
+        wait_for_ref_update(ARCHIVE_BRANCH,head,new)
         head=new
     for target in targets:
         require(api("compare/"+target["sha"]+"..."+head)["status"] in ("ahead","identical"),"Archive reachability failed")
@@ -302,6 +317,17 @@ def upload_verified(path, directory, archive):
     return expected
 
 
+def verify_source_checksum(checksums,source_digest):
+    declared_source=None
+    for line in checksums.read_text(encoding="utf-8-sig").splitlines():
+        match=re.fullmatch(r"([a-fA-F0-9]{64})[ \t]+\*?rebuilt-source\.zip",line)
+        if match:
+            require(declared_source is None,"Duplicate source checksum")
+            declared_source=match.group(1).lower()
+    require(declared_source is None or source_digest=="sha256:"+declared_source,
+            "Release source checksum disagrees with source asset digest")
+
+
 def archive_one(release, target, archive, history_ref):
     tag=release["tag_name"]
     require(TAG.fullmatch(tag) and target["type"]=="commit","Unsupported tag type")
@@ -322,16 +348,9 @@ def archive_one(release, target, archive, history_ref):
         # Preserve every PAK variation by content hash, deduplicated across releases.
         names.extend(n for n in assets if n.lower().endswith(".pak"))
         preserved=[]
-        declared_source=None
         if "SHA256SUMS.txt" in assets:
             checksums=download(tag,assets["SHA256SUMS.txt"],source)
-            for line in checksums.read_text(encoding="utf-8-sig").splitlines():
-                match=re.fullmatch(r"([a-fA-F0-9]{64})[ \t]+\*?rebuilt-source\.zip",line)
-                if match:
-                    require(declared_source is None,"Duplicate source checksum")
-                    declared_source=match.group(1).lower()
-            require(declared_source is None or assets["rebuilt-source.zip"]["digest"]=="sha256:"+declared_source,
-                    "Release source checksum disagrees with source asset digest")
+            verify_source_checksum(checksums,assets["rebuilt-source.zip"]["digest"])
         for name in names:
             asset=assets[name]
             path=(source/name) if name=="SHA256SUMS.txt" else download(tag,asset,source)
@@ -422,6 +441,8 @@ def verify_backup(release,target,history,archive):
             require(remote is not None and remote["digest"]==asset["digest"] and remote["size"]==asset["size"],"Backup asset changed "+name)
             path=download(ARCHIVE_TAG,remote,root)
             verified_asset(path,asset)
+            if name==tag+"-SHA256SUMS.txt":
+                verify_source_checksum(path,originals["rebuilt-source.zip"]["digest"])
             if name==tag+"-rebuilt-source.zip":
                 with zipfile.ZipFile(path) as z:
                     require(z.testzip() is None,"Corrupt archived ZIP")
@@ -462,7 +483,7 @@ def commit_text_changes(ref,expected,changes):
     commit=api("git/commits",{"message":"Preserve release history links and legacy updater identities","tree":tree,"parents":[expected]},"POST")["sha"]
     require(read_ref(ref)==expected,"Concurrent branch update before write")
     api("git/refs/heads/"+ref,{"sha":commit,"force":False},"PATCH")
-    require(read_ref(ref)==commit,"Branch update failed")
+    wait_for_ref_update(ref,expected,commit)
     return commit
 
 
@@ -529,7 +550,14 @@ def apply_retention(extra_pins,expected_main=None):
         for tag in result["archive_candidates"]:
             require(refs=={c:read_ref(c) for c in refs},"Live heads changed while archiving")
             require(stable_release(api("releases/tags/"+tag))==stable_release(by_tag[tag]),"Original release changed")
-            archive_one(by_tag[tag],targets[tag],archive,history)
+            require(api("git/ref/tags/"+tag)["object"]==targets[tag],"Tag target changed")
+            if tag+"-metadata.json" in by_name(archive):
+                # Existing complete metadata is only a resume hint. The
+                # independent pass below still downloads and checks every
+                # byte, original release identity and archive reachability.
+                print("Resuming archived candidate:",tag,flush=True)
+            else:
+                archive_one(by_tag[tag],targets[tag],archive,history)
         archive=archive_release(history)
         for tag in result["archive_candidates"]:
             verify_backup(by_tag[tag],targets[tag],history,archive)
