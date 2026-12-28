@@ -1955,7 +1955,25 @@ static void find_w_lobby_c(SDK::UObject** out) noexcept
 
     // Optional native focus seeding. Never call click delegates or emit
     // gameplay keys. Slate owns all subsequent directional/confirm/back input.
-    static std::atomic_bool g_native_menu_controller{false};
+    static std::atomic_bool g_native_menu_controller{false},g_menu_controller_shortcut{false};
+    static void update_controller_shortcut_context(SDK::UWorld* world,SDK::APlayerController* pc) noexcept {
+        bool verified=false;
+        if(g_menu_controller_shortcut.load()){
+            __try {
+                if(world&&pc&&pc->IsLocalPlayerController()&&pc->bShowMouseCursor&&pc->IsA(SDK::APC_WithSettings_C::StaticClass())){
+                    auto* controller=static_cast<SDK::APC_WithSettings_C*>(pc);
+                    auto* menu=controller->ActiveSettingsMenu;
+                    if(menu&&menu->IsA(SDK::UW_SettingsMain_C::StaticClass())&&menu->GetOwningPlayer()==pc&&menu->IsInViewport()&&menu->IsVisible())verified=true;
+                    else if(pc->IsA(SDK::APC_MainMenu_C::StaticClass())&&world->AuthorityGameMode&&world->AuthorityGameMode->IsA(SDK::AGM_MainMenu_C::StaticClass()))verified=true;
+                    else if(world->GameState&&world->GameState->IsA(SDK::AGS_Game_C::StaticClass())){
+                        auto* game=static_cast<SDK::AGS_Game_C*>(world->GameState);
+                        verified=!game->GameBegun&&!game->CharactersAreAttached&&!game->IsResetting;
+                    }
+                }
+            }__except(EXCEPTION_EXECUTE_HANDLER){verified=false;}
+        }
+        menu_controller_set_shortcut_context(verified);
+    }
     static bool native_menu_widget_visible(SDK::UUserWidget* w,SDK::APlayerController* pc){
         return w&&w->GetOwningPlayer()==pc&&w->IsInViewport()&&w->IsVisible()&&w->GetIsEnabled();
     }
@@ -3411,6 +3429,7 @@ static void snapshot_body()
             playerController = resolve_local_controller(World, Level, &g_snap.controller_source);
             g_player_controller = playerController;
             g_pawn = resolve_local_pawn(World, Level, playerController, &g_snap.pawn_source);
+            update_controller_shortcut_context(World,playerController);
             update_native_controller_focus(World,playerController);
             snapshot_input_overlay(g_pawn,playerController);
             apply_race_duration(World,playerController,g_pawn);
@@ -8283,8 +8302,11 @@ static void snapshot_body()
                     // ImGui owns focus movement and popup cancellation. B backs
                     // through Studio pages only when no active editor or popup.
                     if(menu_controller_back_requested()&&
-                       !ImGui::IsAnyItemActive()&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)&&
-                       studio.page!=wouff::studio_page::dashboard)studio.back();
+                       !ImGui::IsAnyItemActive()&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)){
+                        if(checkpoint_browser_open)checkpoint_browser_open=false;
+                        else if(studio.page!=wouff::studio_page::dashboard)studio.back();
+                        else toggle(false);
+                    }
                     draw_studio_header(studio,s_snap_valid&&s_snap.pawn_valid);
                     using P=wouff::studio_page;
                     ImGui::PushID(static_cast<int>(studio.page));
@@ -8349,6 +8371,13 @@ static void snapshot_body()
                                     m_table.insert_or_assign("wouff_native_menu_controller",native_pad);save_pref();
                                 }
                                 if(ImGui::IsItemHovered())ImGui::SetTooltip("Uses native menu focus on supported screens. Gameplay controls stay unchanged.");
+                                bool shortcut=g_menu_controller_shortcut.load();
+                                if(studio_toggle("Open mod: View + Menu",shortcut)){
+                                    shortcut=!shortcut;g_menu_controller_shortcut.store(shortcut);
+                                    m_table.insert_or_assign("wouff_menu_controller_shortcut",shortcut);save_pref();
+                                    if(!shortcut)menu_controller_set_shortcut_context(false);
+                                }
+                                if(ImGui::IsItemHovered())ImGui::SetTooltip("Press both together from neutral in a native menu. Off by default.");
                                 studio_status_row(menu_controller_supported()?"Controller detected":"Controller not detected",{"Controller detected","Controller not detected"});
                             });
                             break;
@@ -9391,6 +9420,7 @@ static void snapshot_body()
                 m_table["wouff_splits_map"].value_or(std::string{"L_Game02"}),m_table["wouff_splits_match_legacy"].value_or(false),m_table["wouff_splits_match_corporate"].value_or(true)};
             if(wouff::valid_split_source(default_source))set_split_profile_source(default_source);
 			g_native_menu_controller.store(m_table["wouff_native_menu_controller"].value_or(false));
+            g_menu_controller_shortcut.store(m_table["wouff_menu_controller_shortcut"].value_or(false));
             constexpr auto is_open_at_startup_name = "is_open_at_startup";
 			init_node(m_table, m_is_open_at_startup, is_open_at_startup_name, false);
 			constexpr auto onboarded_name = "onboarded";
