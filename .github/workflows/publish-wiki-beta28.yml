@@ -1,0 +1,151 @@
+name: Publish verified beta.28 Public player guide
+
+on:
+  push:
+    branches:
+      - docs/player-wiki
+    paths:
+      - '.github/workflows/publish-wiki-beta28.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-player-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Publish approved beta.28 Public guide
+        env:
+          GH_WIKI_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY,,}" = "w0uff/w0uff-together"
+          unset GIT_TRACE GIT_TRACE_PACKET GIT_TRACE_CURL GIT_CURL_VERBOSE
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import tempfile
+
+          url = "https://github.com/w0uFF/w0uFF-Together.wiki.git"
+          hashes = json.loads("{\"Home.md\":[\"97ec2eac2899efb3bd79f96861f227826d2b7a5e31b25ab366d846a2c33b4b35\",\"eba9f7c384b6adfb31f768b07516df69313eec60bf66eb5bcfac25c1f0dd91b4\",\"451f09313ed5ce610f10620b3bf9d730a99ae4ac6c83b9dff805944135057f80\"],\"Installation-and-Updates.md\":[\"ea2a37af315ff0a1749f6c40c9cdc6ada86394ebe4a7342ffc4c3a40559b424c\",\"8ba910f70d3e16a8303a640195b4a633de16dc36af70cecee6e8fc2b69ce574f\",\"418cf0c23931b4427f2d416c35cd3642f3d29735f8345291342119d0797d5a3b\"],\"Training-and-Flight.md\":[\"1607b676cf7890bda89f94901a1cfa437997d67b244812e3d0f6a8041982286a\",\"45be41395eca31ec3e06b1fac0d3bb5a5701d4e13b4fff1aa4443fca836af320\",\"0ff3378be4f099fa6666acce5eb4383b33aee524f99a5cc15a26414182ce6352\"],\"Race-and-B-Hop.md\":[\"53b31ed159971fe9621fa6000dde048b65d75ee1ee74efb4675e78dcac2249db\",\"d78ab7ef22097bf10cef0d9f09505493cd0e71f72ac72efa95406afb1fec4f1a\",\"1bfb81aa5006285c1e8513be1cce1df1055a8f7239edb11ff3442a9af2fc62f0\"],\"Ghosts.md\":[\"4c066a6028316da41b059e89948674305884432145237c07d00f3b93ecfb2a77\",\"51438b684329ae2ef78763d95f3d60a075771c87408a63c18eec0ad1d1b67029\",\"4b82575951e794b024d924db2b39900b967ab381818c4bcfeb295ccdee8bc2ec\"],\"Speedrun-and-LiveSplit.md\":[\"bcf09a43629850f22a6a2019db3430977a1887d842fffa7da5afe50b0549c16e\",\"c399d15273e31d1526838dcf52d22ee4c291b0ea2e1b5c41a1593e498412c484\",\"82350ae586936ccb27b442a2dabb47c22590b0e4889bbca14f32aa62ccc48a8d\"],\"HUD-Profiles-and-Discord.md\":[\"7fa3d2b7c8a06cc541b6934dd139a7204b234ff9fc41fe134bf32c088851ce53\",\"b3f5c277a00c2df68a898b2d3ae3c974f80c83e09589188a4fffaca87326e368\",\"2bfb4d035cca5d3487ff4f57fbaa02c1b3aa288f7a25c01736a51ec0fc831948\"],\"Troubleshooting.md\":[\"c6fa4bd19f1c0ae6e36f7de1b40788fda18149171bd6b9edbf5550ee34a58d46\",\"7d8514cb452f70e4fa4399817688d6b381c270fd951086c4f2ef3af310982ac6\",\"3a38f5ae955a1b10ed583c6a37bf505ab03db7ecc768be0a54136c25fc0574ac\"],\"_Footer.md\":[\"8da574f6ee8042e66f52f3ec6415b6f9b6608d0bf1f84ab1b6e533b0af05a2f3\",\"d89e422ecd967a3219579a205c9cb1f939c4adf4de5ba8d7fa3767a706b150ff\",\"644cb020c3625db80cf46dbc9e48844142f74764f90f81be85ce1de02d368b59\"]}")
+          names = ["Home", "Installation-and-Updates", "Training-and-Flight",
+                   "Race-and-B-Hop", "Ghosts", "Speedrun-and-LiveSplit",
+                   "HUD-Profiles-and-Discord", "Troubleshooting", "_Sidebar", "_Footer"]
+          expr = re.compile(r"\]\((" + "|".join(re.escape(n) for n in names) + r")\.md(?=[#)])")
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+          approved = {}
+          source = pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "docs" / "wiki"
+          for file, (_, new_hash, source_hash) in hashes.items():
+              raw = (source / file).read_bytes()
+              if digest(raw) != source_hash:
+                  raise RuntimeError("Canonical source changed: " + file)
+              text = expr.sub(r"](\1", raw.decode("utf-8"))
+              expected = (text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n") + "\n").encode()
+              if digest(expected) != new_hash:
+                  raise RuntimeError("Canonical source does not match approval: " + file)
+              approved[file] = expected
+
+          token = os.environ.pop("GH_WIKI_TOKEN")
+          encoded = base64.b64encode(("x-access-token:" + token).encode()).decode()
+          print("::add-mask::" + encoded, flush=True)
+          auth = os.environ.copy()
+          auth.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
+                       "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                       "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + encoded})
+          anonymous = os.environ.copy()
+          anonymous.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "0"})
+          del token, encoded
+
+          def git(*args, cwd=None, env=auth, capture=False):
+              result = subprocess.run(["git", *args], cwd=cwd, env=env, check=True, text=True,
+                                      stdout=subprocess.PIPE if capture else None)
+              return result.stdout.strip() if capture else None
+
+          with tempfile.TemporaryDirectory(prefix="wouff-wiki-beta28-") as work:
+              target = pathlib.Path(work) / "wiki"
+              git("clone", "--no-tags", url, str(target))
+              if git("remote", "get-url", "origin", cwd=target, capture=True) != url:
+                  raise RuntimeError("Unexpected wiki remote")
+              branch = git("symbolic-ref", "--short", "HEAD", cwd=target, capture=True)
+              base = git("rev-parse", "HEAD", cwd=target, capture=True)
+              if git("status", "--porcelain", cwd=target, capture=True):
+                  raise RuntimeError("Unexpected initial Wiki changes")
+              plan = {}
+              for file, body in approved.items():
+                  page = target / file
+                  if page.is_symlink() or not page.is_file():
+                      raise RuntimeError("Unexpected Wiki target: " + file)
+                  prior = page.read_bytes()
+                  if prior == body:
+                      continue
+                  if digest(prior) != hashes[file][0]:
+                      raise RuntimeError("Wiki page edited independently: " + file)
+                  plan[file] = body
+
+              if plan:
+                  for file, body in plan.items():
+                      (target / file).write_bytes(body)
+                  git("add", "--", *plan, cwd=target)
+                  if set(git("diff", "--cached", "--name-only", cwd=target, capture=True).splitlines()) != set(plan):
+                      raise RuntimeError("Unexpected staged paths")
+                  git("diff", "--cached", "--check", cwd=target)
+                  git("-c", "user.name=github-actions[bot]", "-c",
+                      "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                      "commit", "-m", "Document verified beta.28 Public player guide", cwd=target)
+                  if git("rev-parse", "HEAD~1", cwd=target, capture=True) != base:
+                      raise RuntimeError("Unexpected Wiki parent")
+                  published = git("rev-parse", "HEAD", cwd=target, capture=True)
+                  git("push", "origin", "HEAD:refs/heads/" + branch, cwd=target)
+              else:
+                  published = base
+                  print("Approved beta.28 Public wording already present.")
+
+              check = pathlib.Path(work) / "verify"
+              git("clone", "--no-tags", "--branch", branch, url, str(check), env=anonymous)
+              if git("rev-parse", "HEAD", cwd=check, env=anonymous, capture=True) != published:
+                  raise RuntimeError("Public Wiki ref changed during verification")
+              for file, body in approved.items():
+                  if (check / file).read_bytes() != body:
+                      raise RuntimeError("Public Wiki content mismatch: " + file)
+              # Check all known guide links in the actual anonymous Wiki clone.
+              link_count = 0
+              for name in names:
+                  text = (check / (name + ".md")).read_text(encoding="utf-8")
+                  for link in re.findall(r"\]\(([^)]+)\)", text):
+                      if link.startswith(("https://", "http://")):
+                          continue
+                      target_name, _, anchor = link.partition("#")
+                      if target_name not in names:
+                          raise RuntimeError("Unknown Wiki internal link: " + link)
+                      destination = check / (target_name + ".md")
+                      if not destination.is_file():
+                          raise RuntimeError("Missing linked page: " + target_name)
+                      if anchor:
+                          headings = re.findall(r"^#{1,6}\s+(.+)$", destination.read_text(encoding="utf-8"), re.M)
+                          slugs = [re.sub(r"[^a-z0-9 _-]", "", h.lower()).replace(" ", "-") for h in headings]
+                          if anchor not in slugs:
+                              raise RuntimeError("Missing Wiki heading: " + link)
+                      link_count += 1
+              if link_count != 34:
+                  raise RuntimeError("Unexpected internal Wiki link count")
+              print("Verified internal Wiki links:", link_count)
+              print("Verified exact public Wiki beta.28 Public guide:", published)
+          PY

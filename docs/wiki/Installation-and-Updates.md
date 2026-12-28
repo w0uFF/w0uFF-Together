@@ -37,6 +37,7 @@ B-Hop changes require a game restart. See [Race and B-Hop](Race-and-B-Hop.md) fo
 - **Public** is the default channel; **Dev** contains test builds. Your selection is saved.
 - Read the update summary, then choose **Update** or **Keep this version**.
 - The launcher only selects updates compatible with your installed game build. Do not mix builds after a game patch.
+- The installer keeps up to three recent DLL backups. To repair an installation, close the game and use **Install / Update** in the recommended setup.
 
 ## Manual installation
 
