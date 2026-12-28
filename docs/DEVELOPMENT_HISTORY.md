@@ -6,7 +6,7 @@ Technical release notes and verification evidence. These entries describe the st
 
 - Place Enable AutoSplit beside Enable timer and Enable splits. The runtime control disables automatic checkpoints and native finish while preserving manual splits, existing timing history, and configured routes. Defaults on; persists in profiles.
 - Keep separate Match automatic gates on import control to preserve file import behavior.
-- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951281) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021952090) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951951) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951283) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/tag/dev-36-89). Public promotion approved by w0uFF on December 27, 2026. Reuses the exact Dev release assets without rebuilding.
+- [Native CI](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951281) · [Profile fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021952090) · [LiveSplit fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951951) · [Installer fixture](https://github.com/w0uFF/w0uFF-Together/actions/runs/52021951283) · [Release](https://github.com/w0uFF/w0uFF-Together/releases/download/historical-source-archive/dev-36-89-metadata.json). Public promotion approved by w0uFF on December 27, 2026. Reuses the exact Dev release assets without rebuilding.
 
 ## 0.9.2-beta.10 — Combined Dev launcher, ghost sliders and Lava Retry
 
