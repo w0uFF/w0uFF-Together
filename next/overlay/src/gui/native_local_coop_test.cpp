@@ -8,8 +8,7 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_Lobby_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/w_char_setup_in_lobby_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_LobbyCharacter_classes.hpp"
-#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/S_CharacterSelectData_structs.hpp"
-#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/W_LockerTabItemsContent_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/ChainedTogether_classes.hpp"
 #include <windows.h>
 #include <array>
 #include <vector>
@@ -194,160 +193,124 @@ static bool lock_check(int index,bool male,int type,APlayerController* pc){
  else return false;
  return !locked;
 }
-// Plain copied metadata only. The modern Locker's native data tables are
-// additional discovery sources, not permission to equip a raw row. A record
-// must resolve to the exact native indexed data consumed by the actor.
-struct candidate {std::wstring id,set,completionist,dlc;std::string name;int source_index=-1;};
-struct category_counts {int native=0,aggregate=0,table=0,unique=0,shown=0,unmapped=0,locked=0,completionist=0;std::string rejected;};
+// Incremental game-thread catalog construction. Native arrays are retrieved
+// once per gender/category, then processed in short bounded batches; never
+// run Blueprint calls or transfer UE pointers on the render thread.
+struct category_counts {int native=0,shown=0,locked=0,completionist=0,invalid=0;std::string details;};
+static UChainedTogetherDLC* ownership_subsystem(){
+ auto* cls=UChainedTogetherDLC::StaticClass();if(!cls||!USubsystemBlueprintLibrary::StaticClass())return nullptr;
+ auto* sub=USubsystemBlueprintLibrary::GetEngineSubsystem(cls);
+ return sub&&exact(sub,cls)?static_cast<UChainedTogetherDLC*>(sub):nullptr;
+}
+static std::string native_ownership_evidence(const FString& name){
+ if(name.Num()<=1)return "no DLC";
+ const auto id=copy_id(name);if(id.empty())return "DLC metadata unavailable";
+ auto* sub=ownership_subsystem();if(!sub)return "ownership subsystem unavailable";
+ return name.ToString()+(sub->IsDLCOwned(name)?" owned by game":" not owned by game");
+}
 struct catalog_builder {
  std::shared_ptr<catalog> data;
  int stage=0,index=0;bool loaded=false,failed=false;
  TArray<FS_CharacterHeadBody> hb{};
- TArray<FS_CharacterHair> hr{};
- TArray<FS_CharacterChain> chains{},all_chains{};
- std::array<TArray<FS_CharacterHeadBody>,2> all_heads{},all_bodies{};
- std::array<TArray<FS_CharacterHair>,2> all_hairs{};
- std::vector<candidate> candidates;
- std::vector<std::wstring> sets;
- std::array<category_counts,9> counts{};
+ TArray<FS_CharacterHair> hr{};TArray<FS_CharacterChain> chains{};
+ std::vector<std::wstring> seen;
+ std::array<category_counts,9> counts{};ULONGLONG ownership_refreshed_at=0;
 };
 static catalog_builder builder;
 static std::atomic_int catalog_progress{0};
 static void catalog_fail(){builder.failed=true;catalog_progress.store(-1);message("Native Locker catalog unavailable. No outfits changed.");}
-static candidate from_headbody(const FS_CharacterHeadBody& x,int index){
- auto id=copy_id(x.ID_59_0071305E4DEA9541189AD69BD9A1761D);
- return {id,copy_id(x.OutfitSet_56_12555E13470B8B47670D399ACDE5A1DB),copy_id(x.CompletionistName_62_30FC6B364434055787400CB750072E82),copy_id(x.DLCName_53_54FA61D5430A532A687985A0CC9FF655),copy_name(x.Name_5_005986E8458D383913198CB4BAAD50AF,id),index};
-}
-static candidate from_hair(const FS_CharacterHair& x,int index){
- auto id=copy_id(x.ID_54_B80E0C9142E79456AC09BE81E25F6479);
- return {id,copy_id(x.OutfitSet_51_17A5175E44045FFC992987A78C8D6E79),copy_id(x.CompletionistName_64_36B300CD4F08C597E548BBA655B0DE2F),copy_id(x.DLCName_57_858EB9904B4136FA476652940632AF9B),copy_name(x.Name_32_280E2A2242B521F8426807A5B3F88E39,id),index};
-}
-static candidate from_chain(const FS_CharacterChain& x,int index){
- auto id=copy_id(x.ID_77_16F8B0974189DB56D57F3B9F3AF98180);
- return {id,{},copy_id(x.CompletionistName_80_0A0E50204AF926621531CAA763D72E2E),copy_id(x.DLCName_73_5C1191A047DC2F68704A08BD28E60F55),copy_name(x.ChainName_60_7CDEAB514AF9325F734B0D9B50AAC22A,id),index};
-}
-static void add_candidate(candidate x,int type){
- if(x.id.empty()&&!(type==2&&!x.name.empty()&&x.source_index>=0))return;
- auto found=std::find_if(builder.candidates.begin(),builder.candidates.end(),[&](const candidate& c){return c.id==x.id&&(!c.id.empty()||c.source_index==x.source_index);});
- if(found==builder.candidates.end())builder.candidates.push_back(std::move(x));
-}
-template<class T>static bool valid_array(const TArray<T>& rows){return rows.Num()>=0&&rows.Num()<=512;}
-template<class T>static bool exact_index(const TArray<T>& rows,int i,const candidate& value,candidate(*read)(const T&,int)){
- return valid_array(rows)&&i>=0&&i<rows.Num()&&read(rows[i],i).id==value.id;
-}
-static UDataTable* locker_table(int type){
- auto* cls=UW_LockerTabItemsContent_C::StaticClass();if(!cls)return nullptr;
- auto* c=UW_LockerTabItemsContent_C::GetDefaultObj();if(!c||!alive(c,c->Index))return nullptr;
- return type==0?c->DT_CharacterHead:type==1?c->DT_CharacterBody:type==2?c->DT_CharacterHair:c->DT_CharaterChains;
-}
-static void discover_table(int type,bool male,category_counts& counts){
- auto* t=locker_table(type);if(!t||!alive(t,t->Index)||!t->IsA(UDataTable::StaticClass())||!t->RowStruct||!alive(t->RowStruct,t->RowStruct->Index))return;
- const auto shape=t->RowStruct->GetName();
- const char* expected=type==2?"S_CharacterHair":type==3?"S_CharacterChain":"S_CharacterHeadBody";
- const auto size=type==2?sizeof(FS_CharacterHair):type==3?sizeof(FS_CharacterChain):sizeof(FS_CharacterHeadBody);
- if(shape!=expected||t->RowStruct->Size!=size||!t->RowMap.IsValid()||t->RowMap.Num()<0||t->RowMap.Num()>512||t->RowMap.Max()>1024)return;
- // The exact native table row struct and bounded sparse-map layout have
- // been verified before inspecting read-only row records. Do not retain pointers.
- for(int i=0;i<t->RowMap.Max();++i)if(t->RowMap.IsValidIndex(i)){
-  auto* raw=t->RowMap[i].Value();if(!raw)continue;
-  if(type==2){const auto& x=*reinterpret_cast<const FS_CharacterHair*>(raw);if(male?!x.Male_28_F011C1D5484D49B70083AE8755AF84D4:!x.Female_14_06AD9BE24140B9FC63083590E8677BCB)continue;++counts.table;add_candidate(from_hair(x,-1),type);}
-  else if(type==3){++counts.table;add_candidate(from_chain(*reinterpret_cast<const FS_CharacterChain*>(raw),-1),type);}
-  else{const auto& x=*reinterpret_cast<const FS_CharacterHeadBody*>(raw);if(male?!x.Male_9_ADE8D96E4832BC6D6596E0A179FEE15F:!x.Female_7_A4B540284BD5DAB4404190989FE8E319)continue;++counts.table;add_candidate(from_headbody(x,-1),type);}
- }
-}
 static void catalog_summary(){
- std::ostringstream s;
- const char* labels[]={"Male heads","Male outfits","Male hair","Male sets","Female heads","Female outfits","Female hair","Female sets","Shared chains"};
- for(int i=0;i<9;++i){const auto& c=builder.counts[i];s<<labels[i]<<": native="<<c.native<<" actor_data="<<c.aggregate<<" table="<<c.table<<" unique="<<c.unique<<" shown="<<c.shown<<" unmapped="<<c.unmapped<<" locked="<<c.locked<<" completionist="<<c.completionist<<"\n"<<c.rejected;}
+ std::ostringstream s;const char* labels[]={"Male heads","Male outfits","Male hair","Male sets","Female heads","Female outfits","Female hair","Female sets","Shared chains"};
+ for(int i=0;i<9;++i){const auto& c=builder.counts[i];s<<labels[i]<<": native="<<c.native<<" shown="<<c.shown<<" locked="<<c.locked<<" completionist="<<c.completionist<<" invalid="<<c.invalid<<"\n"<<c.details;}
  last_catalog=s.str();
-}
-static void add_if_owned(const candidate& c,int type,int gender,APlayerController* pc,category_counts& count){
- const bool male=gender==0;int index=-1;const FString id(c.id.c_str());
- if(type==0)B::Head_Item_to_Index(id,male,pc,&index);
- else if(type==1)B::OutfitItemToIndex(id,male,pc,&index);
- else if(type==2)B::HairItemToIndex(id,male,pc,&index);
- else B::ChainItemToIndex(id,male,pc,&index);
- // Native ID converters can return a fallback index for unknown IDs.
- // Require that index to round-trip through a real actor/native list.
- bool mapped=false;
- if(type==0)mapped=builder.all_heads[gender].Num()>0?exact_index(builder.all_heads[gender],index,c,from_headbody):exact_index(builder.hb,index,c,from_headbody);
- else if(type==1)mapped=builder.all_bodies[gender].Num()>0?exact_index(builder.all_bodies[gender],index,c,from_headbody):exact_index(builder.hb,index,c,from_headbody);
- else if(type==2)mapped=builder.all_hairs[gender].Num()>0?exact_index(builder.all_hairs[gender],index,c,from_hair):exact_index(builder.hr,index,c,from_hair);
- else mapped=builder.chains.Num()>0?exact_index(builder.chains,index,c,from_chain):exact_index(builder.all_chains,index,c,from_chain);
- if(!wouff::local_coop_probe::catalog_allowed(true,index,mapped,true)){++count.unmapped;count.rejected+="  Unmapped: "+c.name+"\n";return;}
- bool locked=true;
- if(type==3){FString why{};B::IsChainItemLocked(index,male,pc,&locked,&why);}
- else locked=!lock_check(index,male,type,pc);
- if(locked){++count.locked;count.rejected+="  Native locked: "+c.name+"\n";return;}
- if(!c.dlc.empty()){FString dlc(c.dlc.c_str());locked=true;B::IsDLCLocked(dlc,pc,&locked);if(locked){++count.locked;count.rejected+="  DLC locked: "+c.name+"\n";return;}}
- if(!completionist_unlocked(FString(c.completionist.c_str()),pc)){++count.completionist;count.rejected+="  Completionist locked: "+c.name+"\n";return;}
- auto& g=builder.data->gender[gender];auto& dest=type==0?g.heads:type==1?g.bodies:type==2?g.hairs:builder.data->owned_chains;
- if(by_index(dest,index))return;
- dest.push_back({index,c.id,c.name.empty()?(type==2?"No hair":"Unnamed item"):c.name,c.set});++count.shown;
- if(type==3){auto& all=builder.data->chains;if(all.size()<=static_cast<size_t>(index))all.resize(index+1);all[index]=c.id;}
 }
 static void catalog_step(APlayerController* pc){
  if(available_catalog||builder.failed||!pc)return;
  if(!builder.data){
   if(!B::StaticClass()){catalog_fail();return;}
   builder.data=std::make_shared<catalog>();
-  TArray<FS_CharacterSelectData> male_chars{},female_chars{};
-  B::Get_Character_Data(0,true,true,pc,&builder.all_bodies[0],&builder.all_bodies[1],&builder.all_hairs[0],&builder.all_hairs[1],&builder.all_heads[0],&builder.all_heads[1],&male_chars,&female_chars);
+  // Ask the native game subsystem to refresh its own entitlement cache once.
+  // Never synthesize ownership or override its category/selection verdict.
+  if(auto* sub=ownership_subsystem()){sub->RefreshOwnerships();builder.ownership_refreshed_at=GetTickCount64();}
   return;
  }
+ if(builder.ownership_refreshed_at&&GetTickCount64()-builder.ownership_refreshed_at<500)return;
  const auto time=GetTickCount64();int budget=8;
  while(budget-->0&&GetTickCount64()-time<3&&!available_catalog&&!builder.failed){
-  if(builder.stage>=9){
-   catalog_summary();available_catalog=builder.data;catalog_progress.store(9);
-   status("Local Co-op Locker catalog ready: native owned options loaded.");message("Open Locker to choose individual outfits.");break;
-  }
-  const int type=builder.stage==8?3:builder.stage%4;const bool is_set=builder.stage!=8&&type==3;
-  const int gender=builder.stage==8?(session.actors[0]->ChosenGender==1?1:0):builder.stage/4;const bool male=gender==0;
-  auto& dst=builder.data->gender[gender];auto& count=builder.counts[builder.stage];
-  if(!builder.loaded){
-   builder.index=0;builder.candidates.clear();builder.sets.clear();builder.hb={};builder.hr={};
-   if(is_set){
-    for(const auto* values:{&dst.heads,&dst.bodies,&dst.hairs})for(const auto& item:*values)if(!item.set.empty()&&std::find(builder.sets.begin(),builder.sets.end(),item.set)==builder.sets.end())builder.sets.push_back(item.set);
-    count.unique=static_cast<int>(builder.sets.size());
-   }else if(type==3){
-    FS_CharacterChain chosen{};B::Get_Chain_Data(0,pc,&builder.chains,&chosen);B::GetCharacterChains(pc,&builder.all_chains);
-    if(!valid_array(builder.chains)||!valid_array(builder.all_chains)){catalog_fail();break;}
-    count.native=builder.chains.Num();count.aggregate=builder.all_chains.Num();
-    // Keep every original indexed chain ID for verifying the current chain, including unavailable rows.
-    for(int i=0;i<builder.chains.Num();++i){auto c=from_chain(builder.chains[i],i);builder.data->chains.push_back(c.id);add_candidate(std::move(c),type);}
-    for(int i=0;i<builder.all_chains.Num();++i)add_candidate(from_chain(builder.all_chains[i],i),type);
-   }else if(type==2){
-    B::Get_Character_Hair(male,pc,&builder.hr);
-    if(!valid_array(builder.hr)||!valid_array(builder.all_hairs[gender])){catalog_fail();break;}
-    count.native=builder.hr.Num();count.aggregate=builder.all_hairs[gender].Num();
-    for(int i=0;i<builder.hr.Num();++i)add_candidate(from_hair(builder.hr[i],i),type);
-    for(int i=0;i<builder.all_hairs[gender].Num();++i)add_candidate(from_hair(builder.all_hairs[gender][i],i),type);
-   }else{
-    auto& all=type==0?builder.all_heads[gender]:builder.all_bodies[gender];
-    if(type==0)B::Get_Character_Heads(male,pc,&builder.hb);else B::Get_Character_Outfits(male,pc,&builder.hb);
-    if(!valid_array(builder.hb)||!valid_array(all)){catalog_fail();break;}
-    count.native=builder.hb.Num();count.aggregate=all.Num();
-    for(int i=0;i<builder.hb.Num();++i)add_candidate(from_headbody(builder.hb[i],i),type);
-    for(int i=0;i<all.Num();++i)add_candidate(from_headbody(all[i],i),type);
+  if(builder.stage==8){
+   if(!builder.loaded){
+    FS_CharacterChain chosen{};B::Get_Chain_Data(0,pc,&builder.chains,&chosen);
+    if(builder.chains.Num()<1||builder.chains.Num()>512){catalog_fail();break;}
+    builder.loaded=true;builder.index=0;builder.counts[8].native=builder.chains.Num();catalog_progress.store(8);break;
    }
-   if(!is_set){discover_table(type,male,count);count.unique=static_cast<int>(builder.candidates.size());}
-   builder.loaded=true;catalog_progress.store(builder.stage);break;
+   if(builder.index>=builder.chains.Num()){
+    catalog_summary();available_catalog=builder.data;catalog_progress.store(9);
+    status("Local Co-op Locker catalog ready: native owned options loaded.");message("Open Locker to choose individual outfits.");break;
+   }
+   const int i=builder.index++;const auto& x=builder.chains[i];
+   const auto id=copy_id(x.ID_77_16F8B0974189DB56D57F3B9F3AF98180);
+   builder.data->chains.push_back(id); // retain original native indices, even locked ones
+   bool locked=true;FString why{};const bool male=session.actors[0]&&session.actors[0]->ChosenGender==0;
+   B::IsChainItemLocked(i,male,pc,&locked,&why);
+   const auto name=copy_name(x.ChainName_60_7CDEAB514AF9325F734B0D9B50AAC22A,id);
+   auto& counts=builder.counts[8];
+   const bool completion=completionist_unlocked(x.CompletionistName_80_0A0E50204AF926621531CAA763D72E2E,pc);
+   if(wouff::local_coop_probe::catalog_allowed(!id.empty(),i,!locked,completion)){builder.data->owned_chains.push_back({i,id,name,{}});++counts.shown;}
+   else if(locked){++counts.locked;counts.details+="  Native locked: "+name+" ("+native_ownership_evidence(x.DLCName_73_5C1191A047DC2F68704A08BD28E60F55)+")\n";}
+   else if(!completion){++counts.completionist;counts.details+="  Completionist: "+name+"\n";}else ++counts.invalid;
+   continue;
   }
-  const int n=static_cast<int>(is_set?builder.sets.size():builder.candidates.size());
-  if(builder.index>=n){++builder.stage;builder.loaded=false;continue;}
-  const int i=builder.index++;
-  if(!is_set){add_if_owned(builder.candidates[i],type,gender,pc,count);continue;}
-  const auto& set=builder.sets[i];
-  FString h{},b{},hair{},name(set.c_str());
-  B::GetHeadItemForSet(male,name,pc,&h);B::GetOutfitItemForSet(male,name,pc,&b);B::GetHairItemForSet(male,name,pc,&hair);
-  const auto hid=copy_id(h),bid=copy_id(b),haid=copy_id(hair);
-  const auto* hi=hid.empty()?nullptr:by_id(dst.heads,hid);
-  const auto* bi=bid.empty()?nullptr:by_id(dst.bodies,bid);
-  const auto* hai=haid.empty()?nullptr:by_id(dst.hairs,haid);
-  if(wouff::local_coop_probe::set_allowed(!hid.empty(),hi!=nullptr,!bid.empty(),bi!=nullptr,!haid.empty(),hai!=nullptr)){
-   const auto title=hi?hi->name:bi?bi->name:hai->name;
-   dst.sets.push_back({title,hi?hi->index:-1,bi?bi->index:-1,hai?hai->index:-1});++count.shown;
-  }else ++count.unmapped;
+  const int gender=builder.stage/4,type=builder.stage%4;const bool male=gender==0;auto& dst=builder.data->gender[gender];
+  if(!builder.loaded){
+   builder.index=0;builder.seen.clear();builder.hb={};builder.hr={};
+   if(type==0)B::Get_Character_Heads(male,pc,&builder.hb);
+   else if(type==1)B::Get_Character_Outfits(male,pc,&builder.hb);
+   else if(type==2)B::Get_Character_Hair(male,pc,&builder.hr);
+   if(type==3){
+    for(const auto* values:{&dst.heads,&dst.bodies,&dst.hairs})for(const auto& item:*values)if(!item.set.empty()&&std::find(builder.seen.begin(),builder.seen.end(),item.set)==builder.seen.end())builder.seen.push_back(item.set);
+   }
+   const int count=type==2?builder.hr.Num():type==3?static_cast<int>(builder.seen.size()):builder.hb.Num();
+   builder.counts[builder.stage].native=count;
+   if(type!=3&&(count<1||count>512)){catalog_fail();break;}
+   builder.loaded=true;catalog_progress.store(builder.stage);break; // native list call is one frame's step
+  }
+  const int count=type==2?builder.hr.Num():type==3?static_cast<int>(builder.seen.size()):builder.hb.Num();
+  if(builder.index>=count){++builder.stage;builder.loaded=false;continue;}
+  const int i=builder.index++;auto& counts=builder.counts[builder.stage];
+  if(type==0||type==1){
+   const auto& x=builder.hb[i];const auto id=copy_id(x.ID_59_0071305E4DEA9541189AD69BD9A1761D);
+   // Original tested Head enumeration, now unchanged and shared with Outfit:
+   // native list position + ordinary category lock and completionist verdict.
+   // Native ID conversion and whole-selection ownership are checked at apply.
+   const bool unlocked=lock_check(i,male,type,pc);
+   const bool completion=completionist_unlocked(x.CompletionistName_62_30FC6B364434055787400CB750072E82,pc);
+   const auto name=copy_name(x.Name_5_005986E8458D383913198CB4BAAD50AF,id);
+   if(wouff::local_coop_probe::catalog_allowed(!id.empty(),i,unlocked,completion)){
+    auto& target=type==0?dst.heads:dst.bodies;target.push_back({i,id,name,copy_id(x.OutfitSet_56_12555E13470B8B47670D399ACDE5A1DB)});++counts.shown;
+   }else if(!unlocked){++counts.locked;counts.details+="  Native locked: "+name+" ("+native_ownership_evidence(x.DLCName_53_54FA61D5430A532A687985A0CC9FF655)+")\n";}
+   else if(!completion){++counts.completionist;counts.details+="  Completionist: "+name+"\n";}else ++counts.invalid;
+  }else if(type==2){
+   const auto& x=builder.hr[i];const auto id=copy_id(x.ID_54_B80E0C9142E79456AC09BE81E25F6479);
+   // A native no-hair item may have an empty ID; accept only a real named
+   // catalog entry with native unlocked result, never a missing record.
+   const auto name=copy_name(x.Name_32_280E2A2242B521F8426807A5B3F88E39,id);
+   const bool unlocked=lock_check(i,male,2,pc);
+   const bool completion=completionist_unlocked(x.CompletionistName_64_36B300CD4F08C597E548BBA655B0DE2F,pc);
+   if(wouff::local_coop_probe::catalog_allowed(!id.empty()||!name.empty(),i,unlocked,completion)){dst.hairs.push_back({i,id,name.empty()?"No hair":name,copy_id(x.OutfitSet_51_17A5175E44045FFC992987A78C8D6E79)});++counts.shown;}
+   else if(!unlocked){++counts.locked;counts.details+="  Native locked: "+name+" ("+native_ownership_evidence(x.DLCName_57_858EB9904B4136FA476652940632AF9B)+")\n";}
+   else if(!completion){++counts.completionist;counts.details+="  Completionist: "+name+"\n";}else ++counts.invalid;
+  }else{
+   const auto& set=builder.seen[i];
+   FString h{},b{},hair{},set_name(set.c_str());
+   B::GetHeadItemForSet(male,set_name,pc,&h);B::GetOutfitItemForSet(male,set_name,pc,&b);B::GetHairItemForSet(male,set_name,pc,&hair);
+   const auto hid=copy_id(h),bid=copy_id(b),haid=copy_id(hair);
+   const auto* hi=hid.empty()?nullptr:by_id(dst.heads,hid);
+   const auto* bi=bid.empty()?nullptr:by_id(dst.bodies,bid);
+   const auto* hai=haid.empty()?nullptr:by_id(dst.hairs,haid);
+   if(wouff::local_coop_probe::set_allowed(!hid.empty(),hi!=nullptr,!bid.empty(),bi!=nullptr,!haid.empty(),hai!=nullptr)){
+    dst.sets.push_back({hi?hi->name:bi?bi->name:hai->name,hi?hi->index:-1,bi?bi->index:-1,hai?hai->index:-1});++counts.shown;
+   }else ++counts.invalid;
+  }
  }
 }
 static void publish_menu(bool ready,const std::string& result={}){
