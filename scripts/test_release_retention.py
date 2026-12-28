@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch, MagicMock
-from release_retention import wait_for_ref_update, commit_text_changes, migrate_links_and_comments, verify_source_checksum, plan, parse_manifest, prove_legacy_selection, verify_row, verified_asset, stable_release, upload_verified, legacy_selector_verified, rewrite_history, require_enable_marker, apply_retention, LEGACY_SELECTORS, ARCHIVE_URL, ENABLE_MARKER
+from release_retention import LEGACY_MANIFEST_NOTICE, ARCHIVED_MANIFEST_NOTICE, migrate_manifest_notice, wait_for_ref_update, commit_text_changes, migrate_links_and_comments, verify_source_checksum, plan, parse_manifest, prove_legacy_selection, verify_row, verified_asset, stable_release, upload_verified, legacy_selector_verified, rewrite_history, require_enable_marker, apply_retention, LEGACY_SELECTORS, ARCHIVE_URL, ENABLE_MARKER
 
 def tag(n): return "dev-36-"+str(n)
 def row(n,steam=1):
@@ -38,6 +38,28 @@ class Retention(unittest.TestCase):
     def test_divergence_refused(self):
         self.manifests["main"]=manifest(row(3))
         with self.assertRaises(ValueError): plan(self.releases,self.refs,self.manifests,set())
+    def test_partial_notice_migration_plan_preserves_exact_scope(self):
+        old=self.public.replace("WOUFF_UPDATES_V1\n","WOUFF_UPDATES_V1\n"+LEGACY_MANIFEST_NOTICE+"\n")
+        new=migrate_manifest_notice(old)
+        self.manifests["main"]=self.manifests["release/public"]=old
+        expected=plan(self.releases,self.refs,self.manifests,set())
+        for a,b in ((new,old),(old,new),(new,new)):
+            self.manifests["main"],self.manifests["release/public"]=a,b
+            self.assertEqual(plan(self.releases,self.refs,self.manifests,set()),expected)
+        self.assertEqual(new,old.replace(LEGACY_MANIFEST_NOTICE,ARCHIVED_MANIFEST_NOTICE))
+        self.assertEqual(migrate_manifest_notice(new),new)
+        for divergent in (
+                new+"# unrelated\n",new+"\n",
+                new.replace("\n","\r\n"),
+                new.replace("\t9\n","\t09\n"),
+                new.replace(row(1)+"\n"+row(2),row(2)+"\n"+row(1)),
+                old.replace(LEGACY_MANIFEST_NOTICE,LEGACY_MANIFEST_NOTICE+" "),
+                old.replace(LEGACY_MANIFEST_NOTICE,ARCHIVED_MANIFEST_NOTICE+" "),
+                old.replace(LEGACY_MANIFEST_NOTICE,LEGACY_MANIFEST_NOTICE+"\n"+LEGACY_MANIFEST_NOTICE)):
+            self.manifests["main"],self.manifests["release/public"]=divergent,old
+            with self.assertRaisesRegex(ValueError,"Public/main manifests differ"):
+                plan(self.releases,self.refs,self.manifests,set())
+        self.assertEqual(migrate_manifest_notice(old.replace("\n","\r\n")),new.replace("\n","\r\n"))
     def test_build_head_protected_even_outside_quota(self):
         self.manifests["main"]=self.manifests["release/public"]=manifest(row(1,2),row(2),row(3),row(4),row(5))
         p=plan(self.releases,self.refs,self.manifests,set())

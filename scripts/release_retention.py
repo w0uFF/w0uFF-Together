@@ -22,6 +22,8 @@ LEGACY_PATH = "next/overlay/profile/v4/SteamProfileLauncher.cs"
 POLICY_GROUP = "wouff-release-maintenance"
 ENABLE_PATH = "scripts/release-retention-enabled"
 ENABLE_MARKER = "WOUFF_RELEASE_RETENTION_V1\n"
+LEGACY_MANIFEST_NOTICE = "# Only publicly downloadable, checksum-verified releases with confirmed Steam build compatibility belong here."
+ARCHIVED_MANIFEST_NOTICE = "# V1 retains historical DLL identities for older launchers. Only the newest compatible candidate for each Steam build is downloadable as an update."
 # Exact whitespace/comment-normalized C# selectors verified on all 50
 # historical V1 tags, not heuristics based on release name/date.
 LEGACY_SELECTORS = ["staticboolNewer(Releasecandidate,Releasecurrent){returncandidate.Major>current.Major||(candidate.Major==current.Major&&candidate.Minor>current.Minor);}staticReleaseSelectUpdate(List<Release>releases,stringinstalledHash,stringbuild){if(!IsHash(installedHash)||String.IsNullOrEmpty(build))returnnull;Releaseinstalled=null,best=null;foreach(varrinreleases)if(r.DllHash==installedHash)installed=r;if(installed==null)returnnull;foreach(varrinreleases)if(r.Build==build&&Newer(r,installed)&&(best==null||Newer(r,best)))best=r;returnbest;}","staticboolNewer(Releasecandidate,Releasecurrent){returncandidate.Major>current.Major||(candidate.Major==current.Major&&candidate.Minor>current.Minor);}staticReleaseSelectUpdate(List<Release>releases,stringinstalledHash,stringbuild){if(!IsHash(installedHash)||String.IsNullOrEmpty(build))returnnull;returnSelectForInstalled(releases,Identify(releases,installedHash),build);}staticReleaseSelectForInstalled(List<Release>releases,Releaseinstalled,stringbuild){if(installed==null||String.IsNullOrEmpty(build))returnnull;Releasebest=null;foreach(varrinreleases)if(r.Build==build&&Newer(r,installed)&&(best==null||Newer(r,best)))best=r;returnbest;}"]
@@ -111,9 +113,26 @@ def pins_from_text(text):
     return {m.group().lower() for m in REF_PATTERN.finditer(text)}
 
 
+def migrate_manifest_notice(content):
+    # Replace only the exact standalone old notice, retaining every other
+    # character, including line endings, whitespace and row order.
+    lines=content.splitlines(keepends=True)
+    old=[i for i,line in enumerate(lines) if line.rstrip("\r\n")==LEGACY_MANIFEST_NOTICE]
+    new=[i for i,line in enumerate(lines) if line.rstrip("\r\n")==ARCHIVED_MANIFEST_NOTICE]
+    if len(old)==1 and not new:
+        i=old[0]
+        lines[i]=ARCHIVED_MANIFEST_NOTICE+lines[i][len(LEGACY_MANIFEST_NOTICE):]
+    return "".join(lines)
+
+
 def plan(releases, refs, manifests, pins):
-    require(manifests["main"] == manifests["release/public"], "Public/main manifests differ")
+    main,public_manifest=manifests["main"],manifests["release/public"]
     records = {c:parse_manifest(manifests[c]) for c in CHANNELS}
+    # A previous interrupted migration may have applied the exact standalone
+    # archival notice to only one channel. No other divergence is permitted.
+    require(records["main"]==records["release/public"] and
+            (main==public_manifest or migrate_manifest_notice(main)==public_manifest or
+             migrate_manifest_notice(public_manifest)==main),"Public/main manifests differ")
     by_tag = {r["tag_name"]:r for r in releases}
     require(len(by_tag) == len(releases), "Duplicate release tags")
     managed = {t:r for t,r in by_tag.items() if TAG.fullmatch(t)}
@@ -511,8 +530,7 @@ def migrate_links_and_comments(refs,retired):
             require(anchor in readme,"README source notice changed; review required")
             changes["README.md"]=readme.replace(anchor,anchor+" "+marker,1)
         manifest=read_text(sha,MANIFEST)
-        migrated=manifest.replace("# Only publicly downloadable, checksum-verified releases with confirmed Steam build compatibility belong here.",
-            "# V1 retains historical DLL identities for older launchers. Only the newest compatible candidate for each Steam build is downloadable as an update.")
+        migrated=migrate_manifest_notice(manifest)
         if migrated!=manifest:
             changes[MANIFEST]=migrated
             require(parse_manifest(migrated)==parse_manifest(manifest),"Identity migration changed data")
@@ -577,6 +595,7 @@ def apply_retention(extra_pins,expected_main=None):
         # Preserve historical links without keeping old installer packages.
         refs=migrate_links_and_comments(refs,retired)
         latest_refs,latest_manifests,latest_releases,latest_tags,latest_pins=live_snapshot(extra_pins)
+        require(latest_manifests["main"]==latest_manifests["release/public"],"Public/main manifests differ after migration")
         latest_plan=plan(latest_releases,latest_tags,latest_manifests,latest_pins)
         require(latest_refs==refs and set(latest_plan["archive_candidates"])==retired,
                 "Live plan changed during backup; no deletion")
@@ -610,6 +629,7 @@ def apply_retention(extra_pins,expected_main=None):
             missing=gh("api",f"repos/{REPO}/git/ref/tags/{tag}",check=False)
             require("HTTP 404" in missing.stderr,"Orphan tag deletion not verified")
         final_refs,final_manifests,final_releases,final_tags,final_pins=live_snapshot(extra_pins)
+        require(final_manifests["main"]==final_manifests["release/public"],"Public/main manifests differ after retirement")
         final=plan(final_releases,final_tags,final_manifests,final_pins)
         require(final_refs==refs and not final["archive_candidates"],"Retention changed during apply")
         final["deletion_performed"]=bool(retired or orphan_ready)
