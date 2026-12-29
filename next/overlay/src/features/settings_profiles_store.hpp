@@ -172,12 +172,14 @@ public:
     static const char* installed_bhop_patch_name(int known){
         switch(known){case 0:return "vanilla";case 1:return "gpt";case 2:return "claude";default:return "unknown";}
     }
-    bool write_active_profile(const std::optional<std::string>& active,std::optional<int> installed_bhop=std::nullopt)const{
+    bool write_active_profile(const std::optional<std::string>& active,std::optional<int> installed_bhop=std::nullopt,const std::optional<std::string>& movement_check=std::nullopt,const std::optional<std::string>& base_fingerprint=std::nullopt)const{
         try{
             const auto value=load();if(!value||(active&&!value->contains(*active)))return false;
             auto meta=read_json_profile_file(startup_path());if(!meta||!meta->is_object())return false;
             auto result=*meta;result.update(active_fields(*value,active));
             if(installed_bhop)result["bhop_patch"]=installed_bhop_patch_name(*installed_bhop);
+            if(movement_check)result["movement_blueprint_check"]=*movement_check;
+            if(base_fingerprint)result["movement_base_fingerprint"]=base_fingerprint->empty()?profile_json(nullptr):profile_json(*base_fingerprint);
             if(result==*meta)return true;
             // Do not touch profile settings or write over a changed startup selection.
             if(read_json_profile_file(startup_path())!=meta)return false;

@@ -14,6 +14,7 @@
 #include "features/teleport_mailbox.hpp"
 #include "features/custom_cut_panel.hpp"
 #include "features/character_telemetry.hpp"
+#include "features/pak_asset_probe.hpp"
 #include "features/race_rules.hpp"
 #include "features/ghost_session.hpp"
 #include "features/ghost_legacy_climb.hpp"
@@ -114,8 +115,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-8";
-    static constexpr char wouff_display_build[]="0.9.3-beta.6";
+    static constexpr char wouff_build_id[]="DEV-37-9";
+    static constexpr char wouff_display_build[]="0.9.3-beta.7";
     static wouff::hud_layout_settings g_hud_layout;
     // Display destination is a machine-local preference. Existing enable
     // switches remain authoritative for collection, timing and master gates.
@@ -793,10 +794,12 @@ namespace big
         g_mod_profiles=candidate;g_mod_profile_status="Profile settings saved.";return true;
     }
     static int installed_bhop_profile_key();
+    static std::string installed_movement_check();
+    static std::string installed_base_fingerprint();
     static void sync_mod_active_profile_marker(bool named=true){
         if(!g_mod_profiles_writable)return;
         const std::optional<std::string> active=named?std::optional<std::string>{g_mod_profile_applied}:std::nullopt;
-        if(!mod_profile_store().write_active_profile(active,installed_bhop_profile_key()))
+        if(!mod_profile_store().write_active_profile(active,installed_bhop_profile_key(),installed_movement_check(),installed_base_fingerprint()))
             g_mod_profile_status+=" Active profile metadata could not be saved.";
     }
     static void ensure_mod_profiles_loaded(){
@@ -3992,9 +3995,20 @@ static void snapshot_body()
         }catch(...){return {};}
     }
 
-    // Inspect the installed PAK files once when the profile menu opens. A selected
-    // combobox value is not proof of an installed or mounted profile.
-    struct installed_bhop_t { int known=-1; std::string label="Not checked"; bool race_pak=false; };
+    static std::string pak_sha256_bytes(const std::vector<std::uint8_t>& data){
+        if(data.size()>std::numeric_limits<ULONG>::max())return {};
+        BCRYPT_ALG_HANDLE alg=nullptr;
+        if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return {};
+        unsigned char digest[32]{};
+        const auto status=BCryptHash(alg,nullptr,0,const_cast<PUCHAR>(data.data()),static_cast<ULONG>(data.size()),digest,sizeof(digest));
+        BCryptCloseAlgorithmProvider(alg,0);
+        if(status<0)return {};
+        static constexpr char hex[]="0123456789abcdef";
+        std::string result;result.reserve(64);
+        for(unsigned char b:digest){result.push_back(hex[b>>4]);result.push_back(hex[b&15]);}
+        return result;
+    }
+    struct installed_bhop_t { int known=-1; std::string label="Not checked"; bool race_pak=false; std::string movement="unavailable"; std::string base_fingerprint; };
     static installed_bhop_t inspect_installed_bhop() {
         try {
             wchar_t executable[4096]{};
@@ -4003,35 +4017,73 @@ static void snapshot_body()
             const auto paks=std::filesystem::path(executable).parent_path().parent_path().parent_path()/L"Content"/L"Paks";
             std::error_code ec;
             if(!std::filesystem::is_directory(paks,ec)||ec)return {-1,"PAK folder unavailable"};
-            int gpt=0,claude=0;bool unknown=false,race_pak=false;
-            for(const auto& entry:std::filesystem::directory_iterator(paks)){
-                const auto path=entry.path();
-                const auto name=path.filename().wstring();
+            int gpt=0,claude=0;bool unknown=false,race_pak=false,unreadable=false,mismatch=false,unapproved=false,base_seen=false;
+            std::string base_fingerprint;
+            for(const auto& entry:std::filesystem::recursive_directory_iterator(paks)){
+                const auto path=entry.path();const auto name=path.filename().wstring();
                 if(_wcsicmp(path.extension().c_str(),L".pak")!=0)continue;
-                if(!entry.is_regular_file(ec)||ec){ec.clear();continue;}
-                const auto size=entry.file_size(ec);
-                if(ec){ec.clear();continue;}
+                const auto attrs=::GetFileAttributesW(path.c_str());
+                if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))){unreadable=true;continue;}
+                const auto size=entry.file_size(ec);if(ec){ec.clear();unreadable=true;continue;}
                 const bool named=_wcsicmp(name.c_str(),L"Wouff_gpt_P.pak")==0||
                     _wcsicmp(name.c_str(),L"Wouff_jnkprod_P.pak")==0||
                     _wcsicmp(name.c_str(),L"ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak")==0||
                     _wcsicmp(name.c_str(),L"JnkProd-BHop_P.pak")==0;
-                // Known owner-supplied profiles are small. Also recognize renamed
-                // copies by exact size and hash, never hash the huge stock PAK.
-                if(!named&&size!=665377&&size!=666126&&size!=88866)continue;
-                const auto hash=loaded_dll_hash(path);
-                if(hash=="519db5c0eae456cf19394952fdce19d7b55a28163bcb8dfa8c9073a283428cd8")++gpt;
-                else if(hash=="159ab82369962dbcb379bc5e7e2d83b407d473d1efbf32102ecc9bd4bc04767a")++claude;
-                else if(hash=="db6d7a2294ecd401c8eae050cb82ef7773ff2db93d7b014a6397e93aa2776aee")race_pak=true;
-                else if(named)unknown=true;
+                std::string ascii;for(wchar_t v:name)ascii.push_back(v<=0x7f?static_cast<char>(v):'?');
+                const bool top_level=path.parent_path()==paks;
+                const auto probe=wouff::probe_pak_assets(path);
+                const bool base=wouff::likely_base_container(ascii,size,probe?probe->entries:1000,top_level);
+                const bool candidate=named||size==665377||size==666126||size==88866;
+                const auto hash=candidate?loaded_dll_hash(path):std::string{};
+                if(hash=="db6d7a2294ecd401c8eae050cb82ef7773ff2db93d7b014a6397e93aa2776aee")race_pak=true;
+                if(!probe){if(base)base_seen=true;else unreadable=true;continue;}
+                if(!probe->contains_movement()){
+                    if(named){unknown=true;unapproved=true;}
+                    continue;
+                }
+                if(base&&!named){
+                    base_seen=true;
+                    std::array<std::string,2> digest{};
+                    for(std::size_t i=0;i<digest.size();++i){
+                        if(auto bytes=wouff::read_stored_pak_asset(path,probe->movement[i]))digest[i]=pak_sha256_bytes(*bytes);
+                    }
+                    if(!digest[0].empty()&&!digest[1].empty()){
+                        const auto fingerprint=digest[0]+":"+digest[1];
+                        if(base_fingerprint.empty())base_fingerprint=fingerprint;
+                        else if(base_fingerprint!=fingerprint){unapproved=true;unknown=true;}
+                    }
+                    continue;
+                }
+                std::array<std::string,3> fingerprints{};bool missing=false;
+                for(std::size_t i=0;i<probe->movement.size();++i){
+                    const auto& asset=probe->movement[i];if(!asset.present)continue;
+                    auto bytes=wouff::read_pak_asset(path,asset);
+                    if(!bytes){missing=true;continue;}
+                    fingerprints[i]=pak_sha256_bytes(*bytes);if(fingerprints[i].empty())missing=true;
+                }
+                const auto variant=wouff::identify_movement_assets(true,fingerprints);
+                if(!missing&&variant==wouff::movement_asset_variant::gpt&&hash=="519db5c0eae456cf19394952fdce19d7b55a28163bcb8dfa8c9073a283428cd8")++gpt;
+                else if(!missing&&variant==wouff::movement_asset_variant::claude&&hash=="159ab82369962dbcb379bc5e7e2d83b407d473d1efbf32102ecc9bd4bc04767a")++claude;
+                else{
+                    unknown=true;
+                    if(missing||variant==wouff::movement_asset_variant::unavailable)unreadable=true;
+                    else if(variant==wouff::movement_asset_variant::mismatch)mismatch=true;
+                    else unapproved=true;
+                }
             }
-            if(unknown||gpt+claude>1)return {-1,"Conflicting or unrecognized B-Hop PAKs",race_pak};
-            if(gpt)return {1,"GPT - Strict Revert (verified installed PAK)",race_pak};
-            if(claude)return {2,"JnkProd (Claude) (verified installed PAK)",race_pak};
-            return {0,"No known B-Hop PAK installed (Vanilla / other)",race_pak};
+            if(mismatch)return {-1,"Unrecognized movement asset",race_pak,"mismatch",base_fingerprint};
+            if(gpt+claude>1)return {-1,"Conflicting B-Hop PAKs",race_pak,"conflict",base_fingerprint};
+            if(unapproved)return {-1,"Unrecognized B-Hop PAKs",race_pak,"unapproved",base_fingerprint};
+            if(unreadable||unknown)return {-1,"Could not verify additional PAKs",race_pak,"unavailable",base_fingerprint};
+            if(gpt)return {1,"GPT - Strict Revert (verified installed PAK)",race_pak,"known_override",base_fingerprint};
+            if(claude)return {2,"JnkProd (Claude) (verified installed PAK)",race_pak,"known_override",base_fingerprint};
+            return {0,"No known B-Hop PAK installed (Vanilla / other)",race_pak,base_seen?"unverified_base":"unavailable",base_fingerprint};
         }catch(...){return {-1,"Could not inspect installed PAKs"};}
     }
     static const installed_bhop_t& installed_profile_info(){static const auto profile=inspect_installed_bhop();return profile;}
     static int installed_bhop_profile_key(){return installed_profile_info().known;}
+    static std::string installed_movement_check(){return installed_profile_info().movement;}
+    static std::string installed_base_fingerprint(){return installed_profile_info().base_fingerprint;}
     static void draw_installed_bhop() {
         const auto& profile=installed_profile_info();
         static bool initialized=false;
