@@ -30,6 +30,19 @@ if(WOUFF_TESTS_ONLY)
         endif()
         add_test(NAME speedrun_leaderboard_test COMMAND speedrun_leaderboard_test)
     endif()
+    # Real ImGui production-control fixture, using the repository-pinned
+    # renderer core and original Storopia font, never a substitute UI mock.
+    set(WOUFF_STUDIO_IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui" CACHE PATH "Pinned ImGui source directory")
+    set(WOUFF_STUDIO_ROM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rom/src" CACHE PATH "Pinned ROM font source directory")
+    if(EXISTS "${WOUFF_STUDIO_IMGUI_DIR}/imgui.cpp" AND EXISTS "${WOUFF_STUDIO_ROM_DIR}/fonts/storopia.cpp")
+        add_executable(studio_menu_shortcuts_imgui_test tests/studio_menu_shortcuts_imgui_test.cpp
+            "${WOUFF_STUDIO_IMGUI_DIR}/imgui.cpp" "${WOUFF_STUDIO_IMGUI_DIR}/imgui_draw.cpp"
+            "${WOUFF_STUDIO_IMGUI_DIR}/imgui_tables.cpp" "${WOUFF_STUDIO_IMGUI_DIR}/imgui_widgets.cpp"
+            "${WOUFF_STUDIO_ROM_DIR}/fonts/storopia.cpp")
+        target_include_directories(studio_menu_shortcuts_imgui_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WOUFF_STUDIO_IMGUI_DIR}" "${WOUFF_STUDIO_ROM_DIR}")
+        target_compile_features(studio_menu_shortcuts_imgui_test PRIVATE cxx_std_20)
+        add_test(NAME studio_menu_shortcuts_imgui_test COMMAND studio_menu_shortcuts_imgui_test)
+    endif()
     return()
 endif()
 

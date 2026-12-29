@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <array>
 
 namespace wouff {
 enum class studio_page { dashboard, training, race, ghosts, speedrun, hud, profiles, ghost_library, leaderboards };
@@ -138,6 +139,23 @@ inline constexpr studio_race_control_layout make_studio_race_controls(float avai
 }
 inline constexpr bool studio_item_fits(float previous_right,float region_right,float item_width,float gap) noexcept {
     return previous_right+std::max(0.f,gap)+std::max(0.f,item_width)<=region_right;
+}
+// Natural-width controls form rows. Unlike a stretch grid, increasing the
+// window width never enlarges a keycap, reset action or other compact control.
+struct studio_compact_item {float x=0.f,width=1.f;std::size_t row=0;};
+template<std::size_t N>
+inline constexpr std::array<studio_compact_item,N> make_studio_compact_row(float available,
+    const std::array<float,N>& natural,float gap) noexcept {
+    available=std::max(1.f,available);gap=std::max(0.f,gap);
+    std::array<studio_compact_item,N> items{};
+    float right=0.f;std::size_t row=0;
+    for(std::size_t i=0;i<N;++i){
+        const float width=std::clamp(natural[i],1.f,available);
+        if(i&&!studio_item_fits(right,available,width,gap)){++row;right=0.f;}
+        const float x=right>0.f?right+gap:0.f;
+        items[i]={x,width,row};right=x+width;
+    }
+    return items;
 }
 // Leave enough width for a useful field and its adjacent action. Reserve
 // two pixels for ImGui rounding; narrow cards keep a full-width field.

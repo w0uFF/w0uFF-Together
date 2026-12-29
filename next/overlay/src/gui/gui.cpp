@@ -8,6 +8,7 @@
 #include "features/dashboard_fixed_layout.hpp"
 #include "features/dashboard_tile_summary.hpp"
 #include "features/menu_shortcut_policy.hpp"
+#include "gui/studio_menu_shortcuts.hpp"
 #include "features/chain_probe.hpp"
 #include "features/practice_checkpoints.hpp"
 #include "features/teleport_mailbox.hpp"
@@ -112,8 +113,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-3";
-    static constexpr char wouff_display_build[]="0.9.3-beta.1";
+    static constexpr char wouff_build_id[]="DEV-37-4";
+    static constexpr char wouff_display_build[]="0.9.3-beta.2";
     static wouff::hud_layout_settings g_hud_layout;
     // Display destination is a machine-local preference. Existing enable
     // switches remain authoritative for collection, timing and master gates.
@@ -625,53 +626,56 @@ namespace big
     static void cancel_menu_capture(){
         g_menu_capture_slot.store(0);g_menu_capture_result.store(0);g_menu_capture_pressed.store(0);
     }
-    static void draw_menu_shortcuts(){
+    static void draw_menu_shortcuts(bool* startup=nullptr){
         static std::string status;
-        const bool ready=menu_shortcuts_ready();
-        if(!ready){ImGui::TextWrapped("Loading menu shortcuts...");return;}
+        static bool status_error=false;
+        if(!menu_shortcuts_ready()){ImGui::TextDisabled("Loading menu shortcuts...");return;}
         if(const auto result=g_menu_capture_result.exchange(0)){
             const auto key=result&0xffu,slot=result>>8;
             auto& target=slot==1?g_gui_toggle:g_gui_toggle_secondary;
             const auto other=(slot==1?g_gui_toggle_secondary:g_gui_toggle).get_vk_value();
+            status_error=false;
             switch(wouff::validate_menu_rebind(key,other,menu_action_keys())){
                 case wouff::menu_rebind_result::accepted:
                     target.set_vk_value(static_cast<uint8_t>(key));hotkey::save_hotkeys_if_needed();
-                    status="Shortcut changed to "+menu_key_label(key)+".";
-                    break;
-                case wouff::menu_rebind_result::cancelled:status="Change cancelled. Previous keys kept.";break;
-                case wouff::menu_rebind_result::duplicate:status="Already used by the other menu shortcut. Previous keys kept.";break;
-                case wouff::menu_rebind_result::conflict:status="Already used by another mod action. Previous keys kept.";break;
-                default:status="Choose a keyboard key (not a modifier). Previous keys kept.";break;
+                    status="Shortcut saved.";break;
+                case wouff::menu_rebind_result::cancelled:status="Change cancelled.";break;
+                case wouff::menu_rebind_result::duplicate:status="Already used by the other menu shortcut.";status_error=true;break;
+                case wouff::menu_rebind_result::conflict:status="Already used by another mod action.";status_error=true;break;
+                default:status="Choose a keyboard key, not a modifier.";status_error=true;break;
             }
         }
-        ImGui::TextWrapped("Open or close the mod menu with either key. Click a shortcut to change it.");
         const unsigned capture=g_menu_capture_slot.load();
         const auto primary=g_gui_toggle.get_vk_value(),secondary=g_gui_toggle_secondary.get_vk_value();
-        const std::string first=capture==1?"Primary: Press a key...###menu_primary":"Primary: "+menu_key_label(primary)+"###menu_primary";
-        const std::string second=capture==2?"Secondary: Press a key...###menu_secondary":"Secondary: "+menu_key_label(secondary)+"###menu_secondary";
-        const float region=ImGui::GetContentRegionAvail().x,gap=ImGui::GetStyle().ItemSpacing.x;
-        const float min_width=std::max(190.f,std::max(ImGui::CalcTextSize(first.c_str(),nullptr,true).x,ImGui::CalcTextSize(second.c_str(),nullptr,true).x)+2.f*ImGui::GetStyle().FramePadding.x);
-        const bool together=region>=2.f*min_width+gap;
-        const float button_width=together?(region-gap)*.5f:region;
-        const auto choose=[&](unsigned slot){
-            cancel_menu_capture();g_menu_capture_slot.store(slot);status="Press a new key, or Escape to cancel.";
-        };
-        if(ImGui::Button(first.c_str(),{button_width,0.f}))choose(1);
-        if(together)ImGui::SameLine();
-        if(ImGui::Button(second.c_str(),{button_width,0.f}))choose(2);
+        const bool conflict=secondary&&secondary!=primary&&wouff::menu_action_conflict(secondary,menu_action_keys());
+        const auto view=wouff::studio_menu_shortcut_view{menu_key_label(primary),menu_key_label(secondary),capture,
+            startup!=nullptr,startup&&*startup,conflict};
+        using A=wouff::studio_menu_shortcut_action;
+        const auto action=wouff::draw_studio_menu_shortcuts(view);
+        switch(action){
+            case A::primary:case A::secondary:
+                cancel_menu_capture();
+                g_menu_capture_slot.store(action==A::primary?1u:2u);
+                status_error=false;status.clear();break;
+            case A::cancel:
+                cancel_menu_capture();status_error=false;status="Change cancelled.";break;
+            case A::restore:
+                g_gui_toggle.set_vk_value(VK_INSERT);g_gui_toggle_secondary.set_vk_value(VK_F1);
+                hotkey::save_hotkeys_if_needed();status_error=false;status="Defaults restored.";break;
+            case A::toggle_startup:if(startup)*startup=!*startup;break;
+            default:break;
+        }
         if(g_menu_capture_slot.load()){
-            if(ImGui::Button("Cancel key change")){cancel_menu_capture();status="Change cancelled. Previous keys kept.";}
-        }else if(ImGui::Button("Restore defaults (Insert / F1)")){
-            g_gui_toggle.set_vk_value(VK_INSERT);g_gui_toggle_secondary.set_vk_value(VK_F1);
-            hotkey::save_hotkeys_if_needed();status="Default menu keys restored.";
-        }
-        if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
-        if(secondary&&secondary!=primary&&wouff::menu_action_conflict(secondary,menu_action_keys())){
+            ImGui::PushStyleColor(ImGuiCol_Text,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("Press a key. Esc cancels.");ImGui::PopStyleColor();
+        }else if(conflict&&!status_error){
             ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1.f,.62f,.36f,1.f));
-            ImGui::TextWrapped("Secondary key is already assigned to another mod action. Select an unused key.");
+            ImGui::TextWrapped("Secondary key is already assigned. Choose an unused key.");
             ImGui::PopStyleColor();
+        }else if(!status.empty()){
+            ImGui::PushStyleColor(ImGuiCol_Text,status_error?ImVec4(1.f,.62f,.36f,1.f):ImVec4(.68f,.70f,.75f,1.f));
+            ImGui::TextWrapped("%s",status.c_str());ImGui::PopStyleColor();
         }
-        ImGui::TextDisabled("Active: %s",menu_shortcut_summary().c_str());
     }
 
     static bool timer_modifier_only(unsigned key){
@@ -4834,30 +4838,8 @@ static void snapshot_body()
     // real work rect for wrapped text/controls. No cached height or hidden
     // child scrollbar: the page owns vertical scrolling, including when a
     // status message, longer label or extra control increases card height.
-    struct studio_card_visual {ImVec2 min{},max{};ImU32 accent=0;bool valid=false;};
-    template<class Body>
-    static studio_card_visual studio_card(const char* id,const char* title,ImVec4 accent,float width,Body body){
-        studio_card_visual result;
-        ImGui::PushID(id);
-        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{15.f,12.f});
-        ImGui::PushStyleColor(ImGuiCol_TableBorderStrong,ImVec4(.24f,.26f,.34f,1.f));
-        constexpr ImGuiTableFlags flags=ImGuiTableFlags_BordersOuter|ImGuiTableFlags_SizingStretchSame|ImGuiTableFlags_NoSavedSettings;
-        if(ImGui::BeginTable("##card",1,flags,{std::max(1.f,width),0.f})){
-            ImGui::TableSetupColumn("##content",ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableNextRow();
-            if(ImGui::TableSetColumnIndex(0)){
-                ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg,ImGui::GetColorU32(ImVec4(.098f,.110f,.155f,1.f)));
-                ImGui::PushStyleColor(ImGuiCol_Text,accent);ImGui::TextWrapped("%s",title);ImGui::PopStyleColor();
-                ImGui::Spacing();ImGui::Separator();ImGui::Spacing();
-                body();
-            }
-            ImGui::EndTable();
-            const auto p=ImGui::GetItemRectMin(),end=ImGui::GetItemRectMax();
-            if(end.y>p.y+6.f)ImGui::GetWindowDrawList()->AddRectFilled({p.x+1.f,p.y+3.f},{p.x+5.f,end.y-3.f},ImGui::GetColorU32(accent),2.f);
-            result={p,end,ImGui::GetColorU32(accent),end.y>p.y+6.f&&end.x>p.x+6.f};
-        }
-        ImGui::PopStyleColor();ImGui::PopStyleVar();ImGui::PopID();return result;
-    }
+    using wouff::studio_card_visual;
+    using wouff::studio_card;
     static void studio_balance_bottoms(const studio_card_visual& a,const studio_card_visual& b){
         if(!a.valid||!b.valid)return;
         const auto& shorter=a.max.y<b.max.y?a:b;
@@ -4944,30 +4926,7 @@ static void snapshot_body()
         ImGui::Dummy({width,height});
     }
     static bool studio_toggle(const char* label,bool value,float max_width=0.f){
-        ImGui::PushID(label);
-        const float height=std::max(28.f,ImGui::GetFrameHeight());
-        const float left=ImGui::GetCursorPosX();
-        const float available=std::max(1.f,ImGui::GetContentRegionAvail().x);
-        const float region=max_width>0.f?std::min(available,max_width):available;
-        auto row=wouff::make_studio_toggle_row(region);
-        if(max_width>0.f&&region<max_width){row.inline_label=false;row.label_width=region;row.button_offset=0.f;}
-        if(row.inline_label){
-            ImGui::AlignTextToFramePadding();
-            ImGui::PushTextWrapPos(left+row.label_width);
-            ImGui::TextUnformatted(label);
-            ImGui::PopTextWrapPos();
-            ImGui::SameLine(0.f,0.f);
-        }else ImGui::TextWrapped("%s",label);
-        // Set the absolute local position after SameLine so nested table
-        // offsets cannot shift the button. Every card uses the same inset.
-        ImGui::SetCursorPosX(left+row.button_offset);
-        ImGui::PushStyleColor(ImGuiCol_Button,value?ImVec4(.18f,.39f,.31f,1.f):ImVec4(.24f,.25f,.31f,1.f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,value?ImVec4(.24f,.49f,.39f,1.f):ImVec4(.34f,.35f,.43f,1.f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive,value?ImVec4(.14f,.32f,.25f,1.f):ImVec4(.19f,.20f,.26f,1.f));
-        const bool clicked=ImGui::Button(value?"ON###state":"OFF###state",
-            {row.button_width,height});
-        ImGui::PopStyleColor(3);ImGui::PopID();
-        return clicked;
+        return wouff::studio_toggle(label,value,max_width);
     }
     // Global preference read before UE starts by the Steam wrapper. Do not
     // embed it in named practice profiles; loading one cannot reset a player's
@@ -8425,8 +8384,13 @@ static void snapshot_body()
                             const ImVec4 settings_accent(.96f,.75f,.39f,1.f);
                             // First visible Settings card, not hidden under Advanced diagnostics.
                             studio_card("Menu shortcuts","Menu shortcuts",settings_accent,ImGui::GetContentRegionAvail().x,[&]{
-                                if(m_onboarded->ref<bool>())draw_menu_shortcuts();
-                                if(ImGui::Checkbox("Open menu at startup",&m_is_open_at_startup->ref<bool>()))save_pref();
+                                if(m_onboarded->ref<bool>()){
+                                    bool startup=m_is_open_at_startup->ref<bool>();
+                                    draw_menu_shortcuts(&startup);
+                                    if(startup!=m_is_open_at_startup->ref<bool>()){
+                                        m_is_open_at_startup->ref<bool>()=startup;save_pref();
+                                    }
+                                }
                             });
                             ImGui::Spacing();
                             studio_stacked_pair([&]{

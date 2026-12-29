@@ -54,6 +54,19 @@ int main(){
     nav.open(studio_page::ghosts);nav.open(studio_page::ghost_library);nav.back();assert(nav.page==studio_page::ghosts);
     nav.back();assert(nav.page==studio_page::dashboard);
     assert(studio_advanced_tab(studio_page::ghost_library)==-1);
+    // Compact controls never inherit a stretched cell width. Resize wraps
+    // a logical control before overlap, without increasing its width.
+    constexpr std::array<float,4> compact_widths={174.f,188.f,146.f,244.f};
+    for(float width:{90.f,180.f,308.f,480.f,720.f,1076.f,1584.f,2568.f}){
+        const auto controls=make_studio_compact_row(width,compact_widths,12.f);
+        for(std::size_t i=0;i<controls.size();++i){
+            const auto& item=controls[i];
+            assert(item.x>=0&&item.x+item.width<=width+.01f&&item.width==std::min(width,compact_widths[i]));
+            if(i&&item.row==controls[i-1].row)assert(item.x>=controls[i-1].x+controls[i-1].width+12.f);
+            else assert(item.x==0.f);
+        }
+        if(width>=1076.f)assert(controls[3].row==0);
+    }
     assert(studio_input_action_width(388.f,60.f,8.f)==318.f);
     assert(studio_input_action_width(388.f,130.f,8.f)==248.f);
     assert(studio_input_action_width(240.f,100.f,8.f)==240.f);
