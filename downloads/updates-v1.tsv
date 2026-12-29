@@ -124,3 +124,6 @@ DEV-36-104	27499314	1ac414e599a5249a6d5df6f1ef7f24910a1638706f26793b01ce0405f60e
 DEV-36-105	27499314	13a25268c11d6a9d399e594aefde582b9059e0dbf31420de056fe5ffd5bcb078	b823c6a5249d80883cd155bb3d3cc0f2fceb0cf98c4dfb30ed52191447b231aa	3076661
 # WOUFF_UPDATE_SUMMARY	DEV-37-1	Redesigned menu, RTA or IGT splits, official leaderboards and clickable run videos. | Skip game intro, launcher repair and three verified DLL backups. | Native manual teleport detection improved.
 DEV-37-1	27499314	ee8f030dfb9c57d453315c465553d8d4df04dbc791b0b36a8663aab677668509	49ce110a9e9118c0e8118dea34c26b38ed03c509bb2c9d97baa91ac3eaa8ee30	3083485
+# WOUFF_PUBLIC_VERSION	DEV-37-2	0.9.2-beta.29
+# WOUFF_UPDATE_SUMMARY	DEV-37-2	Insert and F1 open/close Practice Studio by default. | Settings now starts with Menu shortcuts: change either key or restore defaults. | Existing custom primary keys preserved; conflicts do not silently override other actions.
+DEV-37-2	27499314	725546f4e8d39d9e4e25957d515ca77b0949be5545002dc5a036dafcd67efaa5	f4eec83d1f76d7cb16120f782bf04a7cb00c583e403df1b1bc0b5663eb7e7236	3088794
