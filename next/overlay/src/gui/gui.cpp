@@ -113,8 +113,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-4";
-    static constexpr char wouff_display_build[]="0.9.3-beta.2";
+    static constexpr char wouff_build_id[]="DEV-37-6";
+    static constexpr char wouff_display_build[]="0.9.3-beta.4";
     static wouff::hud_layout_settings g_hud_layout;
     // Display destination is a machine-local preference. Existing enable
     // switches remain authoritative for collection, timing and master gates.
@@ -791,6 +791,12 @@ namespace big
         }
         g_mod_profiles=candidate;g_mod_profile_status="Profile settings saved.";return true;
     }
+    static void sync_mod_active_profile_marker(bool named=true){
+        if(!g_mod_profiles_writable)return;
+        const std::optional<std::string> active=named?std::optional<std::string>{g_mod_profile_applied}:std::nullopt;
+        if(!mod_profile_store().write_active_profile(active))
+            g_mod_profile_status+=" Active profile metadata could not be saved.";
+    }
     static void ensure_mod_profiles_loaded(){
         if(g_mod_profiles_loaded||!mod_profile_hotkeys_ready())return;
         g_mod_profiles_loaded=true;
@@ -824,6 +830,7 @@ namespace big
             // A named startup profile expressly opts into restoring its full settings.
             if(wouff::profile_key(data->startup)!="default"&&apply_mod_settings(data->choose(data->startup)))
                 g_mod_profile_applied=data->startup;
+            sync_mod_active_profile_marker();
         }catch(...){g_mod_profiles_writable=false;g_mod_profile_status="Could not load profiles; defaults retained.";}
     }
     // Place a following button beside the preceding one only if its full label fits.
@@ -890,7 +897,7 @@ namespace big
             g_mod_profile_status="Could not update the selected profile.";return false;
         }
         if(!persist_mod_profiles(next))return false;
-        g_mod_profile_applied=target;g_mod_profile_status="Saved: "+target+".";return true;
+        g_mod_profile_applied=target;g_mod_profile_status="Saved: "+target+".";sync_mod_active_profile_marker();return true;
     }
     static bool create_mod_profile(const std::string& name){
         auto next=g_mod_profiles;
@@ -899,7 +906,7 @@ namespace big
         }
         if(!persist_mod_profiles(next))return false;
         g_mod_profile_applied=name;g_mod_profile_selected=name;
-        g_mod_profile_status="Saved new profile: "+name+".";return true;
+        g_mod_profile_status="Saved new profile: "+name+".";sync_mod_active_profile_marker();return true;
     }
     static bool load_mod_profile(const std::string& target){
         auto settings=g_mod_profiles.choose(target);
@@ -908,7 +915,7 @@ namespace big
             g_mod_profile_status="Profile unavailable; current settings retained.";return false;
         }
         g_mod_profile_applied=target;g_mod_profile_selected=target;
-        g_mod_profile_status="Loaded: "+target+".";return true;
+        g_mod_profile_status="Loaded: "+target+".";sync_mod_active_profile_marker();return true;
     }
     static bool rename_mod_profile(const std::string& old_name,const std::string& new_name){
         auto next=g_mod_profiles;
@@ -926,7 +933,7 @@ namespace big
         g_mod_profiles=next;
         wouff::retarget_profile_reference(g_mod_profile_applied,old_name,new_name);
         wouff::retarget_profile_reference(g_mod_profile_selected,old_name,new_name);
-        g_mod_profile_status="Renamed: "+new_name+".";return true;
+        g_mod_profile_status="Renamed: "+new_name+".";sync_mod_active_profile_marker(g_mod_profiles.contains(g_mod_profile_applied));return true;
     }
     static void draw_mod_profiles(){
         ensure_mod_profiles_loaded();
@@ -1034,7 +1041,7 @@ namespace big
                     if(!next.remove(g_mod_profile_selected))g_mod_profile_status="Could not remove the selected profile.";
                     else if(persist_mod_profiles(next)){
                         g_mod_profile_status="Deleted: "+g_mod_profile_selected+". Current settings kept.";
-                        if(g_mod_profile_applied==g_mod_profile_selected)g_mod_profile_applied="Custom (unsaved)";
+                        if(g_mod_profile_applied==g_mod_profile_selected){g_mod_profile_applied="Custom (unsaved)";sync_mod_active_profile_marker(false);}
                         g_mod_profile_selected="Default";
                     }
                     ImGui::CloseCurrentPopup();

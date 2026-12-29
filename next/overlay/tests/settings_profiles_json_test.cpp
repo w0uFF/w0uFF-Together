@@ -140,6 +140,19 @@ int main(){
      assert(formatted.find("\n\n  \"[FLY]\"")!=std::string::npos);
      assert(formatted.find("\n\n  \"[GHOSTS]\"")!=std::string::npos);}
 
+    // Current session metadata is a read-only indication of the applied
+    // profile, independent of startup. Existing v2 files migrate additively.
+    assert(store.write_active_profile(std::string("MYCFG1")));
+    auto active_meta=read_json_profile_file(store.startup_path());assert(active_meta);
+    assert((*active_meta)["active_profile"]=="MyCfg1"&&(*active_meta)["active_profile_id"]=="mycfg1");
+    assert((*active_meta)["active_profile_file"]=="MyCfg1.json"&&(*active_meta)["active_profile_kind"]=="saved");
+    assert((*active_meta)["startup_profile"]=="MyCfg1");
+    assert(store.write_active_profile(std::string("Speedrun Training")));
+    active_meta=read_json_profile_file(store.startup_path());assert(active_meta&&(*active_meta)["active_profile_kind"]=="built_in"&&(*active_meta)["active_profile_file"].is_null());
+    assert(!store.write_active_profile(std::string("Nonexistent"))&&read_json_profile_file(store.startup_path())==active_meta);
+    assert(store.write_active_profile(std::nullopt));
+    active_meta=read_json_profile_file(store.startup_path());assert(active_meta&&(*active_meta)["active_profile"].is_null()&&(*active_meta)["active_profile_kind"]=="unsaved");
+    assert(store.write_active_profile(std::string("MyCfg1")));
     assert(store.migrate(legacy)==migrated); // migration idempotent
     const auto pre_update=store.load();assert(pre_update);
     auto filtered_update=*pre_update;
@@ -152,6 +165,9 @@ int main(){
     assert(store.persist(*before,changed));assert(store.load()==changed);
     assert(read_json_profile_file(store.entry_path("MyCfg2"))==untouched);
     auto next=changed;next.startup="MyCfg2";assert(store.persist(changed,next));assert(store.load()==next);
+    active_meta=read_json_profile_file(store.startup_path());assert(active_meta&&(*active_meta)["startup_profile"]=="MyCfg2"&&(*active_meta)["active_profile"]=="MyCfg1");
+    assert(store.write_active_profile(std::string("MyCfg2")));
+    assert(read_json_profile_file(store.entry_path("MyCfg2"))==untouched);
     // Rename preserves serialized settings and extension fields, retargets
     // startup, rejects duplicates, built-ins and case-only Windows paths.
     settings_profile_store renames(temp/"RenameProfiles");
@@ -159,7 +175,7 @@ int main(){
     assert(original.upsert("Original",s,false));assert(original.upsert("Other",s,false));
     original.startup="Original";
     assert(renames.write_entry({"Original",s}));assert(renames.write_entry({"Other",s}));
-    assert(renames.write_startup(original));
+    assert(renames.write_startup(original));assert(renames.write_active_profile(std::string("Original")));
     auto original_json=read_json_profile_file(renames.entry_path("Original"));
     assert(original_json);(*original_json)["future_field"]="preserved";
     assert(atomic_profile_json_write(renames.entry_path("Original"),*original_json));
@@ -177,6 +193,8 @@ int main(){
     assert(active_name=="New name"&&unrelated_name=="Other");
     assert(renames.rename_entry(original,renamed,"Original","New name"));
     assert(!fs::exists(renames.entry_path("Original"))&&renames.load()->startup=="New name");
+    assert(renames.write_active_profile(std::string("New name")));
+    auto renamed_meta=read_json_profile_file(renames.startup_path());assert(renamed_meta&&(*renamed_meta)["active_profile_file"]=="New name.json");
     auto renamed_json=read_json_profile_file(renames.entry_path("New name"));assert(renamed_json);
     (*original_json)["name"]="New name";assert(*renamed_json==*original_json);
     assert(!renames.rename_entry(original,renamed,"Original","New name")); // stale source
@@ -196,6 +214,7 @@ int main(){
     auto actual=store.load();assert(actual);
     auto removed=*actual;assert(removed.remove("MyCfg2"));assert(removed.startup=="Default");
     assert(store.persist(*actual,removed));assert(store.load()==removed);assert(!fs::exists(store.entry_path("MyCfg2")));
+    active_meta=read_json_profile_file(store.startup_path());assert(active_meta&&(*active_meta)["active_profile"].is_null());
     bool backup=false;for(auto& file:fs::directory_iterator(store.entry_path("MyCfg2").parent_path()))if(file.path().extension()==".bak")backup=true;assert(backup);
     // Migrate the previous private nested JSON layout without losing startup.
     settings_profile_store old_layout(temp/"OldLayout");

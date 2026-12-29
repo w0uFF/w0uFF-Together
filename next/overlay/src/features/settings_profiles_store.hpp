@@ -149,8 +149,47 @@ public:
         if(!write_startup(*merged))return {};
         return merged;
     }
+    // Current session selection is informational: startup_profile continues
+    // to control the next launch. Named presets have an exact, case-folded
+    // key and a relative JSON filename; built-ins need no separate file.
+    profile_json active_fields(const settings_profiles& value,const std::optional<std::string>& active)const{
+        profile_json fields={{"active_profile",nullptr},{"active_profile_id",nullptr},{"active_profile_file",nullptr},{"active_profile_kind","unsaved"}};
+        if(!active||!value.contains(*active))return fields;
+        std::string canonical=*active;
+        if(value.builtin(canonical)){
+            canonical=profile_key(canonical)=="default"?"Default":"Speedrun Training";
+            fields["active_profile_kind"]="built_in";
+        }else{
+            for(const auto& entry:value.entries)if(profile_key(entry.name)==profile_key(canonical)){canonical=entry.name;break;}
+            fields["active_profile_kind"]="saved";
+            fields["active_profile_file"]=entry_path(canonical).filename().string();
+        }
+        fields["active_profile"]=canonical;fields["active_profile_id"]=profile_key(canonical);
+        return fields;
+    }
+    bool write_active_profile(const std::optional<std::string>& active)const{
+        try{
+            const auto value=load();if(!value||(active&&!value->contains(*active)))return false;
+            auto meta=read_json_profile_file(startup_path());if(!meta||!meta->is_object())return false;
+            auto result=*meta;result.update(active_fields(*value,active));
+            if(result==*meta)return true;
+            // Do not touch profile settings or write over a changed startup selection.
+            if(read_json_profile_file(startup_path())!=meta)return false;
+            return atomic_profile_json_write(startup_path(),result);
+        }catch(...){return false;}
+    }
     bool write_startup(const settings_profiles& value)const{
-        return value.contains(value.startup)&&ensure_profile_directory(root_)&&atomic_profile_json_write(startup_path(),startup_json(value.startup));
+        if(!value.contains(value.startup)||!ensure_profile_directory(root_))return false;
+        auto meta=startup_json(value.startup);
+        // Startup edits, migration and rename/delete must not silently erase
+        // the current-session marker, unknown metadata or an external edit.
+        const auto previous=read_json_profile_file(startup_path());
+        if(profile_path_type(startup_path())==profile_path_kind::regular&&(!previous||!previous->is_object()))return false;
+        if(previous){meta=*previous;meta.update(startup_json(value.startup));}
+        std::string name;std::optional<std::string> active;
+        if(previous&&profile_read_value(*previous,"active_profile",name))active=name;
+        meta.update(active_fields(value,active));
+        return atomic_profile_json_write(startup_path(),meta);
     }
     bool write_entry(const settings_profile& p,const mod_settings* expected=nullptr)const{
         try{
