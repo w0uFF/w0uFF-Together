@@ -260,3 +260,5 @@ All releases remain development builds. Use a private, consenting lobby or local
 - 0.9.3-beta.6 (DEV-37-8): exact combined Race and profile release. Source `0113b7f3a0bd4331a94f598df426cf4b7a9c631d`; DLL SHA-256 `4767cd96124e0593775526c7fcd71196925161350faabc795fde9080ae3cf539`; installer SHA-256 `497f749c85f83abdc4e00ef438bfc7960420be883c2a33ab97058ac4312f2dfc`. Both channels use the exact same candidate; multiplayer runtime verification pending.
 
 - 0.9.3-beta.8 (DEV-37-10): JSON configuration release. Source `14f894ce878a073c354aa44b6402e80cfdc8d59a`; DLL SHA-256 `288e6a6a22d69e560b515165b5753ea088e507bb38acbeedc077c0beacc38946`; installer SHA-256 `f6cdfcf9c0bf044919d82d447e0357c9a98760db8da7ff9a03b9cde169b78dc7`. Both channels use the exact same candidate; live gameplay verification pending.
+
+- 0.9.3-beta.9 (DEV-37-11): performance and Race availability release. Source `bd75b4dc2e90aa1b1a40a9e00b87cd59f3cbddcb`; DLL SHA-256 `747a4a935f68a60f538bb4380a38a815ef3c3a8a3066c2c384bb4cd0852ed6de`; installer SHA-256 `7c044411898f40b3bb24cff77e1de7637558900ba7f788505d5f17e7f96a12ac`. Both channels use the exact same candidate; live gameplay verification pending.
