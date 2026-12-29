@@ -256,3 +256,5 @@ All releases remain development builds. Use a private, consenting lobby or local
 - 0.9.3-beta.4 (DEV-37-6): exact Public profile metadata hotfix. Source `927bb59dddd2aea9d2566b8ce85d5a1c5323df86`; DLL SHA-256 `baad8bc503a019107681f03aff815b618e951b973a2f5cc2e485f5830772e016`; installer SHA-256 `4cc6574c2664f2ed356144b327b071f078f9535227b72aa1da2aa4c1f2362424`. Separate Dev Race candidate unchanged.
 
 - 0.9.3-beta.5 (DEV-37-7): exact Public B-Hop patch metadata hotfix. Source `2f47beb8aa86b0511eccde382f2cda62debaebab`; DLL SHA-256 `249be23b0d9d296b0cdbb3af20013c63e264408d85099df631296d104f00d5f3`; installer SHA-256 `152144c4d55d952f068e429447ba2ff912cf14647d6a6a2b17018ba87a2bf66f`. Separate Dev Race candidate unchanged.
+
+- 0.9.3-beta.6 (DEV-37-8): exact combined Race and profile release. Source `0113b7f3a0bd4331a94f598df426cf4b7a9c631d`; DLL SHA-256 `4767cd96124e0593775526c7fcd71196925161350faabc795fde9080ae3cf539`; installer SHA-256 `497f749c85f83abdc4e00ef438bfc7960420be883c2a33ab97058ac4312f2dfc`. Both channels use the exact same candidate; multiplayer runtime verification pending.
