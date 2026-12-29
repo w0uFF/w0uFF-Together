@@ -295,3 +295,5 @@ Exact source: `60b5d1b746db13ee89f423ef53c8433ef56a59bd`.
 - 0.9.3-beta.8 (DEV-37-10): JSON configuration release. Source `14f894ce878a073c354aa44b6402e80cfdc8d59a`; DLL SHA-256 `288e6a6a22d69e560b515165b5753ea088e507bb38acbeedc077c0beacc38946`; installer SHA-256 `f6cdfcf9c0bf044919d82d447e0357c9a98760db8da7ff9a03b9cde169b78dc7`. Both channels use the exact same candidate; live gameplay verification pending.
 
 - 0.9.3-beta.9 (DEV-37-11): performance and Race availability release. Source `bd75b4dc2e90aa1b1a40a9e00b87cd59f3cbddcb`; DLL SHA-256 `747a4a935f68a60f538bb4380a38a815ef3c3a8a3066c2c384bb4cd0852ed6de`; installer SHA-256 `7c044411898f40b3bb24cff77e1de7637558900ba7f788505d5f17e7f96a12ac`. Both channels use the exact same candidate; live gameplay verification pending.
+
+- 0.9.4-beta.1 (DEV-38-1): Dev performance audit, source `0677dcae713671ff3141317741ba5ac3a70584c3`; DLL SHA-256 `9e298054ecaa9b48000537ac8d295a4a280c57053fff70d3a6e04693c9fbd20f`; installer SHA-256 `8cf834d9bb7d3775dd267ac238f7c490e84c25f8b7f8ead9c5dffc462a3832da`. Live verification pending; Public unchanged.
