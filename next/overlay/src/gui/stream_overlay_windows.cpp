@@ -24,15 +24,19 @@ stream_overlay_windows::stream_overlay_windows() noexcept {
 }
 stream_overlay_windows::~stream_overlay_windows() noexcept {stop();}
 void stream_overlay_windows::ensure_started(HWND game) noexcept {
-    if(started_||stopping_.load())return;
-    game_=game;
+    if(stopping_.load())return;
+    if(started_&&worker_alive_.load())return;
+    if(worker_.joinable())worker_.join(); // previously exited worker only
+    if(wake_)CloseHandle(wake_);
+    started_=false;wake_=nullptr;game_=game;
     wake_=CreateEventW(nullptr,FALSE,FALSE,nullptr);
     if(!wake_){for(auto& c:channels_)c.failed=true;return;}
-    try {worker_=std::thread([this]{worker_loop();});started_=true;}
-    catch(...){CloseHandle(wake_);wake_=nullptr;for(auto& c:channels_)c.failed=true;}
+    worker_alive_=true;
+    try {worker_=std::thread([this]{worker_loop();worker_alive_=false;});started_=true;}
+    catch(...){worker_alive_=false;CloseHandle(wake_);wake_=nullptr;for(auto& c:channels_)c.failed=true;}
 }
 void stream_overlay_windows::stop() noexcept {
-    if(stopping_.exchange(true))return;
+    stopping_=true;
     if(wake_)SetEvent(wake_);
     if(worker_.joinable())worker_.join();
     if(wake_)CloseHandle(wake_);
@@ -52,6 +56,7 @@ void stream_overlay_windows::request(stream_widget w,bool enabled,stream_backgro
 }
 void stream_overlay_windows::reopen(stream_widget w) noexcept {
     auto& c=channels_[slot(w)];c.closed=false;c.failed=false;
+    if(c.requested.load())ensure_started(game_);
     if(wake_)SetEvent(wake_);
 }
 void stream_overlay_windows::restore_rect(stream_widget w,stream_window_rect rect) noexcept {
@@ -210,7 +215,7 @@ void stream_overlay_windows::paint(channel& c,HDC dc,const RECT& client){
 void stream_overlay_windows::worker_loop() noexcept {
     const HINSTANCE instance=GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=&wndproc;wc.hInstance=instance;
-    wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.lpszClassName=window_class;
+    wc.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));wc.lpszClassName=window_class;
     if(!RegisterClassExW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){
         for(auto& c:channels_)c.failed=true;return;
     }
@@ -221,12 +226,12 @@ void stream_overlay_windows::worker_loop() noexcept {
     try {
         while(!stopping_.load()){
             MsgWaitForMultipleObjectsEx(1,&wake_,interval_ms,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
-            MSG message{};
+            MSG message{};bool quit=false;
             while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
-                if(message.message==WM_QUIT){stopping_=true;break;}
+                if(message.message==WM_QUIT){for(auto& c:channels_)c.failed=true;quit=true;break;}
                 TranslateMessage(&message);DispatchMessageW(&message);
             }
-            if(stopping_.load())break;
+            if(quit||stopping_.load())break;
             const auto now=GetTickCount64();
             for(auto& c:channels_){
                 const bool open=c.requested.load()&&!c.closed.load()&&!c.failed.load();

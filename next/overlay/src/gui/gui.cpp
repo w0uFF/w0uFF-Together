@@ -118,6 +118,7 @@ namespace big
     // Display destination is a machine-local preference. Existing enable
     // switches remain authoritative for collection, timing and master gates.
     static wouff::stream_overlay_windows g_stream_windows;
+    void stop_stream_overlay_windows() noexcept {g_stream_windows.stop();}
     static wouff::stream_route g_stream_routes[2]{wouff::stream_route::game,wouff::stream_route::game};
     static wouff::stream_background g_stream_backgrounds[2]{wouff::stream_background::dark,wouff::stream_background::dark};
     static bool g_stream_prefs_dirty=false;

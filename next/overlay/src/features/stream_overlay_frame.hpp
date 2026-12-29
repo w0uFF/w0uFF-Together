@@ -106,19 +106,33 @@ inline stream_bitmap stream_rasterize(const stream_frame& frame,stream_backgroun
         const bool solid_uv=v[0].u==v[1].u&&v[1].u==v[2].u&&v[0].v==v[1].v&&v[1].v==v[2].v;
         const bool solid_col=v[0].rgba==v[1].rgba&&v[1].rgba==v[2].rgba;
         const auto tex=solid_uv?stream_texel(*frame.atlas,v[0].u,v[0].v):std::array<float,4>{};
+        const bool flat=solid_uv&&solid_col;
+        const auto byte=[](float val){return static_cast<unsigned>(std::clamp(val,0.f,255.f)+.5f);};
+        const float falpha=flat?static_cast<float>((v[0].rgba>>24)&255u)*tex[3]/255.f:0.f;
+        const unsigned fa=byte(falpha*255.f),fr=byte(static_cast<float>(v[0].rgba&255u)*tex[0]*falpha),
+            fg=byte(static_cast<float>((v[0].rgba>>8)&255u)*tex[1]*falpha),fb=byte(static_cast<float>((v[0].rgba>>16)&255u)*tex[2]*falpha);
+        if(flat&&!fa)continue;
+        const unsigned flat_pixel=(fa<<24)|(fr<<16)|(fg<<8)|fb;
         for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
             const float px=x+.5f,py=y+.5f;
             if(px<item.x0||px>=item.x1||py<item.y0||py>=item.y1)continue;
             const float e0=stream_edge(v[1],v[2],px,py),e1=stream_edge(v[2],v[0],px,py),e2=stream_edge(v[0],v[1],px,py);
             const auto inside=[&](float e,bool inclusive){return e>epsilon||(std::abs(e)<=epsilon&&inclusive);};
             if(!inside(e0,tl0)||!inside(e1,tl1)||!inside(e2,tl2))continue;
+            auto& dst=bitmap.bgra[static_cast<size_t>(y)*frame.width+static_cast<unsigned>(x)];
+            if(flat){
+                if(fa==255){dst=flat_pixel;continue;}
+                const unsigned remaining=255u-fa;
+                const auto over=[&](unsigned shift,unsigned src){return std::min(255u,src+(((dst>>shift)&255u)*remaining+127u)/255u);};
+                dst=(over(24,fa)<<24)|(over(16,fr)<<16)|(over(8,fg)<<8)|over(0,fb);
+                continue;
+            }
             const float w0=e0*inv,w1=e1*inv,w2=e2*inv;
             const auto sampled=solid_uv?tex:stream_texel(*frame.atlas,v[0].u*w0+v[1].u*w1+v[2].u*w2,v[0].v*w0+v[1].v*w1+v[2].v*w2);
             const auto component=[&](unsigned shift){return solid_col?static_cast<float>((v[0].rgba>>shift)&255)/255.f:
                 (static_cast<float>((v[0].rgba>>shift)&255)*w0+static_cast<float>((v[1].rgba>>shift)&255)*w1+static_cast<float>((v[2].rgba>>shift)&255)*w2)/255.f;};
             const float alpha=component(24)*sampled[3];
             if(alpha<=0)continue;
-            auto& dst=bitmap.bgra[static_cast<size_t>(y)*frame.width+static_cast<unsigned>(x)];
             dst=stream_blend(dst,component(0)*sampled[0],component(8)*sampled[1],component(16)*sampled[2],alpha);
         }
     }

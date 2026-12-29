@@ -31,7 +31,7 @@ class stream_overlay_windows {
         unsigned index=0;
     };
     std::array<channel,static_cast<unsigned>(stream_widget::count)> channels_;
-    std::atomic_bool stopping_{false};
+    std::atomic_bool stopping_{false},worker_alive_{false};
     std::thread worker_;
     HANDLE wake_=nullptr;
     HWND game_=nullptr;

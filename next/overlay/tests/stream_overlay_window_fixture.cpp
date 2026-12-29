@@ -1,5 +1,6 @@
 #include "gui/stream_overlay_windows.hpp"
 #include <cassert>
+#include <cstdlib>
 #include <chrono>
 #include <iostream>
 using namespace wouff;

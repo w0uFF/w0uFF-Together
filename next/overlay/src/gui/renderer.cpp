@@ -3,7 +3,7 @@
 #include "file_manager/file_manager.hpp"
 #include "fonts/fonts.hpp"
 #include "gui.hpp"
-namespace big { void stop_leaderboard_client() noexcept; }
+namespace big { void stop_leaderboard_client() noexcept; void stop_stream_overlay_windows() noexcept; }
 #include "features/passive_ui_input.hpp"
 #include "features/menu_shortcut_policy.hpp"
 #include "features/frame_metrics.hpp"
@@ -919,6 +919,9 @@ namespace big
         // Main worker disables hooks, then destroys the renderer before
         // FreeLibraryAndExitThread. Join HTTP worker here, not in CRT detach.
         stop_leaderboard_client();
+        // The gui is a static local initialized by the present hook.
+        // Join the desktop window worker here, before DLL detach/loader lock.
+        stop_stream_overlay_windows();
 		g_renderer = nullptr;
 	}
 
