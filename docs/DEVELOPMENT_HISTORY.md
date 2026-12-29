@@ -248,3 +248,17 @@ All releases remain development builds. Use a private, consenting lobby or local
 - Current priority: correct native timer start in all modes, replace timer hotkey defaults with Page Up/Down, standalone installer, and frame-pacing investigation. No Godot or pad-boost expansion.
 
 - 0.9.2-beta.29 (DEV-37-2): menu shortcuts and Settings discoverability; exact base Public dev-37-1, source 56011ce11ef820ccdfe28ad33768403f6e853fc6, Windows native CI 52419885178, profile 52420148715, installer 52420093906, LiveSplit 52420102763. DLL SHA-256 725546f4e8d39d9e4e25957d515ca77b0949be5545002dc5a036dafcd67efaa5; installer f4eec83d1f76d7cb16120f782bf04a7cb00c583e403df1b1bc0b5663eb7e7236. Native gameplay verification pending.
+
+## DEV-37-3 — 0.9.3-beta.1 (Dev only)
+
+## Dev-only OBS capture test
+
+- **HUD → Timer / Input overlay → Display:** Off, In game, OBS only or Both. Each overlay has its own separate, resizable desktop window; OBS only hides the original HUD in the game.
+- In OBS, add **Window Capture** and select **Wouff Together - Timer and Splits** or **Wouff Together - Input Overlay**. Use the Windows 10 capture method for covered windows, without minimizing the capture windows.
+- Dark background, green screen (OBS Chroma Key), and experimental transparent desktop mode. Desktop position and size save locally.
+- Timer captures at up to 30 Hz; input captures at up to 60 Hz. Both use the same rendered data, not a second run clock or second input sampler.
+- Existing menu shortcuts, practice, assists, timer/split and record rules stay intact.
+
+The current supported Steam build is **27499314**. Portable tests, actual native Windows HWND/ImGui fixture and x64 build passed. Actual Chained Together gameplay, OBS window capture and FPS/latency remain human verification gates. Public stays on 0.9.2-beta.29; this candidate is Dev only.
+
+Exact source: `704998ec95a783f06e42737db00074d961c39d94`.
