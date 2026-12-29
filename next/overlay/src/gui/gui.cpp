@@ -33,6 +33,7 @@
 #include <initializer_list>
 #include <type_traits>
 #include "features/frame_metrics.hpp"
+#include "features/performance_audit.hpp"
 #include "features/input_overlay_sample.hpp"
 #include "features/input_hud_layout.hpp"
 #include "features/hud_snapshot_mailbox.hpp"
@@ -116,8 +117,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-11";
-    static constexpr char wouff_display_build[]="0.9.3-beta.9";
+    static constexpr char wouff_build_id[]="DEV-38-1";
+    static constexpr char wouff_display_build[]="0.9.4-beta.1";
     static wouff::hud_layout_settings g_hud_layout;
     // Display destination is a machine-local preference. Existing enable
     // switches remain authoritative for collection, timing and master gates.
@@ -514,7 +515,8 @@ namespace big
     // the publication lock.
     static bool snapshot_read(game_snapshot_t* out){return g_published_snapshot.read(*out);}
     static bool snapshot_try_read(game_snapshot_t* out){
-        bool contended=false;const bool ok=g_published_snapshot.try_read(*out,&contended);
+        static std::uint64_t revision=0;
+        bool contended=false;const bool ok=g_published_snapshot.try_read_new(*out,revision,&contended);
         if(contended)wouff::stale_snapshot_reads.fetch_add(1,std::memory_order_relaxed);
         return ok;
     }
@@ -810,12 +812,16 @@ namespace big
     static bool g_current_json_writable=true;
     static std::optional<wouff::profile_json> g_current_json_saved;
     static void flush_current_settings_json(){
-        if(!g_mod_profiles_loaded||!g_mod_profiles_writable||!g_current_json_writable||g_master_mode.load()!=0||g_ghost_profile_restage.load()||!mod_profile_hotkeys_ready())return;
+        if(!g_mod_profiles_loaded||!g_mod_profiles_writable||!g_current_json_writable||g_master_mode.load()!=0||g_ghost_profile_restage.load())return;
         static ULONGLONG next=0;const auto now=::GetTickCount64();if(now<next)return;next=now+350;
+        if(!mod_profile_hotkeys_ready())return;
         try{
-            const auto current=wouff::serialize_profile_json({"Current session",capture_mod_settings()});
+            static std::optional<wouff::mod_settings> verified_settings;
+            const auto settings=capture_mod_settings();
+            if(verified_settings&&*verified_settings==settings)return;
+            const auto current=wouff::serialize_profile_json({"Current session",settings});
             if(!wouff::deserialize_profile_json(current))return;
-            if(g_current_json_saved&&*g_current_json_saved==current)return;
+            if(g_current_json_saved&&*g_current_json_saved==current){verified_settings=settings;return;}
             const auto path=mod_profile_store().startup_path();const auto meta=wouff::read_json_profile_file(path);
             if(!meta||!meta->is_object())return;
             if(g_current_json_saved?(!meta->contains("current_settings")||meta->at("current_settings")!=*g_current_json_saved):meta->contains("current_settings")){
@@ -823,7 +829,7 @@ namespace big
             }
             auto result=*meta;result["current_settings"]=current;
             if(!result.contains("apply_current_settings"))result["apply_current_settings"]=false;
-            if(wouff::read_json_profile_file(path)==meta&&wouff::atomic_profile_json_write(path,result))g_current_json_saved=current;
+            if(wouff::read_json_profile_file(path)==meta&&wouff::atomic_profile_json_write(path,result)){g_current_json_saved=current;verified_settings=settings;}
         }catch(...){}
     }
     static void ensure_mod_profiles_loaded(){
@@ -1139,6 +1145,7 @@ namespace big
 		big::g_hooking->get_original<hook_UEngine_UpdateTimeAndHandleMaxTickRate>()(this_);
 
 		g_tick_calls.fetch_add(1, std::memory_order_relaxed);
+        if(wouff::perf_audit.running())wouff::perf_audit.poll(::GetTickCount64());
         const auto start=wouff::perf_clock::now();
 		snapshot_on_game_thread();
         wouff::record_snapshot_cpu(start);
@@ -1864,10 +1871,17 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
     }
     // Read game-owned values early on the game thread, independently of
     // the heavy world snapshot. No game pointers cross the render mailbox.
+    // Single game-thread producer. Publish invalidation exactly once, not
+    // an empty binding matrix twice per tick while the overlay is hidden.
+    static void publish_input_sample(const wouff::input_overlay_sample& sample){
+        static bool initialized=false,was_valid=false;
+        if(!initialized||sample.input_overlay_valid||was_valid)g_input_sample.publish(sample);
+        initialized=true;was_valid=sample.input_overlay_valid;
+    }
     static void snapshot_input_overlay(SDK::ABP_Character_C* pawn,SDK::APlayerController* controller) noexcept {
         wouff::input_overlay_sample sample{};
         __try {
-            if(g_input_overlay_requested.load()&&pawn&&controller&&pawn->IsLocallyControlled()){
+            if(g_input_overlay_requested.load()&&!master_runtime_suspended()&&section_on(section_id::hud)&&pawn&&controller&&pawn->IsLocallyControlled()){
                 if(local_game_focused()){
                     const double forward=pawn->MoveForwardAxis,right=pawn->MoveRightAxis,speed=pawn->Speed;
                     const auto rotation=controller->GetControlRotation();
@@ -1887,7 +1901,7 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
             }
         }__except(EXCEPTION_EXECUTE_HANDLER){sample={};}
         g_snap.input_overlay_valid=sample.input_overlay_valid;
-        g_input_sample.publish(sample);
+        publish_input_sample(sample);
     }
 
     // Read only already-replicated, active player pawns. A PlayerState alone
@@ -2476,11 +2490,17 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
     }
     static bool try_map_floor(SDK::AGS_Game_C* game,double* floor) noexcept {
+        static SDK::AGS_Game_C* cached_game=nullptr;
+        static uint64_t cached_tick=~uint64_t{0};
+        static double cached_z=0.;static bool cached_valid=false;
+        const auto tick=g_tick_calls.load(std::memory_order_relaxed);
+        if(cached_game==game&&cached_tick==tick){if(cached_valid)*floor=cached_z;return cached_valid;}
+        cached_game=game;cached_tick=tick;cached_valid=false;
         __try {
             if(!game||!game->MapLowestHeight)return false;
             const auto z=game->MapLowestHeight->K2_GetActorLocation().Z;
             if(!std::isfinite(z)||std::abs(z)>1e8)return false;
-            *floor=z;return true;
+            cached_z=z;cached_valid=true;*floor=z;return true;
         }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
     }
 
@@ -2522,6 +2542,8 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             menu=world&&world->GetName()=="L_MainMenu";
         }
         tracker.update(sample);
+        // Retain exact run peak/assist tracking even while Rich Presence is off.
+        if(g_discord_choice.load()!=1){g_snap.discord={};return;}
         // Keep peak sampling each game tick; format compact, pointer-free data
         // only at 5 Hz. The IPC worker coalesces/rate limits outgoing updates.
         if(!g_snap.discord.sampled_ms||now-g_snap.discord.sampled_ms>=200||g_snap.discord.main_menu!=menu){
@@ -2908,16 +2930,28 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         if(fallback&&pose.inferred_mantle_progress>=0.f){*clip_position=std::clamp(pose.inferred_mantle_progress,0.f,1.f)*fallback->GetPlayLength();return fallback;}
         return nullptr;
     }
+    static bool g_native_visual_cleanup_pending=false; // game-thread only
+    static void cleanup_native_visuals_if_needed(){
+        if(!g_native_visual_cleanup_pending)return;
+        for(auto& slot:g_native_ghost_slots)remove_visual(slot);
+        g_native_visual_cleanup_pending=false;
+    }
     static void update_native_ghost_visuals(SDK::UWorld* world,SDK::ABP_Character_C* pawn){
         // On level travel do not dereference previous-world objects. Their
         // short lifespan and world teardown own cleanup.
-        if(g_native_ghost_world!=world||!world||(g_native_ghost_world_index!=world->Index)){
+        if(g_native_ghost_world!=world||(world&&g_native_ghost_world_index!=world->Index)){
             for(auto& slot:g_native_ghost_slots)slot={};
+            g_native_visual_cleanup_pending=false;
             g_native_ghost_world=world;g_native_ghost_world_index=world?world->Index:-1;
             g_native_ghost_assets_checked=false;g_native_ghost_scan_index=0;g_native_ghost_material=nullptr;g_native_ghost_asset=nullptr;g_mantle_tracks.fill({});
         }
         if(!world)return;
         const bool requested=section_on(section_id::ghosts)&&g_ghost_native_mesh.load();
+        const bool wants_visual=g_snap.ghost_status.visible>0||(g_ghost_auto_play_enabled.load()&&g_ghost_pending.load()!=0);
+        if(!requested||!wants_visual){
+            cleanup_native_visuals_if_needed();
+            g_ghost_mesh_status.store(0);return;
+        }
         // SoloPlay may use a local authority world without setting either
         // Steam host metadata or SpawnWithoutLobby. This is purely visual;
         // never change the independent Race/teleport authority gates.
@@ -2926,17 +2960,16 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_snap.standalone_verified,g_snap.spawn_without_lobby,g_snap.session_gi_valid&&g_snap.hosting_online_session);
         // A 3D display preference is not a request to render or scan assets
         // during ordinary play. Prewarm only when playback is requested.
-        const bool wants_visual=g_snap.ghost_status.visible>0||(g_ghost_auto_play_enabled.load()&&g_ghost_pending.load()!=0);
-        const bool available=requested&&wants_visual&&permitted&&pawn&&pawn->SkeletalMesh;
+        const bool available=permitted&&pawn&&pawn->SkeletalMesh;
         if(available)prepare_visual_assets(pawn->SkeletalMesh);
         const bool show=available&&g_snap.ghost_status.visible>0;
         if(!show){
-            for(auto& slot:g_native_ghost_slots)remove_visual(slot);
-            g_ghost_mesh_status.store(requested&&wants_visual&&!permitted?3:0);return;
+            cleanup_native_visuals_if_needed();
+            g_ghost_mesh_status.store(!permitted?3:0);return;
         }
         auto* source=pawn->SkeletalMesh;
         if((!g_native_ghost_material&&g_ghost_mesh_opacity.load()<.999f)||!g_native_ghost_idle||!g_native_ghost_asset){
-            for(auto& slot:g_native_ghost_slots)remove_visual(slot);
+            cleanup_native_visuals_if_needed();
             g_ghost_mesh_status.store(g_native_ghost_assets_checked?2:5);return;
         }
         const auto source_pos=source->K2_GetComponentLocation();
@@ -2952,6 +2985,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             g_player_controller->GetViewportSize(&viewport_width,&viewport_height);
         }
         const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
+        g_native_visual_cleanup_pending=true;
         bool seen[wouff::ghost_max_active]{};
         int displayed=0;std::size_t spawned=0;const auto now=::GetTickCount64();
         for(size_t i=0;i<g_snap.ghost_status.visible&&i<wouff::ghost_max_active;++i){
@@ -3099,7 +3133,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
         g_ghost_mesh_status.store(displayed>0?1:2);
     }
     static void reset_native_ghost_visual_error() noexcept{
-        g_ghost_native_mesh.store(false);g_ghost_mesh_status.store(4);
+        g_ghost_native_mesh.store(false);g_ghost_mesh_status.store(4);g_native_visual_cleanup_pending=false;
         // Do not touch stale native pointers; mesh actors expire automatically.
         for(auto& slot:g_native_ghost_slots)slot={};
         for(int i=0;i<g_snap.ghost_projection_count;++i){g_snap.ghost_projections[i].native_mesh=false;g_snap.ghost_projections[i].native_label=false;}
@@ -3356,8 +3390,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
     // Only the native game thread may interrupt an attempt when its world
     // changes. The lobby editor selects the same cache with a revision guard.
     static void ensure_automatic_split_plan(const std::string& map){
-        const auto current=g_practice_timer.view();
-        if(current.plan.map!=map&&!g_practice_timer.select_map(map,split_map_fallback(map),true))return;
+        if(!g_practice_timer.matches_map(map)&&!g_practice_timer.select_map(map,split_map_fallback(map),true))return;
         apply_prepared_split_plan(map);
     }
 
@@ -3459,7 +3492,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 if(ctx.allowed&&game&&!resetting){
                     // Preserve a positional final gate when its crossing and
                     // the native finish arrive together on the classic map.
-                    if(finished&&native_running&&ctx.map=="L_Game02"&&g_practice_timer.view().state==wouff::split_state::running)
+                    if(finished&&native_running&&ctx.map=="L_Game02"&&g_practice_timer.state()==wouff::split_state::running)
                         g_practice_timer.observe(ctx,split_clock,false,split_action&&!started,discontinuity,autosplit,now,attempt_rta);
                     else
                         g_practice_timer.observe_native_finish(ctx,split_clock,discontinuity,autosplit,now,attempt_rta);
@@ -3474,7 +3507,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             if(g_basic_timer.view().phase!=wouff::basic_timer_phase::running){g_practice_timer.cancel();return;}
             // A manual restart also uses the current native elapsed time,
             // not a second stopwatch with an arbitrary zero point.
-            if(split_action&&!started&&ctx.allowed&&!discontinuity&&g_practice_timer.view().state!=wouff::split_state::running){
+            if(split_action&&!started&&ctx.allowed&&!discontinuity&&g_practice_timer.state()!=wouff::split_state::running){
                 g_practice_timer.start_from_native(ctx,split_clock,g_snap.basic_timer.elapsed_ms,now,attempt_rta,g_snap.basic_timer.timing_rta,g_snap.basic_timer.save_both_timing_methods);
             }else g_practice_timer.observe(ctx,split_clock,false,split_action&&!started,discontinuity,autosplit,now,attempt_rta);
             if(const auto elapsed=g_practice_timer.completed_elapsed()){
@@ -3549,7 +3582,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             (game&&(game->GameBegun||game->CharactersAreAttached))||
             g_snap.basic_timer.phase==wouff::basic_timer_phase::running;
         if(request==1||request==3||(g_speedrun_splits_enabled.load()&&g_gui&&g_gui->is_open()))
-            context.active_run=context.active_run||g_practice_timer.view().state==wouff::split_state::running;
+            context.active_run=context.active_run||g_practice_timer.state()==wouff::split_state::running;
         context.fly=g_wouff_fly_mode_state.load()||(pawn&&pawn->FlyMode)||g_fly_runtime_status.load()==1||g_fly_runtime_status.load()==5;
         context.camera=master_camera_active(pc);
         if(world!=g_mod_camera_world||!context.camera){g_mod_camera_owned=false;g_mod_camera_exit_retry=0;}
@@ -3573,7 +3606,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             context.active_run&&world&&game&&pc&&pawn&&pc->IsLocalPlayerController()&&pawn->IsLocallyControlled(),
             g_character_telemetry.running()||g_character_capture_state.load()!=0,
             g_teleports.has_pending(),ghost==G::running_record,
-            g_snap.basic_timer.phase==wouff::basic_timer_phase::running||g_practice_timer.view().state==wouff::split_state::running,
+            g_snap.basic_timer.phase==wouff::basic_timer_phase::running||g_practice_timer.state()==wouff::split_state::running,
             g_snap.race_countdown_editable};
         for(unsigned n=0;n<g_section_blocks.size();++n){const auto section=static_cast<section_id>(n);
             g_section_blocks[n].store(static_cast<int>(wouff::session_section_permission(section,!section_on(section),section_context)),std::memory_order_release);}
@@ -3625,6 +3658,7 @@ static void snapshot_body()
 		g_player_controller = nullptr;
         bool capture_native_live=false;
         int capture_world=-1;
+        wouff::audit_scope session_audit(wouff::audit_stage::session);
 
         if ((g_tick_calls.load(std::memory_order_relaxed) % 180) == 1) probe_reference_objects();
         SDK::UWorld* World = resolve_reference_world();
@@ -3666,7 +3700,7 @@ static void snapshot_body()
             }
             if(race_lobby_cached){apply_race_unlock(race_lobby_cached);g_snap.race_lobby_widget_found=true;}
         }
-        if (!Level) apply_race_duration(World,nullptr,nullptr);
+        if (!Level){apply_race_duration(World,nullptr,nullptr);session_audit.finish();}
 
         if (Level)
         {
@@ -3674,7 +3708,9 @@ static void snapshot_body()
             playerController = resolve_local_controller(World, Level, &g_snap.controller_source);
             g_player_controller = playerController;
             g_pawn = resolve_local_pawn(World, Level, playerController, &g_snap.pawn_source);
-            snapshot_input_overlay(g_pawn,playerController);
+            session_audit.finish();
+            {wouff::audit_scope section(wouff::audit_stage::input);snapshot_input_overlay(g_pawn,playerController);}
+            wouff::audit_scope reset_audit(wouff::audit_stage::reset);
             apply_race_duration(World,playerController,g_pawn);
 
 			// ---- 写请求：传送（渲染/消息线程发起，这里执行；角色不在就丢弃）----
@@ -3699,6 +3735,7 @@ static void snapshot_body()
             if(continuity.clock_reset||!active_game||active_game->Timer<=0)native_full_reset::clear_native_rescue_observation();
             const unsigned native_rescues=native_full_reset::consume_native_rescue_teleports();
             const bool rescue_pending=native_full_reset::native_rescue_pending();
+            reset_audit.finish();
 
             if(g_character_telemetry.running()&&g_character_capture_state.load()!=0&&active_game){
                 capture_world=attempt_identity;
@@ -3707,8 +3744,10 @@ static void snapshot_body()
             }
             bool ghost_discontinuity=native_rescues>0,ghost_manual_teleport=native_rescues>0;
             unsigned successful_manual_tp=native_rescues;
-            snapshot_chain_probe(active_game,g_pawn);
-            snapshot_race_height(World,active_game,g_pawn);
+            {wouff::audit_scope section(wouff::audit_stage::chain_race);
+                if(g_gui&&g_gui->is_open())snapshot_chain_probe(active_game,g_pawn);
+                snapshot_race_height(World,active_game,g_pawn);}
+            wouff::audit_scope training_audit(wouff::audit_stage::training);
             const bool host_authority=active_game && active_game->HasAuthority();
             g_fly_observed_mode.store(active_mode);
             g_fly_host_authority.store(host_authority);
@@ -3834,12 +3873,16 @@ static void snapshot_body()
                 }
 			}
 
-            if(master_runtime_suspended())g_snap.discord={};
-            else snapshot_discord_presence(World,active_game,g_pawn,attempt_identity,ghost_manual_teleport,continuity.hold);
-            snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity,continuity.hold,rescue_pending);
-            guarded_native_ghost_visuals(World,g_pawn);
-            snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity,successful_manual_tp,continuity.hold,rescue_pending,continuity.clock_reset);
-            resolve_master_request(World,active_game,playerController,g_pawn,attempt_identity);
+            training_audit.finish();
+            {wouff::audit_scope section(wouff::audit_stage::discord);
+                if(master_runtime_suspended())g_snap.discord={};
+                else snapshot_discord_presence(World,active_game,g_pawn,attempt_identity,ghost_manual_teleport,continuity.hold);}
+            {wouff::audit_scope section(wouff::audit_stage::ghost_capture);snapshot_practice_ghosts(World,active_game,g_pawn,playerController,ghost_manual_teleport,attempt_identity,continuity.hold,rescue_pending);}
+            {wouff::audit_scope section(wouff::audit_stage::ghost_visuals);guarded_native_ghost_visuals(World,g_pawn);}
+            {wouff::audit_scope section(wouff::audit_stage::timer);
+                snapshot_practice_timer(World,active_game,g_pawn,playerController,ghost_discontinuity,attempt_identity,successful_manual_tp,continuity.hold,rescue_pending,continuity.clock_reset);
+                resolve_master_request(World,active_game,playerController,g_pawn,attempt_identity);}
+            wouff::audit_scope actor_audit(wouff::audit_stage::actor_debug);
 
 			// ---- 快照：脚底投影 ----
 			g_snap.foot_on_screen = false;
@@ -3962,7 +4005,8 @@ static void snapshot_body()
 
 	// 游戏主线程每帧入口：SEH 保护快照主体。
 	// 异常时清空所有游戏对象指针、丢弃本帧快照，并保证 seqlock 正常收尾（偶数次）。
-	static void snapshot_on_game_thread()
+	static void publish_snapshot_audited(){wouff::audit_scope section(wouff::audit_stage::publish_snapshot);g_published_snapshot.publish(g_snap);}
+    static void snapshot_on_game_thread()
 	{
 		
 		__try
@@ -3999,8 +4043,8 @@ static void snapshot_body()
 			g_snap.sphere_center_on_screen = false;
 			g_snap.actor_count             = 0;
 		}
-        if(!g_snap.input_overlay_valid)g_input_sample.publish({});
-		g_published_snapshot.publish(g_snap);
+        if(!g_snap.input_overlay_valid)publish_input_sample({});
+		publish_snapshot_audited();
 	}
 
 
@@ -5437,16 +5481,23 @@ static void snapshot_body()
     }
     static void flush_global_json(bool open){
         if(!g_global_json_loaded||!g_global_json_writable||!g_mod_profiles_writable)return;
+        // Outside the menu, poll machine-local preferences at 4 Hz rather
+        // than repeatedly querying the console and serializing JSON at FPS.
+        static uint64_t next_poll=0;const auto now=::GetTickCount64();
+        if(!(g_gui&&g_gui->is_open())&&now<next_poll)return;next_poll=now+250;
         try{
-            const auto current=wouff::serialize_global_preferences(capture_global_json(open));
-            if(g_global_json_saved&&*g_global_json_saved==current)return;
+            static std::optional<wouff::global_preferences_json> verified_settings;
+            const auto settings=capture_global_json(open);
+            if(verified_settings&&*verified_settings==settings)return;
+            const auto current=wouff::serialize_global_preferences(settings);
+            if(g_global_json_saved&&*g_global_json_saved==current){verified_settings=settings;return;}
             const auto path=mod_profile_store().startup_path();const auto meta=wouff::read_json_profile_file(path);
             if(!meta||!meta->is_object())return;
             if(g_global_json_saved?(!meta->contains("global_preferences")||meta->at("global_preferences")!=*g_global_json_saved):meta->contains("global_preferences")){
                 g_global_json_writable=false;LOG(WARNING)<<"Global preferences JSON edited externally. Apply on next launch.";return;
             }
             auto result=*meta;result["global_preferences"]=current;
-            if(wouff::read_json_profile_file(path)==meta&&wouff::atomic_profile_json_write(path,result))g_global_json_saved=current;
+            if(wouff::read_json_profile_file(path)==meta&&wouff::atomic_profile_json_write(path,result)){g_global_json_saved=current;verified_settings=settings;}
         }catch(...){}
     }
     static void draw_fly_activation_controls(bool pawn_ready){
@@ -6796,33 +6847,37 @@ static void snapshot_body()
     static void draw_speedrun_hud(const game_snapshot_t& snapshot,bool snapshot_valid,bool menu_open){
         if(!wouff::timer_hud_visible(section_on(section_id::speedrun)&&g_speedrun_enabled.load(),menu_open,snapshot_valid,(snapshot.timer_hud_run_active||snapshot.timer_hud_run_finished),snapshot.pawn_valid))return;
         const bool splits_enabled=g_speedrun_splits_enabled.load();
-        const auto view=splits_enabled?g_practice_timer.view():wouff::split_view{};
+        auto view=splits_enabled?g_practice_timer.view():wouff::split_view{};
         auto basic=snapshot.basic_timer;
         const bool running=basic.phase==wouff::basic_timer_phase::running;
         const bool hold_basis=running||(basic.phase==wouff::basic_timer_phase::stopped&&(snapshot.split_native_running||snapshot.timer_hud_run_finished));
         if(!hold_basis)basic.timing_rta=g_speedrun_timing_rta.load();
-        auto selected=view;selected.compare_rta=basic.timing_rta;
-        const auto comparison=wouff::split_comparison_view(std::move(selected));
+        const auto native_segment_count=view.current.size();
+        const auto native_state=view.state;
+        view.compare_rta=basic.timing_rta;
+        // Transfer this private HUD copy into the comparison. Segment names,
+        // map and revision are unchanged by selection of the clock method.
+        const auto comparison=wouff::split_comparison_view(std::move(view));
         auto display=ImGui::GetIO().DisplaySize;
         if(stream_to_desktop(wouff::stream_widget::timer)){
             // Keep external raster cost bounded even on very large displays.
             display.x=std::max(display.x,460.f);display.y=std::clamp(display.y,600.f,1200.f);
         }else if(display.x<390||display.y<400)return;
-        const bool show_splits=splits_enabled&&!view.plan.segments.empty()&&
-            ((snapshot.split_map[0]&&view.plan.map==snapshot.split_map)||(menu_open&&!snapshot.timer_hud_run_active));
+        const bool show_splits=splits_enabled&&!comparison.plan.segments.empty()&&
+            ((snapshot.split_map[0]&&comparison.plan.map==snapshot.split_map)||(menu_open&&!snapshot.timer_hud_run_active));
         constexpr float title_height=29.f,column_height=30.f,stats_height=72.f,assist_height=27.f,status_height=29.f;
         const float timer_height=58.f;
         const bool final_result=snapshot.basic_timer.completed;
         const float result_height=final_result?52.f:0.f;
         const float fixed_height=title_height+column_height+timer_height+stats_height+assist_height+status_height+result_height;
-        const auto rows=show_splits?wouff::make_split_hud_rows(view.plan.segments.size(),view.current.size(),display.y-40.f-fixed_height):wouff::split_hud_rows{};
+        const auto rows=show_splits?wouff::make_split_hud_rows(comparison.plan.segments.size(),native_segment_count,display.y-40.f-fixed_height):wouff::split_hud_rows{};
         const auto window=rows.window;
         static uint64_t measured_revision=~uint64_t{0};
         static float measured_font=0.f,longest_name=0.f;
-        if(show_splits&&(measured_revision!=view.revision||measured_font!=ImGui::GetFontSize())){
+        if(show_splits&&(measured_revision!=comparison.revision||measured_font!=ImGui::GetFontSize())){
             longest_name=0.f;
-            for(const auto& segment:view.plan.segments)longest_name=std::max(longest_name,ImGui::CalcTextSize(segment.name.c_str()).x);
-            measured_revision=view.revision;measured_font=ImGui::GetFontSize();
+            for(const auto& segment:comparison.plan.segments)longest_name=std::max(longest_name,ImGui::CalcTextSize(segment.name.c_str()).x);
+            measured_revision=comparison.revision;measured_font=ImGui::GetFontSize();
         }
         const auto columns=wouff::make_split_hud_columns(longest_name,display.x);
         const float width=show_splits?columns.width:310.f;
@@ -6857,8 +6912,8 @@ static void snapshot_body()
         const auto tone=snapshot.run_assists.assisted()||!clock.elapsed_ms?wouff::split_timer_hud_tone::neutral:show_splits?wouff::timer_hud_tone(comparison,pace,running,clock.stale):
             pace_live?wouff::split_timer_hud_tone::ahead:wouff::split_timer_hud_tone::neutral;
         if(show_splits){
-            const std::string map_name=view.plan.map=="L_Game02"?"Hell To Heaven":
-                view.plan.map=="L_ReturnToHell_P"?"The Corporate Ladder":view.plan.map;
+            const std::string map_name=comparison.plan.map=="L_Game02"?"Hell To Heaven":
+                comparison.plan.map=="L_ReturnToHell_P"?"The Corporate Ladder":comparison.plan.map;
             const std::string attempts="Attempt "+std::to_string(comparison.plan.attempts);
             const float header_right=width-12-ImGui::CalcTextSize(attempts.c_str()).x-8.f;
             left_text(12,origin.y+7,header_right,white,map_name);
@@ -6868,9 +6923,9 @@ static void snapshot_body()
             right_text(columns.delta_end,origin.y+title_height+2,muted,"Delta",columns.name_end+3);
             right_text(columns.time_end,origin.y+title_height+2,muted,"Time",columns.delta_end+3);
             for(size_t i=window.first;i<window.last;++i){
-                const auto& segment=view.plan.segments[i];const float y=origin.y+rows_y+rows.offset(i);
+                const auto& segment=comparison.plan.segments[i];const float y=origin.y+rows_y+rows.offset(i);
                 if(rows.separate_finish&&i+1==window.last)divider(y-origin.y-7.f);
-                const bool done=i<comparison.current.size(),next=i==view.current.size()&&split_running(view.state);
+                const bool done=i<comparison.current.size(),next=i==native_segment_count&&split_running(native_state);
                 const auto row=snapshot.run_assists.assisted()?wouff::split_row_comparison{}:wouff::completed_split_comparison(comparison,i);
                 if(next)draw->AddRectFilled({origin.x+5,y-2},{bottom.x-5,y+20},IM_COL32(56,73,96,235),3.f);
                 else if(i%2==0)draw->AddRectFilled({origin.x+5,y-2},{bottom.x-5,y+20},IM_COL32(26,35,48,100),2.f);
@@ -6929,7 +6984,7 @@ static void snapshot_body()
         else if(snapshot.basic_timer.observed_igt_s>=0)std::snprintf(igt,sizeof(igt),"Native IGT: %d s | manual start",snapshot.basic_timer.observed_igt_s);
         else std::snprintf(igt,sizeof(igt),"Game time (IGT)");
         std::string range;
-        if(show_splits&&(window.first||window.last<view.plan.segments.size()))range=std::to_string(window.first+1)+"-"+std::to_string(window.last)+"/"+std::to_string(view.plan.segments.size());
+        if(show_splits&&(window.first||window.last<comparison.plan.segments.size()))range=std::to_string(window.first+1)+"-"+std::to_string(window.last)+"/"+std::to_string(comparison.plan.segments.size());
         const float status_right=range.empty()?width-12:width-12-ImGui::CalcTextSize(range.c_str()).x-8;
         left_text(12,origin.y+footer_y+4,status_right,muted,igt);
         if(!range.empty())right_text(width-12,origin.y+footer_y+4,muted,range,status_right);
@@ -8562,6 +8617,7 @@ static void snapshot_body()
 		static game_snapshot_t s_snap{};
 		    static bool s_snap_valid = false;
         static bool checkpoint_browser_open=false;
+        wouff::audit_scope maintenance_audit(wouff::audit_stage::render_maintenance);
 		if (snapshot_try_read(&s_snap))
 		{
 			s_snap_valid = true;
@@ -8642,6 +8698,7 @@ static void snapshot_body()
             }
         }
 
+        maintenance_audit.finish();
         // Named cut presets: reliable only after the player captures coordinates.
         // This initialization runs even when the ImGui window is closed.
         static auto practice_file_path = g_file_manager.get_project_file("./practice_checkpoints.json").get_path();
@@ -8944,6 +9001,22 @@ static void snapshot_body()
                         }
                         if(diagnostic_copied==1)disabled_wrap("Frame pacing copy requested.");
                         disabled_wrap("Last 144 samples. CPU timings exclude GPU execution.");
+                        if(ImGui::Button(wouff::perf_audit.running()?"Audit running...###subsystem_audit":"Record 10-second performance audit###subsystem_audit")&&!wouff::perf_audit.running())
+                            wouff::perf_audit.begin(::GetTickCount64());
+                        disabled_wrap("Close this menu within 2 seconds. Play normally for 10 seconds, then reopen diagnostics.");
+                        if(wouff::perf_audit.running())disabled_wrap(wouff::perf_audit.collecting()?"Collecting in-game CPU stage timings...":"Waiting for menu closure...");
+                        else if(wouff::perf_audit.generation()){
+                            std::ostringstream audit_report;
+                            audit_report<<"Wouff Together "<<wouff_display_build<<" | 10-second subsystem CPU audit (not GPU)\n";
+                            const auto present=wouff::perf_audit.get(wouff::audit_stage::present_interval);
+                            if(present.calls&&present.total_us)audit_report<<"Measured mean FPS "<<1000000.0*present.calls/present.total_us<<"\n";
+                            for(unsigned i=0;i<static_cast<unsigned>(wouff::audit_stage::count);++i){
+                                const auto row=wouff::perf_audit.get(static_cast<wouff::audit_stage>(i));
+                                const double mean=row.calls?static_cast<double>(row.total_us)/row.calls:0.;
+                                audit_report<<wouff::audit_stage_names[i]<<": "<<row.calls<<" calls, mean "<<mean<<" us, peak "<<row.peak_us<<" us, total "<<row.total_us/1000.<<" ms\n";
+                            }
+                            if(ImGui::Button("Copy subsystem audit")){const auto report=audit_report.str();ImGui::SetClipboardText(report.c_str());}
+                        }
                         ImGui::SeparatorText("Native teleport diagnostic");
                         static int native_tp_trace_copy=0;static bool native_tp_trace_armed=false;
                         if(ImGui::Button("Start native TP trace")){native_full_reset::arm_native_rescue_trace();native_tp_trace_copy=0;native_tp_trace_armed=true;}
@@ -9518,6 +9591,7 @@ static void snapshot_body()
         }
         // HUD windows are submitted after the studio menu so placement
         // previews are available as independent, focusable windows.
+        wouff::audit_scope hud_audit(wouff::audit_stage::hud);
         g_frame_hud_layout.clear();
         const bool hud_visible=section_on(section_id::hud)&&!master_runtime_suspended();
         using stream_widget=wouff::stream_widget;

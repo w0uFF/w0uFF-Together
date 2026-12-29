@@ -426,16 +426,20 @@ void clear_native_rescue_observation()noexcept{if(g_native_rescue.observing(::Ge
 bool native_rescue_pending()noexcept{return g_native_rescue.pending(::GetTickCount64());}
 static void hook_process_event(const UObject* self,UFunction* function,void* params){
     static auto original=big::g_hooking->get_original<hook_process_event>();
-    if(g_hook_ready.load(std::memory_order_relaxed)&&self&&function&&
-       ::GetCurrentThreadId()==g_game_thread.load(std::memory_order_relaxed)){
+    // ProcessEvent is a very hot path. Unrelated threads/events take one
+    // readiness/thread check and the original call, rather than two guards.
+    if(!g_hook_ready.load(std::memory_order_relaxed)||!self||!function||
+       ::GetCurrentThreadId()!=g_game_thread.load(std::memory_order_relaxed)){
+        original(self,function,params);return;
+    }
+    {
         const bool confirm=function==g_confirm.load(std::memory_order_relaxed);
         const bool lava_retry=function==g_lava_click0.load(std::memory_order_relaxed)||function==g_lava_click1.load(std::memory_order_relaxed);
         if((confirm||lava_retry)&&guarded_start(const_cast<UObject*>(self),function,
                 wouff::normalize_full_reset_behavior(behavior()),lava_retry))return;
     }
     bool menu_scope=false,started_teleport=false,pc_started=false,direct_started=false,completion=false,rep=false;
-    if(g_hook_ready.load(std::memory_order_relaxed)&&self&&function&&
-        ::GetCurrentThreadId()==g_game_thread.load(std::memory_order_relaxed)){
+    {
         if(manual_settings_event(function)||function==g_native_button_click){
             rescue_trace(function==g_native_button_click?"click.outer":"click.settings");
             menu_scope=begin_rescue_menu(self,function);

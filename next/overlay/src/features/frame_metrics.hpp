@@ -1,4 +1,5 @@
 #pragma once
+#include "performance_audit.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -44,14 +45,19 @@ inline uint64_t perf_elapsed(perf_clock::time_point start,perf_clock::time_point
 inline void record_present_interval()noexcept{
     static thread_local perf_window w;static thread_local perf_clock::time_point previous{};
     const auto now=perf_clock::now();
-    if(previous.time_since_epoch().count()!=0)w.record(perf_elapsed(previous,now),present_perf);
+    if(previous.time_since_epoch().count()!=0){
+        const auto us=perf_elapsed(previous,now);w.record(us,present_perf);
+        if(perf_audit.collecting())perf_audit.record(audit_stage::present_interval,perf_audit.generation(),us);
+    }
     previous=now;
 }
 inline void record_overlay_cpu(perf_clock::time_point start)noexcept{
-    static thread_local perf_window w;w.record(perf_elapsed(start,perf_clock::now()),overlay_perf);
+    static thread_local perf_window w;const auto us=perf_elapsed(start,perf_clock::now());w.record(us,overlay_perf);
+    if(perf_audit.collecting())perf_audit.record(audit_stage::overlay_total,perf_audit.generation(),us);
 }
 inline void record_snapshot_cpu(perf_clock::time_point start)noexcept{
-    static thread_local perf_window w;w.record(perf_elapsed(start,perf_clock::now()),snapshot_perf);
+    static thread_local perf_window w;const auto us=perf_elapsed(start,perf_clock::now());w.record(us,snapshot_perf);
+    if(perf_audit.collecting())perf_audit.record(audit_stage::game_total,perf_audit.generation(),us);
 }
 inline bool overlay_slot_ready(uint64_t completed,uint64_t last_submission)noexcept{
     return completed!=std::numeric_limits<uint64_t>::max()&&completed>=last_submission;

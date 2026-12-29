@@ -1,7 +1,7 @@
 name: Wouff Together - current SDK compatibility
 on:
   push:
-    branches: ['dev/current-sdk-race-controls','dev/full-reset-lifecycle','dev/beta30-compact-shortcuts','dev/beta32-active-profile','dev/beta33-bhop-patch-metadata','dev/beta34-race-public','dev/beta35-asset-integrity','dev/beta36-json-startup','dev/beta37-race-dev-only']
+    branches: ['dev/current-sdk-race-controls','dev/full-reset-lifecycle','dev/beta30-compact-shortcuts','dev/beta32-active-profile','dev/beta33-bhop-patch-metadata','dev/beta34-race-public','dev/beta35-asset-integrity','dev/beta36-json-startup','dev/beta37-race-dev-only','dev/beta38-runtime-audit']
   workflow_dispatch:
 permissions:
   contents: read
@@ -146,7 +146,7 @@ jobs:
           path: dist/
           if-no-files-found: error
   profile_installer:
-    if: github.ref_name == 'dev/beta32-active-profile' || github.ref_name == 'dev/beta34-race-public' || github.ref_name == 'dev/beta36-json-startup' || github.ref_name == 'dev/beta37-race-dev-only'
+    if: github.ref_name == 'dev/beta32-active-profile' || github.ref_name == 'dev/beta34-race-public' || github.ref_name == 'dev/beta36-json-startup' || github.ref_name == 'dev/beta37-race-dev-only' || github.ref_name == 'dev/beta38-runtime-audit'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

@@ -637,6 +637,8 @@ public:
     void set_timing_preferences(bool rta,bool both){std::lock_guard lock(mutex_);requested_rta_=rta;requested_save_both_=both;}
     void set_auto_save(bool enabled){std::lock_guard lock(mutex_);auto_save_=enabled;if(!enabled)pending_timing_.clear();}
     std::vector<split_timing_update> take_timing_updates(){std::lock_guard lock(mutex_);std::vector<split_timing_update> result;result.swap(pending_timing_);return result;}
+    split_state state()const{std::lock_guard lock(mutex_);return state_;}
+    bool matches_map(std::string_view map)const{std::lock_guard lock(mutex_);return plan_.map==map;}
     split_view view()const{std::lock_guard lock(mutex_);return {state_,plan_,current_,elapsed_,observed_igt_,revision_,completion_revision_,comparison_pb_,comparison_best_,rta_current_,rta_comparison_pb_,rta_comparison_best_,rta_elapsed_,(state_==split_state::running||state_==split_state::complete||state_==split_state::cancelled)?compare_rta_:requested_rta_};}
     std::optional<uint64_t> completed_elapsed() const {std::lock_guard lock(mutex_);if(state_!=split_state::complete)return {};return static_cast<uint64_t>(elapsed_);}
     std::optional<std::pair<split_plan,uint64_t>> completed_plan() const {std::lock_guard lock(mutex_);if(!latest_completed_)return {};return std::pair{*latest_completed_,completion_revision_};}
