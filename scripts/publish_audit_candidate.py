@@ -1,4 +1,4 @@
-"""One-shot, owner-approved combined Race and profile update.
+"""One-shot, owner-approved Dev performance and Settings packaging.
 Run only after native Windows, portable JSON and installer CI succeed;
 never promote the separate Dev Race candidate or rebuild the release.
 """
@@ -61,7 +61,14 @@ with tempfile.TemporaryDirectory() as tmp:
    assert z.read('w0uFF-Together/'+n).replace(b'\r\n',b'\n')==(ROOT/'next/overlay'/n).read_bytes().replace(b'\r\n',b'\n')
  shutil.copyfile(dll,kit/'d3d12.dll');(kit/'DLLSHA256.txt').write_text(dll_hash+'\n')
  (tmp/'public.tsv').write_bytes(public);(tmp/'dev.tsv').write_bytes(dev)
- run(sys.executable,'next/overlay/installer/v4/refresh_wouff_backup_hashes.py','--installer',str(kit/'Install-Wouff-Together.ps1'),'--public',str(tmp/'public.tsv'),'--dev',str(tmp/'dev.tsv'),'--expected-build',BUILD)
+ # Owner-approved major rollover: retain strict numeric manifest validation and
+ # require precisely the next major, minor one; never reuse an identifier.
+ import importlib.util
+ spec=importlib.util.spec_from_file_location('backup_hashes',ROOT/'next/overlay/installer/v4/refresh_wouff_backup_hashes.py');helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(helper)
+ versions=set(helper.parse_manifest(public))|set(helper.parse_manifest(dev))
+ major,minor=max(tuple(map(int,v.split('-')[1:])) for v in versions)
+ assert (major,minor)==(37,11) and BUILD==f'DEV-{major+1}-1' and BUILD not in versions
+ install=kit/'Install-Wouff-Together.ps1';install.write_bytes(helper.refresh(install.read_bytes(),public,dev))
  setup=assets/f'WouffTogether-Setup-{VERSION}.exe';run(sys.executable,'next/overlay/installer/v4/build_wouff_setup.py','--stub',str(tmp/'stub.exe'),'--kit',str(kit),'--out',str(setup));shutil.copyfile(setup,assets/f'WouffTogether-Setup-{BUILD}.exe')
  stub2,payload2=decode_setup(setup.read_bytes());assert stub2==stub
  with zipfile.ZipFile(io.BytesIO(payload2)) as z:
