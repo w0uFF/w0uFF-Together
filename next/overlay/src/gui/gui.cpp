@@ -1,5 +1,6 @@
 #include "gui.hpp"
 #include "gui/native_full_reset.hpp"
+#include "gui/stream_overlay_windows.hpp"
 #include "features/feature_registry.hpp"
 #include "features/session_master_policy.hpp"
 #include "features/session_section_policy.hpp"
@@ -111,9 +112,22 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-2";
-    static constexpr char wouff_display_build[]="0.9.2-beta.29";
+    static constexpr char wouff_build_id[]="DEV-37-3";
+    static constexpr char wouff_display_build[]="0.9.3-beta.1";
     static wouff::hud_layout_settings g_hud_layout;
+    // Display destination is a machine-local preference. Existing enable
+    // switches remain authoritative for collection, timing and master gates.
+    static wouff::stream_overlay_windows g_stream_windows;
+    static wouff::stream_route g_stream_routes[2]{wouff::stream_route::game,wouff::stream_route::game};
+    static wouff::stream_background g_stream_backgrounds[2]{wouff::stream_background::dark,wouff::stream_background::dark};
+    static bool g_stream_prefs_dirty=false;
+    static constexpr unsigned stream_slot(wouff::stream_widget w){return static_cast<unsigned>(w);}
+    static bool stream_to_game(wouff::stream_widget w){
+        return wouff::stream_game_visible(g_stream_routes[stream_slot(w)],g_stream_windows.ready(w));
+    }
+    static bool stream_to_desktop(wouff::stream_widget w){
+        return wouff::stream_external_requested(g_stream_routes[stream_slot(w)]);
+    }
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
     static auto& ghost_hud_placement=g_hud_layout.ghost;
@@ -249,6 +263,35 @@ namespace big
         g_frame_hud_layout.reserve({origin.x,origin.y},width,height);
         return origin;
     }
+    // One draw per widget. Both copies the in-game draw commands; OBS only
+    // writes to a detached list which is never submitted to the game.
+    struct stream_draw_target {
+        wouff::stream_widget widget;
+        ImDrawList detached{ImGui::GetDrawListSharedData()};
+        ImDrawList* draw=nullptr;
+        ImVec2 origin{};
+        float width,height;
+        unsigned first=0;
+        bool external=false,in_game=false;
+        stream_draw_target(wouff::stream_widget w,const char* id,ImVec2 display,float x,float y,
+                           ImVec2 preferred,wouff::hud_placement& placement):widget(w),width(x),height(y){
+            external=stream_to_desktop(w);
+            if(stream_to_game(w)){
+                origin=draggable_hud(id,display,width,height,preferred,placement,&draw);
+                in_game=draw!=nullptr;
+            }
+            if(!draw&&external){
+                detached._ResetForNewFrame();
+                detached.PushTextureID(ImGui::GetIO().Fonts->TexID);
+                detached.PushClipRect({0.f,0.f},{width+4.f,height+4.f});
+                origin={2.f,2.f};draw=&detached;
+            }
+            if(draw)first=static_cast<unsigned>(draw->IdxBuffer.Size);
+        }
+        ~stream_draw_target() noexcept {
+            if(draw&&external)g_stream_windows.capture(widget,*draw,first,origin,width,height);
+        }
+    };
     static void draw_hud_placement_controls(const char* label,wouff::hud_placement& placement){
         ImGui::PushID(label);
         ensure_hud_layout_loaded();
@@ -1086,6 +1129,7 @@ namespace big
 
 	gui::~gui()
 	{
+        g_stream_windows.stop();
         g_discord_presence.stop();
         g_character_telemetry.stop_and_wait();
         stop_ghost_import();
@@ -1751,15 +1795,19 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
         __except(EXCEPTION_EXECUTE_HANDLER){*out={};g_native_input_bindings.clear();}
     }
 
+    static bool local_game_focused() noexcept {
+        const auto game=g_renderer?g_renderer->m_window_handle:nullptr;
+        const auto focus=::GetForegroundWindow();
+        const auto root=game?::GetAncestor(game,GA_ROOT):nullptr;
+        return root&&focus&&::GetAncestor(focus,GA_ROOT)==root;
+    }
     // Read game-owned values early on the game thread, independently of
     // the heavy world snapshot. No game pointers cross the render mailbox.
     static void snapshot_input_overlay(SDK::ABP_Character_C* pawn,SDK::APlayerController* controller) noexcept {
         wouff::input_overlay_sample sample{};
         __try {
             if(g_input_overlay_requested.load()&&pawn&&controller&&pawn->IsLocallyControlled()){
-                DWORD foreground_pid=0;
-                const auto focused=::GetForegroundWindow();
-                if(focused&&::GetWindowThreadProcessId(focused,&foreground_pid)&&foreground_pid==::GetCurrentProcessId()){
+                if(local_game_focused()){
                     const double forward=pawn->MoveForwardAxis,right=pawn->MoveRightAxis,speed=pawn->Speed;
                     const auto rotation=controller->GetControlRotation();
                     if(std::isfinite(forward)&&std::isfinite(right)&&std::isfinite(speed)&&
@@ -6426,8 +6474,11 @@ static void snapshot_body()
         if(!hold_basis)basic.timing_rta=g_speedrun_timing_rta.load();
         auto selected=view;selected.compare_rta=basic.timing_rta;
         const auto comparison=wouff::split_comparison_view(std::move(selected));
-        const auto display=ImGui::GetIO().DisplaySize;
-        if(display.x<390||display.y<400)return;
+        auto display=ImGui::GetIO().DisplaySize;
+        if(stream_to_desktop(wouff::stream_widget::timer)){
+            // Keep external raster cost bounded even on very large displays.
+            display.x=std::max(display.x,460.f);display.y=std::clamp(display.y,600.f,1200.f);
+        }else if(display.x<390||display.y<400)return;
         const bool show_splits=splits_enabled&&!view.plan.segments.empty()&&
             ((snapshot.split_map[0]&&view.plan.map==snapshot.split_map)||(menu_open&&!snapshot.timer_hud_run_active));
         constexpr float title_height=29.f,column_height=30.f,stats_height=72.f,assist_height=27.f,status_height=29.f;
@@ -6449,8 +6500,9 @@ static void snapshot_body()
         const float rows_y=title_height+column_height;
         const float timer_y=show_splits?rows_y+rows.height():title_height;
         const float h=timer_y+timer_height+assist_height+status_height+result_height+(show_splits?stats_height:0.f);
-        ImDrawList* draw=nullptr;
-        const ImVec2 origin=draggable_hud("##timer_hud_drag",display,width,h,{20.f,155.f},timer_hud_placement,&draw),bottom{origin.x+width,origin.y+h};
+        stream_draw_target target(wouff::stream_widget::timer,"##timer_hud_drag",ImGui::GetIO().DisplaySize,width,h,{20.f,155.f},timer_hud_placement);
+        auto* draw=target.draw;
+        const ImVec2 origin=target.origin,bottom{origin.x+width,origin.y+h};
         if(!draw)return;
         constexpr ImU32 white=IM_COL32(230,235,245,255),muted=IM_COL32(157,175,196,255),line=IM_COL32(88,108,140,110);
         draw->AddRectFilled(origin,bottom,IM_COL32(13,20,30,225),8.f);
@@ -6629,8 +6681,9 @@ static void snapshot_body()
         if(!g_input_overlay_requested.load()){sampled={};return;}
         // This is a foreground visual indicator, never a keyboard logger.
         // On focus loss do not use or collect cached physical button states.
-        DWORD pid=0;const auto focus=::GetForegroundWindow();
-        if(!focus||!::GetWindowThreadProcessId(focus,&pid)||pid!=::GetCurrentProcessId()){sampled={};return;}
+        // An external OBS HWND is in this process too, but is not the game.
+        // Never sample keyboard/mouse merely because our detached window is visible.
+        if(!local_game_focused()){sampled={};return;}
         if(!g_input_sample.try_read(sampled))g_input_mailbox_misses.fetch_add(1,std::memory_order_relaxed);
         const auto now=::GetTickCount64();
         const bool fresh=wouff::input_sample_fresh(sampled,now);
@@ -6642,12 +6695,15 @@ static void snapshot_body()
         const auto& snapshot=fresh?sampled:empty;
         // Keep the original keyboard-shaped layout. Native action bindings
         // supply the key labels; shared physical keys are shown only once.
-        const auto display=ImGui::GetIO().DisplaySize;
-        if(display.x<400||display.y<300)return;
+        auto display=ImGui::GetIO().DisplaySize;
+        if(stream_to_desktop(wouff::stream_widget::input)){
+            display.x=std::max(display.x,400.f);display.y=std::max(display.y,300.f);
+        }else if(display.x<400||display.y<300)return;
         constexpr float width=wouff::input_hud_width,height=wouff::input_hud_height;
         const ImVec2 preferred=placed_hud(display,width,height,{0,0},{true,97,86});
-        ImDrawList* draw=nullptr;
-        const ImVec2 origin=draggable_hud("##input_hud_drag",display,width,height,preferred,input_hud_placement,&draw),end{origin.x+width,origin.y+height};
+        stream_draw_target target(wouff::stream_widget::input,"##input_hud_drag",ImGui::GetIO().DisplaySize,width,height,preferred,input_hud_placement);
+        auto* draw=target.draw;
+        const ImVec2 origin=target.origin,end{origin.x+width,origin.y+height};
         if(!draw)return;
         constexpr ImU32 accent=IM_COL32(147,204,255,255), muted=IM_COL32(177,190,211,255);
         draw->AddRectFilled({origin.x+2,origin.y+3},{end.x+2,end.y+3},IM_COL32(0,0,0,70),12.f);
@@ -6729,7 +6785,7 @@ static void snapshot_body()
                 for(unsigned n=chips.count;n<4;++n)levels[slot][n]={};
                 if(group.partial)draw->AddText({origin.x+rect.x+rect.w-9.f,origin.y+rect.y+1.f},accent,"?");
             }
-            if(g_gui&&g_gui->is_open()&&ImGui::IsMouseHoveringRect({origin.x+rect.x,origin.y+rect.y},{origin.x+rect.x+rect.w,origin.y+rect.y+rect.h})){
+            if(target.in_game&&g_gui&&g_gui->is_open()&&ImGui::IsMouseHoveringRect({origin.x+rect.x,origin.y+rect.y},{origin.x+rect.x+rect.w,origin.y+rect.y+rect.h})){
                 std::string info;
                 for(unsigned n=0;n<group.count;++n){
                     if(!info.empty())info+='\n';
@@ -8014,8 +8070,8 @@ static void snapshot_body()
     }
     static void draw_enabled_hud_placement(){
         static int selected=-1;
-        const auto enabled=wouff::hud_placement_groups(section_on(section_id::speedrun)&&g_speedrun_enabled.load(),
-            g_input_overlay_requested.load(),wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),
+        const auto enabled=wouff::hud_placement_groups(section_on(section_id::speedrun)&&g_speedrun_enabled.load()&&stream_to_game(wouff::stream_widget::timer),
+            g_input_overlay_requested.load()&&stream_to_game(wouff::stream_widget::input),wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),
             g_race_height_enabled.load(),section_on(section_id::ghosts)&&g_ghost_race_cards.load(),
             section_on(section_id::ghosts)&&g_ghost_height_hud.load());
         const char* labels[]={"Timer","Input overlay","Coordinates","Height minimap","Ghost height cards","Ghost status"};
@@ -8070,15 +8126,47 @@ static void snapshot_body()
                 if(studio_toggle(desc,value))setter(!value);
             });
         };
-        tile("Timer","Show timer HUD",g_speedrun_enabled.load(),[](bool v){g_speedrun_enabled.store(v);});
-        tile("Input overlay","Show live inputs",g_input_overlay_requested.load(),[](bool v){
+        const auto stream_card=[&](wouff::stream_widget widget,const char* title,bool enabled,auto setter){
+            if(index++%grid.columns)ImGui::SameLine(0,14.f);
+            studio_card(title,title,studio_feature_accent(enabled),grid.card_width,[&]{
+                const unsigned n=stream_slot(widget);
+                auto& route=g_stream_routes[n];auto& bg=g_stream_backgrounds[n];
+                int selected=enabled?static_cast<int>(route)+1:0;
+                constexpr const char* destinations[]={"Off","In game","OBS only","Both"};
+                ImGui::TextDisabled("Display");
+                ImGui::SetNextItemWidth(-1);
+                if(ImGui::Combo("##Display destination",&selected,destinations,4)){
+                    if(selected){route=wouff::stream_route_from(selected-1);setter(true);g_stream_windows.reopen(widget);}
+                    else setter(false);
+                    g_stream_prefs_dirty=true;
+                }
+                const bool external=enabled&&wouff::stream_external_requested(route);
+                ImGui::TextDisabled("Capture background");
+                int selected_bg=static_cast<int>(bg);
+                constexpr const char* backgrounds[]={"Dark","Green screen","Transparent (experimental)"};
+                ImGui::BeginDisabled(!external);ImGui::SetNextItemWidth(-1);
+                if(ImGui::Combo("##Capture background",&selected_bg,backgrounds,3)){
+                    bg=wouff::stream_background_from(selected_bg);g_stream_prefs_dirty=true;
+                }
+                if(ImGui::Button("Open / reopen capture window"))g_stream_windows.reopen(widget);
+                ImGui::EndDisabled();
+                const char* state=!external?"Desktop window off":g_stream_windows.failed(widget)?"Unavailable; HUD shown in game":
+                    g_stream_windows.closed(widget)?"Closed; HUD shown in game":g_stream_windows.ready(widget)?"Capture window ready":"Opening capture window...";
+                ImGui::TextWrapped("%s",state);
+            });
+        };
+        stream_card(wouff::stream_widget::timer,"Timer",g_speedrun_enabled.load(),[](bool v){g_speedrun_enabled.store(v);});
+        stream_card(wouff::stream_widget::input,"Input overlay",g_input_overlay_requested.load(),[](bool v){
             g_input_overlay_requested.store(v);g_input_wheel_up_until.store(0);g_input_wheel_down_until.store(0);g_mouse_raw_x.store(0);g_mouse_raw_y.store(0);g_mouse_raw_last.store(0);
         });
+        ImGui::NewLine();
+        index=0;
         tile("Coordinates","Show player coordinates",wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),[](bool v){wouff::feature_registry::set(wouff::feature_id::coordinates_hud,v);});
         tile("Height minimap","Show Race height",g_race_height_enabled.load(),[](bool v){g_race_height_enabled.store(v);});
         tile("Ghost height cards","Compare ghost height",g_ghost_race_cards.load(),[](bool v){g_ghost_race_cards.store(v);});
         tile("Ghost status","Show ghost session status",g_ghost_height_hud.load(),[](bool v){g_ghost_height_hud.store(v);});
-        ImGui::TextWrapped("Drag any visible overlay while the mod menu is open. Positions save automatically.");
+        ImGui::TextWrapped("Drag any in-game overlay while the mod menu is open. Positions save automatically.");
+        ImGui::TextWrapped("OBS only hides a HUD in game. In OBS, add Window Capture and select Wouff Together - Timer and Splits or Wouff Together - Input Overlay. Use the Windows 10 capture method for covered windows; do not minimize them. Resize/move the desktop window normally. Green screen works with an OBS Chroma Key filter; transparent desktop capture depends on the capture method.");
     }
 
 	void gui::dx_on_tick()
@@ -9080,7 +9168,29 @@ static void snapshot_body()
         // previews are available as independent, focusable windows.
         g_frame_hud_layout.clear();
         const bool hud_visible=section_on(section_id::hud)&&!master_runtime_suspended();
+        using stream_widget=wouff::stream_widget;
+        g_stream_windows.request(stream_widget::timer,hud_visible&&section_on(section_id::speedrun)&&g_speedrun_enabled.load()&&stream_to_desktop(stream_widget::timer),g_stream_backgrounds[0],g_renderer->m_window_handle);
+        g_stream_windows.request(stream_widget::input,hud_visible&&g_input_overlay_requested.load()&&stream_to_desktop(stream_widget::input),g_stream_backgrounds[1],g_renderer->m_window_handle);
+        g_stream_windows.begin_frame();
         if(hud_visible){draw_race_height_hud(s_snap);draw_local_input_overlay();draw_speedrun_hud(s_snap,s_snap_valid,m_is_open);}
+        g_stream_windows.end_frame();
+        for(unsigned n=0;n<2;++n){
+            wouff::stream_window_rect geometry;
+            if(g_stream_windows.take_rect(static_cast<stream_widget>(n),geometry)){
+                const std::string prefix=n?"wouff_stream_input_":"wouff_stream_timer_";
+                m_table.insert_or_assign(prefix+"x",geometry.x);m_table.insert_or_assign(prefix+"y",geometry.y);
+                m_table.insert_or_assign(prefix+"width",geometry.width);m_table.insert_or_assign(prefix+"height",geometry.height);
+                g_stream_prefs_dirty=true;
+            }
+        }
+        if(g_stream_prefs_dirty){
+            g_stream_prefs_dirty=false;
+            m_table.insert_or_assign("wouff_stream_timer_route",static_cast<int>(g_stream_routes[0]));
+            m_table.insert_or_assign("wouff_stream_input_route",static_cast<int>(g_stream_routes[1]));
+            m_table.insert_or_assign("wouff_stream_timer_background",static_cast<int>(g_stream_backgrounds[0]));
+            m_table.insert_or_assign("wouff_stream_input_background",static_cast<int>(g_stream_backgrounds[1]));
+            save_pref();
+        }
         if(s_snap_valid&&!master_runtime_suspended()&&section_on(section_id::ghosts)){draw_practice_ghosts(s_snap);if(hud_visible)draw_race_ghost_cards(s_snap);}
         if(hud_visible&&wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud)&&((s_snap_valid&&s_snap.pawn_valid)||m_is_open)){
             const auto display=ImGui::GetIO().DisplaySize;
@@ -9399,6 +9509,16 @@ static void snapshot_body()
 				}
 			};
 
+            g_stream_routes[0]=wouff::stream_route_from(m_table["wouff_stream_timer_route"].value_or(0));
+            g_stream_routes[1]=wouff::stream_route_from(m_table["wouff_stream_input_route"].value_or(0));
+            g_stream_backgrounds[0]=wouff::stream_background_from(m_table["wouff_stream_timer_background"].value_or(0));
+            g_stream_backgrounds[1]=wouff::stream_background_from(m_table["wouff_stream_input_background"].value_or(0));
+            for(unsigned n=0;n<2;++n){
+                const std::string prefix=n?"wouff_stream_input_":"wouff_stream_timer_";
+                g_stream_windows.restore_rect(static_cast<wouff::stream_widget>(n),{
+                    m_table[prefix+"x"].value_or(0),m_table[prefix+"y"].value_or(0),
+                    m_table[prefix+"width"].value_or(0),m_table[prefix+"height"].value_or(0)});
+            }
             {const int choice=m_table["discord_presence_choice"].value_or(-1);g_discord_choice.store(wouff::discord_choice_default(choice));}
             g_timer_keys_migration_pending=!m_table["timer_hotkeys_paged_v2"].value_or(false);
             g_speedrun_autosplit_enabled.store(m_table["wouff_autosplit_enabled"].value_or(true));

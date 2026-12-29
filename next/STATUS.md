@@ -13,3 +13,5 @@
 - No raw cooked assets or game executable in tracked source. Godot research lives on its own branch and uses the permanent separate BAT. Human leaderboard attempts must be made in vanilla according to category rules.
 
 See the [current practice roadmap](https://github.com/w0uFF/w0uFF-Together/blob/dev/current-sdk-race-controls/docs/WOUFF_PRACTICE_ROADMAP.md) and [published README](https://github.com/w0uFF/w0uFF-Together/blob/main/README.md).
+
+- DEV-37-3 / 0.9.3-beta.1 candidate: separate OBS timer/splits and input desktop windows, shared draw commands, capture destinations, configurable background and persisted native window geometry. Source work and portable focused tests complete; Windows fixture/build and actual game/OBS pending. Do not promote Public without owner approval.

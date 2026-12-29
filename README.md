@@ -6,6 +6,8 @@ For installation, supported game versions, feature guides and approved Public do
 
 ## Current candidate
 
+- **Dev candidate (not Public):** [OBS stream windows](docs/OBS_STREAM_WINDOWS.md) offer independent desktop capture for the timer/splits and input overlay, with OBS-only, in-game, both or off destinations. Windows/OBS verification is pending.
+
 - Speedrun uses Game Time (IGT). The native clock supplies seconds; subseconds are estimated from game world time and cannot run ahead of the native second.
 - LiveSplit imports and exports Game Time (IGT) and Real Time (RTA) separately. If only RTA comparisons are available, the split list shows RTA; the main timer stays IGT. RTA delta requires an observed native start. Old IGT and RTA archives stay untouched.
 - The timer HUD counts confirmed Fly activations, mod teleports and native rescue teleports. Automatic Race teleports are excluded. Assisted runs do not set clean split records. Rescue teleports do not restart the timer or ghosts.

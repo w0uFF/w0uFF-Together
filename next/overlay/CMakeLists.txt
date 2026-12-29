@@ -5,7 +5,7 @@ option(WOUFF_TESTS_ONLY "Configure only the pure C++ unit tests" OFF)
 if(WOUFF_TESTS_ONLY)
     project(wouff_tests LANGUAGES CXX)
     enable_testing()
-    foreach(test_name menu_shortcut_policy_test native_manual_tp_return_test race_control_layout_test main_timer_display_test discord_presence_order_test dashboard_tile_summary_test dashboard_fixed_layout_test session_section_policy_test session_master_policy_test wiki_link_policy_test studio_interface_test startup_intro_preference_test full_reset_policy_test feature_registry_test practice_checkpoints_test teleport_mailbox_test character_telemetry_test race_rules_test ghost_archive_test ghost_import_job_test ghost_rig_test ghost_session_test practice_splits_test hud_placement_test chain_probe_test input_overlay_sample_test hud_snapshot_mailbox_test)
+    foreach(test_name stream_overlay_frame_test menu_shortcut_policy_test native_manual_tp_return_test race_control_layout_test main_timer_display_test discord_presence_order_test dashboard_tile_summary_test dashboard_fixed_layout_test session_section_policy_test session_master_policy_test wiki_link_policy_test studio_interface_test startup_intro_preference_test full_reset_policy_test feature_registry_test practice_checkpoints_test teleport_mailbox_test character_telemetry_test race_rules_test ghost_archive_test ghost_import_job_test ghost_rig_test ghost_session_test practice_splits_test hud_placement_test chain_probe_test input_overlay_sample_test hud_snapshot_mailbox_test)
         add_executable(${test_name} tests/${test_name}.cpp)
         target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_compile_features(${test_name} PRIVATE cxx_std_20)
@@ -140,6 +140,32 @@ if (MSVC)
         set(CMAKE_SHARED_LINKER_FLAGS_RELWITHDEBINFO "${CMAKE_SHARED_LINKER_FLAGS_RELWITHDEBINFO} /PDBALTPATH:d3d12.pdb")
         set(CMAKE_MODULE_LINKER_FLAGS_RELWITHDEBINFO "${CMAKE_MODULE_LINKER_FLAGS_RELWITHDEBINFO} /PDBALTPATH:d3d12.pdb")
     endif()
+endif()
+
+# Run a standalone, actual HWND/ImGui fixture on the existing Windows CI.
+# The workflow builds w0uFFTogether explicitly, so the fixture is a CI-only
+# dependency rather than a new workflow requiring elevated GitHub scope.
+if(WIN32 AND "$ENV{GITHUB_ACTIONS}" STREQUAL "true")
+    set(STREAM_FIXTURE_IMGUI "${PROJECT_SOURCE_DIR}/third_party/imgui")
+    if(NOT EXISTS "${STREAM_FIXTURE_IMGUI}/imgui.h")
+        message(FATAL_ERROR "Pinned ImGui source missing for stream window fixture")
+    endif()
+    add_executable(stream_overlay_window_fixture
+        tests/stream_overlay_window_fixture.cpp
+        src/gui/stream_overlay_windows.cpp
+        "${STREAM_FIXTURE_IMGUI}/imgui.cpp"
+        "${STREAM_FIXTURE_IMGUI}/imgui_draw.cpp"
+        "${STREAM_FIXTURE_IMGUI}/imgui_tables.cpp"
+        "${STREAM_FIXTURE_IMGUI}/imgui_widgets.cpp")
+    target_include_directories(stream_overlay_window_fixture PRIVATE "${SRC_DIR}" "${STREAM_FIXTURE_IMGUI}")
+    target_compile_features(stream_overlay_window_fixture PRIVATE cxx_std_20)
+    target_link_libraries(stream_overlay_window_fixture PRIVATE user32 gdi32)
+    add_custom_target(verify_stream_overlay_window
+        COMMAND "$<TARGET_FILE:stream_overlay_window_fixture>"
+        DEPENDS stream_overlay_window_fixture
+        COMMENT "Verify independent non-activating desktop HUD windows with real ImGui capture"
+        VERBATIM)
+    add_dependencies(w0uFFTogether verify_stream_overlay_window)
 endif()
 
 set_target_properties(w0uFFTogether PROPERTIES OUTPUT_NAME "d3d12_")
