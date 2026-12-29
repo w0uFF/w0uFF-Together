@@ -289,3 +289,5 @@ Exact source: `aab79a1a8a2355ced2e959339caf04521891f5c8`.
 Supported Steam build: **27499314**. Public remains on 0.9.3-beta.2.
 
 Exact source: `60b5d1b746db13ee89f423ef53c8433ef56a59bd`.
+
+- 0.9.3-beta.6 (DEV-37-8): exact combined Race and profile release. Source `0113b7f3a0bd4331a94f598df426cf4b7a9c631d`; DLL SHA-256 `4767cd96124e0593775526c7fcd71196925161350faabc795fde9080ae3cf539`; installer SHA-256 `497f749c85f83abdc4e00ef438bfc7960420be883c2a33ab97058ac4312f2dfc`. Both channels use the exact same candidate; multiplayer runtime verification pending.

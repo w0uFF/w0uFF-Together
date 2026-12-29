@@ -136,3 +136,6 @@ DEV-37-4	27499314	13780edab9d94d3a37a1948006297080ddaeaa2fcf52c8f64cdf830e72bbc5
 # WOUFF_PUBLIC_VERSION	DEV-37-5	0.9.3-beta.3
 # WOUFF_UPDATE_SUMMARY	DEV-37-5	Race: wait for restored guest actors, hide guest-only debug teleporter visuals. | Extended physics/network diagnostics; multiplayer verification pending.
 DEV-37-5	27499314	6bfaeb745efa962890985f178e022b9d5bb20dd33d597baba1caca22c0d3d8d1	027e8a563da761c640f4ccfc78a133fe9b263d92e51475316729d13048de37ad	3110804
+# WOUFF_PUBLIC_VERSION	DEV-37-8	0.9.3-beta.6
+# WOUFF_UPDATE_SUMMARY	DEV-37-8	Race guest restoration and visual fixes. | Extended diagnostics; multiplayer verification pending. | Keeps profile and B-Hop patch metadata.
+DEV-37-8	27499314	4767cd96124e0593775526c7fcd71196925161350faabc795fde9080ae3cf539	497f749c85f83abdc4e00ef438bfc7960420be883c2a33ab97058ac4312f2dfc	3116482
