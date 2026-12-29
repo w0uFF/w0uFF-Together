@@ -116,8 +116,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-10";
-    static constexpr char wouff_display_build[]="0.9.3-beta.8";
+    static constexpr char wouff_build_id[]="DEV-37-11";
+    static constexpr char wouff_display_build[]="0.9.3-beta.9";
     static wouff::hud_layout_settings g_hud_layout;
     // Display destination is a machine-local preference. Existing enable
     // switches remain authoritative for collection, timing and master gates.
@@ -396,7 +396,8 @@ namespace big
     };
     static wouff::discord_presence_client g_discord_presence;
     using section_id=wouff::session_section;
-    static bool section_on(section_id section) noexcept{return wouff::session_sections::enabled(section);}
+    static std::atomic_bool g_race_dev_channel{false};
+    static bool section_on(section_id section) noexcept{return (section!=section_id::race||g_race_dev_channel.load())&&wouff::session_sections::enabled(section);}
     static std::atomic_int g_section_request{0}; // +/- (section + 1), game-thread approved except HUD
     static std::atomic_int g_section_rejected{0};
     static std::atomic_int g_master_mode{0}; // 0 active, 1 suspend requested, 2 suspended, 3 resume requested
@@ -796,6 +797,7 @@ namespace big
     }
     static int installed_bhop_profile_key();
     static void ensure_launch_json_initialized();
+    static void resolve_race_channel();
     static bool sync_json_intro_choice(bool enabled);
     static std::string installed_movement_check();
     static std::string installed_base_fingerprint();
@@ -827,6 +829,8 @@ namespace big
     static void ensure_mod_profiles_loaded(){
         if(g_mod_profiles_loaded||!mod_profile_hotkeys_ready())return;
         g_mod_profiles_loaded=true;
+        resolve_race_channel();
+        native_full_reset::set_race_dev_enabled(g_race_dev_channel.load());
         try{
             const auto store=mod_profile_store();
             std::optional<wouff::settings_profiles> data;
@@ -1928,7 +1932,7 @@ static void snapshot_session_state(SDK::UWorld* world) noexcept
     static void snapshot_race_height(SDK::UWorld* world,SDK::AGS_Game_C* game,SDK::ABP_Character_C* local) noexcept {
         __try {
             g_snap.race_height_mode=world&&game&&wouff::race_height_mode_allowed(static_cast<int>(game->Selected_Game_Mode));
-            if(!g_snap.race_height_mode||!local||!local->IsLocallyControlled()||!g_race_height_enabled.load()){
+            if(!g_race_dev_channel.load()||!g_snap.race_height_mode||!local||!local->IsLocallyControlled()||!g_race_height_enabled.load()){
                 g_snap.race_height_count=0;
                 return;
             }
@@ -2123,6 +2127,7 @@ static void restore_race_debug_marker(race_debug_marker_record& r) {
     r={};
 }
 static void update_race_debug_markers(SDK::UWorld* world,SDK::AGS_Game_C* game) noexcept {
+    if(!g_race_dev_channel.load())return;
     __try {
         static SDK::UWorld* last_world=nullptr;
         static int world_index=-1,level_cursor=0,actor_cursor=0,last_levels=-1;
@@ -2133,7 +2138,7 @@ static void update_race_debug_markers(SDK::UWorld* world,SDK::AGS_Game_C* game) 
             last_world=world;world_index=world?world->Index:-1;level_cursor=actor_cursor=0;last_levels=-1;next_scan=0;
             g_race_debug_markers_hidden.store(0);
         }
-        const bool active=world&&game&&world->GameState==game&&wouff::hide_race_debug_marker(
+        const bool active=world&&game&&world->GameState==game&&section_on(section_id::race)&&static_cast<int>(game->Selected_Game_Mode)==5&&wouff::hide_race_debug_marker(
             static_cast<int>(game->Selected_Game_Mode),!game->HasAuthority(),
             !master_runtime_suspended()&&section_on(section_id::race),true);
         if(!active){
@@ -2335,6 +2340,7 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
         g_snap.race_countdown_local_controller=false;
         g_snap.race_countdown_local_pawn=false;
         g_snap.race_countdown_no_remote=false;
+        if(!g_race_dev_channel.load())return;
         __try {
             auto* gs=world ? world->GameState : nullptr;
             if(!gs || !gs->IsA(SDK::AGS_Game_C::StaticClass())) {
@@ -3152,6 +3158,12 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 if(g_snap.ghost_status.state==G::cancelled){g_ghost_prearm.cancel();automatic_pending=false;g_ghost_auto.suppress();g_ghost_pending.store(0);return;}
                 if(!pawn||!controller)return;
             }
+            const auto now=::GetTickCount64();
+            static SDK::ABP_Character_C* pose_pawn=nullptr;
+            static SDK::UWorld* pose_world=nullptr;
+            static int pose_attempt=-1;
+            static bool pose_yaw=false,pose_pitch=false;
+            static wouff::ghost_pose cached_pose;
             wouff::ghost_context ctx;
             wouff::ghost_pose pose;
             if(world&&game&&pawn&&controller&&pawn->IsLocallyControlled()){
@@ -3172,6 +3184,10 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                     gi&&gi->InMod,gi?bounded_id(gi->UGC_ID):std::string{});
                 ctx.build="SDK_27499314";ctx.assisted_fly=pawn->FlyMode;ctx.assisted_teleport=manual_teleport;ctx.cancel_on_assist=g_ghost_cancel_on_assist.load();ctx.has_gameplay_wings=pawn->HasWings;
                 const auto where=g_snap.pawn_location;
+                const bool capture=prior!=G::running_record||command||waiting_for_rescue||
+                    ctx.native_teleport||manual_teleport||pose_pawn!=pawn||pose_world!=world||pose_attempt!=attempt_identity||
+                    !pawn->SkeletalMesh||g_ghost_session.pose_capture_due(now);
+                if(capture){
                 double yaw=0,pitch=0;
                 if(command||active||g_ghost_prearm.pending()){
                     if(pawn->SkeletalMesh){const auto body=pawn->SkeletalMesh->K2_GetComponentRotation();yaw=body.Yaw;pitch=body.Pitch;ctx.body_yaw=std::isfinite(yaw);ctx.body_pitch=ctx.body_yaw&&std::isfinite(pitch);}
@@ -3203,6 +3219,12 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                         pose.swim=wouff::capture_ghost_swim_visual(pawn->OnWaterSurface,mesh_origin.X-where.X,mesh_origin.Y-where.Y,mesh_origin.Z-where.Z);
                     }
                 }
+                cached_pose=pose;pose_yaw=ctx.body_yaw;pose_pitch=ctx.body_pitch;
+                pose_pawn=pawn;pose_world=world;pose_attempt=attempt_identity;
+                }else{
+                    pose=cached_pose;pose.x=where.X;pose.y=where.Y;pose.z=where.Z;
+                    ctx.body_yaw=pose_yaw;ctx.body_pitch=pose_pitch;
+                }
                 ctx.allowed=ctx.mode>=0&&ctx.mode<=5&&wouff::valid_ghost_token(ctx.map)&&wouff::valid_ghost_pose(pose);
                 g_snap.ghost_eligible=ctx.allowed;
                 if(ctx.allowed){
@@ -3228,7 +3250,6 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
                 g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
                 return;
             }
-            const auto now=::GetTickCount64();
             const int begin=waiting_for_rescue?0:g_ghost_prearm.observe(live,ctx.allowed,now);
             g_ghost_pending.store(g_ghost_prearm.pending());g_ghost_missed_start.store(g_ghost_prearm.missed());
             if(begin){
@@ -3247,6 +3268,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             }
             if(!ctx.allowed||!live){g_snap.ghost_status=g_ghost_session.status();return;}
             if(!waiting_for_rescue)g_snap.ghost_status=g_ghost_session.step(ctx,pose,now,begin!=0,false,wouff::ghost_playback_limit(g_ghost_playback_limit.load()));
+            if(!g_snap.ghost_status.visible)return;
             const double map_floor=g_snap.ghost_floor_cm;
             const bool height_valid=g_snap.ghost_floor_valid;
             const double half_height=pawn->Capsule?std::clamp(static_cast<double>(pawn->Capsule->GetScaledCapsuleHalfHeight()),20.,200.):92.5;
@@ -3559,7 +3581,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             const auto section=static_cast<section_id>(std::abs(section_request)-1);
             const bool enabling=section_request>0;
             const auto section_reason=wouff::session_section_permission(section,enabling,section_context);
-            if(request!=0||section_reason!=B::none){g_section_rejected.store(static_cast<int>(section_reason!=B::none?section_reason:B::pending_action));}
+            if((section==section_id::race&&!g_race_dev_channel.load())||request!=0||section_reason!=B::none){g_section_rejected.store(static_cast<int>(section_reason!=B::none?section_reason:B::pending_action));}
             else{
                 const bool on=section_request>0;
                 wouff::session_sections::set_enabled(section,on);
@@ -3632,7 +3654,7 @@ static void snapshot_body()
         // Race lobby capacity is independent of the local B-Hop profile selection.
         g_snap.race_lobby_widget_found = false;
         g_snap.race_mode_active = (g_snap.selected_game_mode == 5);
-        if (wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock) &&
+        if (section_on(section_id::race) && wouff::feature_registry::enabled(wouff::feature_id::native_race_unlock) &&
             g_snap.race_mode_active && (g_snap.standalone_verified || (g_snap.session_gi_valid && g_snap.hosting_online_session)))
         {
             static SDK::UObject* race_lobby_cached = nullptr;
@@ -4272,8 +4294,8 @@ static void snapshot_body()
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
             const bool legacy_pair=profile_script_matches(start,"68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4") &&
                 profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157");
-            const bool current_pair=(profile_script_matches(start,"41bf4005943c30c1786ef5d03a2058a8e0d439dd05d367c4c7b1a4bf3a0611e7") || profile_script_matches(start,"d9e4e178ad09e3b3a5dba9e6e3ede52f073547cb816697d082180dd66db0628d") || profile_script_matches(start,"100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638") || profile_script_matches(start,"19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c") || profile_script_matches(start,"8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400") || profile_script_matches(start,"75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51") || profile_script_matches(start,"2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6") || profile_script_matches(start,"b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4") || profile_script_matches(start,"7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4") || profile_script_matches(start,"8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51") || profile_script_matches(start,"11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7") || profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
-                profile_script_matches(apply,"9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e");
+            const bool current_pair=(profile_script_matches(start,"3ff6ea3416e7e7d852130a34d619c037d6bbea0d35b200c654722728f8a03099") || profile_script_matches(start,"41bf4005943c30c1786ef5d03a2058a8e0d439dd05d367c4c7b1a4bf3a0611e7") || profile_script_matches(start,"d9e4e178ad09e3b3a5dba9e6e3ede52f073547cb816697d082180dd66db0628d") || profile_script_matches(start,"100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638") || profile_script_matches(start,"19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c") || profile_script_matches(start,"8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400") || profile_script_matches(start,"75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51") || profile_script_matches(start,"2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6") || profile_script_matches(start,"b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4") || profile_script_matches(start,"7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4") || profile_script_matches(start,"8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51") || profile_script_matches(start,"11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7") || profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
+                (profile_script_matches(apply,"ed3f13933fd7bf0461f82a5509f05e332b98e538d1c47627136f09f895bce8f3") || profile_script_matches(apply,"9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e"));
             if(!legacy_pair&&!current_pair)
                 return "Profile support is not installed or has changed. Install the private profile support pack once; the game remains open.";
             wchar_t system[4096]{};
@@ -4311,7 +4333,7 @@ static void snapshot_body()
     }
 
     static void draw_profile_restart(HWND window, bool race, int profile, bool unchained) {
-        std::string selection=std::to_string(race?1:0)+" "+std::to_string(std::clamp(profile,0,2))+" "+std::to_string(unchained?1:0);
+        std::string selection=std::to_string(race&&g_race_dev_channel.load()?1:0)+" "+std::to_string(std::clamp(profile,0,2))+" "+std::to_string(unchained?1:0);
         if(!g_profile_restart.process && !g_profile_restart_closing && ImGui::Button("Apply & Restart"))ImGui::OpenPopup("Apply & Restart?");
         if(ImGui::BeginPopupModal("Apply & Restart?",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::TextWrapped("Apply the selected profile and restart Chained Together automatically? Unsaved practice progress may be lost.");
@@ -5186,11 +5208,36 @@ static void snapshot_body()
             return valid?wouff::decode_startup_intro(std::string_view(bytes,count)):std::nullopt;
         }catch(...){return {};}
     }
+    static void resolve_race_channel(){
+        // Explicit Dev opt-in; manual DLL installs default to Public.
+        try{
+            const auto intro=startup_intro_path();
+            if(intro.empty())return;
+            const auto marker=intro.parent_path()/L"WouffProfileLauncher"/L"v3"/L"UpdateChannel.txt";
+            const auto kind=wouff::profile_path_type(marker);
+            if(kind==wouff::profile_path_kind::regular){
+                if(std::filesystem::file_size(marker)>16)return;
+                std::ifstream in(marker);std::string value,extra;
+                g_race_dev_channel.store((in>>value)&&value=="Dev"&&!(in>>extra));
+            }else if(kind==wouff::profile_path_kind::missing){
+                const auto meta=wouff::read_json_profile_file(mod_profile_store().startup_path());
+                if(meta&&meta->is_object()&&meta->contains("next_launch")&&meta->at("next_launch").is_object())
+                    g_race_dev_channel.store(meta->at("next_launch").value("update_channel",std::string{})=="Dev");
+            }
+        }catch(...){g_race_dev_channel.store(false);}
+    }
     static void ensure_launch_json_initialized(){
         try{
             const auto path=mod_profile_store().startup_path();
             auto meta=wouff::read_json_profile_file(path);
-            if(!meta||!meta->is_object()||meta->contains("next_launch"))return;
+            if(!meta||!meta->is_object())return;
+            if(meta->contains("next_launch")){
+                if(!g_race_dev_channel.load()&&meta->at("next_launch").is_object()){
+                    auto result=*meta;result["next_launch"]["race_enabled"]=false;
+                    if(result!=*meta&&wouff::read_json_profile_file(path)==meta)wouff::atomic_profile_json_write(path,result);
+                }
+                return;
+            }
             const auto intro=read_startup_intro();if(!intro)return;
             const auto win64=startup_intro_path().parent_path();if(win64.empty())return;
             const auto channelPath=win64/L"WouffProfileLauncher"/L"v3"/L"UpdateChannel.txt";
@@ -5201,7 +5248,7 @@ static void snapshot_body()
             }
             const auto& installed=installed_profile_info();
             auto result=*meta;
-            result["next_launch"]={{"mod_enabled",true},{"race_enabled",installed.race_pak},
+            result["next_launch"]={{"mod_enabled",true},{"race_enabled",g_race_dev_channel.load()&&installed.race_pak},
                 {"bhop_patch",wouff::settings_profile_store::installed_bhop_patch_name(installed.known)},
                 {"skip_game_intro",*intro},{"update_channel",channel}};
             if(wouff::read_json_profile_file(path)==meta)wouff::atomic_profile_json_write(path,result);
@@ -6890,7 +6937,7 @@ static void snapshot_body()
     }
 
     static void draw_race_height_hud(const game_snapshot_t& snapshot) {
-        if(!g_race_height_enabled.load()||!snapshot.race_height_mode)return;
+        if(!g_race_dev_channel.load()||!g_race_height_enabled.load()||!snapshot.race_height_mode)return;
         if(!snapshot.race_height_visible||snapshot.race_hud_world<0||snapshot.race_height_count<1||snapshot.race_height_count>4){
             if(g_gui&&g_gui->is_open()){
                 const auto display=ImGui::GetIO().DisplaySize;
@@ -8011,7 +8058,7 @@ static void snapshot_body()
         add(wouff::feature_registry::enabled(F::teleport),"Checkpoint shortcuts");
         add(wouff::feature_registry::enabled(F::free_camera),"Free Camera");
         const auto& installed=installed_profile_info();
-        add(installed.race_pak||wouff::feature_registry::enabled(F::native_race_unlock),"Race Unlock");
+        add(g_race_dev_channel.load()&&(installed.race_pak||wouff::feature_registry::enabled(F::native_race_unlock)),"Race Unlock");
         add(installed.known==1,"GPT Strict Revert B-Hop");add(installed.known==2,"JnkProd B-Hop");
         add(section_on(section_id::ghosts)&&g_ghost_auto_record_enabled.load(),"Record Ghost");
         add(section_on(section_id::ghosts)&&g_ghost_auto_play_enabled.load(),"Play Ghost");
@@ -8124,10 +8171,11 @@ static void snapshot_body()
                 control.available=!locked&&!section_pending&&wouff::section_can_resume(configured,!enabled)&&(hud||(!work_pending&&section_block==B::none));
                 control.reason=locked?"Resume session mods first.":!configured&&enabled?"Choose a feature in this category first.":!hud&&section_block!=B::none?section_block_text(*section,section_block):
                     !hud&&work_pending?"Wait for the current action to finish.":enabled&&*section==section_id::ghosts&&snapshot.ghost_status.state==wouff::ghost_state::running_record?"Stop recording using your save filter, then pause Ghosts.":enabled&&*section==section_id::ghosts&&snapshot.ghost_status.state==wouff::ghost_state::running_play?"Stop playback and pause Ghosts.":enabled?"Pause this section for this session.":snapshot.split_native_running&&(*section==section_id::ghosts||*section==section_id::speedrun)?"Resume settings. Automatic recording/timing starts on the next run.":snapshot.split_native_running&&*section==section_id::race?"Resume settings. Current Race duration stays unchanged.":"Resume your previously selected settings.";
+                if(*section==section_id::race&&!g_race_dev_channel.load()){control.available=false;control.reason="Race mods are temporarily Dev only.";}
                 if(!control.on)accent=ImVec4(.58f,.60f,.66f,1.f);
             }
             if(draw_studio_tile(page,state,summary,action,grid.card_width,accent,primary,section?&control:nullptr)&&!section_pending)nav.open(page);
-            if(section&&control.clicked){
+            if(section&&control.clicked&&(*section!=section_id::race||g_race_dev_channel.load())){
                 const bool on=!section_on(*section);
                 g_section_rejected.store(0);
                 if(*section==section_id::hud)wouff::session_sections::set_enabled(*section,on);
@@ -8151,7 +8199,8 @@ static void snapshot_body()
         const bool race_on=section_on(section_id::race)&&!locked;
         const bool race_restart=wouff::section_restart_remaining(installed.race_pak,installed.known!=0,native_race_residual);
         const bool race_unlock=installed.race_pak||wouff::feature_registry::enabled(F::native_race_unlock);
-        tile(P::race,!race_on?(race_restart?"Restart required":"Paused"):(valid&&snapshot.race_countdown_editable?"Host controls":"Host only"),{{
+        if(!g_race_dev_channel.load())tile(P::race,"Dev only",{{{installed.race_pak?"Remove Race PAK and restart":"Temporarily unavailable in Public",false}}},"Details",amber);
+        else tile(P::race,!race_on?(race_restart?"Restart required":"Paused"):(valid&&snapshot.race_countdown_editable?"Host controls":"Host only"),{{
             {(snapshot.race_height_mode&&snapshot.split_native_running?"Next Race: ":"Duration: ")+studio_race_duration(),race_on},
             {std::string("Race Unlock ")+onoff(race_unlock)+(installed.race_pak?" / PAK":""),race_unlock},
             {!race_on&&race_restart?"Restart via launcher":valid&&snapshot.race_countdown_editable?"Host controls available":"Host only",race_on&&valid&&snapshot.race_countdown_editable}
@@ -8444,7 +8493,9 @@ static void snapshot_body()
         ImGui::NewLine();
         index=0;
         tile("Coordinates","Show player coordinates",wouff::feature_registry::enabled(wouff::feature_id::coordinates_hud),[](bool v){wouff::feature_registry::set(wouff::feature_id::coordinates_hud,v);});
-        tile("Height minimap","Show Race height",g_race_height_enabled.load(),[](bool v){g_race_height_enabled.store(v);});
+        ImGui::BeginDisabled(!g_race_dev_channel.load());
+        tile("Height minimap",g_race_dev_channel.load()?"Show Race height":"Dev only",g_race_dev_channel.load()&&g_race_height_enabled.load(),[](bool v){g_race_height_enabled.store(v);});
+        ImGui::EndDisabled();
         tile("Ghost height cards","Compare ghost height",g_ghost_race_cards.load(),[](bool v){g_ghost_race_cards.store(v);});
         tile("Ghost status","Show ghost session status",g_ghost_height_hud.load(),[](bool v){g_ghost_height_hud.store(v);});
         ImGui::TextWrapped("Drag any in-game overlay while the mod menu is open. Positions save automatically.");
@@ -8686,6 +8737,10 @@ static void snapshot_body()
                     if(ImGui::BeginChild("##studio_content",ImVec2(0,0),false)){
                     if(studio.page==P::dashboard){
                         draw_studio_dashboard(studio,s_snap,s_snap_valid,checkpoint_browser_open);
+                    }else if(studio.page==P::race&&!g_race_dev_channel.load()){
+                        studio_heading("Race");
+                        ImGui::TextWrapped("Race mods are temporarily available only on Dev while performance and multiplayer issues are investigated. Native Race remains available.");
+                        if(installed_profile_info().race_pak)ImGui::TextWrapped("A Race PAK is still installed. Restart through the updated launcher or remove the approved Race PAK with your own tool before launching again.");
                     }else if(const auto section=dashboard_section(studio.page);section&&!section_on(*section)){
                         studio_heading(studio_page_name(studio.page));
                         ImGui::TextWrapped("This section is paused for this session. Resume it to edit its settings.");

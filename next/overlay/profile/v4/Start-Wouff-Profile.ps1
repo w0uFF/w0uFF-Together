@@ -220,7 +220,9 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $form.AcceptButton=$play;$form.CancelButton=$cancel
   $parts=$Initial.Split(' ');$select.SelectedIndex=[int]$parts[1];$race.Checked=$parts[0] -eq '1'
   $updateStatus={
-    $select.Enabled=$true;$race.Enabled=$true
+    $select.Enabled=$true;$race.Enabled=$channel.SelectedIndex -eq 1
+    if(-not $race.Enabled){$race.Checked=$false}
+    $race.Text=if($race.Enabled){'Unlock Race 1-4'}else{'Race mods (Dev only)'}
     $intro.Enabled=$mod.Checked -and $introState.valid
     $introReason=if(-not $introState.valid){'Skip intro preference unavailable'}elseif(-not $mod.Checked){'DLL off: original intro'}else{''}
     $introTip.SetToolTip($intro,$introReason);$introTip.SetToolTip($mod,$introReason)
@@ -232,6 +234,7 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
   $mod.Add_CheckedChanged($updateStatus)
   $race.Add_CheckedChanged($updateStatus)
   $select.Add_SelectedIndexChanged($updateStatus)
+  $channel.Add_SelectedIndexChanged($updateStatus)
   $vanillaPreset=Get-QuickPreset 'Vanilla';$gptPreset=Get-QuickPreset 'FullGPT';$claudePreset=Get-QuickPreset 'FullClaude'
   $vanilla.Add_Click({$mod.Checked=$vanillaPreset.enabled;$p=$vanillaPreset.request.Split(' ');$race.Checked=$p[0] -eq '1';$select.SelectedIndex=[int]$p[1]}.GetNewClosure())
   $fullGpt.Add_Click({$mod.Checked=$gptPreset.enabled;$p=$gptPreset.request.Split(' ');$race.Checked=$p[0] -eq '1';$select.SelectedIndex=[int]$p[1]}.GetNewClosure())
@@ -304,8 +307,8 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51','8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400','19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c','100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638','d9e4e178ad09e3b3a5dba9e6e3ede52f073547cb816697d082180dd66db0628d')
-        'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
+        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51','8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400','19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c','100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638','d9e4e178ad09e3b3a5dba9e6e3ede52f073547cb816697d082180dd66db0628d','41bf4005943c30c1786ef5d03a2058a8e0d439dd05d367c4c7b1a4bf3a0611e7')
+        'Apply-Wouff-Profile.ps1'=@('90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157','9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e')
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}
     }
@@ -400,6 +403,17 @@ elseif($saved){$requested=$saved.request}
 $chooserRequest=Join-Path $Win64 'WouffShowProfileChooser.txt'
 $showNext=Test-Path -LiteralPath $chooserRequest -PathType Leaf
 $choice=$null
+# Non-interactive staging inherits the installed channel unless explicitly set.
+if(-not $PSBoundParameters.ContainsKey('UpdateChannel')){
+  $channelMarker=Join-Path $Win64 'WouffProfileLauncher/v3/UpdateChannel.txt'
+  if(Test-Path -LiteralPath $channelMarker -PathType Leaf){
+    $item=Get-Item -LiteralPath $channelMarker
+    if(-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $item.Length -le 16){
+      $value=(Get-Content -LiteralPath $channelMarker -Raw).Trim()
+      if($value -ceq 'Dev'){$UpdateChannel='Dev'}
+    }
+  }
+}
 $jsonPath=Get-StartupJsonPath $Win64
 if($UseJson){
   if($ConfigJson){
@@ -439,6 +453,8 @@ else{
 }
 Assert-Profile $choice.request
 # The DLL, Race Unlock and B-Hop PAK choice are independent.
+$effectiveChannel=if($choice.channel){$choice.channel}else{$UpdateChannel}
+if($effectiveChannel -cne 'Dev'){$choice.request='0'+$choice.request.Substring(1)}
 $effectiveRequest=$choice.request
 if($RegisterForRestart){Register-Launcher $Win64}
 $previousRequest=$null
@@ -473,7 +489,7 @@ try{
     }
   }
   Write-AtomicText $reqPath ($effectiveRequest+[Environment]::NewLine)
-  & (Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1') -GameRoot $GameRoot
+  & (Join-Path $PSScriptRoot 'Apply-Wouff-Profile.ps1') -GameRoot $GameRoot -UpdateChannel $effectiveChannel
 }catch{
   if($moveTo -and (Test-Path -LiteralPath $moveTo) -and -not(Test-Path -LiteralPath $moveFrom)){[IO.File]::Move($moveTo,$moveFrom)}
   if($oldInactiveBackup -and (Test-Path -LiteralPath $oldInactiveBackup) -and -not(Test-Path -LiteralPath $inactiveDll)){[IO.File]::Move($oldInactiveBackup,$inactiveDll)}
@@ -493,7 +509,7 @@ if($UseJson){
 # Keep launcher selections visible in the same JSON that stores the startup preset.
 $effectiveIntro=Read-StartupIntroPreference (Join-Path $Win64 'WouffSkipIntro.txt')
 $channelPath=Join-Path $PSScriptRoot 'UpdateChannel.txt'
-$effectiveChannel=if(Test-Path -LiteralPath $channelPath -PathType Leaf){(Get-Content -LiteralPath $channelPath -Raw).Trim()}else{'Public'}
+
 if($effectiveIntro.valid -and $effectiveChannel -cin @('Public','Dev')){
   try{Sync-LaunchJson $jsonPath $choice.request (Test-Path -LiteralPath $activeDll -PathType Leaf) $effectiveIntro.value $effectiveChannel}catch{if($UseJson){throw};Write-Warning 'Could not refresh launch JSON; existing profile metadata preserved.'}
 }

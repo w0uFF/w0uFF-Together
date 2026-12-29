@@ -36,6 +36,8 @@
 namespace big::native_full_reset {
 using namespace SDK;
 using wouff::full_reset_behavior;
+static std::atomic_bool g_race_dev{false};
+void set_race_dev_enabled(bool enabled) noexcept{g_race_dev.store(enabled);}
 static std::atomic_int g_behavior{static_cast<int>(full_reset_behavior::character_selection)};
 static std::atomic_int g_wait_stage{0};
 static std::atomic_int g_phase{0}; // 0 idle, 1 travelling, 2 awaiting lobby
@@ -148,6 +150,7 @@ static bool start_reset(UObject* self,UFunction* function,full_reset_behavior ac
     const auto map=world->GetName();
     if(!wouff::full_reset_supported_map(map))return false;
     const int mode=static_cast<int>(game->Selected_Game_Mode);
+    if(mode==5&&!g_race_dev.load())return false;
     auto* gi=static_cast<UCustomGI_C*>(world->OwningGameInstance);
     const bool local=gi->LocalMultiplayerMode;
     if(local)return false; // fail closed if native session changed during validation
@@ -727,7 +730,7 @@ static void safe_tick(UWorld* world,AGS_Game_C* game,APlayerController* pc,int e
             static int resolve_wait=0;
             if(--resolve_wait<=0){resolve_wait=30;resolve_functions();}
             progress_job(world,game,pc,epoch);
-            update_race_reset_button(world,game,pc);
+            if(g_race_dev.load())update_race_reset_button(world,game,pc);
         }
     }catch(...){g_status.store(5);}
 }
@@ -742,7 +745,7 @@ void draw_settings(){
     ImGui::SetNextItemWidth(std::min(350.f,ImGui::GetContentRegionAvail().x));
     if(ImGui::Combo("##reset_behavior",&mode,modes,2))set_behavior(mode?2:0);
     ImGui::TextWrapped("Full map reload resets the official map and returns everyone to character selection. Press Play for a new run.");
-    ImGui::TextWrapped("Added Restart Race Button To Race Mode With Full map reload");
+    if(g_race_dev.load())ImGui::TextWrapped("Added Restart Race Button To Race Mode With Full map reload");
     ImGui::TextWrapped("Lava: Retry uses Full map reload. Local Co-op always uses the original game reset.");
     const auto status=g_status.load();
     if(status==2)ImGui::TextDisabled("Native reset hook unavailable on this game build; original reset retained.");

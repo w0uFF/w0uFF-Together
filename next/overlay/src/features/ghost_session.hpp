@@ -257,6 +257,12 @@ public:
     bool context_changed(const ghost_context& observed) const {
         std::lock_guard lock(mutex_);return active(state_)&&!same(observed,identity_);
     }
+    bool pose_capture_due(std::uint64_t now_ms) const {
+        std::lock_guard lock(mutex_);
+        if(state_!=ghost_state::running_record||!current_||current_->poses.empty()||now_ms<start_ms_)return true;
+        const auto elapsed=now_ms-start_ms_;
+        return elapsed<last_elapsed_||elapsed-current_->poses.back().elapsed_ms>=50;
+    }
     ghost_frame step(const ghost_context& observed,ghost_pose pose,std::uint64_t now_ms,bool begin,bool discontinuity=false,std::size_t max_ghosts=ghost_default_active) {
         std::lock_guard lock(mutex_);
         if(!active(state_))return frame();

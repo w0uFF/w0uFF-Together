@@ -75,7 +75,7 @@ try {
     $manual=Join-Path $paks 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak'
     Copy-Item (Join-Path $profiles 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak') $manual
     foreach($case in @(@('1 1 0','Wouff_race_P.pak','Wouff_gpt_P.pak'),@('1 2 0','Wouff_race_P.pak','Wouff_jnkprod_P.pak'),@('0 0 0'),@('0 1 1','Wouff_gpt_P.pak'))){
-      & $registered -GameRoot $game -StageOnly -Selection $case[0] -RememberChoice
+      & $registered -GameRoot $game -StageOnly -UpdateChannel Dev -Selection $case[0] -RememberChoice
       $actual=@(Get-ChildItem $paks -File|ForEach-Object Name|Sort-Object)
       $expected=@($case|Select-Object -Skip 1|Sort-Object)
       Check (($actual -join '|') -ceq ($expected -join '|')) "selection $($case[0]) stages exact desired PAKs"
@@ -218,7 +218,7 @@ public static class FakeShipping {
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
     Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $introPreference) -ceq '1' -and (Get-Content -Raw $movieMarker) -ceq '11') 'Vanilla chooser retains shared ON preference but plays original intro'
     [IO.File]::WriteAllText($registered,$actualScript,[Text.UTF8Encoding]::new($false))
-    & $registered -GameRoot $game -PrepareLaunch -Selection '1 1 0'
+    & $registered -GameRoot $game -PrepareLaunch -UpdateChannel Dev -Selection '1 1 0'
     [IO.File]::WriteAllText($registered,$simulated,[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($introPreference,'invalid')
     $p=Start-Process -FilePath $wrapper -ArgumentList ('"'+$fake+'" -dx12') -Wait -PassThru
@@ -240,7 +240,16 @@ public static class FakeShipping {
     $settings=[ordered]@{schema_version=2;startup_profile='Default';active_profile='Default';bhop_patch='unknown';next_launch=[ordered]@{mod_enabled=$true;race_enabled=$true;bhop_patch='claude';skip_game_intro=$false;update_channel='Public'}}
     [IO.File]::WriteAllText($json,($settings|ConvertTo-Json -Depth 10))
     & $registered -GameRoot $game -StageOnly -UseJson
-    Check ((Test-Path $dll) -and (Test-Path (Join-Path $paks 'Wouff_race_P.pak')) -and (Test-Path (Join-Path $paks 'Wouff_jnkprod_P.pak')) -and -not(Test-Path (Join-Path $paks 'Wouff_gpt_P.pak'))) 'JSON applies DLL Race Claude without chooser'
+    Check ((Test-Path $dll) -and -not(Test-Path (Join-Path $paks 'Wouff_race_P.pak')) -and (Test-Path (Join-Path $paks 'Wouff_jnkprod_P.pak')) -and -not(Test-Path (Join-Path $paks 'Wouff_gpt_P.pak'))) 'Public JSON blocks Race while preserving Claude and DLL'
+    Check (-not (Get-Content -Raw $json|ConvertFrom-Json).next_launch.race_enabled) 'Public JSON reflects effective Race off'
+    $settings.next_launch.update_channel='Dev'
+    [IO.File]::WriteAllText($json,($settings|ConvertTo-Json -Depth 10))
+    & $registered -GameRoot $game -StageOnly -UseJson
+    Check ((Test-Path (Join-Path $paks 'Wouff_race_P.pak')) -and (Test-Path (Join-Path $paks 'Wouff_jnkprod_P.pak'))) 'Dev JSON permits Race'
+    $settings.next_launch.update_channel='Public'
+    [IO.File]::WriteAllText($json,($settings|ConvertTo-Json -Depth 10))
+    & $registered -GameRoot $game -StageOnly -UseJson
+    Check (-not(Test-Path (Join-Path $paks 'Wouff_race_P.pak')) -and (Test-Path (Join-Path $paks 'Wouff_jnkprod_P.pak'))) 'Dev-to-Public removes only Race, retains B-Hop'
     Check ((Get-Content -Raw $introPreference) -ceq '0') 'JSON false is applied to shared intro preference'
     $observed=Get-Content -Raw $json|ConvertFrom-Json
     Check ($observed.bhop_patch -ceq 'unknown' -and $observed.active_profile -ceq 'Default' -and $observed.next_launch.bhop_patch -ceq 'claude') 'requested patch remains separate from observed data'
@@ -258,7 +267,7 @@ public static class FakeShipping {
     $p=Start-Process -FilePath $wrapper -ArgumentList ('--launch-configured "'+$fake+'" -dx12') -Wait -PassThru
     Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $movieMarker) -ceq '11' -and -not(Test-Path $dll) -and @(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 0) 'configured wrapper applies complete Vanilla and original logos'
     Remove-Item -LiteralPath $json
-    & $registered -GameRoot $game -PrepareLaunch -Selection '1 1 0'
+    & $registered -GameRoot $game -PrepareLaunch -UpdateChannel Dev -Selection '1 1 0'
     [IO.File]::WriteAllText($introPreference,'0')
     Remove-Item $argvMarker,(Join-Path $game 'fixture-chooser.txt')
     $cancelled=$actualScript.Replace($signature,($signature+"`n"+'  [IO.File]::WriteAllText((Join-Path $GameRoot "fixture-chooser.txt"),$Initial)'+"`n"+'  return $null'+"`n"))
@@ -295,29 +304,29 @@ public static class FakeShipping {
     Check ($checkResult.EndsWith('|1 2 0 0 1') -and (Get-Content -Raw $introPreference) -ceq '0') 'update check preserves intro draft without writing and Mod Off remains Off'
     Check ((Get-Content -Raw $channelMarker) -ceq 'Dev') 'explicit Dev selection is persisted across chooser reopen'
     [IO.File]::WriteAllText($registered,$actualScript,[Text.UTF8Encoding]::new($false))
-    & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -DisableMod -RememberChoice
+    & $registered -GameRoot $game -StageOnly -UpdateChannel Dev -Selection '1 1 0' -DisableMod -RememberChoice
     Check (-not(Test-Path $dll)) 'Mod Off removes the active DLL'
     Check ((Hash $disabled) -ceq $dllHash) 'Mod Off preserves exact DLL bytes'
     Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2) 'DLL Off retains selected standalone Race and B-Hop PAKs'
     $pref=Get-Content -Raw (Join-Path $win 'WouffLauncherSettings.json')|ConvertFrom-Json
     Check ($pref.version -eq 2 -and -not $pref.enabled -and -not $pref.remember -and $pref.request -eq '1 1 0') 'DLL Off preserves independent PAK selections and requires chooser next launch'
-    & $registered -GameRoot $game -PrepareLaunch -Selection '1 1 0' -DisableMod
+    & $registered -GameRoot $game -PrepareLaunch -UpdateChannel Dev -Selection '1 1 0' -DisableMod
     Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2)) 'launcher PrepareLaunch allows both PAKs without DLL'
-    & $registered -GameRoot $game -StageOnly -Selection '1 0 0' -DisableMod
+    & $registered -GameRoot $game -StageOnly -UpdateChannel Dev -Selection '1 0 0' -DisableMod
     Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 1)) 'Race standalone only'
     & $registered -GameRoot $game -StageOnly -Selection '0 1 0' -DisableMod
     Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 1)) 'B-Hop standalone only'
     & $registered -GameRoot $game -PrepareLaunch -Selection '0 0 0' -DisableMod
     Check ((-not(Test-Path $dll)) -and (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 0)) 'all off preset stages truly vanilla'
     Check ((Get-Content -Raw $introPreference) -ceq '0') 'switching DLL and PAK presets does not reset Skip intro OFF'
-    & $registered -GameRoot $game -StageOnly -Selection '1 1 0' -ManageMod -RememberChoice
+    & $registered -GameRoot $game -StageOnly -UpdateChannel Dev -Selection '1 1 0' -ManageMod -RememberChoice
     Check ((Hash $dll) -ceq $dllHash -and -not(Test-Path $disabled)) 'Mod On restores exact DLL'
     Check (@(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 2) 'Mod On restores selected PAKs'
-    & $registered -GameRoot $game -StageOnly -Selection $presetClaude.request -ManageMod -RememberChoice
+    & $registered -GameRoot $game -StageOnly -UpdateChannel Dev -Selection $presetClaude.request -ManageMod -RememberChoice
     Check (@(Get-ChildItem $paks -File).Count -eq 2) 'Full Claude stages exactly two active PAKs'
     Check ((Hash $dll) -ceq $dllHash -and (Test-Path (Join-Path $paks 'Wouff_race_P.pak')) -and (Test-Path (Join-Path $paks 'Wouff_jnkprod_P.pak')) -and -not(Test-Path (Join-Path $paks 'Wouff_gpt_P.pak'))) 'Full Claude stages DLL and exactly Race plus Claude'
     Check (((Hash (Join-Path $paks 'Wouff_race_P.pak')) -eq (Hash (Join-Path $profiles 'ChainedTogether-Race-1to4-GPT_P.pak'))) -and ((Hash (Join-Path $paks 'Wouff_jnkprod_P.pak')) -eq (Hash (Join-Path $profiles 'JnkProd-BHop_P.pak')))) 'Full Claude exact payload hashes'
-    & $registered -GameRoot $game -StageOnly -Selection $presetGpt.request -ManageMod -RememberChoice
+    & $registered -GameRoot $game -StageOnly -UpdateChannel Dev -Selection $presetGpt.request -ManageMod -RememberChoice
     Check (@(Get-ChildItem $paks -File).Count -eq 2) 'Full GPT stages exactly two active PAKs'
     Check ((Hash $dll) -ceq $dllHash -and (Test-Path (Join-Path $paks 'Wouff_race_P.pak')) -and (Test-Path (Join-Path $paks 'Wouff_gpt_P.pak')) -and -not(Test-Path (Join-Path $paks 'Wouff_jnkprod_P.pak'))) 'Full GPT stages DLL and exactly Race plus GPT'
     Check (((Hash (Join-Path $paks 'Wouff_race_P.pak')) -eq (Hash (Join-Path $profiles 'ChainedTogether-Race-1to4-GPT_P.pak'))) -and ((Hash (Join-Path $paks 'Wouff_gpt_P.pak')) -eq (Hash (Join-Path $profiles 'ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak')))) 'Full GPT exact payload hashes'

@@ -3,6 +3,26 @@
 using namespace wouff;
 int main(){
     {
+        ghost_session session;
+        ghost_context ctx{1,1,0,"Map","Build",true};
+        assert(session.arm(ctx,true,"PoseCadence",false));
+        assert(session.pose_capture_due(1000));
+        session.step(ctx,{0,0,0,100,0},1000,true);
+        int captures=1,frames=1;
+        for(uint64_t ms=1007;ms<=7000;ms+=7){
+            const auto prior=session.status().recorded;
+            const bool due=session.pose_capture_due(ms);
+            const auto result=session.step(ctx,{0,0,0,100,0},ms,false);
+            assert((result.recorded>prior)==due);
+            captures+=due;frames++;
+        }
+        assert(captures>100&&captures<130&&frames>800);
+        session.stop();auto saved=session.completed();
+        assert(saved&&saved->poses.size()==static_cast<size_t>(captures));
+        for(size_t n=1;n<saved->poses.size();++n)assert(saved->poses[n].elapsed_ms-saved->poses[n-1].elapsed_ms>=50);
+    }
+
+    {
         // Resuming automatic Ghosts mid-run must await the next native GO.
         ghost_auto_record automatic;ghost_prearm arm;
         assert(!automatic.offer(false,true,false,false));

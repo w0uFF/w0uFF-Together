@@ -1,4 +1,4 @@
-param([string]$GameRoot="")
+param([string]$GameRoot="",[ValidateSet("Public","Dev")][string]$UpdateChannel="Public")
 $ErrorActionPreference='Stop'
 function Get-ProfileSha256([string]$Path) {
   $s=[IO.File]::OpenRead($Path);$h=[Security.Cryptography.SHA256]::Create()
@@ -14,7 +14,7 @@ $req=Join-Path $Win64 'WouffNextProfile.txt'
 if(-not(Test-Path $req)) { throw 'Save a profile in Wouff Together first.' }
 $raw=(Get-Content -Raw -LiteralPath $req).Trim()
 if($raw -notmatch '^[01] [012] [01]$') { throw 'Invalid profile request.' }
-$parts=$raw.Split(' ');$race=$parts[0] -eq '1'; $bhop=[int]$parts[1]
+$parts=$raw.Split(' ');$race=$parts[0] -eq '1' -and $UpdateChannel -ceq 'Dev'; $bhop=[int]$parts[1]
 $manifest=@{
  'race'=@('ChainedTogether-Race-1to4-GPT_P.pak','db6d7a2294ecd401c8eae050cb82ef7773ff2db93d7b014a6397e93aa2776aee');
  'gpt'=@('ChainedTogether-BHop-Strict-Revert-GPT-v03_P.pak','519db5c0eae456cf19394952fdce19d7b55a28163bcb8dfa8c9073a283428cd8');
