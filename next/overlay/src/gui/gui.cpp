@@ -4199,8 +4199,8 @@ static void snapshot_body()
             initialized=true;
             if(profile.known>=0){g_requested_normal_bhop.store(profile.known);g_requested_race_bhop.store(profile.known);}
         }
-        ImGui::TextWrapped("Installed at menu startup: %s",profile.label.c_str());
-        ImGui::TextDisabled("The selection below is for the next launch, not a live profile switch.");
+        ImGui::TextWrapped("Currently installed: %s",profile.label.c_str());
+        ImGui::TextDisabled("Changes require a game restart.");
     }
 
     static std::string build_support_report(const game_snapshot_t& snapshot,bool available){
@@ -4390,6 +4390,20 @@ static void snapshot_body()
             ImGui::EndPopup();
         }
         if(!g_profile_restart_status.empty())ImGui::TextWrapped("%s",g_profile_restart_status.c_str());
+    }
+
+    static void draw_bhop_settings(){
+        draw_installed_bhop();
+        const auto& active=installed_profile_info();
+        int profile=std::clamp(g_requested_normal_bhop.load(),0,2);
+        const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
+        ImGui::TextUnformatted("Next launch");
+        ImGui::SetNextItemWidth(-1.f);
+        if(ImGui::Combo("##bhop_next_launch",&profile,profiles,3))g_requested_normal_bhop.store(profile);
+        if(active.known!=profile)
+            ImGui::TextWrapped("Restart required to apply the selected B-Hop profile.");
+        else ImGui::TextDisabled("No B-Hop profile change selected.");
+        draw_profile_restart(g_renderer->m_window_handle,active.race_pak,profile,false);
     }
 
     static void draw_show_launcher_setting(){
@@ -8283,8 +8297,9 @@ static void snapshot_body()
             {std::string("Ghost cards ")+onoff(hud_cards)+" | Status "+onoff(hud_ghost),hud_cards||hud_ghost}
         }},"Customize HUD",purple);
         const bool reload=native_full_reset::behavior()!=0,discord=g_discord_choice.load()==1;
+        const char* bhop_summary=installed.known==1?"B-Hop: GPT":installed.known==2?"B-Hop: Claude":installed.known==0?"B-Hop: No known override":"B-Hop: Unknown";
         tile(P::profiles,"Settings",{{
-            {std::string("Skip intro: ")+(startup.has_value()?onoff(*startup):"Unknown"),startup.value_or(false)},
+            {bhop_summary,installed.known==1||installed.known==2},
             {std::string("Full map reload ")+onoff(reload)+" | Discord "+onoff(discord),reload||discord},
             {"Menu: "+menu_shortcut_summary(),true}
         }},"Open settings",amber);
@@ -8838,6 +8853,8 @@ static void snapshot_body()
                                 }
                             });
                             ImGui::Spacing();
+                            studio_card("B-Hop profile","B-Hop profile",settings_accent,ImGui::GetContentRegionAvail().x,[]{draw_bhop_settings();});
+                            ImGui::Spacing();
                             studio_stacked_pair([&]{
                                 return studio_card("Profiles","Profiles",settings_accent,ImGui::GetContentRegionAvail().x,[&]{draw_mod_profiles();});
                             },[&]{
@@ -8867,24 +8884,13 @@ static void snapshot_body()
                     int selected_tab=wouff::studio_advanced_tab(studio.page);
                     static int training_detail=0;
                     if(studio.page==P::training){
-                        const char* labels[]={"Cuts & saved positions","B-Hop","Character logs"};
-                        training_detail=std::clamp(training_detail,0,2);
-                        ImGui::Combo("Tools",&training_detail,labels,3);
-                        const int tabs[]={0,7,4};selected_tab=tabs[training_detail];
+                        const char* labels[]={"Cuts & saved positions","Character logs"};
+                        training_detail=std::clamp(training_detail,0,1);
+                        ImGui::Combo("Tools",&training_detail,labels,2);
+                        const int tabs[]={0,4};selected_tab=tabs[training_detail];
                     }
                     const auto tick_calls = g_tick_calls.load(std::memory_order_relaxed);
-                    if(selected_tab==7)
-                    {
-                        ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f),"B-HOP — NORMAL PRACTICE");
-                        ImGui::TextWrapped("Choose B-Hop here or in the startup launcher. The installed PAK applies to this game launch.");
-                        draw_installed_bhop();
-                        int profile=g_requested_normal_bhop.load();
-                        const char* profiles[]={"Vanilla (off)","GPT - Strict Revert","JnkProd (Claude)"};
-                        if(ImGui::Combo("Normal B-Hop profile",&profile,profiles,3)) g_requested_normal_bhop.store(profile);
-                        ImGui::TextWrapped("The cooked B-Hop profile takes effect at game startup and is global for that process.");
-                        draw_profile_restart(g_renderer->m_window_handle,installed_profile_info().race_pak,profile,false);
-                    }
-                    else if (selected_tab==4)
+                    if (selected_tab==4)
                     {
                         ImGui::TextColored(ImVec4(.78f,.55f,1.f,1.f), "CHARACTER TELEMETRY");
                         ImGui::TextWrapped("Record local physics directly to CSV in the background. Arm before a run or start a manual calibration capture.");
