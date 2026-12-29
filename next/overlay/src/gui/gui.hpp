@@ -4,7 +4,7 @@
 
 namespace big
 {
-	static inline hotkey g_gui_toggle("gui_toggle", VK_INSERT); // preserve existing persisted binding
+	inline hotkey g_gui_toggle("gui_toggle", VK_INSERT); // preserve existing persisted binding
 
 
 	class gui
