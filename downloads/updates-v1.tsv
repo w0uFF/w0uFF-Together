@@ -130,3 +130,6 @@ DEV-37-2	27499314	725546f4e8d39d9e4e25957d515ca77b0949be5545002dc5a036dafcd67efa
 # WOUFF_PUBLIC_VERSION	DEV-37-3	0.9.3-beta.1
 # WOUFF_UPDATE_SUMMARY	DEV-37-3	Separate OBS windows for Timer/Splits and Input overlay. | HUD display choices: Off, In game, OBS only, Both. | Adjustable native windows, green-screen and experimental transparent mode.
 DEV-37-3	27499314	071a34ec3ab2794bec9de270395d93ca7edd8cadcdbdcc1ff1cccf6b773c96b7	319400cbbb89041e35fcd59dba9d450115b46ee8cb313398884acaf736cfd93f	3106252
+# WOUFF_PUBLIC_VERSION	DEV-37-4	0.9.3-beta.2
+# WOUFF_UPDATE_SUMMARY	DEV-37-4	Compact Settings menu shortcuts with clear keycaps and responsive sizing. | F1 and Insert default, custom bindings retained.
+DEV-37-4	27499314	13780edab9d94d3a37a1948006297080ddaeaa2fcf52c8f64cdf830e72bbc527	03b9027684f95be1d706355fdee352b78243a94b3a308e993a1351496d9d0881	3108120

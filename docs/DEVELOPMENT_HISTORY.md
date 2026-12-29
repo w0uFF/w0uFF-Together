@@ -262,3 +262,17 @@ All releases remain development builds. Use a private, consenting lobby or local
 The current supported Steam build is **27499314**. Portable tests, actual native Windows HWND/ImGui fixture and x64 build passed. Actual Chained Together gameplay, OBS window capture and FPS/latency remain human verification gates. Public stays on 0.9.2-beta.29; this candidate is Dev only.
 
 Exact source: `704998ec95a783f06e42737db00074d961c39d94`.
+
+## DEV-37-4 — 0.9.3-beta.2 (Dev only)
+
+## Menu shortcuts polish (Dev only)
+
+- Open **Settings → Menu shortcuts** to change either of your two menu shortcuts. F1 and Insert are the defaults; your custom bindings remain saved.
+- Compact primary/secondary keycaps, adjacent Restore defaults control, and aligned startup toggle replace the oversized buttons and redundant active line.
+- The card reuses the established Studio style. It wraps naturally at narrow widths without introducing nested scroll or stretching keycaps.
+- Actual pinned-font ImGui layout and mouse-interaction tests pass on Linux and Windows at 720p, 2K, ultrawide and minimum menu widths. Native Windows x64 build, Discord IPC fixture and installer verification also pass.
+- No gameplay, OBS, input binding, installer or other feature changes.
+
+Supported Steam build: **27499314**. The preview is a rendered ImGui fixture; live game verification remains pending. Public remains on 0.9.3-beta.1.
+
+Exact source: `aab79a1a8a2355ced2e959339caf04521891f5c8`.
