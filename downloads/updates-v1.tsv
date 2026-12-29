@@ -89,3 +89,6 @@ DEV-37-1	27499314	ee8f030dfb9c57d453315c465553d8d4df04dbc791b0b36a8663aab6776685
 # WOUFF_PUBLIC_VERSION	DEV-37-2	0.9.2-beta.29
 # WOUFF_UPDATE_SUMMARY	DEV-37-2	Insert and F1 open/close Practice Studio by default. | Settings now starts with Menu shortcuts: change either key or restore defaults. | Existing custom primary keys preserved; conflicts do not silently override other actions.
 DEV-37-2	27499314	725546f4e8d39d9e4e25957d515ca77b0949be5545002dc5a036dafcd67efaa5	f4eec83d1f76d7cb16120f782bf04a7cb00c583e403df1b1bc0b5663eb7e7236	3088794
+# WOUFF_PUBLIC_VERSION	DEV-37-3	0.9.3-beta.1
+# WOUFF_UPDATE_SUMMARY	DEV-37-3	Separate OBS windows for Timer/Splits and Input overlay. | HUD display choices: Off, In game, OBS only, Both. | Adjustable native windows, green-screen and experimental transparent mode.
+DEV-37-3	27499314	071a34ec3ab2794bec9de270395d93ca7edd8cadcdbdcc1ff1cccf6b773c96b7	319400cbbb89041e35fcd59dba9d450115b46ee8cb313398884acaf736cfd93f	3106252
