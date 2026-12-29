@@ -95,3 +95,6 @@ DEV-37-3	27499314	071a34ec3ab2794bec9de270395d93ca7edd8cadcdbdcc1ff1cccf6b773c96
 # WOUFF_PUBLIC_VERSION	DEV-37-4	0.9.3-beta.2
 # WOUFF_UPDATE_SUMMARY	DEV-37-4	Compact Settings menu shortcuts with clear keycaps and responsive sizing. | F1 and Insert default, custom bindings retained.
 DEV-37-4	27499314	13780edab9d94d3a37a1948006297080ddaeaa2fcf52c8f64cdf830e72bbc527	03b9027684f95be1d706355fdee352b78243a94b3a308e993a1351496d9d0881	3108120
+# WOUFF_PUBLIC_VERSION	DEV-37-6	0.9.3-beta.4
+# WOUFF_UPDATE_SUMMARY	DEV-37-6	Active profile name, ID, JSON filename and type in Profiles/startup.json. | Startup selection stays separate.
+DEV-37-6	27499314	baad8bc503a019107681f03aff815b618e951b973a2f5cc2e485f5830772e016	4cc6574c2664f2ed356144b327b071f078f9535227b72aa1da2aa4c1f2362424	3111881
