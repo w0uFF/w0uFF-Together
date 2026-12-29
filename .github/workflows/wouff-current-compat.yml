@@ -1,7 +1,7 @@
 name: Wouff Together - current SDK compatibility
 on:
   push:
-    branches: ['dev/current-sdk-race-controls','dev/full-reset-lifecycle']
+    branches: ['dev/current-sdk-race-controls','dev/full-reset-lifecycle','dev/beta30-compact-shortcuts']
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,9 +46,106 @@ jobs:
           target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
           print('Pinned repository vendor header:',archive,name,hashlib.sha256(data).hexdigest())
           PY
-          cmake -S w0uFF-Together -B build-tests -DWOUFF_TESTS_ONLY=ON -DWOUFF_PROFILE_JSON_INCLUDE_DIR="$PWD/profile-test-deps"
+          unzip -q wouff-vendor-2.zip 'w0uFF-Together/third_party/imgui/imgui.cpp' 'w0uFF-Together/third_party/imgui/imgui_draw.cpp' 'w0uFF-Together/third_party/imgui/imgui_tables.cpp' 'w0uFF-Together/third_party/imgui/imgui_widgets.cpp' 'w0uFF-Together/third_party/imgui/*.h' 'w0uFF-Together/third_party/rom/src/fonts/fonts.hpp' 'w0uFF-Together/third_party/rom/src/fonts/storopia.cpp' -d layout-test-deps
+          cmake -S w0uFF-Together -B build-tests -DWOUFF_TESTS_ONLY=ON -DWOUFF_PROFILE_JSON_INCLUDE_DIR="$PWD/profile-test-deps" -DWOUFF_STUDIO_IMGUI_DIR="$PWD/layout-test-deps/w0uFF-Together/third_party/imgui" -DWOUFF_STUDIO_ROM_DIR="$PWD/layout-test-deps/w0uFF-Together/third_party/rom/src"
           cmake --build build-tests --parallel 2
           ctest --test-dir build-tests --output-on-failure
+          ctest --test-dir build-tests -R '^studio_menu_shortcuts_imgui_test
+      - name: Archive source
+        run: zip -qr rebuilt-source.zip w0uFF-Together
+      - uses: actions/upload-artifact@v4
+        with:
+          name: current-sdk-source
+          path: rebuilt-source.zip
+          if-no-files-found: error
+  windows:
+    needs: portable
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-source
+      - name: Extract source and pinned dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($part in @('rebuilt-source.zip','wouff-vendor-1.zip','wouff-vendor-2.zip')) {
+            Expand-Archive -Path $part -DestinationPath '.' -Force
+          }
+      - name: Verify reconstructed overlay source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $overlay = (Resolve-Path 'next/overlay').Path
+          Get-ChildItem -LiteralPath $overlay -Recurse -File | ForEach-Object {
+            $relative = $_.FullName.Substring($overlay.Length + 1)
+            $rebuilt = Join-Path 'w0uFF-Together' $relative
+            if (!(Test-Path -LiteralPath $rebuilt)) { throw "Missing overlay source: $relative" }
+            if ((Get-FileHash -LiteralPath $_.FullName).Hash -ne (Get-FileHash -LiteralPath $rebuilt).Hash) { throw "Source overlay mismatch: $relative" }
+          }
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+      - name: Verify compact menu shortcuts with pinned ImGui (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $imgui=(Resolve-Path 'w0uFF-Together/third_party/imgui').Path
+          $rom=(Resolve-Path 'w0uFF-Together/third_party/rom/src').Path
+          cl.exe /nologo /std:c++20 /EHsc /utf-8 /I next/overlay/src "/I$imgui" "/I$rom" next/overlay/tests/studio_menu_shortcuts_imgui_test.cpp "$imgui/imgui.cpp" "$imgui/imgui_draw.cpp" "$imgui/imgui_tables.cpp" "$imgui/imgui_widgets.cpp" "$rom/fonts/storopia.cpp" /Fe:studio_menu_shortcuts_imgui_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Menu shortcuts rendered fixture compile failed' }
+          $result=& ./studio_menu_shortcuts_imgui_test.exe
+          $result | Write-Host
+          if($LASTEXITCODE -ne 0 -or ($result -join "`n") -notmatch 'STUDIO_MENU_SHORTCUTS_IMGUI_FIXTURE_OK'){throw 'Menu shortcut fixture failed'}
+      - name: Verify Discord local IPC against a mock named-pipe server
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $json = Get-ChildItem -LiteralPath 'w0uFF-Together' -Recurse -Filter json.hpp | Where-Object { $_.FullName -like '*\third_party\json\single_include\nlohmann\json.hpp' } | Select-Object -First 1
+          if (!$json) { throw 'Vendored JSON header missing' }
+          $include = $json.Directory.Parent.FullName
+          cl.exe /nologo /std:c++20 /EHsc /utf-8 /I w0uFF-Together/src "/I$include" w0uFF-Together/tests/discord_presence_rpc_test.cpp /Fe:discord_presence_rpc_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Discord IPC fixture compile failed' }
+          $fixture = & ./discord_presence_rpc_test.exe
+          $fixture | Write-Host
+          if ($LASTEXITCODE -ne 0 -or ($fixture -join "`n") -notmatch 'DISCORD_LOCAL_IPC_FIXTURE_OK') { throw 'Discord mock local IPC fixture failed' }
+      - name: Configure and compile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S w0uFF-Together -B check-deps -DWOUFF_VALIDATE_DEPS_ONLY=ON -DWOUFF_USE_VENDORED_DEPS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency check failed' }
+          cmake -S w0uFF-Together -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFINAL=YES -DWOUFF_USE_VENDORED_DEPS=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DLUA_USE_LUAJIT=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build build --config RelWithDebInfo --target w0uFFTogether
+          if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
+      - name: Verify PE and package candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll='build/d3d12_.dll'
+          if (!(Test-Path $dll)) { throw 'Missing DLL' }
+          $exports=(& dumpbin /exports $dll | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $exports -notmatch 'D3D12CreateDevice') { throw 'Invalid proxy' }
+          $gui = Get-Content -Raw -LiteralPath 'next/overlay/src/gui/gui.cpp'
+          $expected = [regex]::Match($gui, 'wouff_build_id\[\]="(DEV-[0-9]+-[0-9]+)"').Groups[1].Value
+          $display = [regex]::Match($gui, 'wouff_display_build\[\]="(Beta [0-9]+-[0-9]+|[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?)"').Groups[1].Value
+          if (!$expected -or !$display) { throw 'Expected build labels not found in source' }
+          $binaryText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $dll).Path))
+          if (!$binaryText.Contains($expected) -or !$binaryText.Contains($display)) { throw "Compiled DLL does not contain expected labels: $expected / $display" }
+          Write-Host "VERIFIED_NATIVE_VERSION $expected / $display"
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item $dll dist/d3d12.dll
+          Copy-Item rebuilt-source.zip dist/rebuilt-source.zip
+          Get-FileHash dist/d3d12.dll -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          path: dist/
+          if-no-files-found: error
+ --no-tests=error --output-on-failure
       - name: Archive source
         run: zip -qr rebuilt-source.zip w0uFF-Together
       - uses: actions/upload-artifact@v4
