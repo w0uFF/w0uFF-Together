@@ -16,3 +16,4 @@ See the [current practice roadmap](https://github.com/w0uFF/w0uFF-Together/blob/
 
 - DEV-37-3 / 0.9.3-beta.1 candidate: separate OBS timer/splits and input desktop windows, shared draw commands, capture destinations, configurable background and persisted native window geometry. Source work and portable focused tests complete; Windows fixture/build and actual game/OBS pending. Do not promote Public without owner approval.
 - OBS candidate CI #52420994249 found a real Windows Unicode resource type error before linking. Corrected the explicit wide cursor resource ID; added orderly renderer-worker shutdown outside DLL detach and retry after worker startup failure, and optimized solid HUD triangle blending. New Windows fixture/build queued.
+- Second Windows run #52421458535 created two native windows, then caught missing native HWND titles. Restored DefWindowProc handling of WM_NCCREATE and explicitly verify each title before declaring capture ready. Retesting.

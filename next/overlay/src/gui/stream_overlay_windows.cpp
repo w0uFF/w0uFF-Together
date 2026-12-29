@@ -1,5 +1,7 @@
 #include "gui/stream_overlay_windows.hpp"
 #include <cstring>
+#include <string_view>
+#include <iterator>
 #pragma comment(lib,"gdi32.lib")
 #pragma comment(lib,"user32.lib")
 
@@ -142,7 +144,9 @@ LRESULT CALLBACK stream_overlay_windows::wndproc(HWND hwnd,UINT msg,WPARAM wp,LP
         const auto* create=reinterpret_cast<const CREATESTRUCTW*>(lp);
         c=static_cast<channel*>(create->lpCreateParams);
         SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(c));
-        return TRUE;
+        // DefWindowProc establishes native title/non-client state on create.
+        // Returning TRUE directly leaves some Windows desktops untitled.
+        return DefWindowProcW(hwnd,msg,wp,lp);
     }
     if(!c)return DefWindowProcW(hwnd,msg,wp,lp);
     switch(msg){
@@ -259,6 +263,12 @@ void stream_overlay_windows::worker_loop() noexcept {
                     c.hwnd=CreateWindowExW(ex,window_class,titles[c.index],style,initial.x,initial.y,initial.width,initial.height,
                         nullptr,nullptr,instance,&c);
                     if(!c.hwnd){c.failed=true;continue;}
+                    wchar_t actual_title[96]{};
+                    if(!SetWindowTextW(c.hwnd,titles[c.index])||
+                       !GetWindowTextW(c.hwnd,actual_title,static_cast<int>(std::size(actual_title)))||
+                       std::wstring_view(actual_title)!=titles[c.index]){
+                        DestroyWindow(c.hwnd);c.failed=true;continue;
+                    }
                     c.painted_background=bg;apply_background(c,bg);
                 }
                 if(!c.shown){
