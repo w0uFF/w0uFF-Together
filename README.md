@@ -20,7 +20,7 @@ For installation, supported game versions, feature guides and approved Public do
 - Speedrun controls wrap when needed; Advanced settings appear before the long split list.
 - Open Practice Studio captures mouse clicks, scrolling and raw mouse input; closing the menu restores normal game input. Actual game verification is required.
 - Training has a single Start/Stop Fly action, custom speed and slider, and mouse-wheel speed instructions. Race presets are 15, 30 (default), 60 and 120 minutes.
-- Settings contains Full map reload, profiles and Discord Rich Presence. Training no longer contains global reset behavior.
+- Settings starts with Menu shortcuts: either Insert or F1 opens/closes the menu by default. Change either key in Settings; existing primary bindings are kept. Settings also contains Full map reload, profiles and Discord Rich Presence. Training no longer contains global reset behavior.
 - Skip game intro is ON by default. On Steam build 27499314, the launcher temporarily moves only the two startup logo videos and restores them on exit. OFF and Vanilla keep the original intro. If interrupted, the launcher restores the originals before the next launch.
 - Ghost Trash expires after 24 hours; older entries get a fresh grace period. Empty Trash requires confirmation. Active archives and Exports are untouched.
 - Windows CI and in-game verification are required before Public promotion.

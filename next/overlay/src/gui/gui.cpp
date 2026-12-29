@@ -6,6 +6,7 @@
 #include "features/studio_interface.hpp"
 #include "features/dashboard_fixed_layout.hpp"
 #include "features/dashboard_tile_summary.hpp"
+#include "features/menu_shortcut_policy.hpp"
 #include "features/chain_probe.hpp"
 #include "features/practice_checkpoints.hpp"
 #include "features/teleport_mailbox.hpp"
@@ -110,8 +111,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-1";
-    static constexpr char wouff_display_build[]="0.9.2-beta.28";
+    static constexpr char wouff_build_id[]="DEV-37-2";
+    static constexpr char wouff_display_build[]="0.9.2-beta.29";
     static wouff::hud_layout_settings g_hud_layout;
     static auto& input_hud_placement=g_hud_layout.input;
     static auto& race_hud_placement=g_hud_layout.race;
@@ -205,7 +206,7 @@ namespace big
         return {p.x,p.y};
     }
     static wouff::hud_layout_frame g_frame_hud_layout;
-    // Only the header is interactive, and only while INSERT is open.
+    // Only the header is interactive, and only while the mod menu is open.
     // Store normalized positions so saved layouts adapt to resolution changes.
     static ImVec2 draggable_hud(const char* id,ImVec2 display,float width,float height,ImVec2 preferred,wouff::hud_placement& choice,ImDrawList** canvas=nullptr){
         if(canvas)*canvas=nullptr;
@@ -542,6 +543,95 @@ namespace big
 	static hotkey g_wouff_freecam_hotkey("wouff_freecam", VK_F7);
     static hotkey g_split_action_hotkey("wouff_practice_split",VK_PRIOR);
     static hotkey g_split_reset_hotkey("wouff_practice_reset",VK_NEXT);
+    // The existing gui_toggle key remains the primary persisted binding.
+    // The new independently persisted secondary default adds F1 on upgrade.
+    static hotkey g_gui_toggle_secondary("gui_toggle_secondary",VK_F1);
+    static std::atomic<unsigned> g_menu_capture_slot{0};
+    static std::atomic<unsigned> g_menu_capture_result{0};
+    static std::atomic<unsigned> g_menu_capture_pressed{0};
+    static std::array<unsigned,7> menu_action_keys(){
+        return {g_wouff_save_current_position.get_vk_value(),g_wouff_tp_to_latest_saved_position.get_vk_value(),
+            g_repeat_checkpoint_hotkey.get_vk_value(),g_wouff_fly_mode.get_vk_value(),g_wouff_freecam_hotkey.get_vk_value(),
+            g_split_action_hotkey.get_vk_value(),g_split_reset_hotkey.get_vk_value()};
+    }
+    static bool is_menu_shortcut(unsigned key){
+        return wouff::menu_shortcut_matches(key,g_gui_toggle.get_vk_value(),g_gui_toggle_secondary.get_vk_value(),menu_action_keys());
+    }
+    static bool menu_shortcuts_ready(){
+        if(hotkey::m_file_path.empty())return false;
+        const auto* primary=hotkey::m_table.get("gui_toggle");
+        const auto* secondary=hotkey::m_table.get("gui_toggle_secondary");
+        return primary&&secondary&&primary->is_string()&&secondary->is_string();
+    }
+    static std::string menu_key_label(unsigned key){
+        auto name=wouff::dashboard_key_name(key);
+        if(!name.empty())return name;
+        switch(key){
+            case 0xba:return ";";case 0xbb:return "+";case 0xbc:return ",";case 0xbd:return "-";
+            case 0xbe:return ".";case 0xbf:return "/";case 0xc0:return "`";
+            case 0xdb:return "[";case 0xdc:return "Backslash";case 0xdd:return "]";case 0xde:return "'";
+            default:return "Key "+std::to_string(key);
+        }
+    }
+    static std::string menu_shortcut_summary(){
+        const auto primary=g_gui_toggle.get_vk_value(),secondary=g_gui_toggle_secondary.get_vk_value();
+        if(!primary&&(!secondary||wouff::menu_action_conflict(secondary,menu_action_keys())))return "Insert";
+        if(!primary)return menu_key_label(secondary);
+        if(!secondary||secondary==primary||wouff::menu_action_conflict(secondary,menu_action_keys()))return menu_key_label(primary);
+        return menu_key_label(primary)+" / "+menu_key_label(secondary);
+    }
+    static void cancel_menu_capture(){
+        g_menu_capture_slot.store(0);g_menu_capture_result.store(0);g_menu_capture_pressed.store(0);
+    }
+    static void draw_menu_shortcuts(){
+        static std::string status;
+        const bool ready=menu_shortcuts_ready();
+        if(!ready){ImGui::TextWrapped("Loading menu shortcuts...");return;}
+        if(const auto result=g_menu_capture_result.exchange(0)){
+            const auto key=result&0xffu,slot=result>>8;
+            auto& target=slot==1?g_gui_toggle:g_gui_toggle_secondary;
+            const auto other=(slot==1?g_gui_toggle_secondary:g_gui_toggle).get_vk_value();
+            switch(wouff::validate_menu_rebind(key,other,menu_action_keys())){
+                case wouff::menu_rebind_result::accepted:
+                    target.set_vk_value(static_cast<uint8_t>(key));hotkey::save_hotkeys_if_needed();
+                    status="Shortcut changed to "+menu_key_label(key)+".";
+                    break;
+                case wouff::menu_rebind_result::cancelled:status="Change cancelled. Previous keys kept.";break;
+                case wouff::menu_rebind_result::duplicate:status="Already used by the other menu shortcut. Previous keys kept.";break;
+                case wouff::menu_rebind_result::conflict:status="Already used by another mod action. Previous keys kept.";break;
+                default:status="Choose a keyboard key (not a modifier). Previous keys kept.";break;
+            }
+        }
+        ImGui::TextWrapped("Open or close the mod menu with either key. Click a shortcut to change it.");
+        const unsigned capture=g_menu_capture_slot.load();
+        const auto primary=g_gui_toggle.get_vk_value(),secondary=g_gui_toggle_secondary.get_vk_value();
+        const std::string first=capture==1?"Primary: Press a key...###menu_primary":"Primary: "+menu_key_label(primary)+"###menu_primary";
+        const std::string second=capture==2?"Secondary: Press a key...###menu_secondary":"Secondary: "+menu_key_label(secondary)+"###menu_secondary";
+        const float region=ImGui::GetContentRegionAvail().x,gap=ImGui::GetStyle().ItemSpacing.x;
+        const float min_width=std::max(190.f,std::max(ImGui::CalcTextSize(first.c_str(),nullptr,true).x,ImGui::CalcTextSize(second.c_str(),nullptr,true).x)+2.f*ImGui::GetStyle().FramePadding.x);
+        const bool together=region>=2.f*min_width+gap;
+        const float button_width=together?(region-gap)*.5f:region;
+        const auto choose=[&](unsigned slot){
+            cancel_menu_capture();g_menu_capture_slot.store(slot);status="Press a new key, or Escape to cancel.";
+        };
+        if(ImGui::Button(first.c_str(),{button_width,0.f}))choose(1);
+        if(together)ImGui::SameLine();
+        if(ImGui::Button(second.c_str(),{button_width,0.f}))choose(2);
+        if(g_menu_capture_slot.load()){
+            if(ImGui::Button("Cancel key change")){cancel_menu_capture();status="Change cancelled. Previous keys kept.";}
+        }else if(ImGui::Button("Restore defaults (Insert / F1)")){
+            g_gui_toggle.set_vk_value(VK_INSERT);g_gui_toggle_secondary.set_vk_value(VK_F1);
+            hotkey::save_hotkeys_if_needed();status="Default menu keys restored.";
+        }
+        if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
+        if(secondary&&secondary!=primary&&wouff::menu_action_conflict(secondary,menu_action_keys())){
+            ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1.f,.62f,.36f,1.f));
+            ImGui::TextWrapped("Secondary key is already assigned to another mod action. Select an unused key.");
+            ImGui::PopStyleColor();
+        }
+        ImGui::TextDisabled("Active: %s",menu_shortcut_summary().c_str());
+    }
+
     static bool timer_modifier_only(unsigned key){
         return key==VK_SHIFT||key==VK_LSHIFT||key==VK_RSHIFT||key==VK_CONTROL||key==VK_LCONTROL||key==VK_RCONTROL||
             key==VK_MENU||key==VK_LMENU||key==VK_RMENU||key==VK_LWIN||key==VK_RWIN;
@@ -554,7 +644,7 @@ namespace big
     }
     static bool g_timer_keys_migration_pending=true;
     static bool split_key_conflicts(unsigned key,unsigned menu_key){
-        return !key||timer_modifier_only(key)||key==menu_key||key==g_wouff_save_current_position.get_vk_value()||key==g_wouff_tp_to_latest_saved_position.get_vk_value()||
+        return !key||timer_modifier_only(key)||key==menu_key||is_menu_shortcut(key)||key==g_wouff_save_current_position.get_vk_value()||key==g_wouff_tp_to_latest_saved_position.get_vk_value()||
             key==g_repeat_checkpoint_hotkey.get_vk_value()||key==g_wouff_fly_mode.get_vk_value()||key==g_wouff_freecam_hotkey.get_vk_value()||
             g_split_action_hotkey.get_vk_value()==g_split_reset_hotkey.get_vk_value();
     }
@@ -7754,7 +7844,7 @@ static void snapshot_body()
         tile(P::profiles,"Settings",{{
             {std::string("Skip intro: ")+(startup.has_value()?onoff(*startup):"Unknown"),startup.value_or(false)},
             {std::string("Full map reload ")+onoff(reload)+" | Discord "+onoff(discord),reload||discord},
-            {"Profile: "+g_mod_profile_applied,false,true}
+            {"Menu: "+menu_shortcut_summary(),true}
         }},"Open settings",amber);
         ImGui::EndDisabled();ImGui::PopStyleVar();
         ImGui::Spacing();ImGui::BeginDisabled(details_open);draw_leaderboards_dashboard(nav);ImGui::EndDisabled();
@@ -8029,10 +8119,7 @@ static void snapshot_body()
 
 			if (ImGui::BeginPopupModal("w0uFF Together — First launch"))
 			{
-				if (ImGui::Hotkey("Open GUI Keybind", g_gui_toggle))
-				{
-					g_editing_gui_keybind = true;
-				}
+				draw_menu_shortcuts();
 
 				ImGui::TextWrapped("Welcome to w0uFF Together. Choose a category to configure your run. Enable Fly or Teleport only when you need them.");
                 ImGui::TextWrapped("Advanced settings are available inside each category.");
@@ -8040,6 +8127,7 @@ static void snapshot_body()
 				if (ImGui::Button("Enter Studio"))
 				{
 					m_onboarded->ref<bool>() = true;
+					cancel_menu_capture();
 					save_pref();
 					ImGui::CloseCurrentPopup();
 				}
@@ -8071,6 +8159,15 @@ static void snapshot_body()
             g_discord_presence.publish(discord_choice==1,std::move(a));
         }
         ensure_hud_layout_loaded();
+        if(menu_shortcuts_ready()){
+            static bool checked_new_secondary=false;
+            if(!checked_new_secondary){
+                checked_new_secondary=true;
+                if(g_gui_toggle.get_vk_value()==VK_F1&&g_gui_toggle_secondary.get_vk_value()==VK_F1){
+                    g_gui_toggle_secondary.set_vk_value(VK_INSERT);hotkey::save_hotkeys_if_needed();
+                }
+            }
+        }
         if(g_timer_keys_migration_pending&&mod_profile_hotkeys_ready()){
             if(g_split_action_hotkey.get_vk_value()==VK_F9)g_split_action_hotkey.set_vk_value(VK_PRIOR);
             if(g_split_reset_hotkey.get_vk_value()==VK_F10)g_split_reset_hotkey.set_vk_value(VK_NEXT);
@@ -8204,6 +8301,7 @@ static void snapshot_body()
                     static wouff::studio_navigation studio;
                     draw_studio_header(studio,s_snap_valid&&s_snap.pawn_valid);
                     using P=wouff::studio_page;
+                    if(studio.page!=P::profiles&&m_onboarded->ref<bool>())cancel_menu_capture();
                     ImGui::PushID(static_cast<int>(studio.page));
                     // The single Studio scroll region fills the menu. Only compact control groups center within their own cards.
                     if(ImGui::BeginChild("##studio_content",ImVec2(0,0),false)){
@@ -8238,6 +8336,12 @@ static void snapshot_body()
                         case P::leaderboards:draw_leaderboards_page();break;
                         case P::profiles:{
                             const ImVec4 settings_accent(.96f,.75f,.39f,1.f);
+                            // First visible Settings card, not hidden under Advanced diagnostics.
+                            studio_card("Menu shortcuts","Menu shortcuts",settings_accent,ImGui::GetContentRegionAvail().x,[&]{
+                                if(m_onboarded->ref<bool>())draw_menu_shortcuts();
+                                if(ImGui::Checkbox("Open menu at startup",&m_is_open_at_startup->ref<bool>()))save_pref();
+                            });
+                            ImGui::Spacing();
                             studio_stacked_pair([&]{
                                 return studio_card("Profiles","Profiles",settings_accent,ImGui::GetContentRegionAvail().x,[&]{draw_mod_profiles();});
                             },[&]{
@@ -8514,9 +8618,6 @@ static void snapshot_body()
                             ImGui::TextColored(ImVec4(1.f,.62f,.36f,1.f), "Tick active; local pawn not detected. Report this status.");
                         else
                             ImGui::TextColored(ImVec4(.54f,.88f,.69f,1.f), "Pawn detected; in-game compatibility not yet verified.");
-                        ImGui::SeparatorText("Interface");
-                        if (ImGui::Checkbox("Open menu at startup", &m_is_open_at_startup->ref<bool>())) save_pref();
-                        if (ImGui::Hotkey("Menu shortcut", g_gui_toggle)) g_editing_gui_keybind = true;
                         disabled_wrap("Code provenance & license: see NOTICE.md / LICENSE in sources.");
                     }
                     else if (selected_tab==1)
@@ -9028,29 +9129,41 @@ static void snapshot_body()
         ImGui::PopStyleColor(6);
     }
 
+    bool gui::consume_menu_keyboard(UINT msg,WPARAM wparam) const{
+        const bool keyboard=msg==WM_KEYDOWN||msg==WM_KEYUP||msg==WM_SYSKEYDOWN||msg==WM_SYSKEYUP;
+        return keyboard&&((m_is_open&&g_menu_capture_slot.load())||is_menu_shortcut(static_cast<unsigned>(wparam)));
+    }
+
 	void gui::wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	{
-		if (msg == WM_KEYUP && wparam == g_gui_toggle.get_vk_value())
-		{
-			// Persist and restore the cursor position between menu instances.
-			static POINT cursor_coords{};
-			if (g_gui->m_is_open)
-			{
-				GetCursorPos(&cursor_coords);
-			}
-			else if (cursor_coords.x + cursor_coords.y != 0)
-			{
-				SetCursorPos(cursor_coords.x, cursor_coords.y);
-			}
-
-			toggle(g_editing_gui_keybind || !m_is_open);
-			if (g_editing_gui_keybind)
-			{
-				g_editing_gui_keybind = false;
-			}
-
-			LOG(DEBUG) << "w0uFF menu toggled: " << (m_is_open ? "visible" : "hidden");
-		}
+        if(msg==WM_KILLFOCUS)cancel_menu_capture();
+        const bool release=msg==WM_KEYUP||msg==WM_SYSKEYUP;
+        const bool press=msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN;
+        if(m_is_open&&g_menu_capture_slot.load()&&(release||press)){
+            // Capture an explicit release before any gameplay/mod shortcut.
+            // No config value is cleared until a valid new key is accepted.
+            const auto key=static_cast<unsigned>(wparam)&0xffu;
+            if(press&&key&&!(lparam&(1LL<<30))){
+                unsigned expected=0;g_menu_capture_pressed.compare_exchange_strong(expected,key);
+            }
+            if(release&&key&&g_menu_capture_pressed.load()==key){
+                const auto slot=g_menu_capture_slot.exchange(0);
+                g_menu_capture_pressed.store(0);
+                if(slot)g_menu_capture_result.store((slot<<8)|key);
+            }
+            return;
+        }
+        if((release||press)&&is_menu_shortcut(static_cast<unsigned>(wparam))){
+            if(release){
+                static POINT cursor_coords{};
+                if(m_is_open)GetCursorPos(&cursor_coords);
+                else if(cursor_coords.x+cursor_coords.y!=0)SetCursorPos(cursor_coords.x,cursor_coords.y);
+                cancel_menu_capture();
+                toggle(!m_is_open);
+                LOG(DEBUG)<<"w0uFF menu toggled: "<<(m_is_open?"visible":"hidden");
+            }
+            return; // exactly one toggle, never another mod action on this edge
+        }
 
         if(g_master_mode.load()==0&&msg==WM_KEYUP&&!m_is_open&&section_on(section_id::speedrun)&&g_speedrun_enabled.load()&&!split_key_conflicts(static_cast<unsigned>(wparam),g_gui_toggle.get_vk_value())){
             if(wparam==g_split_action_hotkey.get_vk_value())g_speedrun_action.store(1);

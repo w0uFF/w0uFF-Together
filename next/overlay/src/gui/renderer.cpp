@@ -5,6 +5,7 @@
 #include "gui.hpp"
 namespace big { void stop_leaderboard_client() noexcept; }
 #include "features/passive_ui_input.hpp"
+#include "features/menu_shortcut_policy.hpp"
 #include "features/frame_metrics.hpp"
 #include "hooks/hooking.hpp"
 
@@ -410,7 +411,13 @@ namespace big
         if(g_running){
             // Decide before ImGui dispatch: its SetCapture/ReleaseCapture may
             // synchronously re-enter this window procedure.
-            const bool consume=capture_native_mouse(g_gui && g_gui->is_open(),msg,wparam,lparam);
+            static wouff::native_menu_key_input keyboard;
+            if(msg==WM_KILLFOCUS)keyboard.focus_lost();
+            const bool key_down=msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN;
+            const bool key_up=msg==WM_KEYUP||msg==WM_SYSKEYUP;
+            const bool menu_keyboard=(key_down||key_up)&&keyboard.route(static_cast<unsigned>(wparam),key_down,
+                g_gui&&g_gui->consume_menu_keyboard(msg,wparam));
+            const bool consume=capture_native_mouse(g_gui && g_gui->is_open(),msg,wparam,lparam)||menu_keyboard;
             g_renderer->wndproc(hwnd,msg,wparam,lparam);
             if(consume){
                 // The system requires default cleanup for foreground WM_INPUT.
