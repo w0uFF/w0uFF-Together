@@ -1,0 +1,22 @@
+name: Publish verified DEV-38-1 performance audit
+on:
+  push:
+    branches: ['dev/publish-beta38-perf-audit']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish-dev:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Save publisher from promotion branch
+        run: cp scripts/publish_audit_candidate.py /tmp/publish_audit_candidate.py
+      - name: Publish exact tested Dev candidate, Public unchanged
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git checkout --detach 0677dcae713671ff3141317741ba5ac3a70584c3
+          python3 /tmp/publish_audit_candidate.py
