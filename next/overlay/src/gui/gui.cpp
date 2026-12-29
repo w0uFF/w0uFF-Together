@@ -282,9 +282,7 @@ namespace big
                 in_game=draw!=nullptr;
             }
             if(!draw&&external){
-                detached._ResetForNewFrame();
-                detached.PushTextureID(ImGui::GetIO().Fonts->TexID);
-                detached.PushClipRect({0.f,0.f},{width+4.f,height+4.f});
+                wouff::prepare_stream_draw_list(detached,ImGui::GetIO().Fonts->TexID,{width+4.f,height+4.f});
                 origin={2.f,2.f};draw=&detached;
             }
             if(draw)first=static_cast<unsigned>(draw->IdxBuffer.Size);

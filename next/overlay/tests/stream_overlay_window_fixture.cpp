@@ -34,7 +34,9 @@ int main(){
     io.Fonts->GetTexDataAsRGBA32(&atlas,&tex_w,&tex_h);
     io.Fonts->SetTexID(reinterpret_cast<ImTextureID>(1));
     ImGui::NewFrame();
-    ImDrawList draw(ImGui::GetDrawListSharedData());draw._ResetForNewFrame();draw.PushTextureID(io.Fonts->TexID);draw.PushClipRect({0,0},{800,600});
+    ImDrawList draw(ImGui::GetDrawListSharedData());prepare_stream_draw_list(draw,io.Fonts->TexID,{800,600});
+    require(draw.CmdBuffer.back().TextureId==io.Fonts->TexID,"detached HUD has the active font atlas texture");
+    draw.AddText({350,350},IM_COL32_WHITE,"actual ImGui text");
     draw.AddRectFilled({0,0},{300,300},IM_COL32(0,0,255,255)); // preceding foreign widget, never exported
     const auto first=static_cast<unsigned>(draw.IdxBuffer.Size);
     draw.AddRectFilled({100,100},{196,196},IM_COL32(255,0,0,255));

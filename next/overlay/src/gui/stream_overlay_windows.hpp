@@ -12,6 +12,18 @@ namespace wouff {
 // state, ImGui context or raw input. The game's render thread never waits for
 // a Windows message or a capture frame.
 enum class stream_widget : unsigned { timer, input, count };
+// The production shared ImGui and fixture headers use different exported
+// PushTextureID signatures (pointer vs 64-bit ID). Initialize the fresh
+// detached draw list's font texture in its existing command and stack instead;
+// all subsequent drawing uses the same pinned header representation.
+inline void prepare_stream_draw_list(ImDrawList& draw,ImTextureID texture,ImVec2 bounds) {
+    draw._ResetForNewFrame();
+    draw._TextureIdStack.push_back(texture);
+    draw._CmdHeader.TextureId=texture;
+    draw.CmdBuffer.back().TextureId=texture;
+    draw.PushClipRect({0.f,0.f},bounds);
+}
+
 class stream_overlay_windows {
     struct channel {
         std::atomic_bool requested{false},ready{false},closed{false},valid_frame{false},failed{false};
