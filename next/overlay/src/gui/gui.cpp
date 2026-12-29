@@ -113,8 +113,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-6";
-    static constexpr char wouff_display_build[]="0.9.3-beta.4";
+    static constexpr char wouff_build_id[]="DEV-37-7";
+    static constexpr char wouff_display_build[]="0.9.3-beta.5";
     static wouff::hud_layout_settings g_hud_layout;
     // Display destination is a machine-local preference. Existing enable
     // switches remain authoritative for collection, timing and master gates.
@@ -791,10 +791,11 @@ namespace big
         }
         g_mod_profiles=candidate;g_mod_profile_status="Profile settings saved.";return true;
     }
+    static int installed_bhop_profile_key();
     static void sync_mod_active_profile_marker(bool named=true){
         if(!g_mod_profiles_writable)return;
         const std::optional<std::string> active=named?std::optional<std::string>{g_mod_profile_applied}:std::nullopt;
-        if(!mod_profile_store().write_active_profile(active))
+        if(!mod_profile_store().write_active_profile(active,installed_bhop_profile_key()))
             g_mod_profile_status+=" Active profile metadata could not be saved.";
     }
     static void ensure_mod_profiles_loaded(){
@@ -3904,6 +3905,7 @@ static void snapshot_body()
         }catch(...){return {-1,"Could not inspect installed PAKs"};}
     }
     static const installed_bhop_t& installed_profile_info(){static const auto profile=inspect_installed_bhop();return profile;}
+    static int installed_bhop_profile_key(){return installed_profile_info().known;}
     static void draw_installed_bhop() {
         const auto& profile=installed_profile_info();
         static bool initialized=false;

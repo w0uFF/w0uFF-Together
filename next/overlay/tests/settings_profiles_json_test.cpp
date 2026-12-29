@@ -142,11 +142,15 @@ int main(){
 
     // Current session metadata is a read-only indication of the applied
     // profile, independent of startup. Existing v2 files migrate additively.
-    assert(store.write_active_profile(std::string("MYCFG1")));
+    assert(store.write_active_profile(std::string("MYCFG1"),1));
     auto active_meta=read_json_profile_file(store.startup_path());assert(active_meta);
     assert((*active_meta)["active_profile"]=="MyCfg1"&&(*active_meta)["active_profile_id"]=="mycfg1");
     assert((*active_meta)["active_profile_file"]=="MyCfg1.json"&&(*active_meta)["active_profile_kind"]=="saved");
-    assert((*active_meta)["startup_profile"]=="MyCfg1");
+    assert((*active_meta)["startup_profile"]=="MyCfg1"&&(*active_meta)["bhop_patch"]=="gpt");
+    for(const auto& [key,expected]:std::array<std::pair<int,const char*>,4>{{{2,"claude"},{0,"vanilla"},{-1,"unknown"},{1,"gpt"}}}){
+        assert(store.write_active_profile(std::string("MyCfg1"),key));
+        auto observed=read_json_profile_file(store.startup_path());assert(observed&&(*observed)["bhop_patch"]==expected&&(*observed)["startup_profile"]=="MyCfg1");
+    }
     assert(store.write_active_profile(std::string("Speedrun Training")));
     active_meta=read_json_profile_file(store.startup_path());assert(active_meta&&(*active_meta)["active_profile_kind"]=="built_in"&&(*active_meta)["active_profile_file"].is_null());
     assert(!store.write_active_profile(std::string("Nonexistent"))&&read_json_profile_file(store.startup_path())==active_meta);
@@ -165,7 +169,7 @@ int main(){
     assert(store.persist(*before,changed));assert(store.load()==changed);
     assert(read_json_profile_file(store.entry_path("MyCfg2"))==untouched);
     auto next=changed;next.startup="MyCfg2";assert(store.persist(changed,next));assert(store.load()==next);
-    active_meta=read_json_profile_file(store.startup_path());assert(active_meta&&(*active_meta)["startup_profile"]=="MyCfg2"&&(*active_meta)["active_profile"]=="MyCfg1");
+    active_meta=read_json_profile_file(store.startup_path());assert(active_meta&&(*active_meta)["startup_profile"]=="MyCfg2"&&(*active_meta)["active_profile"]=="MyCfg1"&&(*active_meta)["bhop_patch"]=="gpt");
     assert(store.write_active_profile(std::string("MyCfg2")));
     assert(read_json_profile_file(store.entry_path("MyCfg2"))==untouched);
     // Rename preserves serialized settings and extension fields, retargets
