@@ -18,7 +18,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      CANDIDATE_SHA: fe496d6aa7ac3898c57f528912a0b7ccd6fff335
+      CANDIDATE_SHA: 56011ce11ef820ccdfe28ad33768403f6e853fc6
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,7 +39,7 @@ jobs:
               return subprocess.check_output(["gh",*args],text=True)
           
           expected = os.environ["CANDIDATE_SHA"]
-          ids = {"native":"52197564910","profile":"52197565030","installer":"52197564919","livesplit":"52197564914"}
+          ids = {"native":"52419885178","profile":"52420148715","installer":"52420093906","livesplit":"52420102763"}
           deadline=time.monotonic()+1200
           while True:
               waiting=[]
@@ -56,7 +56,7 @@ jobs:
           def run(*args): subprocess.run(args,check=True)
           run("gh","run","download",ids["native"],"--name","current-sdk-windows-candidate","--dir","candidate")
           run("gh","run","download",ids["installer"],"--name","wouff-installer-stub-v4","--dir","installer")
-          run("gh","release","download","dev-36-105","--pattern","*.pak","--dir","paks")
+          run("gh","release","download","dev-37-1","--pattern","*.pak","--dir","paks")
           
           def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
           prior={
@@ -73,7 +73,7 @@ jobs:
               shutil.copyfile(path,release/name)
           dll=pathlib.Path("candidate/d3d12.dll")
           data=dll.read_bytes()
-          if not data.startswith(b"MZ") or b"DEV-37-1" not in data or b"0.9.2-beta.28" not in data:
+          if not data.startswith(b"MZ") or b"DEV-37-2" not in data or b"0.9.2-beta.29" not in data:
               raise SystemExit("Candidate DLL build identity mismatch")
           shutil.copyfile(dll,kit/"d3d12.dll");shutil.copyfile(dll,release/"d3d12.dll")
           (kit/"DLLSHA256.txt").write_text(digest(dll)+"\n",encoding="ascii")
@@ -95,11 +95,11 @@ jobs:
               pathlib.Path(channel+'-v1.tsv').write_bytes(data)
               print(channel,'manifest pin',pin,'blob',obj['sha'])
           run(sys.executable,'source/tests/refresh_wouff_backup_hashes_test.py')
-          run(sys.executable,str(root/'installer/v4/refresh_wouff_backup_hashes.py'),'--installer',str(kit/'Install-Wouff-Together.ps1'),'--public','public-v1.tsv','--dev','dev-v1.tsv','--expected-build','DEV-37-1')
+          run(sys.executable,str(root/'installer/v4/refresh_wouff_backup_hashes.py'),'--installer',str(kit/'Install-Wouff-Together.ps1'),'--public','public-v1.tsv','--dev','dev-v1.tsv','--expected-build','DEV-37-2')
           print('Packaged installer script SHA256:',digest(kit/'Install-Wouff-Together.ps1'))
-          exe=release/"WouffTogether-Setup-0.9.2-beta.28.exe"
+          exe=release/"WouffTogether-Setup-0.9.2-beta.29.exe"
           run(sys.executable,str(root/"installer/v4/build_wouff_setup.py"),"--stub","installer/WouffSetupStub.exe","--kit",str(kit),"--out",str(exe))
-          legacy=release/"WouffTogether-Setup-DEV-37-1.exe"
+          legacy=release/"WouffTogether-Setup-DEV-37-2.exe"
           shutil.copyfile(exe,legacy)
           assert digest(exe)==digest(legacy)
           (release/"SHA256SUMS.txt").write_text("".join(f"{digest(p)}  {p.name}\n" for p in sorted(release.iterdir())),encoding="ascii")
@@ -109,7 +109,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          $exe=(Resolve-Path 'release/WouffTogether-Setup-0.9.2-beta.28.exe').Path
+          $exe=(Resolve-Path 'release/WouffTogether-Setup-0.9.2-beta.29.exe').Path
           $p=Start-Process -FilePath $exe -ArgumentList ('--test-payload "'+$exe+'"') -Wait -PassThru
           if($p.ExitCode -ne 0){throw 'Installer payload test failed'}
       - name: Publish and verify the Dev release
@@ -120,16 +120,14 @@ jobs:
           import hashlib,json,os,pathlib,subprocess
           repo=os.environ["GITHUB_REPOSITORY"]
           sha=os.environ["CANDIDATE_SHA"]
-          tag="dev-37-1"
+          tag="dev-37-2"
           root=pathlib.Path("release")
-          notes="""## Fixes
+          notes="""## Menu shortcuts
           
-          - Centered Race controls and added click-outside dismissal for Details.
-          - Removed duplicate elapsed time text from Discord presence.
-          - Added safe launcher repair, preserving existing files and settings.
-          - Keeps three distinct verified DLL backups. Unknown DLLs are never removed.
-          - Improved native manual teleport detection. Automatic Race teleports remain excluded.
-          - Automated Windows checks passed. In-game teleport verification pending.
+          - Open or close Practice Studio with **Insert or F1** by default. Existing custom primary shortcuts are preserved.
+          - Open **Settings → Menu shortcuts**, the first card, to change either key or restore defaults.
+          - Rebinding rejects conflicts and keeps the previous shortcut if cancelled. If F1 was already assigned to another mod action, that action keeps its key.
+          - Automated Windows checks passed; in-game interaction remains to be verified.
           - Dev channel only.
           """
           pathlib.Path("release-notes.md").write_text(notes,encoding="utf-8")
@@ -137,7 +135,7 @@ jobs:
           if len(files)!=8: raise SystemExit(f"Unexpected asset count: {len(files)}")
           if subprocess.run(["gh","release","view",tag,"--repo",repo],capture_output=True).returncode==0:
               raise SystemExit("Release already exists; refusing to overwrite")
-          subprocess.run(["gh","release","create",tag,"--repo",repo,"--target",sha,"--prerelease","--title","Wouff Together 0.9.2-beta.28 (Dev)","--notes-file","release-notes.md",*[str(p) for p in files]],check=True)
+          subprocess.run(["gh","release","create",tag,"--repo",repo,"--target",sha,"--prerelease","--title","Wouff Together 0.9.2-beta.29 (Dev)","--notes-file","release-notes.md",*[str(p) for p in files]],check=True)
           r=json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/releases/tags/{tag}"],text=True))
           assets={a["name"]:a for a in r["assets"]}
           assert r["prerelease"] and not r["draft"] and r["target_commitish"]==sha and set(assets)=={p.name for p in files}
