@@ -145,3 +145,6 @@ DEV-37-9	27499314	1cbdba79a45599bf55bed849cc157277849667b640288b358ace8f19671753
 # WOUFF_PUBLIC_VERSION	DEV-37-10	0.9.3-beta.8
 # WOUFF_UPDATE_SUMMARY	DEV-37-10	Complete JSON configuration and headless launch. | Startup choices, current settings and global preferences.
 DEV-37-10	27499314	288e6a6a22d69e560b515165b5753ea088e507bb38acbeedc077c0beacc38946	f6cdfcf9c0bf044919d82d447e0357c9a98760db8da7ff9a03b9cde169b78dc7	3145465
+# WOUFF_PUBLIC_VERSION	DEV-37-11	0.9.3-beta.9
+# WOUFF_UPDATE_SUMMARY	DEV-37-11	Race modifications temporarily Dev only. | Ghost recording pose capture optimized without reducing sample cadence.
+DEV-37-11	27499314	747a4a935f68a60f538bb4380a38a815ef3c3a8a3066c2c384bb4cd0852ed6de	7c044411898f40b3bb24cff77e1de7637558900ba7f788505d5f17e7f96a12ac	3147713
