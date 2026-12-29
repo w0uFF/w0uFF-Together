@@ -246,3 +246,5 @@ All releases remain development builds. Use a private, consenting lobby or local
 - Passive ImGui pointer routing, scoped native main-menu settings flag check and SoloPlay Race dropdown. Ghost archives staged before native start and filtered by map/SDK/pose, with explicit missed-start handling. Runtime menu, solo Race and ghost acceptance pending.
 - Fresh Run map reload is deferred by owner; no Reset Game modifications were introduced in these builds.
 - Current priority: correct native timer start in all modes, replace timer hotkey defaults with Page Up/Down, standalone installer, and frame-pacing investigation. No Godot or pad-boost expansion.
+
+- 0.9.2-beta.29 (DEV-37-2): menu shortcuts and Settings discoverability; exact base Public dev-37-1, source 56011ce11ef820ccdfe28ad33768403f6e853fc6, Windows native CI 52419885178, profile 52420148715, installer 52420093906, LiveSplit 52420102763. DLL SHA-256 725546f4e8d39d9e4e25957d515ca77b0949be5545002dc5a036dafcd67efaa5; installer f4eec83d1f76d7cb16120f782bf04a7cb00c583e403df1b1bc0b5663eb7e7236. Native gameplay verification pending.
