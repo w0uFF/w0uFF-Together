@@ -2,6 +2,8 @@
 #include <cassert>
 using namespace wouff;
 int main(){
+ for(int mode=-1;mode<=8;++mode)for(bool guest:{false,true})for(bool enabled:{false,true})for(bool debug:{false,true})
+  assert(hide_race_debug_marker(mode,guest,enabled,debug)==(mode==5&&guest&&enabled&&debug));
  // A paused Race section still observes native GO with requested=0.
  // Resuming it after GO must not rebase the active countdown.
  {race_countdown_session r;

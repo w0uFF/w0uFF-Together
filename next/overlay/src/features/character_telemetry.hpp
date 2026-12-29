@@ -16,9 +16,15 @@
 #include <mutex>
 #include <vector>
 #include <cmath>
+#include <array>
 
 namespace wouff {
 struct telemetry_vec { double x{},y{},z{}; };
+struct collision_component_sample {
+    int channel{-1},enabled{-1};
+    std::uint32_t blocked_mask{},overlap_mask{};
+    bool valid{},simulated{};
+};
 struct character_sample {
     std::uint64_t tick{}, elapsed_us{};
     int pawn_index{-1}, world_index{-1}, ground_component_index{-1};
@@ -34,6 +40,13 @@ struct character_sample {
     double move_forward{},move_right{},gravity_force{},gravity_error_scale{},air_control_shuffle{},move_magnitude{};
     double world_dt_s{},sphere_mass_kg{},capsule_mass_kg{};
     telemetry_vec floor_normal{},sphere_location{},capsule_location{},sphere_angular_deg_s{},lerped_movement_force{};
+    // Native network observation only. Do not treat a server location's
+    // difference from the local prediction as proof of a teleport.
+    bool network_details_valid{}, local_authority{}, native_teleporting{}, recently_teleported{}, in_moving_object{};
+    telemetry_vec server_location{},resync_location{};
+    double client_latency{},desync_duration{},hard_snap_xy{},hard_snap_z{},hard_snap_z_velocity{};
+    // main capsule, physical sphere, dedicated team capsule, fake pawn capsule
+    std::array<collision_component_sample,4> collision{};
     unsigned events{};
     enum : unsigned { first=1, pawn_changed=2, grounded_changed=4, jumping_changed=8, wings_changed=16, rapid_vertical_change=32, invalid=64, bouncing_changed=128, native_jump_changed=256 };
 };
@@ -61,7 +74,10 @@ class character_telemetry {
     bool temporary_=false;
 
     static void header(std::ostream& out){
-        out<<"tick,elapsed_us,valid,pawn_index,world_index,ground_component_index,game_mode,players,grounded,grounded_temp,server_grounded,stopped_grounded,jumping,jumped,wings,fly,can_fix_ground,jump_debug,space_down,location_x,location_y,location_z,velocity_x,velocity_y,velocity_z,previous_velocity_x,previous_velocity_y,previous_velocity_z,acceleration_x,acceleration_y,acceleration_z,server_velocity_x,server_velocity_y,server_velocity_z,capsule_velocity_x,capsule_velocity_y,capsule_velocity_z,sphere_velocity_x,sphere_velocity_y,sphere_velocity_z,jump_force,jump_time,jump_height,walkable_slope,speed,event_flags,dropped_samples,input_focused,native_jump_valid,native_jump_down,bouncing,sprinting,sliding,on_ice,pawn_movement_mode,move_forward,move_right,gravity_force,gravity_error_scale,air_control_shuffle,move_magnitude,floor_normal_x,floor_normal_y,floor_normal_z,lerped_movement_force_x,lerped_movement_force_y,lerped_movement_force_z,physics_details_valid,world_dt_s,sphere_mass_kg,capsule_mass_kg,sphere_location_x,sphere_location_y,sphere_location_z,capsule_location_x,capsule_location_y,capsule_location_z,sphere_angular_deg_s_x,sphere_angular_deg_s_y,sphere_angular_deg_s_z\n";
+        out<<"tick,elapsed_us,valid,pawn_index,world_index,ground_component_index,game_mode,players,grounded,grounded_temp,server_grounded,stopped_grounded,jumping,jumped,wings,fly,can_fix_ground,jump_debug,space_down,location_x,location_y,location_z,velocity_x,velocity_y,velocity_z,previous_velocity_x,previous_velocity_y,previous_velocity_z,acceleration_x,acceleration_y,acceleration_z,server_velocity_x,server_velocity_y,server_velocity_z,capsule_velocity_x,capsule_velocity_y,capsule_velocity_z,sphere_velocity_x,sphere_velocity_y,sphere_velocity_z,jump_force,jump_time,jump_height,walkable_slope,speed,event_flags,dropped_samples,input_focused,native_jump_valid,native_jump_down,bouncing,sprinting,sliding,on_ice,pawn_movement_mode,move_forward,move_right,gravity_force,gravity_error_scale,air_control_shuffle,move_magnitude,floor_normal_x,floor_normal_y,floor_normal_z,lerped_movement_force_x,lerped_movement_force_y,lerped_movement_force_z,physics_details_valid,world_dt_s,sphere_mass_kg,capsule_mass_kg,sphere_location_x,sphere_location_y,sphere_location_z,capsule_location_x,capsule_location_y,capsule_location_z,sphere_angular_deg_s_x,sphere_angular_deg_s_y,sphere_angular_deg_s_z,network_details_valid,local_authority,native_teleporting,recently_teleported,in_moving_object,server_location_x,server_location_y,server_location_z,resync_location_x,resync_location_y,resync_location_z,client_latency,desync_duration,hard_snap_xy,hard_snap_z,hard_snap_z_velocity";
+        for(const auto* name:{"capsule","sphere","team_capsule","fake_pawn"})
+            out<<','<<name<<"_collision_valid,"<<name<<"_object_channel,"<<name<<"_collision_enabled,"<<name<<"_simulated,"<<name<<"_blocked_mask,"<<name<<"_overlap_mask";
+        out<<'\n';
     }
     static void write_row(std::ostream& out,const character_sample& s,std::uint64_t dropped){
         auto vec=[&](const telemetry_vec& v){out<<','<<v.x<<','<<v.y<<','<<v.z;};
@@ -75,7 +91,12 @@ class character_telemetry {
                 <<','<<s.air_control_shuffle<<','<<s.move_magnitude;
             vec(s.floor_normal);vec(s.lerped_movement_force);
             out<<','<<s.physics_details_valid<<','<<s.world_dt_s<<','<<s.sphere_mass_kg<<','<<s.capsule_mass_kg;
-            vec(s.sphere_location);vec(s.capsule_location);vec(s.sphere_angular_deg_s);out<<'\n';
+            vec(s.sphere_location);vec(s.capsule_location);vec(s.sphere_angular_deg_s);
+            out<<','<<s.network_details_valid<<','<<s.local_authority<<','<<s.native_teleporting<<','<<s.recently_teleported<<','<<s.in_moving_object;
+            vec(s.server_location);vec(s.resync_location);
+            out<<','<<s.client_latency<<','<<s.desync_duration<<','<<s.hard_snap_xy<<','<<s.hard_snap_z<<','<<s.hard_snap_z_velocity;
+            for(const auto& part:s.collision)out<<','<<part.valid<<','<<part.channel<<','<<part.enabled<<','<<part.simulated<<','<<part.blocked_mask<<','<<part.overlap_mask;
+            out<<'\n';
         }
     }
     void writer_main(std::filesystem::path path,std::filesystem::path partial){

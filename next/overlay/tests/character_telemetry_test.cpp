@@ -18,7 +18,8 @@ int main(){
     // Append calibration columns without changing the existing CSV column order.
     ++s.tick;s.native_jump_valid=true;s.native_jump_down=false;s.physics_details_valid=true;
     s.sphere_mass_kg=300;s.capsule_mass_kg=76;s.world_dt_s=.006944;s.sphere_location={1,2,3};s.capsule_location={1,2,67};
-    s.gravity_force=2600;s.gravity_error_scale=1.;s.floor_normal.z=1.;push(s);
+    s.gravity_force=2600;s.gravity_error_scale=1.;s.floor_normal.z=1.;
+    s.network_details_valid=true;s.local_authority=false;s.in_moving_object=true;s.server_location={10,20,30};s.resync_location={2,3,4};s.client_latency=.06;s.desync_duration=.2;s.hard_snap_xy=150;s.hard_snap_z=250;s.hard_snap_z_velocity=500;s.collision[2]={17,3,262144,4,true,false};push(s);
     ++s.tick;s.bouncing=true;s.native_jump_down=true;s.sphere_mass_kg=std::numeric_limits<double>::quiet_NaN();push(s);
     assert(r.size()==4);assert(!r.write_csv("test.csv"));r.stop();
     auto f=std::filesystem::temp_directory_path()/"wouff_telemetry_test.csv";
@@ -35,6 +36,12 @@ int main(){
     assert(c.at(index.at("gravity_force"))=="2600"&&c.at(index.at("capsule_location_z"))=="67");
     assert(d.at(index.at("event_flags"))=="384"&&d.at(index.at("physics_details_valid"))=="0");
     assert(d.at(index.at("native_jump_down"))=="1");
+    assert(c.at(index.at("network_details_valid"))=="1"&&c.at(index.at("local_authority"))=="0");
+    assert(c.at(index.at("in_moving_object"))=="1"&&c.at(index.at("server_location_z"))=="30");
+    assert(c.at(index.at("resync_location_x"))=="2"&&c.at(index.at("hard_snap_z_velocity"))=="500");
+    assert(c.at(index.at("team_capsule_collision_valid"))=="1"&&c.at(index.at("team_capsule_object_channel"))=="17");
+    assert(c.at(index.at("team_capsule_blocked_mask"))=="262144"&&c.at(index.at("team_capsule_overlap_mask"))=="4");
+    assert(a.at(index.at("sphere_collision_valid"))=="0");
     std::filesystem::remove(f);
     r.start();assert(r.size()==0);r.stop_and_wait();
     // Exercise beyond the former hard cap, without an unbounded allocation.

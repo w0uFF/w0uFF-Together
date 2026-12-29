@@ -34,6 +34,13 @@ int main(){
     assert(!full_reset_lava_retry_allowed(0,true,true,false,2,true,"L_Game02"));
     assert(!full_reset_lava_retry_allowed(5,true,true,false,2,true,"L_Game02"));
     assert(!full_reset_lava_retry_allowed(2,true,true,false,2,true,"Workshop"));
+    const full_reset_selection placeholder{},saved{2,1,1,3,4,5,6},other{3,1,1,3,4,5,6},outfit{2,1,1,9,4,5,6};
+    assert(choose_reset_selection(false,placeholder,placeholder)==full_reset_choice_action::wait);
+    assert(choose_reset_selection(false,placeholder,other)==full_reset_choice_action::wait);
+    assert(choose_reset_selection(true,placeholder,placeholder)==full_reset_choice_action::restore);
+    assert(choose_reset_selection(true,saved,saved)==full_reset_choice_action::restore);
+    assert(choose_reset_selection(true,placeholder,other)==full_reset_choice_action::preserve);
+    assert(choose_reset_selection(true,saved,outfit)==full_reset_choice_action::preserve);
     full_reset_player_keys old{},now{};full_reset_matches match{};
     old[0]={100,1};old[1]={200,2};now[0]={200,12};now[1]={100,11};
     assert(match_full_reset_players(old,2,now,2,match)&&match[0]==1&&match[1]==0);

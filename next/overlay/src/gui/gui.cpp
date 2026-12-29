@@ -51,6 +51,7 @@
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/CustomGI_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/GS_Game_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_RescuePoint_classes.hpp"
+#include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_Teleporter_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/BP_Height0_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/Checkpoint_BP_classes.hpp"
 #include "Dumper-7_5.3.2-29314046+++UE5+Release-5.3-ChainedTogether/CppSDK/SDK/PC_Game_classes.hpp"
@@ -113,8 +114,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-4";
-    static constexpr char wouff_display_build[]="0.9.3-beta.2";
+    static constexpr char wouff_build_id[]="DEV-37-5";
+    static constexpr char wouff_display_build[]="0.9.3-beta.3";
     static wouff::hud_layout_settings g_hud_layout;
     // Display destination is a machine-local preference. Existing enable
     // switches remain authoritative for collection, timing and master gates.
@@ -2046,6 +2047,90 @@ static void scan_checkpoint_previews(SDK::UWorld* world) noexcept
     }
 }
 
+// Local guest-only cleanup of explicitly debug-marked native teleporters.
+// This never changes the capsule, destination, claim state or server actor.
+struct race_debug_marker_record {
+    SDK::ABP_Teleporter_C* actor{};
+    SDK::USceneComponent* mesh{};SDK::USceneComponent* decal{};
+    int actor_index=-1,mesh_index=-1,decal_index=-1;
+    bool mesh_changed=false,decal_changed=false;
+};
+static race_debug_marker_record race_debug_markers[256]{};
+static std::atomic_uint g_race_debug_markers_hidden{0};
+static bool race_marker_object_current(SDK::UObject* object,int index) noexcept {
+    auto& objects=*SDK::UObject::GObjects;
+    return object&&index>=0&&index<objects.NumElements&&objects.GetByIndex(index)==object;
+}
+static void restore_race_debug_marker(race_debug_marker_record& r) {
+    if(race_marker_object_current(r.actor,r.actor_index)&&!r.actor->bActorIsBeingDestroyed&&
+        r.actor->Class==SDK::ABP_Teleporter_C::StaticClass()){
+        if(r.mesh_changed&&r.actor->StaticMesh==r.mesh&&race_marker_object_current(r.mesh,r.mesh_index))r.mesh->SetHiddenInGame(false,false);
+        if(r.decal_changed&&r.actor->Decal==r.decal&&race_marker_object_current(r.decal,r.decal_index))r.decal->SetHiddenInGame(false,false);
+    }
+    r={};
+}
+static void update_race_debug_markers(SDK::UWorld* world,SDK::AGS_Game_C* game) noexcept {
+    __try {
+        static SDK::UWorld* last_world=nullptr;
+        static int world_index=-1,level_cursor=0,actor_cursor=0,last_levels=-1;
+        static ULONGLONG next_scan=0;
+        if(last_world!=world||world_index!=(world?world->Index:-1)){
+            // Old-level pointers are never dereferenced after map travel.
+            for(auto& record:race_debug_markers)record={};
+            last_world=world;world_index=world?world->Index:-1;level_cursor=actor_cursor=0;last_levels=-1;next_scan=0;
+            g_race_debug_markers_hidden.store(0);
+        }
+        const bool active=world&&game&&world->GameState==game&&wouff::hide_race_debug_marker(
+            static_cast<int>(game->Selected_Game_Mode),!game->HasAuthority(),
+            !master_runtime_suspended()&&section_on(section_id::race),true);
+        if(!active){
+            for(auto& record:race_debug_markers)if(record.actor)restore_race_debug_marker(record);
+            g_race_debug_markers_hidden.store(0);level_cursor=actor_cursor=0;last_levels=-1;next_scan=0;return;
+        }
+        const int levels=world->Levels.Num();if(levels<1||levels>128)return;
+        const auto now=::GetTickCount64();
+        if(levels!=last_levels){last_levels=levels;level_cursor=actor_cursor=0;next_scan=0;}
+        if(now<next_scan)return;
+        auto* type=SDK::ABP_Teleporter_C::StaticClass();if(!type)return;
+        // Bounded per-tick scan, independent of player FPS. Streaming levels
+        // are covered on subsequent slices rather than one giant GObjects walk.
+        int budget=1024;
+        while(level_cursor<levels&&budget>0){
+            auto* level=world->Levels[level_cursor];
+            const int count=level?level->Actors.Num():0;
+            if(count<0||count>250000||actor_cursor>=count){++level_cursor;actor_cursor=0;continue;}
+            auto* raw=level->Actors[actor_cursor++];--budget;
+            if(!raw||raw->Class!=type||raw->bActorIsBeingDestroyed)continue;
+            auto* a=static_cast<SDK::ABP_Teleporter_C*>(raw);
+            if(!a->bIsDebug)continue; // Native functional teleporters stay untouched.
+            auto* mesh=static_cast<SDK::USceneComponent*>(a->StaticMesh);auto* decal=static_cast<SDK::USceneComponent*>(a->Decal);
+            race_debug_marker_record* slot=nullptr;
+            for(auto& record:race_debug_markers){
+                if(record.actor==a&&record.actor_index==a->Index){slot=&record;break;}
+                if(!record.actor&&!slot)slot=&record;
+            }
+            if(!slot)continue; // Never hide visuals we cannot restore.
+            if(!slot->actor){
+                if((!mesh||mesh->bHiddenInGame)&&(!decal||decal->bHiddenInGame))continue;
+                *slot={a,mesh,decal,a->Index,mesh?mesh->Index:-1,decal?decal->Index:-1,
+                    mesh&&!mesh->bHiddenInGame,decal&&!decal->bHiddenInGame};
+            }
+            if(slot->mesh_changed&&slot->mesh==mesh&&mesh&&!mesh->bHiddenInGame)mesh->SetHiddenInGame(true,false);
+            if(slot->decal_changed&&slot->decal==decal&&decal&&!decal->bHiddenInGame)decal->SetHiddenInGame(true,false);
+        }
+        if(level_cursor>=levels){
+            unsigned hidden=0;
+            for(auto& record:race_debug_markers)if(record.actor){
+                if(!race_marker_object_current(record.actor,record.actor_index)||record.actor->bActorIsBeingDestroyed||
+                    record.actor->Class!=type){record={};continue;}
+                if(!record.actor->bIsDebug){restore_race_debug_marker(record);continue;}
+                ++hidden;
+            }
+            g_race_debug_markers_hidden.store(hidden);level_cursor=actor_cursor=0;next_scan=now+750;
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER){g_race_debug_markers_hidden.store(0);}
+}
+
 // ===== v0.5.0: native Race Mode unlock (solo / 1v1 lobbies) ===================
 // The stock lobby greys out its Start button until the selected mode's player
 // requirement is met; the current Race build wants four players (2v2). While a
@@ -2168,7 +2253,7 @@ static void apply_race_unlock(SDK::UObject* lobby) noexcept
     __try
     {
         auto* w = reinterpret_cast<SDK::UW_Lobby_C*>(lobby);
-        if (!w || !SDK::UKismetSystemLibrary::IsServer(w)) return;
+        if (!w || native_full_reset::busy() || !w->IsInViewport() || !w->IsVisible() || !SDK::UKismetSystemLibrary::IsServer(w)) return;
         bool race_now = false;
         int players = 0;
         w->is_race_mode(&race_now);
@@ -2243,6 +2328,45 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             s->physics_details_valid=wouff::valid_calibration_details(*s);
         } __except(EXCEPTION_EXECUTE_HANDLER){s->physics_details_valid=false;}
     }
+    static void read_race_collision_component(SDK::UPrimitiveComponent* component,wouff::collision_component_sample* result) noexcept {
+        __try {
+            if(!component)return;
+            const auto& body=component->BodyInstance;
+            const int channel=static_cast<int>(body.ObjectType),enabled=static_cast<int>(body.CollisionEnabled);
+            if(channel<0||channel>=32||enabled<0||enabled>=6)return;
+            const auto& responses=body.CollisionResponses.ResponseToChannels;
+            static_assert(sizeof(responses)==32,"Unexpected collision response layout");
+            // Read verified generated data, never change the body's channel or collision response here.
+            const auto* bytes=reinterpret_cast<const unsigned char*>(&responses);
+            std::uint32_t blocks=0,overlaps=0;
+            for(unsigned k=0;k<32;++k){
+                if(bytes[k]>2)return;
+                if(bytes[k]==2)blocks|=(std::uint32_t{1}<<k);
+                else if(bytes[k]==1)overlaps|=(std::uint32_t{1}<<k);
+            }
+            *result={channel,enabled,blocks,overlaps,true,component->IsSimulatingPhysics(SDK::FName{})};
+        } __except(EXCEPTION_EXECUTE_HANDLER){*result={};}
+    }
+    static void collect_network_details(SDK::ABP_Character_C* p,wouff::character_sample* s) noexcept {
+        __try {
+            s->local_authority=p->HasAuthority();s->native_teleporting=p->IsTeleporting;
+            s->recently_teleported=p->IsRecentlyTeleported;s->in_moving_object=p->InMovingObject;
+            s->server_location=copy_vec(p->ServerRepLocation);s->resync_location=copy_vec(p->PlayerLocationResync);
+            s->client_latency=p->ClientLatency;s->desync_duration=p->DesyncDuration;
+            s->hard_snap_xy=p->HardSnapDistanceXY;s->hard_snap_z=p->HardSnapDistanceZ;
+            s->hard_snap_z_velocity=p->HardSnapZVelocityDifference;
+            const auto finite=[](const wouff::telemetry_vec& v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
+            if(s->game_mode==5){
+                read_race_collision_component(p->Capsule,&s->collision[0]);
+                read_race_collision_component(p->Sphere,&s->collision[1]);
+                read_race_collision_component(p->TeamCollisionCapsule,&s->collision[2]);
+                read_race_collision_component(p->FakePawnCollision,&s->collision[3]);
+            }
+            s->network_details_valid=finite(s->server_location)&&finite(s->resync_location)&&
+                std::isfinite(s->client_latency)&&std::isfinite(s->desync_duration)&&std::isfinite(s->hard_snap_xy)&&
+                std::isfinite(s->hard_snap_z)&&std::isfinite(s->hard_snap_z_velocity);
+        } __except(EXCEPTION_EXECUTE_HANDLER){s->network_details_valid=false;}
+    }
     static void collect_character_sample(SDK::UWorld* world, wouff::character_sample* s) noexcept
     {
         s->tick = g_tick_calls.load(std::memory_order_relaxed);
@@ -2278,7 +2402,7 @@ static wouff::telemetry_vec copy_vec(const SDK::FVector& v) noexcept { return {v
             s->floor_normal=copy_vec(p->FloorNormal);s->lerped_movement_force=copy_vec(p->LerpedMovementForce);
             s->jump_force=p->JumpForce;s->jump_time=p->JumpTime;s->jump_height=p->JumpHeight;
             s->walkable_slope=p->MaxWalkableSlope;s->speed=p->Speed;s->valid=true;
-            if(g_character_calibration_enabled.load(std::memory_order_relaxed))collect_calibration_details(world,p,s);
+            if(g_character_calibration_enabled.load(std::memory_order_relaxed)){collect_calibration_details(world,p,s);collect_network_details(p,s);}
         } __except(EXCEPTION_EXECUTE_HANDLER) { s->valid=false; }
     }
 
@@ -3487,6 +3611,7 @@ static void snapshot_body()
                 reinterpret_cast<std::uintptr_t>(World),World->Index,
                 reinterpret_cast<std::uintptr_t>(active_game),active_game?active_game->Index:-1);
             native_full_reset::tick(World,active_game,playerController,attempt_identity);
+            update_race_debug_markers(World,active_game);
             const auto prior_timer=g_basic_timer.view();
             const bool native_finished=active_game&&(active_mode==5?
                 (active_game->IsRaceScoreFinalised||(active_game->Timer==0&&active_game->CharactersAreAttached&&
@@ -3730,6 +3855,7 @@ static void snapshot_body()
             g_native_run_continuity.observe(-1,-1,-1,false,false);
             native_full_reset::clear_native_rescue_observation();
             native_full_reset::tick(nullptr,nullptr,nullptr,-1);
+            update_race_debug_markers(World,nullptr);
             if(master_runtime_suspended())g_snap.discord={};
             else snapshot_discord_presence(World,nullptr,nullptr,-1,false);
             snapshot_practice_ghosts(nullptr,nullptr,nullptr,nullptr,false,-1);
@@ -8647,6 +8773,7 @@ static void snapshot_body()
                             s_snap.race_lobby_widget_found ? "FOUND" : "not found",
                             s_snap.race_mode_active ? "YES" : "no",
                             (unsigned long)s_snap.play_button_forced_frames);
+                        ImGui::TextWrapped("Guest debug teleport markers hidden: %u",g_race_debug_markers_hidden.load());
                         ImGui::TextWrapped("Race unlock internals: last walk scanned %d objects | UW_Lobby_C class resolved: %s",
                             g_race_scan_objects.load(std::memory_order_relaxed),
                             s_race_lobby_class_tried ? (s_race_lobby_class ? "YES" : "NO") : "not tried");

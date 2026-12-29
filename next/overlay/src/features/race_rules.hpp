@@ -8,6 +8,12 @@
 #include <string_view>
 #include <limits>
 namespace wouff {
+// The map can contain developer-only teleporter actors. Suppress only their
+// local client presentation in Race; never infer debug from position, colour,
+// an unreplicated destination pointer, or lack of overlap response.
+inline constexpr bool hide_race_debug_marker(int mode,bool guest,bool enabled,bool explicit_debug) noexcept {
+    return mode==5&&guest&&enabled&&explicit_debug;
+}
 enum class bhop_variant { vanilla, gpt_strict, jnkprod };
 enum class peer_support { unknown, incompatible, wouff, standalone_pak };
 struct player_capability {
