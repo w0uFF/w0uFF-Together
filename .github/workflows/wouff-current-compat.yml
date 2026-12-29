@@ -146,7 +146,7 @@ jobs:
           path: dist/
           if-no-files-found: error
   profile_installer:
-    if: github.ref_name == 'dev/beta32-active-profile' || github.ref_name == 'dev/beta34-race-public'
+    if: github.ref_name == 'dev/beta32-active-profile' || github.ref_name == 'dev/beta34-race-public' || github.ref_name == 'dev/beta36-json-startup'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
