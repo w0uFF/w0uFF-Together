@@ -133,3 +133,6 @@ DEV-37-3	27499314	071a34ec3ab2794bec9de270395d93ca7edd8cadcdbdcc1ff1cccf6b773c96
 # WOUFF_PUBLIC_VERSION	DEV-37-4	0.9.3-beta.2
 # WOUFF_UPDATE_SUMMARY	DEV-37-4	Compact Settings menu shortcuts with clear keycaps and responsive sizing. | F1 and Insert default, custom bindings retained.
 DEV-37-4	27499314	13780edab9d94d3a37a1948006297080ddaeaa2fcf52c8f64cdf830e72bbc527	03b9027684f95be1d706355fdee352b78243a94b3a308e993a1351496d9d0881	3108120
+# WOUFF_PUBLIC_VERSION	DEV-37-5	0.9.3-beta.3
+# WOUFF_UPDATE_SUMMARY	DEV-37-5	Race: wait for restored guest actors, hide guest-only debug teleporter visuals. | Extended physics/network diagnostics; multiplayer verification pending.
+DEV-37-5	27499314	6bfaeb745efa962890985f178e022b9d5bb20dd33d597baba1caca22c0d3d8d1	027e8a563da761c640f4ccfc78a133fe9b263d92e51475316729d13048de37ad	3110804

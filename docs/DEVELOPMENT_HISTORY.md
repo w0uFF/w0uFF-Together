@@ -276,3 +276,16 @@ Exact source: `704998ec95a783f06e42737db00074d961c39d94`.
 Supported Steam build: **27499314**. The preview is a rendered ImGui fixture; live game verification remains pending. Public remains on 0.9.3-beta.1.
 
 Exact source: `aab79a1a8a2355ced2e959339caf04521891f5c8`.
+
+## DEV-37-5 — 0.9.3-beta.3 (Dev only)
+
+## Race multiplayer candidate (Dev only)
+
+- Restart Race waits for the full matched lobby and associated guest actors before restoring selections. Native local-co-op reset remains unchanged.
+- Hide only explicitly debug-marked floor teleport visuals on Race guests; functional native teleporters are untouched.
+- Detailed Character Telemetry captures replicated and local position, resync, pad/obstacle-related flags and player collision component channels/masks. No changes to movement physics, obstacle collisions or player collision yet.
+- Windows and portable tests, installer fixtures and exact asset hashes verified. Two-PC Race test is needed before any Public promotion.
+
+Supported Steam build: **27499314**. Public remains on 0.9.3-beta.2.
+
+Exact source: `60b5d1b746db13ee89f423ef53c8433ef56a59bd`.
