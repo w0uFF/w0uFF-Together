@@ -24,6 +24,7 @@
 #include "features/hud_placement.hpp"
 #include "features/settings_profiles_store.hpp"
 #include "features/startup_intro_preference.hpp"
+#include "features/global_preferences_json.hpp"
 #include "features/ghost_import_job.hpp"
 #include "features/ghost_library_policy.hpp"
 #include "features/ghost_trash_policy.hpp"
@@ -115,8 +116,8 @@ constexpr auto M_PI = 3.14159265358979323846;
 namespace big
 {
     ImFont* studio_summary_font() noexcept;
-    static constexpr char wouff_build_id[]="DEV-37-9";
-    static constexpr char wouff_display_build[]="0.9.3-beta.7";
+    static constexpr char wouff_build_id[]="DEV-37-10";
+    static constexpr char wouff_display_build[]="0.9.3-beta.8";
     static wouff::hud_layout_settings g_hud_layout;
     // Display destination is a machine-local preference. Existing enable
     // switches remain authoritative for collection, timing and master gates.
@@ -794,6 +795,8 @@ namespace big
         g_mod_profiles=candidate;g_mod_profile_status="Profile settings saved.";return true;
     }
     static int installed_bhop_profile_key();
+    static void ensure_launch_json_initialized();
+    static bool sync_json_intro_choice(bool enabled);
     static std::string installed_movement_check();
     static std::string installed_base_fingerprint();
     static void sync_mod_active_profile_marker(bool named=true){
@@ -836,6 +839,7 @@ namespace big
             if(wouff::profile_key(data->startup)!="default"&&apply_mod_settings(data->choose(data->startup)))
                 g_mod_profile_applied=data->startup;
             sync_mod_active_profile_marker();
+            ensure_launch_json_initialized();
         }catch(...){g_mod_profiles_writable=false;g_mod_profile_status="Could not load profiles; defaults retained.";}
     }
     // Place a following button beside the preceding one only if its full label fits.
@@ -4230,7 +4234,7 @@ static void snapshot_body()
             const auto apply=launcher/L"Apply-Wouff-Profile.ps1";
             const bool legacy_pair=profile_script_matches(start,"68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4") &&
                 profile_script_matches(apply,"90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157");
-            const bool current_pair=(profile_script_matches(start,"d9e4e178ad09e3b3a5dba9e6e3ede52f073547cb816697d082180dd66db0628d") || profile_script_matches(start,"100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638") || profile_script_matches(start,"19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c") || profile_script_matches(start,"8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400") || profile_script_matches(start,"75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51") || profile_script_matches(start,"2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6") || profile_script_matches(start,"b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4") || profile_script_matches(start,"7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4") || profile_script_matches(start,"8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51") || profile_script_matches(start,"11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7") || profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
+            const bool current_pair=(profile_script_matches(start,"41bf4005943c30c1786ef5d03a2058a8e0d439dd05d367c4c7b1a4bf3a0611e7") || profile_script_matches(start,"d9e4e178ad09e3b3a5dba9e6e3ede52f073547cb816697d082180dd66db0628d") || profile_script_matches(start,"100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638") || profile_script_matches(start,"19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c") || profile_script_matches(start,"8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400") || profile_script_matches(start,"75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51") || profile_script_matches(start,"2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6") || profile_script_matches(start,"b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4") || profile_script_matches(start,"7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4") || profile_script_matches(start,"8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51") || profile_script_matches(start,"11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7") || profile_script_matches(start,"0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256") || profile_script_matches(start,"df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529")) &&
                 profile_script_matches(apply,"9aedb58ed937bb99a5bce9a65c5f5a291d40bdb266b156d1e7e0d4a34db80e7e");
             if(!legacy_pair&&!current_pair)
                 return "Profile support is not installed or has changed. Install the private profile support pack once; the game remains open.";
@@ -5144,6 +5148,37 @@ static void snapshot_body()
             return valid?wouff::decode_startup_intro(std::string_view(bytes,count)):std::nullopt;
         }catch(...){return {};}
     }
+    static void ensure_launch_json_initialized(){
+        try{
+            const auto path=mod_profile_store().startup_path();
+            auto meta=wouff::read_json_profile_file(path);
+            if(!meta||!meta->is_object()||meta->contains("next_launch"))return;
+            const auto intro=read_startup_intro();if(!intro)return;
+            const auto win64=startup_intro_path().parent_path();if(win64.empty())return;
+            const auto channelPath=win64/L"WouffProfileLauncher"/L"v3"/L"UpdateChannel.txt";
+            std::string channel="Public";
+            if(wouff::profile_path_type(channelPath)==wouff::profile_path_kind::regular){
+                std::ifstream in(channelPath);std::string value;in>>value;
+                if(value=="Dev"||value=="Public")channel=value;else return;
+            }
+            const auto& installed=installed_profile_info();
+            auto result=*meta;
+            result["next_launch"]={{"mod_enabled",true},{"race_enabled",installed.race_pak},
+                {"bhop_patch",wouff::settings_profile_store::installed_bhop_patch_name(installed.known)},
+                {"skip_game_intro",*intro},{"update_channel",channel}};
+            if(wouff::read_json_profile_file(path)==meta)wouff::atomic_profile_json_write(path,result);
+        }catch(...){}
+    }
+    static bool sync_json_intro_choice(bool enabled){
+        ensure_launch_json_initialized();
+        try{
+            const auto path=mod_profile_store().startup_path();const auto meta=wouff::read_json_profile_file(path);
+            if(!meta||!meta->is_object()||!meta->contains("next_launch")||!meta->at("next_launch").is_object())return false;
+            auto result=*meta;result["next_launch"]["skip_game_intro"]=enabled;
+            if(result==*meta)return true;
+            return wouff::read_json_profile_file(path)==meta&&wouff::atomic_profile_json_write(path,result);
+        }catch(...){return false;}
+    }
     static bool save_startup_intro(bool enabled){
         try{
             const auto target=startup_intro_path();
@@ -5161,7 +5196,7 @@ static void snapshot_body()
             if(!written||!::MoveFileExW(tmp.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH|(exists?MOVEFILE_REPLACE_EXISTING:0))){
                 ::DeleteFileW(tmp.c_str());return false;
             }
-            return read_startup_intro()==enabled;
+            return read_startup_intro()==enabled&&sync_json_intro_choice(enabled);
         }catch(...){return false;}
     }
     struct startup_intro_ui_state{
@@ -5264,6 +5299,53 @@ static void snapshot_body()
         studio_status_row(state.save_failed?"Could not save. Previous choice kept.":!state.preference?"Could not read preference; using Steam Overlay.":"Global choice, independent of profiles.",
             {"Could not save. Previous choice kept.","Could not read preference; using Steam Overlay.","Global choice, independent of profiles."},
             state.save_failed||!state.preference?ImVec4(1.f,.55f,.42f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    }
+    static bool g_global_json_loaded=false,g_global_json_writable=true;
+    static std::optional<wouff::profile_json> g_global_json_saved;
+    static wouff::global_preferences_json capture_global_json(bool open){
+        wouff::global_preferences_json g;g.menu_primary=g_gui_toggle.get_vk_value();g.menu_secondary=g_gui_toggle_secondary.get_vk_value();
+        g.menu_open_at_startup=open;g.discord_enabled=g_discord_choice.load()==1;
+        g.external_links=selected_link_preference()==wouff::external_link_preference::browser?"browser":"steam_overlay";
+        static constexpr const char* routes[]={"in_game","obs_only","both"};
+        static constexpr const char* backgrounds[]={"dark","green_screen","transparent"};
+        for(unsigned n=0;n<2;++n){g.hud_destination[n]=routes[static_cast<unsigned>(g_stream_routes[n])];g.hud_background[n]=backgrounds[static_cast<unsigned>(g_stream_backgrounds[n])];}
+        return g;
+    }
+    static std::optional<bool> load_global_json(){
+        if(g_global_json_loaded||!g_mod_profiles_loaded||!g_mod_profiles_writable||!menu_shortcuts_ready())return {};
+        g_global_json_loaded=true;
+        try{
+            auto meta=wouff::read_json_profile_file(mod_profile_store().startup_path());
+            if(!meta||!meta->is_object()){g_global_json_writable=false;return {};}
+            if(!meta->contains("global_preferences"))return {};
+            const auto g=wouff::deserialize_global_preferences(meta->at("global_preferences"));
+            if(!g||wouff::menu_action_conflict(g->menu_primary,menu_action_keys())||wouff::menu_action_conflict(g->menu_secondary,menu_action_keys())){
+                g_global_json_writable=false;LOG(WARNING)<<"Invalid global preferences JSON; legacy preferences retained.";return {};
+            }
+            g_global_json_saved=meta->at("global_preferences");
+            g_gui_toggle.set_vk_value(static_cast<uint8_t>(g->menu_primary));g_gui_toggle_secondary.set_vk_value(static_cast<uint8_t>(g->menu_secondary));hotkey::save_hotkeys_if_needed();
+            g_discord_choice.store(g->discord_enabled?1:0);
+            auto& links=external_link_settings();links.preference=g->external_links=="browser"?wouff::external_link_preference::browser:wouff::external_link_preference::steam_overlay;
+            for(unsigned n=0;n<2;++n){
+                g_stream_routes[n]=g->hud_destination[n]=="obs_only"?wouff::stream_route::external:g->hud_destination[n]=="both"?wouff::stream_route::both:wouff::stream_route::game;
+                g_stream_backgrounds[n]=g->hud_background[n]=="green_screen"?wouff::stream_background::chroma_green:g->hud_background[n]=="transparent"?wouff::stream_background::transparent:wouff::stream_background::dark;
+            }
+            g_stream_prefs_dirty=true;return g->menu_open_at_startup;
+        }catch(...){g_global_json_writable=false;return {};}
+    }
+    static void flush_global_json(bool open){
+        if(!g_global_json_loaded||!g_global_json_writable||!g_mod_profiles_writable)return;
+        try{
+            const auto current=wouff::serialize_global_preferences(capture_global_json(open));
+            if(g_global_json_saved&&*g_global_json_saved==current)return;
+            const auto path=mod_profile_store().startup_path();const auto meta=wouff::read_json_profile_file(path);
+            if(!meta||!meta->is_object())return;
+            if(g_global_json_saved?(!meta->contains("global_preferences")||meta->at("global_preferences")!=*g_global_json_saved):meta->contains("global_preferences")){
+                g_global_json_writable=false;LOG(WARNING)<<"Global preferences JSON edited externally. Apply on next launch.";return;
+            }
+            auto result=*meta;result["global_preferences"]=current;
+            if(wouff::read_json_profile_file(path)==meta&&wouff::atomic_profile_json_write(path,result))g_global_json_saved=current;
+        }catch(...){}
     }
     static void draw_fly_activation_controls(bool pawn_ready){
         bool enabled=wouff::feature_registry::enabled(wouff::feature_id::fly_mode);
@@ -8407,7 +8489,15 @@ static void snapshot_body()
             normalize_timer_modifier_keys();hotkey::save_hotkeys();
             m_table.insert_or_assign("timer_hotkeys_paged_v2",true);save_pref();g_timer_keys_migration_pending=false;
         }
-        ensure_mod_profiles_loaded();flush_hud_layout();poll_ghost_export();poll_ghost_import();process_split_autosave();poll_split_export();poll_split_import(s_snap_valid?&s_snap:nullptr);
+        ensure_mod_profiles_loaded();
+        if(const auto open=load_global_json()){
+            m_is_open_at_startup->ref<bool>()=*open;
+            m_table.insert_or_assign("discord_presence_choice",g_discord_choice.load());
+            save_pref();
+            if(m_onboarded->ref<bool>())toggle(*open);
+        }
+        flush_global_json(m_is_open_at_startup->ref<bool>());
+        flush_hud_layout();poll_ghost_export();poll_ghost_import();process_split_autosave();poll_split_export();poll_split_import(s_snap_valid?&s_snap:nullptr);
         if(g_mod_profile_applied=="Default"&&(
             m_table["wouff_splits_path"].value_or(std::string{})!=g_split_source.path||
             m_table["wouff_splits_map"].value_or(std::string{"L_Game02"})!=g_split_source.map||

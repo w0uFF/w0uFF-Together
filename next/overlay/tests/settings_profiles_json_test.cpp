@@ -1,11 +1,19 @@
 #include "features/discord_presence_payload.hpp"
 #include "features/settings_profiles_store.hpp"
+#include "features/global_preferences_json.hpp"
 #include "features/ghost_library_policy.hpp"
 #include <cassert>
 #include <iostream>
 
 int main(){
     using namespace wouff;
+    {global_preferences_json g;g.menu_primary=0x70;g.menu_secondary=0x2d;g.discord_enabled=false;g.menu_open_at_startup=true;g.external_links="browser";g.hud_destination={{"obs_only","both"}};g.hud_background={{"green_screen","transparent"}};
+     const auto j=serialize_global_preferences(g);assert(deserialize_global_preferences(j)==g);
+     auto bad=j;bad["discord_rich_presence"]="false";assert(!deserialize_global_preferences(bad));
+     bad=j;bad["menu_primary_vk"]=g.menu_secondary;assert(!deserialize_global_preferences(bad));
+     bad=j;bad["input_overlay_destination"]="invalid";assert(!deserialize_global_preferences(bad));
+     bad=j;bad["menu_secondary_vk"]=-1;assert(!deserialize_global_preferences(bad));}
+
     {discord_activity activity{"Hell To Heaven","Race \xC2\xB7 4 players | 842m (Peak 910m) | Time left 01:39",0,2000};
      const auto msg=discord_presence_payload(activity,1234,"n1");
      assert(msg["cmd"]=="SET_ACTIVITY"&&msg["args"]["pid"]==1234&&msg["args"]["activity"]["type"]==0&&msg["args"]["activity"]["timestamps"]["end"]==2000);

@@ -233,6 +233,31 @@ public static class FakeShipping {
     Check ((Hash $movie1)-eq$hash1 -and (Hash $movie2)-eq$hash2) 'direct wrapper restores exact videos'
     & $registered -GameRoot $game -Selection '0 0 0' -DisableMod -SteamWrappedExe $fake -SteamWrappedArguments '-dx12'
     Check ((Get-Content -Raw $movieMarker) -ceq '11') 'Vanilla with default intro preference does not touch videos'
+    # Explicit external JSON controls actual staged PAK/DLL selections and the
+    # native movie behavior, not the observed runtime metadata.
+    $jsonDir=Join-Path $win 'ReturnOfModding/Profiles';New-Item -ItemType Directory -Force $jsonDir|Out-Null
+    $json=Join-Path $jsonDir 'startup.json'
+    $settings=[ordered]@{schema_version=2;startup_profile='Default';active_profile='Default';bhop_patch='unknown';next_launch=[ordered]@{mod_enabled=$true;race_enabled=$true;bhop_patch='claude';skip_game_intro=$false;update_channel='Public'}}
+    [IO.File]::WriteAllText($json,($settings|ConvertTo-Json -Depth 10))
+    & $registered -GameRoot $game -StageOnly -UseJson
+    Check ((Test-Path $dll) -and (Test-Path (Join-Path $paks 'Wouff_race_P.pak')) -and (Test-Path (Join-Path $paks 'Wouff_jnkprod_P.pak')) -and -not(Test-Path (Join-Path $paks 'Wouff_gpt_P.pak'))) 'JSON applies DLL Race Claude without chooser'
+    Check ((Get-Content -Raw $introPreference) -ceq '0') 'JSON false is applied to shared intro preference'
+    $observed=Get-Content -Raw $json|ConvertFrom-Json
+    Check ($observed.bhop_patch -ceq 'unknown' -and $observed.active_profile -ceq 'Default' -and $observed.next_launch.bhop_patch -ceq 'claude') 'requested patch remains separate from observed data'
+    $beforeInvalid=Hash $prefPath;$settings.next_launch.skip_game_intro='true'
+    [IO.File]::WriteAllText($json,($settings|ConvertTo-Json -Depth 10))
+    $failed=$false;try{& $registered -GameRoot $game -StageOnly -UseJson}catch{$failed=$true}
+    Check ($failed -and (Hash $prefPath) -eq $beforeInvalid -and (Get-Content -Raw $introPreference) -ceq '0') 'wrong JSON type rejected before staging'
+    $settings.next_launch.skip_game_intro=$true;$settings.next_launch.bhop_patch='gpt';$settings.next_launch.race_enabled=$false
+    [IO.File]::WriteAllText($json,($settings|ConvertTo-Json -Depth 10))
+    $p=Start-Process -FilePath $wrapper -ArgumentList ('--launch-configured "'+$fake+'" -dx12') -Wait -PassThru
+    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $movieMarker) -ceq '00' -and (Hash $movie1) -eq $hash1 -and (Hash $movie2) -eq $hash2) 'configured wrapper skips logos and restores originals without chooser'
+    Check ((Test-Path (Join-Path $paks 'Wouff_gpt_P.pak')) -and -not(Test-Path (Join-Path $paks 'Wouff_race_P.pak'))) 'configured wrapper reads changed JSON on next launch'
+    $settings.next_launch.skip_game_intro=$false;$settings.next_launch.bhop_patch='vanilla';$settings.next_launch.mod_enabled=$false
+    [IO.File]::WriteAllText($json,($settings|ConvertTo-Json -Depth 10))
+    $p=Start-Process -FilePath $wrapper -ArgumentList ('--launch-configured "'+$fake+'" -dx12') -Wait -PassThru
+    Check ($p.ExitCode -eq 0 -and (Get-Content -Raw $movieMarker) -ceq '11' -and -not(Test-Path $dll) -and @(Get-ChildItem $paks -Filter '*_P.pak' -File).Count -eq 0) 'configured wrapper applies complete Vanilla and original logos'
+    Remove-Item -LiteralPath $json
     & $registered -GameRoot $game -PrepareLaunch -Selection '1 1 0'
     [IO.File]::WriteAllText($introPreference,'0')
     Remove-Item $argvMarker,(Join-Path $game 'fixture-chooser.txt')

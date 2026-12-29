@@ -527,7 +527,8 @@ internal static class SteamProfileLauncher
             var win64=Directory.GetParent(Directory.GetParent(dir).FullName).FullName;
             var root=Directory.GetParent(Directory.GetParent(Directory.GetParent(win64).FullName).FullName).FullName;
             bool prepared=args.Length>0&&args[0]=="--launch-prepared";
-            int start=prepared?1:0;
+            bool configured=args.Length>0&&args[0]=="--launch-configured";
+            int start=(prepared||configured)?1:0;
             if(args.Length<=start)throw new ArgumentException("Steam did not supply the game command. Restore the original Steam launch options if necessary.");
             var exe=Path.GetFullPath(args[start]);
             var rootExe=Path.Combine(root,"ChainedTogether.exe");
@@ -538,6 +539,16 @@ internal static class SteamProfileLauncher
             using(var intro=new IntroSession(root)){
             intro.Recover();
             if(prepared)return RunPrepared(root,win64,exe,Join(args,start+1),intro);
+            if(configured){
+                var ps=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
+                var file=Path.Combine(dir,"Start-Wouff-Profile.ps1");
+                var cli="-NoLogo -NoProfile -File "+Quote(file)+" -GameRoot "+Quote(root)+" -PrepareLaunch -UseJson";
+                using(var p=Process.Start(new ProcessStartInfo(ps,cli){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=dir})){
+                    if(p==null)throw new IOException("Unable to prepare launch from JSON.");
+                    p.WaitForExit();if(p.ExitCode!=0)return p.ExitCode;
+                }
+                return RunPrepared(root,win64,exe,Join(args,start+1),intro);
+            }
             string status;if(MaybeUpdate(root,win64,false,out status))return 0;
             var power=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
             var script=Path.Combine(dir,"Start-Wouff-Profile.ps1");

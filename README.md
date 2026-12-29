@@ -6,6 +6,8 @@ For installation, supported game versions, feature guides and approved Public do
 
 ## Current candidate
 
+- Configure [launch choices and global preferences in JSON](docs/JSON_CONFIGURATION.md), including the exact preset, Race, B-Hop, DLL, startup logos, update channel, menu shortcuts, Discord and OBS routing. External tools can explicitly launch from this configuration without opening the chooser.
+
 - **Dev candidate (not Public):** [OBS stream windows](docs/OBS_STREAM_WINDOWS.md) offer independent desktop capture for the timer/splits and input overlay, with OBS-only, in-game, both or off destinations. Windows/OBS verification is pending.
 
 - Speedrun uses Game Time (IGT). The native clock supplies seconds; subseconds are estimated from game world time and cannot run ahead of the native second.

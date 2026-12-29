@@ -2,6 +2,8 @@ param(
   [string]$GameRoot='',
   [switch]$ForceChooser,
   [switch]$StageOnly,
+  [switch]$UseJson,
+  [string]$ConfigJson='',
   [switch]$WaitForGameExit,
   [string]$ReadyFile='',
   [switch]$RegisterForRestart,
@@ -18,6 +20,9 @@ param(
   [string[]]$SteamWrappedArguments=@()
 )
 $ErrorActionPreference='Stop'
+if($UseJson -and -not ($StageOnly -or $PrepareLaunch -or $SteamWrappedExe)){throw 'UseJson requires StageOnly, PrepareLaunch or SteamWrappedExe.'}
+if($ConfigJson -and -not $UseJson){throw 'ConfigJson requires UseJson.'}
+if($UseJson -and ($Selection -or $ForceChooser -or $InstallOnly -or $DisableMod -or $DraftChoice -or $ReadyFile)){throw 'UseJson cannot be combined with a conflicting startup selection.'}
 function Test-GameRoot([string]$Root) {
   if(-not $Root){return $false}
   return (Test-Path -LiteralPath (Join-Path $Root 'ChainedTogether/Binaries/Win64/ChainedTogether-Win64-Shipping.exe') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $Root 'ChainedTogether/Content/Paks') -PathType Container)
@@ -109,6 +114,45 @@ function Save-StartupIntroPreference([string]$Path,[bool]$Value,[string]$Expecte
     if(-not $after.valid -or $after.state -eq 'missing' -or $after.value -ne $Value){throw 'Could not verify Skip game intro preference. Recovery backup retained.'}
     if(Test-Path -LiteralPath $backup -PathType Leaf){[IO.File]::Delete($backup)}
   }finally{if(Test-Path -LiteralPath $tmp -PathType Leaf){[IO.File]::Delete($tmp)}}
+}
+# Read an explicitly requested JSON configuration. Observed runtime metadata
+# (including the top-level bhop_patch) is never treated as a launch request.
+function Read-LaunchJson([string]$Path){
+  $item=Get-Item -LiteralPath $Path -ErrorAction Stop
+  if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 2097152){throw 'Unsafe or oversized launch configuration.'}
+  $document=Get-Content -LiteralPath $Path -Raw -Encoding UTF8|ConvertFrom-Json
+  $j=$document.next_launch
+  if($document.schema_version -ne 2 -or $null -eq $j -or $j.mod_enabled -isnot [bool] -or $j.race_enabled -isnot [bool] -or $j.skip_game_intro -isnot [bool] -or $j.bhop_patch -isnot [string] -or $j.bhop_patch -cnotin @('vanilla','gpt','claude') -or $j.update_channel -isnot [string] -or $j.update_channel -cnotin @('Public','Dev')){throw 'Invalid next_launch JSON. No settings changed.'}
+  $name=$document.startup_profile
+  if($name -isnot [string] -or [string]::IsNullOrWhiteSpace($name)){throw 'Missing startup_profile.'}
+  if($name -notin @('Default','Speedrun Training')){
+    $found=$false
+    foreach($file in @(Get-ChildItem -LiteralPath $item.DirectoryName -Filter '*.json' -File)){
+      if($file.FullName -eq $item.FullName -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 2097152){continue}
+      try{$preset=Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8|ConvertFrom-Json;if($preset.schema_version -eq 1 -and $preset.name -ieq $name){$found=$true;break}}catch{}
+    }
+    if(-not $found){throw 'The requested preset does not exist in Profiles.'}
+  }
+  $index=@{'vanilla'=0;'gpt'=1;'claude'=2}[$j.bhop_patch]
+  return @{request=('{0} {1} 0' -f [int]$j.race_enabled,$index);remember=$false;enabled=$j.mod_enabled;channel=$j.update_channel;introValue=$j.skip_game_intro}
+}
+function Get-StartupJsonPath([string]$Win64){
+  $base=if($env:rom_modding_root_folder){Join-Path $env:rom_modding_root_folder 'ReturnOfModding'}else{Join-Path $Win64 'ReturnOfModding'}
+  return (Join-Path $base 'Profiles/startup.json')
+}
+function Sync-LaunchJson([string]$Path,[string]$Request,[bool]$Enabled,[bool]$Intro,[string]$Channel){
+  # Do not create the profile migration marker before the DLL migrates legacy presets.
+  if(-not(Test-Path -LiteralPath $Path -PathType Leaf)){return}
+  $item=Get-Item -LiteralPath $Path
+  if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 2097152){throw 'Unsafe startup JSON.'}
+  $original=Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+  $doc=$original|ConvertFrom-Json
+  if($doc.schema_version -ne 2){return}
+  $parts=$Request.Split(' ')
+  $next=[ordered]@{mod_enabled=$Enabled;race_enabled=($parts[0] -eq '1');bhop_patch=@('vanilla','gpt','claude')[[int]$parts[1]];skip_game_intro=$Intro;update_channel=$Channel}
+  $doc|Add-Member -NotePropertyName next_launch -NotePropertyValue $next -Force
+  if((Get-Content -LiteralPath $Path -Raw -Encoding UTF8) -cne $original){throw 'Startup JSON changed while preparing launch.'}
+  Write-AtomicText $Path ($doc|ConvertTo-Json -Depth 20)
 }
 function Assert-Profile([string]$Request){
   if($Request -notmatch '^[01] [012] [01]$'){throw 'Invalid startup profile request.'}
@@ -214,7 +258,7 @@ function Show-Chooser([string]$Initial,[bool]$ModEnabled){
 
 if(-not $GameRoot){$GameRoot=Find-GameRoot}
 if(-not(Test-GameRoot $GameRoot)){
-  if($StageOnly -or $Selection){throw 'Valid game root required.'}
+  if($StageOnly -or $Selection -or $UseJson){throw 'Valid game root required.'}
   Add-Type -AssemblyName System.Windows.Forms
   $dialog=[Windows.Forms.FolderBrowserDialog]::new();$dialog.Description='Select ChainedTogether game folder (Steam > Installed Files > Browse)'
   try{if($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return};$GameRoot=$dialog.SelectedPath}finally{$dialog.Dispose()}
@@ -260,7 +304,7 @@ function Register-Launcher([string]$Win64){
       $current=Get-FileDigest $path
       if($current -eq $digests[$name]){continue}
       $previous=@{
-        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51','8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400','19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c','100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638')
+        'Start-Wouff-Profile.ps1'=@('2486257fbf3802c75541345a926596050067bba73dc1dbc736f7fab890f92fa6','68e73d3cec750af26ca7d74fa4619c3021a9081050d94e07129b423054362cf4','df0e78ef01e2d201d4906c650103ddac060f314868a5d86c0153cbe742661529','0f7b7c9e6203edb5b5bac525eed0c9a2f300088769b949b1d00786913c3a2256','11a91e415bf6c883728169c73fae1e0a033d05087f1f2fea50262bc32c1b8dc7','8b38c4f371b978c9d4d88e607707914507fec51f5305748577a24be33446cb51','7a2fd4b7587d3dcb7ac2cf7ebe74dfd92a88cd07240aa075ff4e484451b25de4','b6ce7ba04679fc2e9807a921086d7b75aacefa46e325bee07726094bd44556a4','75172786a211827fed3bb81363e2c1a4fd6669ff32e5ffd09dc333eaf2828a51','8ed6e38f746f44cb22e7aa624387e51b46ed25344ac9c818cc4fadd8288a1400','19cd04ca0bc462d7b1057a2a71dee3c02f542a3f1a4cdfc032eefc6f2205499c','100069bf4f3edf1edda7bff8f2f57d0b59e59a351ff38dc1cf603cc8c14cb638','d9e4e178ad09e3b3a5dba9e6e3ede52f073547cb816697d082180dd66db0628d')
         'Apply-Wouff-Profile.ps1'='90542f424dbad23d58ab880ed718f2270a2ac0a9303eeec248e2713941f1a157'
       }
       if(-not $previous.ContainsKey($name) -or $previous[$name] -notcontains $current){throw "Existing launcher differs: $name. Nothing overwritten."}
@@ -356,7 +400,21 @@ elseif($saved){$requested=$saved.request}
 $chooserRequest=Join-Path $Win64 'WouffShowProfileChooser.txt'
 $showNext=Test-Path -LiteralPath $chooserRequest -PathType Leaf
 $choice=$null
-if($Selection){$choice=@{request=(Normalize-Profile $Selection);remember=$false;enabled=(-not $DisableMod)}}
+$jsonPath=Get-StartupJsonPath $Win64
+if($UseJson){
+  if($ConfigJson){
+    $explicit=[IO.Path]::GetFullPath($ConfigJson)
+    if($explicit -ine [IO.Path]::GetFullPath($jsonPath)){throw 'ConfigJson must point to the active Profiles/startup.json.'}
+  }
+  $choice=Read-LaunchJson $jsonPath
+  $channelPath=Join-Path $PSScriptRoot 'UpdateChannel.txt'
+  if(Test-Path -LiteralPath $channelPath){$channelItem=Get-Item -LiteralPath $channelPath;if($channelItem.PSIsContainer -or ($channelItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe update channel setting.'}}
+  $introState=Read-StartupIntroPreference (Join-Path $Win64 'WouffSkipIntro.txt')
+  if(-not $introState.valid){throw 'Skip game intro preference is unreadable. No settings changed.'}
+  $choice.introChanged=($choice.introValue -ne $introState.value)
+  $choice.introExpected=$introState.state
+}
+elseif($Selection){$choice=@{request=(Normalize-Profile $Selection);remember=$false;enabled=(-not $DisableMod)}}
 elseif($StageOnly){throw 'StageOnly requires an explicit selection.'}
 else{
   $enabled=[bool](-not $saved -or $saved.enabled)
@@ -398,7 +456,7 @@ function Assert-OwnedDll([string]$Path){
   if($hash -ne $marker -and $knownDlls -notcontains $hash){throw 'Unknown DLL. Reinstall Wouff Together before switching Mod On/Off.'}
 }
 $moveFrom='';$moveTo='';$oldInactiveBackup=''
-$manage=$PrepareLaunch -or $ManageMod -or $DisableMod -or (-not $StageOnly)
+$manage=$UseJson -or $PrepareLaunch -or $ManageMod -or $DisableMod -or (-not $StageOnly)
 try{
   if($manage){
     if(Test-Path -LiteralPath $activeDll){Assert-OwnedDll $activeDll}
@@ -423,12 +481,24 @@ try{
   elseif(Test-Path -LiteralPath $reqPath){Remove-Item -LiteralPath $reqPath -Force}
   throw
 }
-if($choice.enabled -and $choice.introChanged){
+if(($UseJson -or $choice.enabled) -and $choice.introChanged){
   Save-StartupIntroPreference (Join-Path $Win64 'WouffSkipIntro.txt') ([bool]$choice.introValue) $choice.introExpected
 }
 Write-AtomicText $settingsPath (@{version=2;request=$choice.request;remember=$false;enabled=[bool]$choice.enabled}|ConvertTo-Json)
+if($UseJson){
+  $channelPath=Join-Path $PSScriptRoot 'UpdateChannel.txt'
+  if(Test-Path -LiteralPath $channelPath){$channelItem=Get-Item -LiteralPath $channelPath;if($channelItem.PSIsContainer -or ($channelItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe update channel setting.'}}
+  Write-AtomicText $channelPath $choice.channel
+}
+# Keep launcher selections visible in the same JSON that stores the startup preset.
+$effectiveIntro=Read-StartupIntroPreference (Join-Path $Win64 'WouffSkipIntro.txt')
+$channelPath=Join-Path $PSScriptRoot 'UpdateChannel.txt'
+$effectiveChannel=if(Test-Path -LiteralPath $channelPath -PathType Leaf){(Get-Content -LiteralPath $channelPath -Raw).Trim()}else{'Public'}
+if($effectiveIntro.valid -and $effectiveChannel -cin @('Public','Dev')){
+  try{Sync-LaunchJson $jsonPath $choice.request (Test-Path -LiteralPath $activeDll -PathType Leaf) $effectiveIntro.value $effectiveChannel}catch{if($UseJson){throw};Write-Warning 'Could not refresh launch JSON; existing profile metadata preserved.'}
+}
 Write-Host "PROFILE_LAUNCHER_STAGED $($choice.request) remember=$($choice.remember)"
-if($showNext -and -not $Selection){Remove-Item -LiteralPath $chooserRequest -Force}
+if($showNext -and -not $Selection -and -not $UseJson){Remove-Item -LiteralPath $chooserRequest -Force}
 if($StageOnly -or $PrepareLaunch){return}
 if($exeFull){
   # Reuse the installed native launcher for prepared launches, including intro recovery.
