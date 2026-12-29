@@ -1,0 +1,22 @@
+name: Publish verified Race quarantine and Ghost optimization
+on:
+  push:
+    branches: ['dev/publish-beta37-race-perf']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Save publisher from promotion branch
+        run: cp scripts/publish_race_candidate.py /tmp/publish_race_candidate.py
+      - name: Checkout exact tested candidate and publish unchanged binaries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git checkout --detach bd75b4dc2e90aa1b1a40a9e00b87cd59f3cbddcb
+          python3 /tmp/publish_race_candidate.py
