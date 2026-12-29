@@ -31,6 +31,21 @@ inline bool full_reset_lava_retry_allowed(int mode,bool lava_dead,bool host,bool
     return mode==2&&lava_dead&&host&&verified_retry_binding&&full_reset_supported_map(map)&&
         effective_full_reset_behavior(preference,local_multiplayer)!=full_reset_behavior::native;
 }
+// A newly replicated lobby may exist before its guest actors. Keep the
+// previous choices until all associations are ready, without overriding a
+// different valid character/outfit picked while waiting.
+struct full_reset_selection {
+    int character{},team{},gender{},head{},body{},hair{},chain{};
+    bool operator==(const full_reset_selection&)const noexcept=default;
+};
+enum class full_reset_choice_action { wait, restore, preserve };
+inline full_reset_choice_action choose_reset_selection(bool actor_ready,
+        const full_reset_selection& initial,const full_reset_selection& current,
+        int invalid_character=0) noexcept{
+    if(!actor_ready)return full_reset_choice_action::wait;
+    if(current.character>invalid_character&&current!=initial)return full_reset_choice_action::preserve;
+    return full_reset_choice_action::restore;
+}
 struct full_reset_player_key {std::uint64_t steam=0;int player_id=-1;bool local_host=false;};
 using full_reset_player_keys=std::array<full_reset_player_key,full_reset_max_players>;
 using full_reset_matches=std::array<int,full_reset_max_players>;

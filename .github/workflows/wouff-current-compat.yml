@@ -1,7 +1,7 @@
 name: Wouff Together - current SDK compatibility
 on:
   push:
-    branches: ['dev/current-sdk-race-controls','dev/full-reset-lifecycle','dev/beta30-compact-shortcuts','dev/beta32-active-profile','dev/beta33-bhop-patch-metadata']
+    branches: ['dev/current-sdk-race-controls','dev/full-reset-lifecycle','dev/beta30-compact-shortcuts','dev/beta32-active-profile','dev/beta33-bhop-patch-metadata','dev/beta34-race-public']
   workflow_dispatch:
 permissions:
   contents: read
@@ -146,7 +146,7 @@ jobs:
           path: dist/
           if-no-files-found: error
   profile_installer:
-    if: github.ref_name == 'dev/beta32-active-profile'
+    if: github.ref_name == 'dev/beta32-active-profile' || github.ref_name == 'dev/beta34-race-public'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -214,3 +214,23 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/publish_active_profile_candidate.py
+
+
+  public_combined_race:
+    if: github.ref_name == 'dev/beta34-race-public'
+    needs: [portable, windows, profile_installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: current-sdk-windows-candidate
+          path: verified-ci
+      - name: Stage and promote exact owner-approved combined update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/publish_combined_race.py

@@ -70,6 +70,8 @@ struct reset_job {
     ULONGLONG start=0;
     int lobby_scan_wait=0,lobby_index=-1;
     bool local_mode=false,restored=false,async_changed=false,choices_valid=true;
+    bool selection_observed=false,restore_attempted=false,session_restored=false;
+    std::array<wouff::full_reset_selection,wouff::full_reset_max_players> initial_selection{};
     int loading_index=-1;
     UWorld* loading_world=nullptr;
     UUserWidget* loading_widget=nullptr;
@@ -585,6 +587,9 @@ static bool restore_local_choices(AGS_Game_C* game){
     }
     return game->SumoCharacterChain==job.choices[0].chain;
 }
+static wouff::full_reset_selection player_selection(const APS_Game_C* ps){
+    return {static_cast<int>(ps->ChosenChar),static_cast<int>(ps->ChosenTeamID),ps->Chosen_Gender,ps->Chosen_Head,ps->Chosen_Body,ps->Chosen_Hair,ps->ChosenChain};
+}
 static bool restore_online_choices(AGS_Game_C* game,APlayerController* pc){
     const auto n=game->PlayerArray.Num();
     if(n!=static_cast<int>(job.count)){set_wait_stage(3);return false;}
@@ -593,28 +598,48 @@ static bool restore_online_choices(AGS_Game_C* game,APlayerController* pc){
     for(int i=0;i<n;++i){auto* raw=game->PlayerArray[i];if(!raw||!raw->IsA(APS_Game_C::StaticClass())||!raw->HasAuthority()){set_wait_stage(3);return false;}states[i]=static_cast<APS_Game_C*>(raw);new_keys[i]=player_key(raw,pc);old_keys[i]=job.choices[i].key;}
     wouff::full_reset_matches map{};
     if(!wouff::match_full_reset_players(old_keys,job.count,new_keys,job.count,map)){set_wait_stage(4);return false;}
+    std::array<ABP_LobbyCharacter_C*,wouff::full_reset_max_players> actors{};
+    std::array<wouff::full_reset_choice_action,wouff::full_reset_max_players> actions{};
+    bool all_ready=true;
+    // Capture prior native selections in stable identity order, then wait
+    // for the guest's replicated actor association, not just PlayerArray.
     for(std::size_t i=0;i<job.count;++i){
-        auto* ps=states[static_cast<std::size_t>(map[i])];const auto& c=job.choices[i];
-        // Restore replicated choices first; the stock lobby's chosen
-        // character actor is also refreshed if native association is valid.
+        auto* ps=states[static_cast<std::size_t>(map[i])];
+        const auto current=player_selection(ps);
+        if(!job.selection_observed)job.initial_selection[i]=current;
+        auto* raw=ps->ChosenCharBP;
+        if(raw&&raw->IsA(ABP_LobbyCharacter_C::StaticClass())&&raw->HasAuthority()){
+            auto* actor=static_cast<ABP_LobbyCharacter_C*>(raw);
+            if(actor->PS==ps)actors[i]=actor;
+        }
+        actions[i]=wouff::choose_reset_selection(actors[i]!=nullptr,job.initial_selection[i],current);
+        all_ready=all_ready&&actions[i]!=wouff::full_reset_choice_action::wait;
+    }
+    job.selection_observed=true;
+    if(!all_ready){set_wait_stage(6);return false;}
+    // Never partially restore, then retry over a later human selection.
+    job.restore_attempted=true;
+    for(std::size_t i=0;i<job.count;++i){
+        if(actions[i]==wouff::full_reset_choice_action::preserve)continue;
+        auto* ps=states[static_cast<std::size_t>(map[i])];auto* a=actors[i];const auto& c=job.choices[i];
+        ps->FlushNetDormancy();a->FlushNetDormancy();
         ps->SetChosenChar(c.character);ps->SetChosenGender(c.gender);ps->SetChosenHead(c.head);
         ps->SetChosenBody(c.body);ps->SetChosenHair(c.hair);ps->SetChosenChain(c.chain);ps->SetChosenTeamID(c.team);
         if(!c.name.empty())ps->SetChosenCharacterName(FString(c.name.c_str()));
-        if(ps->ChosenCharBP&&ps->ChosenCharBP->IsA(ABP_LobbyCharacter_C::StaticClass())){
-            auto* a=static_cast<ABP_LobbyCharacter_C*>(ps->ChosenCharBP);
-            if(a->PS==ps){a->SetChosenChar(c.character);a->SetChosenGender(c.gender);a->SetChosenHead(c.head);
-                a->SetChosenBody(c.body);a->SetChosenHair(c.hair);a->SetChosenChain(c.chain);a->SetChosenTeamID(c.team);}
-        }
-        if(ps->BeginLevelsLoaded){
-            ps->FlushNetDormancy();ps->BeginLevelsLoaded=false;
-            UNetPushModelHelpers::MarkPropertyDirty(ps,UKismetStringLibrary::Conv_StringToName(FString(L"BeginLevelsLoaded")));
-        }
+        a->SetChosenChar(c.character);a->SetChosenGender(c.gender);a->SetChosenHead(c.head);
+        a->SetChosenBody(c.body);a->SetChosenHair(c.hair);a->SetChosenChain(c.chain);a->SetChosenTeamID(c.team);
+        if(!c.name.empty())a->SetChosenCharacterName(FString(c.name.c_str()));
+        // Loading readiness belongs to the new world's native player. A
+        // delayed skin restore must not erase the guest's loaded notification.
+        ps->ForceNetUpdate();a->ForceNetUpdate();
     }
     game->UpdateSelectedSkins();
     for(std::size_t i=0;i<job.count;++i){
-        const auto* ps=states[static_cast<std::size_t>(map[i])];const auto& c=job.choices[i];
+        if(actions[i]==wouff::full_reset_choice_action::preserve)continue;
+        const auto* ps=states[static_cast<std::size_t>(map[i])];const auto* a=actors[i];const auto& c=job.choices[i];
         if(ps->ChosenChar!=c.character||ps->ChosenTeamID!=c.team||ps->Chosen_Gender!=c.gender||
            ps->Chosen_Head!=c.head||ps->Chosen_Body!=c.body||ps->Chosen_Hair!=c.hair||ps->ChosenChain!=c.chain||
+           a->Chosen_Char!=c.character||a->ChosenTeamID!=c.team||
            (!c.name.empty()&&ps->ChosenCharacterName.ToWString()!=c.name)){set_wait_stage(5);return false;}
     }
     return true;
@@ -630,7 +655,7 @@ static void progress_job(UWorld* world,AGS_Game_C* game,APlayerController* pc,in
     }
     if(!is_host(world,game,pc)||epoch<0||epoch==job.old_epoch)return;
     if(world->GetName()!=job.map){finish_job(6);return;}
-    if(game->GameBegun){finish_job(4);return;}
+    if(game->GameBegun){finish_job(job.restored?4:6);return;}
     g_phase.store(2);
     auto* lobby=native_lobby(game,pc);
     if(!lobby){set_wait_stage(2);bridge_loading_screen(world,game,pc,epoch);return;}
@@ -642,17 +667,18 @@ static void progress_job(UWorld* world,AGS_Game_C* game,APlayerController* pc,in
     }
     auto* gi=static_cast<UCustomGI_C*>(world->OwningGameInstance);
     if(gi->LocalMultiplayerMode!=job.local_mode){finish_job(6);return;}
-    gi->SelectedGameMode=static_cast<E_Gamemodes>(job.mode);gi->SetPlayersInSession(static_cast<int>(job.count));
-    if(static_cast<int>(game->Selected_Game_Mode)!=job.mode)game->Update_Game_Mode();
-    if(job.mode==5&&job.race_seconds>0)game->InitialCountdown=job.race_seconds;
-    if(!job.choices_valid){set_wait_stage(5);finish_job(4);return;}
-    // One bounded attempt as the native lobby appears. If it is not ready,
-    // the native character-selection screen remains usable. No late overwrite
-    // of the human's new character selection and no automatic start.
+    if(!job.session_restored){
+        gi->SelectedGameMode=static_cast<E_Gamemodes>(job.mode);gi->SetPlayersInSession(static_cast<int>(job.count));
+        if(static_cast<int>(game->Selected_Game_Mode)!=job.mode)game->Update_Game_Mode();
+        if(job.mode==5&&job.race_seconds>0)game->InitialCountdown=job.race_seconds;
+        job.session_restored=true;
+    }
+    if(!job.choices_valid){set_wait_stage(5);finish_job(6);return;}
+    // Wait inside the existing travel deadline. The visible native lobby
+    // remains interactive; never auto-start or write after the game begins.
     const bool restored=job.local_mode?restore_local_choices(game):restore_online_choices(game,pc);
-    if(restored)job.restored=true;
-    else set_wait_stage(5);
-    finish_job(4);
+    if(restored){job.restored=true;finish_job(4);return;}
+    if(job.restore_attempted){set_wait_stage(5);finish_job(6);return;}
 
 }
 // The stock Race pause menu collapses RelaunchButton_1 in InitRelaunchButtons.
@@ -722,9 +748,9 @@ void draw_settings(){
     if(status==2)ImGui::TextDisabled("Native reset hook unavailable on this game build; original reset retained.");
     else if(status==5||status==6){
         ImGui::TextDisabled("Full map reload could not restore the expected session; native lobby remains available.");
-        const char* stages[]={"Idle","Map travel","Finding character lobby","Waiting for player states","Matching players","Restoring selections"};
+        const char* stages[]={"Idle","Map travel","Finding character lobby","Waiting for player states","Matching players","Restoring selections","Waiting for lobby actors"};
         const auto stage=g_wait_stage.load();
-        if(stage>=0&&stage<6)ImGui::TextDisabled("Last reset stage: %s",stages[stage]);
+        if(stage>=0&&stage<7)ImGui::TextDisabled("Last reset stage: %s",stages[stage]);
     }
 }
 }
