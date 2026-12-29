@@ -805,6 +805,25 @@ namespace big
         if(!mod_profile_store().write_active_profile(active,installed_bhop_profile_key(),installed_movement_check(),installed_base_fingerprint()))
             g_mod_profile_status+=" Active profile metadata could not be saved.";
     }
+    static bool g_current_json_writable=true;
+    static std::optional<wouff::profile_json> g_current_json_saved;
+    static void flush_current_settings_json(){
+        if(!g_mod_profiles_loaded||!g_mod_profiles_writable||!g_current_json_writable||g_master_mode.load()!=0||g_ghost_profile_restage.load()||!mod_profile_hotkeys_ready())return;
+        static ULONGLONG next=0;const auto now=::GetTickCount64();if(now<next)return;next=now+350;
+        try{
+            const auto current=wouff::serialize_profile_json({"Current session",capture_mod_settings()});
+            if(!wouff::deserialize_profile_json(current))return;
+            if(g_current_json_saved&&*g_current_json_saved==current)return;
+            const auto path=mod_profile_store().startup_path();const auto meta=wouff::read_json_profile_file(path);
+            if(!meta||!meta->is_object())return;
+            if(g_current_json_saved?(!meta->contains("current_settings")||meta->at("current_settings")!=*g_current_json_saved):meta->contains("current_settings")){
+                g_current_json_writable=false;LOG(WARNING)<<"Current settings JSON edited externally. Restart to apply.";return;
+            }
+            auto result=*meta;result["current_settings"]=current;
+            if(!result.contains("apply_current_settings"))result["apply_current_settings"]=false;
+            if(wouff::read_json_profile_file(path)==meta&&wouff::atomic_profile_json_write(path,result))g_current_json_saved=current;
+        }catch(...){}
+    }
     static void ensure_mod_profiles_loaded(){
         if(g_mod_profiles_loaded||!mod_profile_hotkeys_ready())return;
         g_mod_profiles_loaded=true;
@@ -836,9 +855,23 @@ namespace big
             g_mod_profiles=*data;g_mod_profile_selected=data->startup;
             // Keep the existing global HUD/key preferences for an ordinary default launch.
             // A named startup profile expressly opts into restoring its full settings.
-            if(wouff::profile_key(data->startup)!="default"&&apply_mod_settings(data->choose(data->startup)))
+            bool restored_current=false;
+            const auto metadata=wouff::read_json_profile_file(store.startup_path());
+            if(metadata&&metadata->is_object()){
+                if(metadata->contains("current_settings"))g_current_json_saved=metadata->at("current_settings");
+                bool apply_current=false;
+                if(metadata->contains("apply_current_settings")&&!wouff::profile_read_value(*metadata,"apply_current_settings",apply_current)){
+                    g_current_json_writable=false;
+                    g_mod_profile_status="Invalid apply_current_settings; retained default settings.";
+                }else if(apply_current){
+                    const auto preset=g_current_json_saved?wouff::deserialize_profile_json(*g_current_json_saved):std::nullopt;
+                    if(preset&&apply_mod_settings(preset->settings)){restored_current=true;g_mod_profile_applied="Default";g_mod_profile_status="Current JSON settings restored.";}
+                    else {g_current_json_writable=false;g_mod_profile_status="Invalid current settings; retained default settings.";}
+                }
+            }
+            if(!restored_current&&g_current_json_writable&&wouff::profile_key(data->startup)!="default"&&apply_mod_settings(data->choose(data->startup)))
                 g_mod_profile_applied=data->startup;
-            sync_mod_active_profile_marker();
+            sync_mod_active_profile_marker(!restored_current);
             ensure_launch_json_initialized();
         }catch(...){g_mod_profiles_writable=false;g_mod_profile_status="Could not load profiles; defaults retained.";}
     }
@@ -1013,10 +1046,15 @@ namespace big
             ImGui::EndPopup();
         }
         if(ImGui::Button("Set as startup")){
-            if(g_mod_profiles.startup==g_mod_profile_selected)g_mod_profile_status="Already set as startup profile.";
-            else{
-                auto next=g_mod_profiles;next.startup=g_mod_profile_selected;
-                if(persist_mod_profiles(next))g_mod_profile_status="Startup profile: "+g_mod_profile_selected+".";
+            auto next=g_mod_profiles;next.startup=g_mod_profile_selected;
+            if(next.startup==g_mod_profiles.startup||persist_mod_profiles(next)){
+                const auto path=mod_profile_store().startup_path();const auto meta=wouff::read_json_profile_file(path);
+                bool saved=false;
+                if(meta&&meta->is_object()){
+                    auto result=*meta;result["apply_current_settings"]=false;
+                    saved=result==*meta||(wouff::read_json_profile_file(path)==meta&&wouff::atomic_profile_json_write(path,result));
+                }
+                g_mod_profile_status=saved?"Startup profile: "+g_mod_profile_selected+".":"Could not update startup JSON.";
             }
         }
         if(!g_mod_profiles.builtin(g_mod_profile_selected)){
@@ -5301,11 +5339,17 @@ static void snapshot_body()
             state.save_failed||!state.preference?ImVec4(1.f,.55f,.42f,1.f):ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     }
     static bool g_global_json_loaded=false,g_global_json_writable=true;
+    static std::array<std::array<int,4>,2> g_json_window_rects{};
+    static HWND owned_diagnostic_console(){DWORD pids[2]{};auto h=::GetConsoleWindow();return h&&::GetConsoleProcessList(pids,2)==1&&pids[0]==::GetCurrentProcessId()?h:nullptr;}
     static std::optional<wouff::profile_json> g_global_json_saved;
     static wouff::global_preferences_json capture_global_json(bool open){
         wouff::global_preferences_json g;g.menu_primary=g_gui_toggle.get_vk_value();g.menu_secondary=g_gui_toggle_secondary.get_vk_value();
         g.menu_open_at_startup=open;g.discord_enabled=g_discord_choice.load()==1;
         g.external_links=selected_link_preference()==wouff::external_link_preference::browser?"browser":"steam_overlay";
+        ensure_ghost_policy_loaded();g.ghost_favorites_only=g_ghost_favorites_only;
+        if(g_ghost_policy_valid){g.ghost_auto_cleanup=g_ghost_library_policy.auto_cleanup;g.ghost_retention_days=g_ghost_library_policy.retention_days;}
+        if(const auto console=owned_diagnostic_console())g.diagnostic_console_visible=::IsWindowVisible(console)!=FALSE;
+        g.hud_windows=g_json_window_rects;
         static constexpr const char* routes[]={"in_game","obs_only","both"};
         static constexpr const char* backgrounds[]={"dark","green_screen","transparent"};
         for(unsigned n=0;n<2;++n){g.hud_destination[n]=routes[static_cast<unsigned>(g_stream_routes[n])];g.hud_background[n]=backgrounds[static_cast<unsigned>(g_stream_backgrounds[n])];}
@@ -5325,6 +5369,17 @@ static void snapshot_body()
             g_global_json_saved=meta->at("global_preferences");
             g_gui_toggle.set_vk_value(static_cast<uint8_t>(g->menu_primary));g_gui_toggle_secondary.set_vk_value(static_cast<uint8_t>(g->menu_secondary));hotkey::save_hotkeys_if_needed();
             g_discord_choice.store(g->discord_enabled?1:0);
+            g_ghost_favorites_only=g->ghost_favorites_only;
+            ensure_ghost_policy_loaded();
+            if(g_ghost_policy_valid&&(g->ghost_auto_cleanup||g->ghost_retention_days)){
+                auto policy=g_ghost_library_policy;
+                if(g->ghost_auto_cleanup)policy.auto_cleanup=*g->ghost_auto_cleanup;
+                if(g->ghost_retention_days)policy.retention_days=*g->ghost_retention_days;
+                if(policy!=g_ghost_library_policy&&save_ghost_policy(policy))g_ghost_cleanup_pending=true;
+            }
+            if(g->diagnostic_console_visible)if(const auto console=owned_diagnostic_console())::ShowWindow(console,*g->diagnostic_console_visible?SW_SHOW:SW_HIDE);
+            g_json_window_rects=g->hud_windows;
+            for(unsigned n=0;n<2;++n){const auto& a=g_json_window_rects[n];g_stream_windows.restore_rect(static_cast<wouff::stream_widget>(n),{a[0],a[1],a[2],a[3]});}
             auto& links=external_link_settings();links.preference=g->external_links=="browser"?wouff::external_link_preference::browser:wouff::external_link_preference::steam_overlay;
             for(unsigned n=0;n<2;++n){
                 g_stream_routes[n]=g->hud_destination[n]=="obs_only"?wouff::stream_route::external:g->hud_destination[n]=="both"?wouff::stream_route::both:wouff::stream_route::game;
@@ -8497,6 +8552,7 @@ static void snapshot_body()
             if(m_onboarded->ref<bool>())toggle(*open);
         }
         flush_global_json(m_is_open_at_startup->ref<bool>());
+        flush_current_settings_json();
         flush_hud_layout();poll_ghost_export();poll_ghost_import();process_split_autosave();poll_split_export();poll_split_import(s_snap_valid?&s_snap:nullptr);
         if(g_mod_profile_applied=="Default"&&(
             m_table["wouff_splits_path"].value_or(std::string{})!=g_split_source.path||
@@ -9419,6 +9475,7 @@ static void snapshot_body()
             wouff::stream_window_rect geometry;
             if(g_stream_windows.take_rect(static_cast<stream_widget>(n),geometry)){
                 const std::string prefix=n?"wouff_stream_input_":"wouff_stream_timer_";
+                g_json_window_rects[n]={geometry.x,geometry.y,geometry.width,geometry.height};
                 m_table.insert_or_assign(prefix+"x",geometry.x);m_table.insert_or_assign(prefix+"y",geometry.y);
                 m_table.insert_or_assign(prefix+"width",geometry.width);m_table.insert_or_assign(prefix+"height",geometry.height);
                 g_stream_prefs_dirty=true;
@@ -9756,9 +9813,9 @@ static void snapshot_body()
             g_stream_backgrounds[1]=wouff::stream_background_from(m_table["wouff_stream_input_background"].value_or(0));
             for(unsigned n=0;n<2;++n){
                 const std::string prefix=n?"wouff_stream_input_":"wouff_stream_timer_";
-                g_stream_windows.restore_rect(static_cast<wouff::stream_widget>(n),{
-                    m_table[prefix+"x"].value_or(0),m_table[prefix+"y"].value_or(0),
-                    m_table[prefix+"width"].value_or(0),m_table[prefix+"height"].value_or(0)});
+                g_json_window_rects[n]={m_table[prefix+"x"].value_or(0),m_table[prefix+"y"].value_or(0),m_table[prefix+"width"].value_or(0),m_table[prefix+"height"].value_or(0)};
+                const auto& r=g_json_window_rects[n];
+                g_stream_windows.restore_rect(static_cast<wouff::stream_widget>(n),{r[0],r[1],r[2],r[3]});
             }
             {const int choice=m_table["discord_presence_choice"].value_or(-1);g_discord_choice.store(wouff::discord_choice_default(choice));}
             g_timer_keys_migration_pending=!m_table["timer_hotkeys_paged_v2"].value_or(false);
